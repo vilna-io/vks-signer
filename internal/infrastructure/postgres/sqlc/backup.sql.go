@@ -396,6 +396,45 @@ func (q *Queries) BackupCopySelectForInventory(ctx context.Context, db DBTX, arg
 	return items, nil
 }
 
+const backupCopySelectSeatShares = `-- name: BackupCopySelectSeatShares :many
+SELECT DISTINCT c.seat, c.own_public_share
+FROM backup_copies AS c
+WHERE c.account_id = $1
+UNION
+SELECT p.seat, p.own_public_share
+FROM backup_pins AS p
+WHERE p.account_id = $1
+ORDER BY seat, own_public_share
+`
+
+type BackupCopySelectSeatSharesRow struct {
+	Seat           string `db:"seat"`
+	OwnPublicShare []byte `db:"own_public_share"`
+}
+
+// Every own public share the node stores for a seat of an account, in a
+// copy of any round or in the seat's pin, once each; served by the account
+// prefix of backup_copies_seat_idx and backup_pins_pkey.
+func (q *Queries) BackupCopySelectSeatShares(ctx context.Context, db DBTX, accountID uuid.UUID) ([]BackupCopySelectSeatSharesRow, error) {
+	rows, err := db.Query(ctx, backupCopySelectSeatShares, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []BackupCopySelectSeatSharesRow
+	for rows.Next() {
+		var i BackupCopySelectSeatSharesRow
+		if err := rows.Scan(&i.Seat, &i.OwnPublicShare); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const backupPinInsert = `-- name: BackupPinInsert :execrows
 INSERT INTO backup_pins (
     account_id,

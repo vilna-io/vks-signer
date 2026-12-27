@@ -384,6 +384,7 @@ func composedTransfers(
 		auditChain,
 		postgres.NewAuditEventRepo(handle),
 		self.Custodian,
+		entrypoint.ProvideChainSet(),
 		now,
 	))
 	require.NoError(t, err)

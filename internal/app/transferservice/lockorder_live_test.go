@@ -3,6 +3,7 @@ package transferservice_test
 import (
 	"context"
 	"errors"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -95,7 +96,7 @@ func steppedRound(t *testing.T, made world, round int) {
 
 	go func() {
 		outcome, err := transfers.AdmitManifest(ctx, manifestDoor(made.manifest(1), 0))
-		if err == nil && outcome != (transfer.Outcome{}) {
+		if err == nil && !reflect.DeepEqual(outcome, transfer.Outcome{}) {
 			err = errUnexpectedOutcome
 		}
 
@@ -317,12 +318,8 @@ type steppedTries struct {
 	at func(ctx context.Context) bool
 }
 
-func (s steppedTries) LockTry(
-	ctx context.Context,
-	accountID ids.AccountID,
-	keyEpoch uint64,
-) (*transfer.Try, bool, error) {
-	locked, found, err := s.TryStore.LockTry(ctx, accountID, keyEpoch)
+func (s steppedTries) LockAccountTry(ctx context.Context, accountID ids.AccountID) (*transfer.Try, bool, error) {
+	locked, found, err := s.TryStore.LockAccountTry(ctx, accountID)
 	if err == nil && !s.at(ctx) {
 		return nil, false, werr.Wrapf(ctx.Err(), "waiting for the other unit")
 	}

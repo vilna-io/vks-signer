@@ -336,3 +336,52 @@ func TestTheBaseKeyEpochIsPartOfTheIdentityDigest(t *testing.T) {
 
 	require.NotEqual(t, manifest.IdentityDigest(), other.IdentityDigest())
 }
+
+// The proofs of a spent key epoch are a fact of the try a manifest
+// announces: a hub that changes them under a queued attempt meets the lane's
+// conflict instead of coalescing into it, while the timing fields stay out of
+// the identity and an absent list is the empty one.
+func TestTheIdentityDigestCoversTheProofs(t *testing.T) {
+	t.Parallel()
+
+	proof := func(tag string) pairing.SignedArtifact {
+		return pairing.SignedArtifact{
+			Canonical: []byte("acceptance-" + tag), IdentitySignature: []byte("signature-" + tag),
+		}
+	}
+	manifest := pairing.Control{
+		Class:            pairing.ControlAccountManifest,
+		Canonical:        []byte("account manifest"),
+		AccountID:        ids.AccountID(uuid.Must(uuid.NewV7())),
+		AttemptID:        ids.AttemptID(uuid.Must(uuid.NewV7())),
+		KeyEpoch:         3,
+		BaseKeyEpoch:     1,
+		DeadlineUnixMs:   900,
+		SpentEpochProofs: []pairing.SignedArtifact{proof("a"), proof("b")},
+	}
+
+	resigned := manifest
+	resigned.SpentEpochProofs = []pairing.SignedArtifact{proof("a"), proof("b")}
+	resigned.SpentEpochProofs[1].IdentitySignature = []byte("signature-c")
+	require.NotEqual(t, manifest.IdentityDigest(), resigned.IdentityDigest(),
+		"a changed proof signature passed for the same control")
+
+	extended := manifest
+	extended.DeadlineUnixMs = 1900
+	require.Equal(t, manifest.IdentityDigest(), extended.IdentityDigest(),
+		"an extended deadline made another control")
+
+	absent, empty := manifest, manifest
+	absent.SpentEpochProofs, empty.SpentEpochProofs = nil, []pairing.SignedArtifact{}
+	require.Equal(t, absent.IdentityDigest(), empty.IdentityDigest(),
+		"an absent list of proofs and an empty one made two controls")
+
+	// The count is a boundary of its own: a proof moved into the
+	// certificate acceptances writes the same fields in the same order.
+	moved := absent
+	moved.Acceptances = []pairing.SignedArtifact{proof("a")}
+	alone := absent
+	alone.SpentEpochProofs = []pairing.SignedArtifact{proof("a")}
+	require.NotEqual(t, moved.IdentityDigest(), alone.IdentityDigest(),
+		"a proof and a certificate acceptance hashed alike")
+}

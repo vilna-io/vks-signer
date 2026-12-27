@@ -12,6 +12,68 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const accountAcceptanceCountAccepted = `-- name: AccountAcceptanceCountAccepted :one
+SELECT COALESCE((
+    SELECT accepted
+    FROM account_acceptance_counts
+    WHERE account_id = $1
+      AND expires_at > $2
+), 0)::integer AS accepted
+`
+
+type AccountAcceptanceCountAcceptedParams struct {
+	AccountID uuid.UUID          `db:"account_id"`
+	Now       pgtype.Timestamptz `db:"now"`
+}
+
+// The acceptances counted for the account; a count whose end has passed
+// counts none, as a take treats it.
+func (q *Queries) AccountAcceptanceCountAccepted(ctx context.Context, db DBTX, arg AccountAcceptanceCountAcceptedParams) (int32, error) {
+	row := db.QueryRow(ctx, accountAcceptanceCountAccepted, arg.AccountID, arg.Now)
+	var accepted int32
+	err := row.Scan(&accepted)
+	return accepted, err
+}
+
+const accountAcceptanceCountTake = `-- name: AccountAcceptanceCountTake :one
+INSERT INTO account_acceptance_counts (account_id, accepted, expires_at, updated_at)
+VALUES ($1, 1, $2, $3)
+ON CONFLICT (account_id) DO UPDATE
+SET accepted = CASE WHEN account_acceptance_counts.expires_at <= $3 THEN 1
+                    ELSE account_acceptance_counts.accepted + 1 END,
+    expires_at = CASE WHEN account_acceptance_counts.expires_at <= $3 THEN $2
+                      ELSE account_acceptance_counts.expires_at END,
+    updated_at = $3
+WHERE account_acceptance_counts.expires_at <= $3
+   OR account_acceptance_counts.accepted < $4::integer
+RETURNING accepted
+`
+
+type AccountAcceptanceCountTakeParams struct {
+	AccountID uuid.UUID          `db:"account_id"`
+	ExpiresAt pgtype.Timestamptz `db:"expires_at"`
+	Now       pgtype.Timestamptz `db:"now"`
+	Cap       int32              `db:"cap"`
+}
+
+// A take counts one new acceptance of the account above key epoch zero and
+// returns the count; no row means the count is at its cap. The unit that
+// takes it stores that acceptance, under the vault row lock. A count whose
+// end has passed counts as absent: it starts again at one with expires_at,
+// the count's own end, thirty days from this take. A count that goes on
+// keeps its end.
+func (q *Queries) AccountAcceptanceCountTake(ctx context.Context, db DBTX, arg AccountAcceptanceCountTakeParams) (int32, error) {
+	row := db.QueryRow(ctx, accountAcceptanceCountTake,
+		arg.AccountID,
+		arg.ExpiresAt,
+		arg.Now,
+		arg.Cap,
+	)
+	var accepted int32
+	err := row.Scan(&accepted)
+	return accepted, err
+}
+
 const accountAcceptanceFind = `-- name: AccountAcceptanceFind :one
 
 SELECT account_id, vault_id, key_epoch, certificate_hash, acceptance_bytes, acceptance_hash, accepted_at

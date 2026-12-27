@@ -98,7 +98,8 @@ func BackupInventoryRequestFrame(vaultID ids.VaultID, accountID ids.AccountID) *
 }
 
 // ShareRestoreRequestFrame renders a Hub's request for the node's part of a
-// restore of one seat, with the account certificate when req carries one.
+// restore of one seat, with the account certificate when req carries one and
+// the proofs of a spent key epoch it names.
 func ShareRestoreRequestFrame(req pairing.RestoreRequest) *relayv1.HubFrame {
 	accountID, attemptID := req.AccountID.UUID(), req.AttemptID.UUID()
 
@@ -112,9 +113,27 @@ func ShareRestoreRequestFrame(req pairing.RestoreRequest) *relayv1.HubFrame {
 		AttemptDeadlineUnixMs: new(req.DeadlineUnixMs),
 		IncludeBackup:         new(req.IncludeBackup),
 		AccountCertificate:    certificateOf(req.Certificate),
+		SpentEpochProofs:      SpentEpochProofs(req.SpentEpochProofs),
 	}.Build())
 
 	return wire
+}
+
+// SpentEpochProofs renders the proofs of a spent key epoch a transfer frame
+// names, nil for none.
+func SpentEpochProofs(proofs []pairing.SignedArtifact) []*relayv1.CertificateAcceptance {
+	if len(proofs) == 0 {
+		return nil
+	}
+
+	rendered := make([]*relayv1.CertificateAcceptance, 0, len(proofs))
+	for _, proof := range proofs {
+		rendered = append(rendered, relayv1.CertificateAcceptance_builder{
+			Canonical: proof.Canonical, IdentitySignature: proof.IdentitySignature,
+		}.Build())
+	}
+
+	return rendered
 }
 
 // ShareRestoreBundleFrame renders the bundle a Hub hands a seat's new holder.

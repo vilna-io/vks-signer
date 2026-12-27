@@ -49,24 +49,20 @@ func (r *HistoryRepo) Put(ctx context.Context, h transfer.History) (bool, error)
 	return affected == 1, nil
 }
 
-// Greatest reads the history row of the account with the greatest key
-// epoch; false when the account has none.
-func (r *HistoryRepo) Greatest(ctx context.Context, accountID ids.AccountID) (*transfer.History, bool, error) {
-	row, found, err := lookup(r.sql.AccountHistoryFindGreatest(ctx, r.Client(ctx), r.encoder.AccountID(accountID)))
+// States reads where each history row of the account stands, by key epoch
+// ascending; none when the account has no row.
+func (r *HistoryRepo) States(ctx context.Context, accountID ids.AccountID) ([]transfer.HistoryState, error) {
+	rows, err := r.sql.AccountHistorySelectStates(ctx, r.Client(ctx), r.encoder.AccountID(accountID))
 	if err != nil {
-		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading account history")
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading the account history states")
 	}
 
-	if !found {
-		return nil, false, nil
-	}
-
-	history, err := r.decoder.AccountHistory(row)
+	states, err := r.decoder.HistoryStates(rows)
 	if err != nil {
-		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding account history")
+		return nil, werr.Wrapf(err, "decoding the account history states")
 	}
 
-	return history, true, nil
+	return states, nil
 }
 
 // ByHash reads the history row of the account with the certificate hash;

@@ -46,6 +46,10 @@ type RestoreRequest struct {
 	DeadlineUnixMs int64
 	IncludeBackup  bool
 	Certificate    *CertificateFrame
+	// SpentEpochProofs are the signed certificate acceptances of the account
+	// the Hub lists as proof that key epochs were spent, exactly as they
+	// travelled; none is evidence until the transfers verified it.
+	SpentEpochProofs []SignedArtifact
 }
 
 // RestoreBundle is what the hub hands a seat's new holder to restore the

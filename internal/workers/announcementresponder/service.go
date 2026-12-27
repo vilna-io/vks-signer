@@ -129,13 +129,14 @@ type Histories interface {
 
 // TransferManifest is an account manifest above key epoch zero as the
 // worker hands it to the transfer admission: the account and attempt the
-// frame names, the manifest's exact bytes and the base key epoch the frame
-// names beside it.
+// frame names, the manifest's exact bytes, and the base key epoch and the
+// proofs of a spent key epoch the frame names beside it.
 type TransferManifest struct {
 	AccountID    ids.AccountID
 	AttemptID    ids.AttemptID
 	Manifest     []byte
 	BaseKeyEpoch uint64
+	Proofs       []pairing.SignedArtifact
 }
 
 // Transfers is the signer's side of transfers of accounts to it.
@@ -143,10 +144,19 @@ type TransferManifest struct {
 // without key generation, and answers what that came to: nothing set for an
 // admitted try or a manifest the signer cannot judge yet, and a refusal
 // otherwise. Abort drops the try the hub's abort names exactly, and does
-// nothing for any other abort; an error is the signer's own failure.
+// nothing for any other abort. RecordHeld keeps the complete certificate of
+// an account the signer holds active at key epoch zero as the account's
+// history when it is the account's own stored certificate, with or without
+// a try, and does nothing for any other certificate.
+// AcceptDraft answers the draft of a certificate above key epoch zero, of an
+// account the signer holds or not, with the signer's stored acceptance of
+// it, a refusal, or nothing while it cannot judge the draft yet. An error is
+// the signer's own failure.
 type Transfers interface {
 	AdmitManifest(ctx context.Context, manifest TransferManifest) (transfer.Outcome, error)
 	Abort(ctx context.Context, abort pairing.CeremonyAbort) error
+	RecordHeld(ctx context.Context, accountID ids.AccountID, frame pairing.CertificateFrame) error
+	AcceptDraft(ctx context.Context, accountID ids.AccountID, frame pairing.CertificateFrame) (transfer.Outcome, error)
 }
 
 // RestoreAnnouncement says whether this build announces share restore. It is
@@ -243,8 +253,8 @@ type Worker struct {
 	// work, for the budget of their log lines.
 	vaultFrames atomic.Int64
 
-	// transferFaults counts the faults reported beside a transfer refusal,
-	// for the budget of their log lines.
+	// transferFaults counts the faults reported beside a transfer refusal or
+	// a certificate's answer, for the budget of their log lines.
 	transferFaults atomic.Int64
 
 	// selfTestGate, selfTestWindow and selfTestDrops are the process's

@@ -28,7 +28,9 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/domain/secret"
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
+	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres/encode"
 	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
@@ -45,7 +47,7 @@ func currentProductTables() []string {
 	tables := append(
 		productTables(),
 		"auth_settings", "auth_users", "auth_sessions", "auth_totp", "rpc_sources", "hub_support",
-		"account_acceptances",
+		"account_acceptances", "account_acceptance_counts",
 	)
 	tables = append(tables, vaultVersionTables()...)
 	tables = append(tables, backupTables()...)
@@ -4346,4 +4348,347 @@ func TestTheAcceptanceDownRefusesAnAcceptanceKeptNowhereElse(t *testing.T) {
 	require.Equal(t, "P0001", postgresCode(t, err), "the down must refuse by its own check")
 	require.ErrorContains(t, err, "account acceptances not kept elsewhere prevent downgrade")
 	require.Equal(t, 2, count(t, owner, "account_acceptances"), "the table stays")
+}
+
+// successorSchema stores transfer rows as the signer process stores them,
+// through the repositories on the owner's connection, under one vault.
+type successorSchema struct {
+	owner   *pgx.Conn
+	handle  postgres.Handle
+	vaultID ids.VaultID
+	now     time.Time
+}
+
+func newSuccessorSchema(t *testing.T, testDB *testDatabase) *successorSchema {
+	t.Helper()
+
+	now := time.Date(2026, time.December, 26, 9, 0, 0, 0, time.UTC)
+
+	return &successorSchema{
+		owner: testDB.owner, handle: postgres.NewHandle(testDB.owner),
+		vaultID: ids.VaultID(freshVault(t, testDB.owner, now)), now: now,
+	}
+}
+
+// try is a try of the account at the key epoch, its manifest standing in as
+// bytes the repository does not read.
+func (s *successorSchema) try(accountID ids.AccountID, keyEpoch uint64, role transfer.Role) transfer.Try {
+	label := fmt.Sprintf("%s at %d", accountID, keyEpoch)
+
+	return transfer.Try{
+		AccountID: accountID, KeyEpoch: keyEpoch, VaultID: s.vaultID,
+		AttemptID: ids.AttemptID(uuid.Must(uuid.NewV7())), Manifest: []byte("manifest " + label),
+		ManifestHash: hashOf("manifest " + label), TargetHash: hashOf("target " + label),
+		BaseCertificateHash: hashOf("base " + label), BaseKeyEpoch: keyEpoch - 1, Role: role,
+		OwnSeat: "seat-1", ExpiresAt: s.now.Add(time.Hour), AdmittedAt: s.now,
+	}
+}
+
+func (s *successorSchema) do(t *testing.T, fn func(ctx context.Context) error) {
+	t.Helper()
+
+	require.NoError(t, postgres.NewManager(s.handle).Do(t.Context(), fn))
+}
+
+// storedTry stores a try with one answer and one self-test of its own.
+func (s *successorSchema) storedTry(t *testing.T, value transfer.Try) transfer.SelfTest {
+	t.Helper()
+
+	selfTestID := ids.AttemptID(uuid.Must(uuid.NewV7()))
+	selfTest := transfer.SelfTest{
+		AttemptID: selfTestID, AccountID: value.AccountID, KeyEpoch: value.KeyEpoch, TryAttemptID: value.AttemptID,
+		Quorum: []ids.SignerID{ids.NewSignerID()}, RequestBytes: []byte("request " + selfTestID.String()),
+		RequestHash: hashOf("request " + selfTestID.String()), ExpiresAt: s.now.Add(2 * time.Minute),
+		ParentExpiresAt: s.now.Add(transfer.MaxSelfTestLifetime), CreatedAt: s.now,
+	}
+
+	s.do(t, func(ctx context.Context) error {
+		tries := postgres.NewTransferRepo(s.handle)
+
+		inserted, err := tries.PutTry(ctx, value)
+		require.True(t, inserted)
+
+		if err != nil {
+			return err
+		}
+
+		answered, err := tries.PutAnswer(ctx, transfer.Answer{
+			AccountID: value.AccountID, KeyEpoch: value.KeyEpoch, Seat: "seat-2", AttemptID: value.AttemptID,
+			BackupHash: hashOf("copy of " + value.AttemptID.String()),
+			Part:       transfer.Signed{Canonical: []byte("part"), IdentitySignature: fixedBytes(0x5a, 64)},
+			StoredAt:   s.now,
+		})
+		require.True(t, answered)
+
+		if err != nil {
+			return err
+		}
+
+		adopted, err := postgres.NewSelfTestRepo(s.handle).Put(ctx, selfTest)
+		require.True(t, adopted)
+
+		return err
+	})
+
+	return selfTest
+}
+
+// restoredShare stores a restored share of the try, attached to it, its
+// sealed bytes and own public share standing in as bytes the repository
+// does not read.
+func (s *successorSchema) restoredShare(t *testing.T, value transfer.Try) {
+	t.Helper()
+
+	s.do(t, func(ctx context.Context) error {
+		return postgres.NewTransferRepo(s.handle).PutRestored(ctx, transfer.RestoredShare{
+			AccountID: value.AccountID, KeyEpoch: value.KeyEpoch, AttemptID: null.From(value.AttemptID),
+			Seat: value.OwnSeat, Suite: "suite", BackendVersion: "backend",
+			Sealed: secret.Sealed{
+				KDFVersion: 1, WrappedDEK: fixedBytes(0x71, 40), DEKNonce: fixedBytes(0x71, 12),
+				Nonce: fixedBytes(0x71, 12), Ciphertext: fixedBytes(0x71, 64),
+			},
+			OwnPublicShare: fixedBytes(0x71, 33), StoredAt: s.now,
+		})
+	})
+}
+
+// rowsOf counts the rows of the account in the table.
+func (s *successorSchema) rowsOf(t *testing.T, table string, accountID ids.AccountID) int {
+	t.Helper()
+
+	var rows int
+	require.NoError(t, s.owner.QueryRow(t.Context(),
+		"SELECT count(*) FROM "+pgx.Identifier{table}.Sanitize()+" WHERE account_id = $1",
+		accountID.UUID()).Scan(&rows))
+
+	return rows
+}
+
+// The migration keeps one try per account, the one of its greatest key
+// epoch with its own answer and self-test; a deleted try takes its answer,
+// self-test and restored share with it by their cascades. From then on the
+// index refuses a second try of an account at any key epoch.
+func TestTheMigrationKeepsTheGreatestTryOfEachAccount(t *testing.T) {
+	t.Parallel()
+
+	testDB := newTestDatabase(t)
+	runTestMigration(t, testDB.databaseDSN, "goto", "40")
+
+	schema := newSuccessorSchema(t, testDB)
+	twice := ids.AccountID(uuid.Must(uuid.NewV7()))
+	once := ids.AccountID(uuid.Must(uuid.NewV7()))
+	earlier := schema.try(twice, 3, transfer.RoleKept)
+	greatest := schema.try(twice, 5, transfer.RoleKept)
+	only := schema.try(once, 2, transfer.RoleKept)
+	schema.storedTry(t, earlier)
+	kept := schema.storedTry(t, greatest)
+	schema.storedTry(t, only)
+	schema.restoredShare(t, earlier)
+	require.Equal(t, 1, schema.rowsOf(t, "restored_shares", twice))
+
+	runTestMigration(t, testDB.databaseDSN, "up")
+
+	tries := postgres.NewTransferRepo(schema.handle)
+	stored, found, err := tries.AccountTry(t.Context(), twice)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, greatest, *stored)
+	require.Equal(t, 1, schema.rowsOf(t, "transfer_tries", twice))
+
+	_, found, err = tries.Answer(t.Context(), twice, 5, "seat-2")
+	require.NoError(t, err)
+	require.True(t, found, "the kept try lost its answer")
+	require.Equal(t, 1, schema.rowsOf(t, "transfer_answers", twice), "an answer of a deleted try outlived it")
+
+	require.Zero(t, schema.rowsOf(t, "restored_shares", twice), "the restored share of a deleted try outlived it")
+
+	_, found, err = postgres.NewSelfTestRepo(schema.handle).SelfTest(t.Context(), kept.AttemptID)
+	require.NoError(t, err)
+	require.True(t, found, "the kept try lost its self-test")
+	require.Equal(t, 1, schema.rowsOf(t, "transfer_self_tests", twice), "a self-test of a deleted try outlived it")
+
+	stored, found, err = tries.AccountTry(t.Context(), once)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, only, *stored)
+
+	for _, second := range []transfer.Try{schema.try(twice, 6, transfer.RoleKept), schema.try(once, 1, transfer.RoleKept)} {
+		err = postgres.NewManager(schema.handle).Do(t.Context(), func(ctx context.Context) error {
+			_, putErr := tries.PutTry(ctx, second)
+
+			return putErr
+		})
+
+		postgresError, ok := errorsAsPg(err)
+		require.True(t, ok, "%v", err)
+		require.Equal(t, "transfer_tries_one_per_account_key", postgresError.ConstraintName)
+	}
+}
+
+// The migration deletes the counts whose end has passed and merges the rest
+// of an account into one row: the sum of the counts, the earliest end, and
+// the greatest key epoch of the merged rows. A single count stays as it was.
+func TestTheMigrationMergesSelfTestCountsPerAccount(t *testing.T) {
+	t.Parallel()
+
+	testDB := newTestDatabase(t)
+	runTestMigration(t, testDB.databaseDSN, "goto", "40")
+
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	first := uuid.Must(uuid.NewV7())
+	second := uuid.Must(uuid.NewV7())
+	day := 24 * time.Hour
+
+	for _, count := range []struct {
+		account   uuid.UUID
+		keyEpoch  int64
+		started   int
+		expiresAt time.Time
+	}{
+		{first, 3, 5, now.Add(10 * day)},
+		{first, 5, 7, now.Add(20 * day)},
+		{first, 6, 9, now.Add(-time.Hour)},
+		{second, 2, 1, now.Add(day)},
+	} {
+		_, err := testDB.owner.Exec(t.Context(), `
+			INSERT INTO transfer_self_test_counts (account_id, key_epoch, started, expires_at, updated_at)
+			VALUES ($1, $2, $3, $4, $5)`, count.account, count.keyEpoch, count.started, count.expiresAt, now)
+		require.NoError(t, err)
+	}
+
+	runTestMigration(t, testDB.databaseDSN, "up")
+
+	type merged struct {
+		keyEpoch  int64
+		started   int
+		expiresAt time.Time
+	}
+
+	read := func(accountID uuid.UUID) []merged {
+		rows, err := testDB.owner.Query(t.Context(), `
+			SELECT key_epoch, started, expires_at FROM transfer_self_test_counts WHERE account_id = $1`, accountID)
+		require.NoError(t, err)
+
+		defer rows.Close()
+
+		var counts []merged
+
+		for rows.Next() {
+			var count merged
+			require.NoError(t, rows.Scan(&count.keyEpoch, &count.started, &count.expiresAt))
+			count.expiresAt = count.expiresAt.UTC()
+			counts = append(counts, count)
+		}
+
+		require.NoError(t, rows.Err())
+
+		return counts
+	}
+
+	require.Equal(t, []merged{{keyEpoch: 5, started: 12, expiresAt: now.Add(10 * day)}}, read(first))
+	require.Equal(t, []merged{{keyEpoch: 2, started: 1, expiresAt: now.Add(day)}}, read(second))
+}
+
+// The migration goes down on an empty database to exactly the schema before
+// it, and comes back up to exactly the schema it makes.
+func TestTheSuccessorAcceptanceMigrationRoundTripsTheSchema(t *testing.T) {
+	t.Parallel()
+
+	requireMigrationsRoundTrip(t, 40, 41)
+}
+
+// requireSuccessorDownRefuses runs the down in a transaction it rolls back
+// and expects it to refuse with the message, leaving every change of the up
+// standing; once removal deleted what it refused on, the down runs.
+func requireSuccessorDownRefuses(t *testing.T, owner *pgx.Conn, message, removal string) {
+	t.Helper()
+
+	down := func(tx pgx.Tx) error {
+		_, err := tx.Exec(t.Context(), downSQL(t, "000041_alter_transfer_successor_acceptance"))
+
+		return err
+	}
+
+	err := inRollback(t, owner, down)
+	require.Equal(t, "P0001", postgresCode(t, err), "the down must refuse by its own check")
+	require.ErrorContains(t, err, message)
+
+	for _, index := range []string{
+		"transfer_tries_one_per_account_key", "audit_events_once_fact_idx", "account_acceptances_successor_idx",
+	} {
+		assertIndexExists(t, owner, index)
+	}
+
+	var nullable string
+	require.NoError(t, owner.QueryRow(t.Context(), `
+		SELECT is_nullable FROM information_schema.columns
+		WHERE table_schema = 'public' AND table_name = 'restored_shares' AND column_name = 'attempt_id'`).
+		Scan(&nullable))
+	require.Equal(t, "YES", nullable, "a refused down changed the schema")
+
+	require.NoError(t, inRollback(t, owner, func(tx pgx.Tx) error {
+		_, execErr := tx.Exec(t.Context(), removal)
+		require.NoError(t, execErr)
+
+		return down(tx)
+	}), "the down without what it refuses on must run")
+}
+
+// The down refuses while a share an acceptance attests is stored: the
+// earlier schema would drop it with its try, and it exists nowhere else.
+func TestTheDownRefusesWhileAnAttestedShareIsStored(t *testing.T) {
+	t.Parallel()
+
+	testDB := newTestDatabase(t)
+	schema := newSuccessorSchema(t, testDB)
+	value := schema.try(ids.AccountID(uuid.Must(uuid.NewV7())), 1, transfer.RoleNew)
+
+	schema.do(t, func(ctx context.Context) error {
+		inserted, err := postgres.NewTransferRepo(schema.handle).PutTry(ctx, value)
+		require.True(t, inserted)
+
+		return err
+	})
+	schema.restoredShare(t, value)
+
+	schema.do(t, func(ctx context.Context) error {
+		detached, err := postgres.NewTransferRepo(schema.handle).Detach(ctx, value.AccountID, value.AttemptID)
+		require.True(t, detached)
+
+		return err
+	})
+
+	requireSuccessorDownRefuses(t, schema.owner, "restored shares attested by an acceptance prevent downgrade",
+		"DELETE FROM restored_shares")
+}
+
+// The down refuses while a try of role new holds a key attestation without a
+// restore attestation: the hub holds its bytes, and the earlier check cannot
+// hold the row.
+func TestTheDownRefusesWhileAHeldShareKeyAttestationIsStored(t *testing.T) {
+	t.Parallel()
+
+	testDB := newTestDatabase(t)
+	schema := newSuccessorSchema(t, testDB)
+	value := schema.try(ids.AccountID(uuid.Must(uuid.NewV7())), 1, transfer.RoleNew)
+
+	schema.do(t, func(ctx context.Context) error {
+		tries := postgres.NewTransferRepo(schema.handle)
+
+		inserted, err := tries.PutTry(ctx, value)
+		require.True(t, inserted)
+
+		if err != nil {
+			return err
+		}
+
+		attested, err := tries.AttestKey(ctx, value.AccountID, value.KeyEpoch, value.AttemptID,
+			transfer.Signed{Canonical: []byte("key attestation"), IdentitySignature: fixedBytes(0x72, 64)}, schema.now)
+		require.True(t, attested)
+
+		return err
+	})
+
+	requireSuccessorDownRefuses(t, schema.owner, "key attestations of a held share prevent downgrade",
+		"DELETE FROM transfer_tries")
 }

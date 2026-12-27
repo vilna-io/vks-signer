@@ -141,10 +141,11 @@ func (a backupAccounts) Certificate(
 // transfersAdapter is the transfers as the announcement responder's ports: a
 // transfer's account manifest reaches the admission through the manifest
 // door, naming the base key epoch the frame carried; the hub's abort of an
-// attempt reaches the tries as it arrived; a restore request reaches the
-// issuer with the session's directory, which the responder names in its own
-// vocabulary; and a restore bundle reaches the restorer. Each outcome comes
-// back as the service answered it.
+// attempt reaches the tries as it arrived; a held account's complete
+// certificate reaches the record of a try's base as it arrived; a restore
+// request reaches the issuer with the session's directory, which the
+// responder names in its own vocabulary; and a restore bundle reaches the
+// restorer. Each outcome comes back as the service answered it.
 type transfersAdapter struct {
 	transfers *transferservice.Transfers
 }
@@ -155,12 +156,24 @@ func (a transfersAdapter) AdmitManifest(
 	//nolint:wrapcheck // the service's own wrapped error.
 	return a.transfers.AdmitManifest(ctx, transferservice.Admission{
 		AccountID: manifest.AccountID, AttemptID: manifest.AttemptID, Manifest: manifest.Manifest,
-		BaseKeyEpoch: null.From(manifest.BaseKeyEpoch), Certificate: nil,
+		BaseKeyEpoch: null.From(manifest.BaseKeyEpoch), Certificate: nil, Proofs: manifest.Proofs,
 	})
 }
 
 func (a transfersAdapter) Abort(ctx context.Context, abort pairing.CeremonyAbort) error {
 	return a.transfers.Abort(ctx, abort) //nolint:wrapcheck // the service's own wrapped error.
+}
+
+func (a transfersAdapter) RecordHeld(
+	ctx context.Context, accountID ids.AccountID, frame pairing.CertificateFrame,
+) error {
+	return a.transfers.RecordHeld(ctx, accountID, frame) //nolint:wrapcheck // the service's own wrapped error.
+}
+
+func (a transfersAdapter) AcceptDraft(
+	ctx context.Context, accountID ids.AccountID, frame pairing.CertificateFrame,
+) (transfer.Outcome, error) {
+	return a.transfers.AcceptDraft(ctx, accountID, frame) //nolint:wrapcheck // the service's own wrapped error.
 }
 
 func (a transfersAdapter) Issue(

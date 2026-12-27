@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"time"
@@ -242,6 +243,23 @@ func (r *BackupRepo) HasCopyOfSeat(ctx context.Context, accountID ids.AccountID,
 	}
 
 	return found, nil
+}
+
+// SeatShares reads every own public share the node stores for a seat of the
+// account, in a copy of any round or in the seat's pin, once each, by seat;
+// a seat it stores nothing for has no entry.
+func (r *BackupRepo) SeatShares(ctx context.Context, accountID ids.AccountID) (map[string][][]byte, error) {
+	rows, err := r.sql.BackupCopySelectSeatShares(ctx, r.Client(ctx), accountID.UUID())
+	if err != nil {
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading the seat shares of an account")
+	}
+
+	shares := make(map[string][][]byte)
+	for _, row := range rows {
+		shares[row.Seat] = append(shares[row.Seat], bytes.Clone(row.OwnPublicShare))
+	}
+
+	return shares, nil
 }
 
 // CopiesForInventory reads the copies the node holds of the account under

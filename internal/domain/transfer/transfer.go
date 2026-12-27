@@ -4,6 +4,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/canonical"
 	"github.com/vilna-io/vks-core/envelope"
@@ -27,9 +28,15 @@ const (
 var ErrTryGone = errors.New("the transfer try is no longer stored")
 
 // ErrAttemptReused reports an attempt id the node already stores for another
-// account or key epoch. An attempt id names one try, so this is never a
-// repeat. Nothing was stored.
+// account. An attempt id names one try, so this is never a repeat; an
+// account's own stored try under the attempt is replaced before the insert
+// instead. Nothing was stored.
 var ErrAttemptReused = errors.New("the attempt id names another transfer try")
+
+// ErrShareAttested reports that the account holds a restored share an
+// acceptance the node signed attests: a later restore never replaces it.
+// Nothing was stored.
+var ErrShareAttested = errors.New("the account holds a restored share an acceptance attests")
 
 // ErrPartUnopened reports that a restore part sealed to the node did not
 // open: it is not sealed to the node, not sealed by the issuer it names, or
@@ -61,8 +68,8 @@ type Refusal struct {
 }
 
 // Outcome is what the node answers a transfer frame with. At most one of
-// Part, Attestation, KeyAttestation and Refusal is set; Backup is set only
-// beside a Part.
+// Part, Attestation, KeyAttestation, Acceptance and Refusal is set; Backup
+// is set only beside a Part, and Mark only beside a Refusal.
 // With all of them nil the frame gets no answer, and Silent names why for
 // the log (empty for an answer that needs none, such as an admitted try).
 type Outcome struct {
@@ -72,7 +79,15 @@ type Outcome struct {
 	// KeyAttestation is the key attestation the node answers a manifest with.
 	KeyAttestation *Signed
 	Refusal        *Refusal
-	Silent         Reason
+	// Mark is the node's stored acceptance of the account, as answered,
+	// beside a refusal of a manifest's key epoch: the hub learns from it the
+	// floor the node judged the key epoch against. Nil for any other answer
+	// and when the node accepted nothing of the account.
+	Mark []byte
+	// Acceptance is the node's encoded signed acceptance of a successor's
+	// draft, as stored and answered.
+	Acceptance []byte
+	Silent     Reason
 }
 
 // Try is a transfer of one account's key at one key epoch that the node
@@ -126,19 +141,52 @@ type History struct {
 	StoredAt        time.Time
 }
 
+// HistoryState is where one history row of an account stands: its key
+// epoch, the version it was final in and the hash of its certificate.
+type HistoryState struct {
+	KeyEpoch        uint64
+	VaultID         ids.VaultID
+	VaultHash       string
+	CertificateHash string
+}
+
 // RestoredShare is a seat's share the node restored as its new holder,
 // sealed, with the suite and backend version it is sealed under and its own
-// public share. It belongs to the try with AttemptID and goes with it.
+// public share. While AttemptID is set it belongs to the try with that
+// attempt and goes with it; without one an acceptance the node signed
+// attests it, and it outlives every try of the account. KeyEpoch is the key
+// epoch it was sealed under either way.
 type RestoredShare struct {
 	AccountID      ids.AccountID
 	KeyEpoch       uint64
-	AttemptID      ids.AttemptID
+	AttemptID      null.Null[ids.AttemptID]
 	Seat           string
 	Suite          string
 	BackendVersion string
 	Sealed         secret.Sealed
 	OwnPublicShare []byte
 	StoredAt       time.Time
+}
+
+// Attested reports whether an acceptance the node signed attests the share,
+// which then belongs to no try.
+func (s RestoredShare) Attested() bool {
+	return !s.AttemptID.Valid
+}
+
+// Serves reports whether the share is the one try signs with on its seat:
+// a share of the try's account and seat that an acceptance attests,
+// whatever key epoch it was sealed under, or the share restored in the try
+// itself. A share attested once is never replaced, so a later try of its
+// seat takes it instead of restoring another.
+func (s RestoredShare) Serves(try Try) bool {
+	if s.AccountID != try.AccountID || s.Seat != try.OwnSeat {
+		return false
+	}
+
+	attemptID, attached := s.AttemptID.Get()
+
+	return !attached || (attemptID == try.AttemptID && s.KeyEpoch == try.KeyEpoch)
 }
 
 // StoredCopy is a backup copy the node holds, with the round and version it

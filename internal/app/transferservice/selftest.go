@@ -23,8 +23,8 @@ import (
 // its target version and carries it through its life: adopted pending,
 // running, then succeeded or ended, or gone with its try. A try runs each
 // quorum once and one self-test at a time, and the node counts the
-// self-tests of an account and key epoch across the tries that replace one
-// another.
+// self-tests of an account across the tries that replace one another,
+// whatever their key epochs.
 //
 // Kind: worker-facing surface.
 type SelfTests struct {
@@ -345,12 +345,12 @@ func (s *SelfTests) lookOnRead(ctx context.Context, r testRequest) (testLook, er
 		return decidedLook(stored), err
 	}
 
-	try, found, err := s.tries.Try(ctx, ids.AccountID(r.challenge.AccountID), r.challenge.KeyEpoch)
+	try, found, err := s.tries.AccountTry(ctx, ids.AccountID(r.challenge.AccountID))
 	if err != nil {
 		return testLook{}, werr.Wrapf(err, "reading the transfer try")
 	}
 
-	if !found || try.ManifestHash != r.challenge.AccountManifestHash {
+	if !found || try.KeyEpoch != r.challenge.KeyEpoch || try.ManifestHash != r.challenge.AccountManifestHash {
 		return decidedLook(silentTest(transfer.ReasonTryNotYet)), nil
 	}
 
@@ -370,7 +370,7 @@ func (s *SelfTests) lookOnRead(ctx context.Context, r testRequest) (testLook, er
 // limitOnRead refuses an admissible request whose try's count is at its
 // cap: self_test_limit.
 func (s *SelfTests) limitOnRead(ctx context.Context, judged testLook) (testLook, error) {
-	started, err := s.selfTests.Started(ctx, judged.try.AccountID, judged.try.KeyEpoch, s.now())
+	started, err := s.selfTests.Started(ctx, judged.try.AccountID, s.now())
 	if err != nil {
 		return testLook{}, werr.Wrapf(err, "reading the self-test count")
 	}
@@ -547,10 +547,16 @@ func (s *SelfTests) judgeQuorum(
 // the base certificate whose key it holds. A kept holder's account row
 // must be active on the try's base certificate and key epoch, and its share
 // of that epoch active and holding the base's key, else base_moved. A new
-// holder's try is share_not_yet, unanswered, until its restore attestation
-// is stored; a refused restore, a try without the key attestation of its
-// restored share, and a restored share the node holds for another try or
-// none are no_restored_share.
+// holder signs with the share restored in its try, or with the share an
+// acceptance attests on the try's seat, whatever its key epoch. Its try is
+// share_not_yet, unanswered, until its restore attestation is stored, or,
+// on an attested share, its key attestation; a refused restore, a try
+// without the key attestation of its share, and a restored share the node
+// holds for another try or none are no_restored_share. A refused restore
+// is no_restored_share even when the node holds an attested share for the
+// seat: a bundle the checks refuse is the try's own failure, and the share
+// an acceptance attests is not what a try's refusal can take away -- it
+// stays as it is, and the next try of the seat signs with it again.
 func (s *SelfTests) material(
 	ctx context.Context, try transfer.Try,
 ) (*artifacts.AccountCertificate, *SelfTestAdmitted, error) {
@@ -598,17 +604,21 @@ func (s *SelfTests) keptMaterial(
 func (s *SelfTests) restoredMaterial(
 	ctx context.Context, try transfer.Try,
 ) (*artifacts.AccountCertificate, *SelfTestAdmitted, error) {
-	decided, done, err := restoreStanding(try)
-	if err != nil || done {
-		return nil, &decided, err
-	}
-
 	share, found, err := s.restores.Restored(ctx, try.AccountID)
 	if err != nil {
 		return nil, nil, werr.Wrapf(err, "reading the account's restored share")
 	}
 
-	if !found || share.KeyEpoch != try.KeyEpoch || share.AttemptID != try.AttemptID || share.Seat != try.OwnSeat {
+	if !found {
+		share = nil
+	}
+
+	decided, done, err := restoreStanding(try, share)
+	if err != nil || done {
+		return nil, &decided, err
+	}
+
+	if share == nil || !share.Serves(try) {
 		none := refusedTest(transfer.ReasonNoRestoredShare)
 
 		return nil, &none, nil
@@ -617,12 +627,22 @@ func (s *SelfTests) restoredMaterial(
 	return s.historyBase(ctx, try)
 }
 
-// restoreStanding judges a new holder's try on its own row: share_not_yet
-// before its restore attestation is stored, and no_restored_share for a
-// refused restore or a try without the key attestation of its restored
-// share.
-func restoreStanding(try transfer.Try) (SelfTestAdmitted, bool, error) {
+// restoreStanding judges a new holder's try on its own row and share, the
+// account's restored share or nil: share_not_yet before its restore
+// attestation is stored, and no_restored_share for a refused restore or a
+// try without the key attestation of its restored share. A try without a
+// restore attestation stands on a share an acceptance attests on its seat
+// once it holds its key attestation, which attestHeld signed from that
+// share: the node never replaces an attested share, so no restore is
+// awaited.
+func restoreStanding(try transfer.Try, share *transfer.RestoredShare) (SelfTestAdmitted, bool, error) {
+	var admissible SelfTestAdmitted
+
 	if try.Attestation == nil {
+		if share != nil && share.Attested() && share.Serves(try) && keyAttestsRestore(try) {
+			return admissible, false, nil
+		}
+
 		return silentTest(transfer.ReasonShareNotYet), true, nil
 	}
 
@@ -635,8 +655,6 @@ func restoreStanding(try transfer.Try) (SelfTestAdmitted, bool, error) {
 	if attestation.Refusal != "" || !keyAttestsRestore(try) {
 		return refusedTest(transfer.ReasonNoRestoredShare), true, nil
 	}
-
-	var admissible SelfTestAdmitted
 
 	return admissible, false, nil
 }
@@ -666,8 +684,8 @@ func (s *SelfTests) historyBase(
 }
 
 // keyAttestsRestore reports whether the try holds the key attestation of
-// its restored share, as the restore stored it: of origin restored, for the
-// try's account, key epoch, attempt and seat.
+// its share, as the restore or attestHeld stored it: of origin restored,
+// for the try's account, key epoch, attempt and seat.
 func keyAttestsRestore(try transfer.Try) bool {
 	if try.KeyAttestation == nil {
 		return false
@@ -799,8 +817,7 @@ func (s *SelfTests) adoptLocked(
 
 	// The count's end is the node's own, never the try's window: a count
 	// first taken now ends then, and a count that exists keeps its end.
-	taken, err := s.selfTests.TakeCount(ctx, again.try.AccountID, again.try.KeyEpoch, again.limit,
-		transfer.SelfTestCountEnd(now), now)
+	taken, err := s.selfTests.TakeCount(ctx, again.try.AccountID, again.limit, transfer.SelfTestCountEnd(now), now)
 	if err != nil {
 		return SelfTestAdmitted{}, werr.Wrapf(err, "taking the self-test count")
 	}
@@ -828,7 +845,7 @@ func (s *SelfTests) adoptLocked(
 func (s *SelfTests) lookLocked(
 	ctx context.Context, r testRequest, judged transfer.Try, memory vault.Memory,
 ) (testLook, error) {
-	locked, found, err := s.tries.LockTry(ctx, judged.AccountID, judged.KeyEpoch)
+	locked, found, err := s.tries.LockAccountTry(ctx, judged.AccountID)
 	if err != nil {
 		return testLook{}, werr.Wrapf(err, "locking the transfer try")
 	}

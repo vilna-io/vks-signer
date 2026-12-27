@@ -2,6 +2,8 @@ package announcementresponder_test
 
 import (
 	"bytes"
+	"crypto/rand"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -17,10 +19,12 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
+	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	entrypoint "github.com/vilna-io/vks-signer/internal/entrypoints/signer"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/hubclient"
+	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 	"github.com/vilna-io/vks-signer/internal/testutil/backuptest"
 	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
 	"github.com/vilna-io/vks-signer/internal/testutil/relaytest"
@@ -785,4 +789,131 @@ func namesAttempt(frame *relayv1.SignerFrame, attemptID ids.AttemptID) bool {
 	wanted := attemptID.UUID()
 
 	return frame.HasProtocolError() && bytes.Equal(frame.GetProtocolError().GetAttemptId(), wanted[:])
+}
+
+// A key generation spends no key epoch, so the contract refuses a manifest
+// at key epoch zero that lists a proof of a spent one: the frame is refused
+// at the transport, no reaction runs for it, so no key generation starts,
+// and the session stays up.
+func TestProofsOnAKeyGenerationManifestAreRefused(t *testing.T) {
+	t.Parallel()
+
+	relay, self := connectedOverTheWire(t)
+
+	accountID, attemptID := uuid.New(), uuid.New()
+	wire := &relayv1.HubFrame{}
+	wire.SetAccountManifest(relayv1.AccountManifest_builder{
+		AccountId: accountID[:], AttemptId: attemptID[:],
+		StartsAtUnixMs: new(time.Now().UnixMilli()), ManifestCanonical: []byte("account manifest"),
+		KeyEpoch: new(uint64(0)), AttemptDeadlineUnixMs: new(time.Now().Add(time.Minute).UnixMilli()),
+		SpentEpochProofs: []*relayv1.CertificateAcceptance{relayv1.CertificateAcceptance_builder{
+			Canonical: []byte("a proof"), IdentitySignature: bytes.Repeat([]byte{1}, 64),
+		}.Build()},
+	}.Build())
+
+	invalid, refused := errors.AsType[*protovalidate.ValidationError](protovalidate.Validate(wire))
+	require.True(t, refused, "the contract admits proofs on a key generation manifest")
+	require.Len(t, invalid.Violations, 1)
+	require.Equal(t, "spent_epoch_proofs_only_for_transfer", invalid.Violations[0].Proto.GetRuleId())
+
+	relay.Send(t, wire)
+	relay.Send(t, laterContractFrame(t))
+
+	// The frame of a later contract is answered only once everything sent
+	// before it was read.
+	awaitUnsupportedOnTheWire(t, relay, 1)
+	require.Empty(t, self.controls.announced(), "a refused key generation manifest reached the reaction")
+	requireSameSession(t, relay, self)
+	require.NoError(t, self.stop(t))
+}
+
+// Proofs of a spent key epoch a hostile hub names beside a transfer earn
+// the frame its error frame and nothing more: a manifest with five proofs of
+// random bytes; a manifest at a key epoch the contract allows and the node
+// refuses, beside a valid proof that raises nothing, which is told after the
+// node's stored acceptance; and a request whose proof is of another
+// account. The session stays up, and no try or audit event is stored.
+//
+//nolint:paralleltest // shares the process environment with the other database tests here.
+func TestHostileProofsCostTheirFrameAnErrorFrame(t *testing.T) {
+	world := transfertest.NewWorld(t, backuptest.AnyTwo, transfertest.LayoutTwo)
+	a, b, lost := world.Parties[0], world.Parties[1], world.Parties[2]
+	seat := world.SeatOf(t, lost)
+	world.Replace(t, lost)
+
+	relay, session := connectedAsTransferNode(t, a)
+	deadline := time.Now().Add(10 * time.Minute).UnixMilli()
+	base := world.Account.Certificate.KeyEpoch
+	events := rowCount(t, a, "SELECT count(*) FROM audit_events")
+
+	random := make([]pairing.SignedArtifact, 0, account.MaxSpentEpochProofs)
+	for range account.MaxSpentEpochProofs {
+		random = append(random, pairing.SignedArtifact{
+			Canonical: randomBytes(t, account.MaxAcceptanceBytes/2), IdentitySignature: randomBytes(t, 64),
+		})
+	}
+
+	noise := ids.AttemptID(uuid.Must(uuid.NewV7()))
+	frame := transferManifestFrame(world.Manifest(1), noise, base, deadline)
+	frame.GetAccountManifest().SetSpentEpochProofs(relaytest.SpentEpochProofs(random))
+	relay.Send(t, frame)
+	requireStaleOnTheWire(t, relay, noise)
+
+	far := ids.AttemptID(uuid.Must(uuid.NewV7()))
+	frame = transferManifestFrame(world.Manifest(40), far, base, deadline)
+	frame.GetAccountManifest().SetSpentEpochProofs(relaytest.SpentEpochProofs([]pairing.SignedArtifact{
+		transfertest.SpentEpochProof(t, b.Party, world.Account.ID, 2),
+	}))
+	relay.Send(t, frame)
+
+	told := awaitOnlySignerFrame(t, relay, (*relayv1.SignerFrame).HasCertificateAcceptance).GetCertificateAcceptance()
+	stored, found, err := postgres.NewAcceptanceRepo(a.Owner).Get(t.Context(), world.Account.ID)
+	require.NoError(t, err)
+	require.True(t, found, "the node holds no acceptance of the account")
+
+	mark, err := artifact.Decode(stored.Bytes)
+	require.NoError(t, err)
+	require.Equal(t, mark.Canonical, told.GetCanonical(), "the told mark is not the stored acceptance")
+	require.Equal(t, mark.IdentitySignature, told.GetIdentitySignature())
+	requireStaleOnTheWire(t, relay, far)
+
+	request := pairing.RestoreRequest{
+		AccountID: world.Account.ID, AttemptID: ids.AttemptID(uuid.Must(uuid.NewV7())),
+		Manifest: world.Manifest(1).Canonical(), Seat: seat, BackupHash: heldCopyHash(t, a, world.Account.ID, seat),
+		DeadlineUnixMs: deadline, IncludeBackup: false, Certificate: nil,
+		SpentEpochProofs: []pairing.SignedArtifact{
+			transfertest.SpentEpochProof(t, b.Party, ids.AccountID(uuid.Must(uuid.NewV7())), 2),
+		},
+	}
+	relay.Send(t, relaytest.ShareRestoreRequestFrame(request))
+	requireStaleOnTheWire(t, relay, request.AttemptID)
+
+	require.Zero(t, rowCount(t, a, "SELECT count(*) FROM transfer_tries"), "a refused frame stored a try")
+	require.Equal(t, events, rowCount(t, a, "SELECT count(*) FROM audit_events"), "a refused frame was audited")
+	requireSameSession(t, relay, session)
+	require.NoError(t, session.stop(t))
+}
+
+// requireStaleOnTheWire waits, past what a quiet session sends, for the
+// STALE_ATTEMPT error frame naming attemptID.
+func requireStaleOnTheWire(t *testing.T, relay *relaytest.Relay, attemptID ids.AttemptID) {
+	t.Helper()
+
+	wanted := attemptID.UUID()
+	refusal := awaitOnlySignerFrame(t, relay, func(frame *relayv1.SignerFrame) bool {
+		return frame.HasProtocolError() && bytes.Equal(frame.GetProtocolError().GetAttemptId(), wanted[:])
+	}).GetProtocolError()
+	require.Equal(t, relayv1.ProtocolErrorCode_PROTOCOL_ERROR_CODE_STALE_ATTEMPT, refusal.GetCode(),
+		"the frame was answered %v: %s", refusal.GetCode(), refusal.GetMessage())
+}
+
+// randomBytes is n bytes from the system's random source.
+func randomBytes(t *testing.T, n int) []byte {
+	t.Helper()
+
+	value := make([]byte, n)
+	_, err := rand.Read(value)
+	require.NoError(t, err)
+
+	return value
 }

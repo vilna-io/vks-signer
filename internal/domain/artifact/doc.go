@@ -30,6 +30,13 @@
 // and the worker that later sends it to reach the domain, and nothing else
 // they both may reach.
 //
+// It also judges an account certificate against what this signer holds.
+// The doors of an account's first certificate (VerifyDraftCertificate,
+// VerifyCertificate, VerifyFinalCertificate) refuse a certificate that
+// continues an earlier one; a draft that continues one is judged by
+// VerifySuccessorDraft, against the predecessor and the transfer try this
+// signer holds.
+//
 // Errors: three classes. Class 1 is a refusal a client sees, carried by a public
 // code sentinel in internal/errorz; class 2 is an outcome or vocabulary a
 // consumer classifies with errors.Is; class 3 is an internal contract violation,

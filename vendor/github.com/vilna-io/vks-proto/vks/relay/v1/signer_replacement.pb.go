@@ -2915,16 +2915,21 @@ func (b0 KeyAttestation_builder) Build() *KeyAttestation {
 // to lie on its own chain of final versions. The receiver seals its part only to the
 // encryption key its own current vault version records for the seat's holder, never to a
 // key this request implies, and answers with a ShareRestorePart: its part or its refusal.
+//
+// spent_epoch_proofs are the same proofs as in the AccountManifest of the request's attempt:
+// the receiver judges the key epoch of manifest_canonical again when it is asked for a
+// part, by the rules AccountManifest states for them.
 type ShareRestoreRequest struct {
-	state                            protoimpl.MessageState `protogen:"opaque.v1"`
-	xxx_hidden_AccountId             []byte                 `protobuf:"bytes,1,opt,name=account_id,json=accountId"`
-	xxx_hidden_AttemptId             []byte                 `protobuf:"bytes,2,opt,name=attempt_id,json=attemptId"`
-	xxx_hidden_ManifestCanonical     []byte                 `protobuf:"bytes,3,opt,name=manifest_canonical,json=manifestCanonical"`
-	xxx_hidden_Seat                  *string                `protobuf:"bytes,4,opt,name=seat"`
-	xxx_hidden_BackupHash            []byte                 `protobuf:"bytes,5,opt,name=backup_hash,json=backupHash"`
-	xxx_hidden_AttemptDeadlineUnixMs int64                  `protobuf:"varint,6,opt,name=attempt_deadline_unix_ms,json=attemptDeadlineUnixMs"`
-	xxx_hidden_IncludeBackup         bool                   `protobuf:"varint,7,opt,name=include_backup,json=includeBackup"`
-	xxx_hidden_AccountCertificate    *AccountCertificate    `protobuf:"bytes,8,opt,name=account_certificate,json=accountCertificate"`
+	state                            protoimpl.MessageState    `protogen:"opaque.v1"`
+	xxx_hidden_AccountId             []byte                    `protobuf:"bytes,1,opt,name=account_id,json=accountId"`
+	xxx_hidden_AttemptId             []byte                    `protobuf:"bytes,2,opt,name=attempt_id,json=attemptId"`
+	xxx_hidden_ManifestCanonical     []byte                    `protobuf:"bytes,3,opt,name=manifest_canonical,json=manifestCanonical"`
+	xxx_hidden_Seat                  *string                   `protobuf:"bytes,4,opt,name=seat"`
+	xxx_hidden_BackupHash            []byte                    `protobuf:"bytes,5,opt,name=backup_hash,json=backupHash"`
+	xxx_hidden_AttemptDeadlineUnixMs int64                     `protobuf:"varint,6,opt,name=attempt_deadline_unix_ms,json=attemptDeadlineUnixMs"`
+	xxx_hidden_IncludeBackup         bool                      `protobuf:"varint,7,opt,name=include_backup,json=includeBackup"`
+	xxx_hidden_AccountCertificate    *AccountCertificate       `protobuf:"bytes,8,opt,name=account_certificate,json=accountCertificate"`
+	xxx_hidden_SpentEpochProofs      *[]*CertificateAcceptance `protobuf:"bytes,9,rep,name=spent_epoch_proofs,json=spentEpochProofs"`
 	XXX_raceDetectHookData           protoimpl.RaceDetectHookData
 	XXX_presence                     [1]uint32
 	unknownFields                    protoimpl.UnknownFields
@@ -3015,12 +3020,21 @@ func (x *ShareRestoreRequest) GetAccountCertificate() *AccountCertificate {
 	return nil
 }
 
+func (x *ShareRestoreRequest) GetSpentEpochProofs() []*CertificateAcceptance {
+	if x != nil {
+		if x.xxx_hidden_SpentEpochProofs != nil {
+			return *x.xxx_hidden_SpentEpochProofs
+		}
+	}
+	return nil
+}
+
 func (x *ShareRestoreRequest) SetAccountId(v []byte) {
 	if v == nil {
 		v = []byte{}
 	}
 	x.xxx_hidden_AccountId = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 8)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 9)
 }
 
 func (x *ShareRestoreRequest) SetAttemptId(v []byte) {
@@ -3028,7 +3042,7 @@ func (x *ShareRestoreRequest) SetAttemptId(v []byte) {
 		v = []byte{}
 	}
 	x.xxx_hidden_AttemptId = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 8)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 9)
 }
 
 func (x *ShareRestoreRequest) SetManifestCanonical(v []byte) {
@@ -3036,12 +3050,12 @@ func (x *ShareRestoreRequest) SetManifestCanonical(v []byte) {
 		v = []byte{}
 	}
 	x.xxx_hidden_ManifestCanonical = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 8)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 9)
 }
 
 func (x *ShareRestoreRequest) SetSeat(v string) {
 	x.xxx_hidden_Seat = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 8)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 9)
 }
 
 func (x *ShareRestoreRequest) SetBackupHash(v []byte) {
@@ -3049,21 +3063,25 @@ func (x *ShareRestoreRequest) SetBackupHash(v []byte) {
 		v = []byte{}
 	}
 	x.xxx_hidden_BackupHash = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 8)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 9)
 }
 
 func (x *ShareRestoreRequest) SetAttemptDeadlineUnixMs(v int64) {
 	x.xxx_hidden_AttemptDeadlineUnixMs = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 5, 8)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 5, 9)
 }
 
 func (x *ShareRestoreRequest) SetIncludeBackup(v bool) {
 	x.xxx_hidden_IncludeBackup = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 6, 8)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 6, 9)
 }
 
 func (x *ShareRestoreRequest) SetAccountCertificate(v *AccountCertificate) {
 	x.xxx_hidden_AccountCertificate = v
+}
+
+func (x *ShareRestoreRequest) SetSpentEpochProofs(v []*CertificateAcceptance) {
+	x.xxx_hidden_SpentEpochProofs = &v
 }
 
 func (x *ShareRestoreRequest) HasAccountId() bool {
@@ -3172,6 +3190,10 @@ type ShareRestoreRequest_builder struct {
 	AttemptDeadlineUnixMs *int64
 	IncludeBackup         *bool
 	AccountCertificate    *AccountCertificate
+	// The proofs of spent key epochs the AccountManifest of this attempt carries. No
+	// signature or hash covers them; the receiver verifies and judges them as
+	// AccountManifest.spent_epoch_proofs describes and stores nothing from them.
+	SpentEpochProofs []*CertificateAcceptance
 }
 
 func (b0 ShareRestoreRequest_builder) Build() *ShareRestoreRequest {
@@ -3179,34 +3201,35 @@ func (b0 ShareRestoreRequest_builder) Build() *ShareRestoreRequest {
 	b, x := &b0, m0
 	_, _ = b, x
 	if b.AccountId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 8)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 9)
 		x.xxx_hidden_AccountId = b.AccountId
 	}
 	if b.AttemptId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 8)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 9)
 		x.xxx_hidden_AttemptId = b.AttemptId
 	}
 	if b.ManifestCanonical != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 8)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 9)
 		x.xxx_hidden_ManifestCanonical = b.ManifestCanonical
 	}
 	if b.Seat != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 8)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 9)
 		x.xxx_hidden_Seat = b.Seat
 	}
 	if b.BackupHash != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 8)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 9)
 		x.xxx_hidden_BackupHash = b.BackupHash
 	}
 	if b.AttemptDeadlineUnixMs != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 5, 8)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 5, 9)
 		x.xxx_hidden_AttemptDeadlineUnixMs = *b.AttemptDeadlineUnixMs
 	}
 	if b.IncludeBackup != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 6, 8)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 6, 9)
 		x.xxx_hidden_IncludeBackup = *b.IncludeBackup
 	}
 	x.xxx_hidden_AccountCertificate = b.AccountCertificate
+	x.xxx_hidden_SpentEpochProofs = &b.SpentEpochProofs
 	return m0
 }
 
@@ -3894,7 +3917,7 @@ const file_vks_relay_v1_signer_replacement_proto_rawDesc = "" +
 	"\tcanonical\x18\x01 \x01(\fB\n" +
 	"\xbaH\a\xc8\x01\x01z\x02\x10\x01R\tcanonical\x129\n" +
 	"\x12identity_signature\x18\x02 \x01(\fB\n" +
-	"\xbaH\a\xc8\x01\x01z\x02h@R\x11identitySignatureX\x02\"\x9f\x04\n" +
+	"\xbaH\a\xc8\x01\x01z\x02h@R\x11identitySignatureX\x02\"\xfc\x04\n" +
 	"\x13ShareRestoreRequest\x12)\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\fB\n" +
@@ -3910,7 +3933,8 @@ const file_vks_relay_v1_signer_replacement_proto_rawDesc = "" +
 	"\x18attempt_deadline_unix_ms\x18\x06 \x01(\x03B\n" +
 	"\xbaH\a\xc8\x01\x01\"\x02 \x00R\x15attemptDeadlineUnixMs\x12%\n" +
 	"\x0einclude_backup\x18\a \x01(\bR\rincludeBackup\x12Q\n" +
-	"\x13account_certificate\x18\b \x01(\v2 .vks.relay.v1.AccountCertificateR\x12accountCertificateX\x02\"\xac\x01\n" +
+	"\x13account_certificate\x18\b \x01(\v2 .vks.relay.v1.AccountCertificateR\x12accountCertificate\x12[\n" +
+	"\x12spent_epoch_proofs\x18\t \x03(\v2#.vks.relay.v1.CertificateAcceptanceB\b\xbaH\x05\x92\x01\x02\x10\x05R\x10spentEpochProofsX\x02\"\xac\x01\n" +
 	"\x10ShareRestorePart\x12(\n" +
 	"\tcanonical\x18\x01 \x01(\fB\n" +
 	"\xbaH\a\xc8\x01\x01z\x02\x10\x01R\tcanonical\x129\n" +
@@ -3973,6 +3997,7 @@ var file_vks_relay_v1_signer_replacement_proto_goTypes = []any{
 	(*ShareRestoreAttestation)(nil), // 26: vks.relay.v1.ShareRestoreAttestation
 	(*AccountCertificate)(nil),      // 27: vks.relay.v1.AccountCertificate
 	(*VaultAcceptance)(nil),         // 28: vks.relay.v1.VaultAcceptance
+	(*CertificateAcceptance)(nil),   // 29: vks.relay.v1.CertificateAcceptance
 }
 var file_vks_relay_v1_signer_replacement_proto_depIdxs = []int32{
 	0,  // 0: vks.relay.v1.VaultVersion.acceptances:type_name -> vks.relay.v1.SignedVaultDecision
@@ -3995,16 +4020,17 @@ var file_vks_relay_v1_signer_replacement_proto_depIdxs = []int32{
 	28, // 17: vks.relay.v1.OwnDecisions.decisions:type_name -> vks.relay.v1.VaultAcceptance
 	11, // 18: vks.relay.v1.OwnDecisions.recovery_keys:type_name -> vks.relay.v1.RecoveryKeyAnnouncement
 	27, // 19: vks.relay.v1.ShareRestoreRequest.account_certificate:type_name -> vks.relay.v1.AccountCertificate
-	16, // 20: vks.relay.v1.ShareRestorePart.backup:type_name -> vks.relay.v1.ShareBackup
-	27, // 21: vks.relay.v1.ShareRestoreBundle.account_certificate:type_name -> vks.relay.v1.AccountCertificate
-	16, // 22: vks.relay.v1.ShareRestoreBundle.backup:type_name -> vks.relay.v1.ShareBackup
-	24, // 23: vks.relay.v1.ShareRestoreBundle.parts:type_name -> vks.relay.v1.ShareRestorePart
-	11, // 24: vks.relay.v1.ShareRestoreBundle.recovery_keys:type_name -> vks.relay.v1.RecoveryKeyAnnouncement
-	25, // [25:25] is the sub-list for method output_type
-	25, // [25:25] is the sub-list for method input_type
-	25, // [25:25] is the sub-list for extension type_name
-	25, // [25:25] is the sub-list for extension extendee
-	0,  // [0:25] is the sub-list for field type_name
+	29, // 20: vks.relay.v1.ShareRestoreRequest.spent_epoch_proofs:type_name -> vks.relay.v1.CertificateAcceptance
+	16, // 21: vks.relay.v1.ShareRestorePart.backup:type_name -> vks.relay.v1.ShareBackup
+	27, // 22: vks.relay.v1.ShareRestoreBundle.account_certificate:type_name -> vks.relay.v1.AccountCertificate
+	16, // 23: vks.relay.v1.ShareRestoreBundle.backup:type_name -> vks.relay.v1.ShareBackup
+	24, // 24: vks.relay.v1.ShareRestoreBundle.parts:type_name -> vks.relay.v1.ShareRestorePart
+	11, // 25: vks.relay.v1.ShareRestoreBundle.recovery_keys:type_name -> vks.relay.v1.RecoveryKeyAnnouncement
+	26, // [26:26] is the sub-list for method output_type
+	26, // [26:26] is the sub-list for method input_type
+	26, // [26:26] is the sub-list for extension type_name
+	26, // [26:26] is the sub-list for extension extendee
+	0,  // [0:26] is the sub-list for field type_name
 }
 
 func init() { file_vks_relay_v1_signer_replacement_proto_init() }

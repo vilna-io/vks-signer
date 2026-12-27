@@ -99,20 +99,22 @@ func TestCurrentOfAppliesTheRuleInKeyEpochOrder(t *testing.T) {
 	})
 }
 
-func permutations(states []account.CertifiedState) [][]account.CertifiedState {
-	if len(states) <= 1 {
-		return [][]account.CertifiedState{append([]account.CertifiedState(nil), states...)}
+// permutations lists every order of items, so a case shows a rule does not
+// depend on the order its input is listed in.
+func permutations[T any](items []T) [][]T {
+	if len(items) <= 1 {
+		return [][]T{append([]T(nil), items...)}
 	}
 
-	var result [][]account.CertifiedState
+	var result [][]T
 
-	for i := range states {
-		rest := make([]account.CertifiedState, 0, len(states)-1)
-		rest = append(rest, states[:i]...)
-		rest = append(rest, states[i+1:]...)
+	for i := range items {
+		rest := make([]T, 0, len(items)-1)
+		rest = append(rest, items[:i]...)
+		rest = append(rest, items[i+1:]...)
 
 		for _, tail := range permutations(rest) {
-			result = append(result, append([]account.CertifiedState{states[i]}, tail...))
+			result = append(result, append([]T{items[i]}, tail...))
 		}
 	}
 

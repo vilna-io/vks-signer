@@ -25,3 +25,22 @@ func (*Decoder) AccountHistory(row sqlc.AccountHistory) (*transfer.History, erro
 		StoredAt: pgconv.UTC(row.StoredAt),
 	}, nil
 }
+
+// HistoryStates decodes the states of an account's history rows. A negative
+// key epoch is a storage failure: the table's check refuses one.
+func (*Decoder) HistoryStates(rows []sqlc.AccountHistorySelectStatesRow) ([]transfer.HistoryState, error) {
+	states := make([]transfer.HistoryState, 0, len(rows))
+
+	for _, row := range rows {
+		if row.KeyEpoch < 0 {
+			return nil, werr.Wrapf(errorz.StorageFailure, "stored history key epoch %d is out of range", row.KeyEpoch)
+		}
+
+		states = append(states, transfer.HistoryState{
+			KeyEpoch: uint64(row.KeyEpoch), VaultID: ids.VaultID(row.VaultID),
+			VaultHash: row.VaultHash, CertificateHash: row.CertificateHash,
+		})
+	}
+
+	return states, nil
+}

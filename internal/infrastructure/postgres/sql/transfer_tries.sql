@@ -1,17 +1,17 @@
--- The transfer tries the node admitted, one per account and key epoch, with
--- their attestations, and its answers to requests for one seat of a try.
+-- The transfer tries the node admitted, one per account whatever its key
+-- epoch, with their attestations, and its answers to requests for one seat
+-- of a try.
 
--- name: TransferTryFind :one
+-- The account's try, served by transfer_tries_one_per_account_key.
+-- name: TransferTryFindByAccount :one
+SELECT *
+FROM transfer_tries
+WHERE account_id = sqlc.arg('account_id');
+
+-- name: TransferTryGetLockByAccount :one
 SELECT *
 FROM transfer_tries
 WHERE account_id = sqlc.arg('account_id')
-  AND key_epoch = sqlc.arg('key_epoch');
-
--- name: TransferTryGetLock :one
-SELECT *
-FROM transfer_tries
-WHERE account_id = sqlc.arg('account_id')
-  AND key_epoch = sqlc.arg('key_epoch')
 FOR UPDATE;
 
 -- name: TransferTryFindByAttempt :one
@@ -19,17 +19,11 @@ SELECT *
 FROM transfer_tries
 WHERE attempt_id = sqlc.arg('attempt_id');
 
--- name: TransferTryExistsForAccount :one
-SELECT EXISTS (
-    SELECT 1
-    FROM transfer_tries
-    WHERE account_id = sqlc.arg('account_id')
-) AS found;
-
--- A try is stored once per account and key epoch; a second insert at the key
--- stores nothing and leaves the stored try as it is. The conflict target is
--- named so that an attempt id stored for another account or epoch is not
--- swallowed: it fails on transfer_tries_attempt_id_key.
+-- A try is stored once per account; a second insert at the stored try's key
+-- epoch stores nothing and leaves the stored try as it is. The conflict target
+-- is named so that an attempt id stored for another account is not
+-- swallowed: it fails on transfer_tries_attempt_id_key, and a try of the
+-- account at another key epoch fails on transfer_tries_one_per_account_key.
 -- name: TransferTryInsert :execrows
 INSERT INTO transfer_tries (
     account_id,
@@ -104,8 +98,7 @@ WHERE account_id = sqlc.arg('account_id')
   AND attestation_canonical IS NULL;
 
 -- A try's key attestation is written once, only under the attempt the try
--- was admitted with, and only while it has none. The table's shape check
--- refuses one on a try of role new that holds no restore attestation.
+-- was admitted with, and only while it has none.
 -- name: TransferTryAttestKey :execrows
 UPDATE transfer_tries
 SET key_attestation_canonical = sqlc.arg('key_attestation_canonical'),
@@ -115,19 +108,6 @@ WHERE account_id = sqlc.arg('account_id')
   AND key_epoch = sqlc.arg('key_epoch')
   AND attempt_id = sqlc.arg('attempt_id')
   AND key_attestation_canonical IS NULL;
-
--- Clearing a try's restore attestation clears its key attestation with it,
--- so neither outlives the share they were signed for.
--- name: TransferTryClearAttestation :exec
-UPDATE transfer_tries
-SET attestation_canonical = NULL,
-    attestation_signature = NULL,
-    attested_at = NULL,
-    key_attestation_canonical = NULL,
-    key_attestation_signature = NULL,
-    key_attested_at = NULL
-WHERE account_id = sqlc.arg('account_id')
-  AND key_epoch = sqlc.arg('key_epoch');
 
 -- One answer per try and seat; a second insert for the seat stores nothing
 -- and leaves the stored answer as it is. An answer names its try's attempt,

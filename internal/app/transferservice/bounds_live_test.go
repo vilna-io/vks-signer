@@ -2,6 +2,7 @@ package transferservice_test
 
 import (
 	"crypto/rand"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -23,18 +24,19 @@ import (
 )
 
 // transferEpochWindow is how far above its base and its mark a node admits
-// a key epoch: the try rows of one account are bounded by it.
+// a key epoch.
 const transferEpochWindow = 16
 
 // A hostile hub cannot grow the transfer state of a node, nor its audit
 // chain, by what it sends, nor make it count more accounts than its limit:
 // it sends certificates of accounts of a vault the node is not in,
-// manifests for one epoch more than the node admits, a hundred tries of one
-// epoch under fresh attempts, requests for every seat with every hash under
-// fresh attempts, restores of the same facts under fresh attempts, and
-// manifests of fifty accounts without state against a limit of ten, each
-// refused one redelivered three times under fresh attempts. The tries stay
-// within one per account and admitted epoch, the answers within one per seat
+// manifests naming bases the node does not hold, manifests for one epoch
+// more than the node admits, a hundred tries of one epoch under fresh
+// attempts, requests for every seat with every hash under fresh attempts,
+// restores of the same facts under fresh attempts, and manifests of fifty
+// accounts without state against a limit of ten, each refused one
+// redelivered three times under fresh attempts. The tries stay within one
+// per account, whatever epoch each names, the answers within one per seat
 // of the node's own version and try, the restored shares within one per
 // account; the account count never passes the limit; and the chain holds one
 // event per fact, whatever the number of attempts.
@@ -44,6 +46,7 @@ func TestAHostileHubCannotGrowTransferState(t *testing.T) {
 	r := newRestoring(t, transfertest.LayoutTwo)
 
 	foreignCertificatesKeepNothing(t, r)
+	basesAheadKeepNothing(t, r)
 	epochsStayWithinTheWindow(t, r)
 	replacedTriesLeaveNothing(t, r)
 	requestsStoreOnlyOwnSeats(t, r)
@@ -89,8 +92,26 @@ func foreignCertificatesKeepNothing(t *testing.T, r *restoring) {
 	require.Zero(t, tryRows(t, r.a))
 }
 
+// basesAheadKeepNothing sends N manifests naming as their base every key
+// epoch of the window above its base, and epochs no column stores, under
+// fresh attempts: each is unanswered and no row changes.
+func basesAheadKeepNothing(t *testing.T, r *restoring) {
+	t.Helper()
+
+	transfers := r.world.Transfers(t, r.n)
+	before := everyRow(t, r.n)
+	base := r.world.Account.Certificate.KeyEpoch
+
+	for _, stated := range []uint64{base + 1, base + transferEpochWindow, math.MaxInt64, math.MaxUint64} {
+		requireAnswersNothing(t, admitManifest(t, transfers, manifestDoor(r.world.Manifest(base+1), stated)),
+			transfer.ReasonBaseNotYet)
+	}
+
+	require.Equal(t, before, everyRow(t, r.n), "a manifest naming a base the node does not hold changed a row")
+}
+
 // epochsStayWithinTheWindow sends N the manifests of one epoch more than it
-// admits: one try per admitted epoch is stored.
+// admits: each admitted one replaces the last, so one try is stored.
 func epochsStayWithinTheWindow(t *testing.T, r *restoring) {
 	t.Helper()
 
@@ -104,7 +125,7 @@ func epochsStayWithinTheWindow(t *testing.T, r *restoring) {
 		}
 	}
 
-	require.Equal(t, transferEpochWindow, tryRows(t, r.n))
+	require.Equal(t, 1, tryRows(t, r.n), "the account holds another number of tries than one")
 }
 
 // replacedTriesLeaveNothing sends N a hundred tries of one epoch under
@@ -118,7 +139,7 @@ func replacedTriesLeaveNothing(t *testing.T, r *restoring) {
 		admitManifest(t, transfers, manifestDoor(r.world.Manifest(1), r.world.Account.Certificate.KeyEpoch))
 	}
 
-	require.Equal(t, transferEpochWindow, tryRows(t, r.n), "a replaced try left a row behind")
+	require.Equal(t, 1, tryRows(t, r.n), "a replaced try left a row behind")
 }
 
 // requestsStoreOnlyOwnSeats sends issuer A requests for every seat with
@@ -190,7 +211,7 @@ func repeatedRestoresRecordOnce(t *testing.T, r *restoring) {
 
 	require.Equal(t, 1, shareEvents(t, r.n), "a restore of the same facts was recorded again")
 	require.Equal(t, 1, count(t, r.n, "SELECT count(*) FROM restored_shares"))
-	require.Equal(t, transferEpochWindow, tryRows(t, r.n))
+	require.Equal(t, 1, tryRows(t, r.n))
 }
 
 // requireTheLimitHolds sends a node that joined a vault of others the
@@ -289,8 +310,9 @@ func TestHostileKeyAttestationTriggersStayBounded(t *testing.T) {
 // and a few tries of every other epoch the node admits; and requests for
 // fifty accounts the node holds no state of. A try holds at most one
 // self-test per minimal quorum that contains the node; the node holds one
-// count per account and key epoch, which never passes its cap and holds it
-// once reached; and the accounts without state leave nothing.
+// count per account, whatever epoch its tries name, which never passes its
+// cap and holds it once reached; and the accounts without state leave
+// nothing.
 func TestAHostileHubCannotGrowSelfTestState(t *testing.T) {
 	t.Parallel()
 
@@ -327,15 +349,15 @@ func TestAHostileHubCannotGrowSelfTestState(t *testing.T) {
 
 			require.LessOrEqual(t, selfTestRowsOf(t, kept, epoch), len(quorums),
 				"a try holds more self-tests than it has quorums")
-			require.LessOrEqual(t, startedOf(t, world, kept, epoch), limit, "the count passed its cap")
+			require.LessOrEqual(t, startedOf(t, world, kept), limit, "the count passed its cap")
 		}
 	}
 
-	require.Equal(t, limit, startedOf(t, world, kept, 1),
+	require.Equal(t, limit, startedOf(t, world, kept),
 		"a hundred tries of one key epoch did not reach the cap, or passed it")
-	require.Equal(t, int(transferEpochWindow), count(t, kept, "SELECT count(*) FROM transfer_self_test_counts"),
-		"the node holds another count than one per account and key epoch")
-	require.LessOrEqual(t, selfTestRows(t, kept), int(transferEpochWindow)*len(quorums))
+	require.Equal(t, 1, count(t, kept, "SELECT count(*) FROM transfer_self_test_counts"),
+		"the node holds another count than one per account")
+	require.LessOrEqual(t, selfTestRows(t, kept), len(quorums), "the account's one try holds more self-tests")
 
 	before := everyRow(t, kept)
 
@@ -441,17 +463,17 @@ func selfTestRowsOf(t *testing.T, party *transfertest.Party, keyEpoch uint64) in
 	return count(t, party, "SELECT count(*) FROM transfer_self_tests WHERE key_epoch = $1", int64(keyEpoch))
 }
 
-// startedOf is party's count of the self-tests of the world's account at
-// keyEpoch; zero when it holds none.
-func startedOf(t *testing.T, world *transfertest.World, party *transfertest.Party, keyEpoch uint64) int {
+// startedOf is party's count of the self-tests of the world's account;
+// zero when it holds none.
+func startedOf(t *testing.T, world *transfertest.World, party *transfertest.Party) int {
 	t.Helper()
 
 	return count(t, party,
-		"SELECT COALESCE(sum(started), 0) FROM transfer_self_test_counts WHERE account_id = $1 AND key_epoch = $2",
-		world.Account.ID.UUID(), int64(keyEpoch))
+		"SELECT COALESCE(sum(started), 0) FROM transfer_self_test_counts WHERE account_id = $1",
+		world.Account.ID.UUID())
 }
 
-// The count of an account and key epoch lives for the node's own lifetime
+// The count of an account lives for the node's own lifetime
 // from its first self-test, whatever window the hub gave the try that took
 // it: a try with a short window starts a count that outlives the window, a
 // cap reached under it stays reached for the next try of the same key
@@ -522,7 +544,7 @@ func TestASelfTestCountOutlivesTheWindowOfItsTry(t *testing.T) {
 
 	moveTo(time.UnixMilli(short.ExpiresAtUnixMs).Add(time.Hour).UTC())
 	requireTestRefused(t, admitTest(t, selfTests, request(long, quorums[0])), transfer.ReasonSelfTestLimit)
-	require.Equal(t, limit, startedOf(t, world, kept, 1), "a refused self-test moved the count")
+	require.Equal(t, limit, startedOf(t, world, kept), "a refused self-test moved the count")
 
 	// A count past its own end counts as none: the next self-test starts a
 	// count of its own, with the node's end again.
@@ -530,7 +552,7 @@ func TestASelfTestCountOutlivesTheWindowOfItsTry(t *testing.T) {
 		clock().Add(-time.Second), world.Account.ID.UUID())
 
 	requireAdopted(t, admitTest(t, selfTests, request(long, quorums[0])))
-	require.Equal(t, 1, startedOf(t, world, kept, 1), "a count past its end did not start again")
+	require.Equal(t, 1, startedOf(t, world, kept), "a count past its end did not start again")
 	require.WithinDuration(t, transfer.SelfTestCountEnd(clock()), countEndOf(t, world, kept), time.Millisecond)
 }
 

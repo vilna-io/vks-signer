@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/artifacts"
@@ -127,7 +128,7 @@ func TestASeatIsRestoredThroughASession(t *testing.T) {
 	restored, found, err := postgres.NewTransferRepo(newcomer.Owner).Restored(t.Context(), accountID)
 	require.NoError(t, err)
 	require.True(t, found, "N holds no restored share")
-	require.Equal(t, attemptID, restored.AttemptID)
+	require.Equal(t, null.From(attemptID), restored.AttemptID)
 	require.Equal(t, seat, restored.Seat)
 	require.Zero(t, rowCount(t, newcomer, "SELECT count(*) FROM key_material WHERE account_id = $1", accountID.UUID()),
 		"the restored share reached N's key material")
@@ -310,7 +311,7 @@ func awaitStoredTry(
 	var stored *transfer.Try
 
 	require.Eventually(t, func() bool {
-		try, found, err := tries.Try(t.Context(), accountID, manifest.KeyEpoch)
+		try, found, err := tries.AccountTry(t.Context(), accountID)
 		if err != nil || !found || try.ManifestHash != manifest.Hash() {
 			return false
 		}

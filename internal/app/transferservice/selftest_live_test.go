@@ -634,9 +634,9 @@ func selfTestCases() []selfTestCase {
 			request: nQuorum(nil), reason: transfer.ReasonNoRestoredShare,
 		},
 		{
-			// The later restore clears this try's attestations with the share
-			// it replaces, so the try waits for a restore again.
-			name: "a try whose share another try's replaced", party: onN,
+			// A later try of the account replaces this one with its share
+			// and attestations, so a request of this try finds no try.
+			name: "a try another try of the account replaced", party: onN,
 			prepare: func(t *testing.T, trial *selfTesting) {
 				t.Helper()
 
@@ -644,7 +644,7 @@ func selfTestCases() []selfTestCase {
 				require.Empty(t, trial.attestationOf(t,
 					restoreWith(t, trial.world.Transfers(t, trial.n), trial.honest(t, second))).Refusal)
 			},
-			request: nQuorum(nil), reason: transfer.ReasonShareNotYet, silent: true,
+			request: nQuorum(nil), reason: transfer.ReasonTryNotYet, silent: true,
 		},
 		{
 			name: "a kept holder whose share moved", party: onA,

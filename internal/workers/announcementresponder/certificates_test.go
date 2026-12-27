@@ -2,10 +2,13 @@ package announcementresponder_test
 
 import (
 	"context"
+	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/artifacts"
@@ -19,6 +22,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/testutil/waittest"
+	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
 )
 
 // withDKGAttempt arms the Attempt lookup that answers the succeeded DKG
@@ -138,6 +142,7 @@ func TestControlAccountCertificateAcceptsADraftAndAnswersTheAcceptance(t *testin
 	require.Equal(t, certificate.Hash(), checks.CertificateHash)
 	// No Activate expectation is armed: an unexpected call fails the test by
 	// name — "a draft round activated the account".
+	require.Empty(t, self.transfers.baseCalls(), "a draft was handed over as a try's base")
 }
 
 // The complete round: all acceptances present, all fifteen checks run, and
@@ -547,4 +552,292 @@ func TestWithoutTheRestoreCapabilityACertificateForAnUnknownAccountIsRefusedAsBe
 
 	accounts, _ := self.histories.calls()
 	require.Empty(t, accounts, "nothing is kept as history")
+}
+
+// baseDeliveries announces the complete certificate of sample's account at
+// key epoch 0 deliveries times to a worker whose record of a try's base
+// answers recordErr, and is each answer and the worker's transfers.
+func baseDeliveries(
+	t *testing.T, sample *fixture, deliveries int, recordErr error,
+) ([]*pairing.SignerFrame, *fakeTransfers, pairing.Control) {
+	t.Helper()
+
+	self := newHarness(t)
+	self.accounts.value = sample.accountRow(account.StateProvisioning)
+	self.transfers.baseErr = recordErr
+	withAcceptedVault(self, sample)
+	withDKGAttempt(t, self, sample, deliveries)
+
+	stored := &account.Certificate{
+		AcceptanceBytes: artifact.Signed{
+			Canonical: []byte("my acceptance"), IdentitySignature: []byte("my signature"),
+		}.Encode(),
+	}
+	self.ceremonies.EXPECT().Accept(mock.Anything, mock.Anything).Return(stored, nil).Times(deliveries)
+	self.ceremonies.EXPECT().Activate(mock.Anything, mock.Anything).Return(nil).Times(deliveries)
+
+	certificate := sample.certificate(t)
+	control := sample.certificateControl(certificate, sample.acceptancesFor(t, certificate, sample.roster))
+
+	frames := make([]*pairing.SignerFrame, 0, deliveries)
+	for range deliveries {
+		frames = append(frames, self.announce(t, control))
+	}
+
+	return frames, self.transfers, control
+}
+
+// The complete certificate of a held account at key epoch 0 is handed to
+// the record of a try's base after it is answered, as the frame carried it,
+// once per delivery.
+func TestAHeldAccountsCompleteCertificateIsHandedOverAsATrysBase(t *testing.T) {
+	t.Parallel()
+
+	sample := newFixture(t)
+	frames, transfers, control := baseDeliveries(t, sample, 1, nil)
+
+	response := requireResponse(t, frames[0], pairing.ResponseCertificateAcceptance)
+	require.Equal(t, []byte("my acceptance"), response.Artifact.Canonical)
+	require.Equal(t, []recordedBase{{
+		accountID: ids.AccountID(sample.accountID),
+		frame:     pairing.CertificateFrame{Canonical: control.Canonical, Acceptances: control.Acceptances},
+	}}, transfers.baseCalls())
+}
+
+// A complete certificate the door refuses -- one that fails verification,
+// conflicts with the stored certificate of its epoch, or names an account
+// that turned terminal -- is answered with its refusal as before and handed
+// to the record of a try's base never: only an accepted certificate is.
+func TestARefusedCompleteCertificateIsNotHandedOverAsATrysBase(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name    string
+		code    pairing.ErrorCode
+		prepare func(t *testing.T, self *harness, acceptances []pairing.SignedArtifact) []pairing.SignedArtifact
+	}{
+		{name: "it fails verification", code: pairing.ErrorStaleAttempt,
+			prepare: func(_ *testing.T, _ *harness, acceptances []pairing.SignedArtifact) []pairing.SignedArtifact {
+				altered := slices.Clone(acceptances)
+				altered[0].Canonical = []byte("not an acceptance")
+
+				return altered
+			}},
+		{name: "it conflicts with the stored certificate", code: pairing.ErrorStaleAttempt,
+			prepare: func(t *testing.T, self *harness, acceptances []pairing.SignedArtifact) []pairing.SignedArtifact {
+				t.Helper()
+				self.acceptCertificate(t, nil, errWrap(errorz.AccountCertificateConflict))
+
+				return acceptances
+			}},
+		{name: "its account turned terminal", code: pairing.ErrorAccountStateInvalid,
+			prepare: func(t *testing.T, self *harness, acceptances []pairing.SignedArtifact) []pairing.SignedArtifact {
+				t.Helper()
+				self.acceptCertificate(t, &account.Certificate{
+					AcceptanceBytes: artifact.Signed{Canonical: []byte("accepted")}.Encode(),
+				}, nil)
+				self.activate(t, errWrap(errorz.AccountStateInvalid))
+
+				return acceptances
+			}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			self, sample := withAcceptedCertificateFixture(t, 1)
+			certificate := sample.certificate(t)
+			acceptances := tc.prepare(t, self, sample.acceptancesFor(t, certificate, sample.roster))
+
+			frame := self.announce(t, sample.certificateControl(certificate, acceptances))
+
+			requireRefusal(t, frame, tc.code)
+			require.Empty(t, self.transfers.baseCalls(), "a refused certificate was handed over as a try's base")
+		})
+	}
+}
+
+// A failure to record a try's base changes nothing the hub sees: every
+// delivery is answered with the stored acceptance exactly as when the
+// record succeeds, and two thousand failures write at most the budget of
+// transfer faults and one more line, naming nothing the frame carried.
+//
+//nolint:paralleltest // swaps the global zerolog writer.
+func TestAFailureToRecordTheBaseKeepsTheAnswer(t *testing.T) {
+	logs := captureLog(t)
+
+	const deliveries = 2000
+
+	sample := newFixture(t)
+	recorded, _, _ := baseDeliveries(t, sample, 1, nil)
+	failed, transfers, _ := baseDeliveries(t, sample, deliveries, errors.New("the database is away"))
+
+	require.Len(t, transfers.baseCalls(), deliveries)
+
+	for _, frame := range failed {
+		require.Equal(t, recorded[0], frame, "a failed record changed the answer")
+	}
+
+	var lines []string
+
+	for line := range strings.SplitSeq(strings.TrimSpace(logs.buf.String()), "\n") {
+		if strings.Contains(line, "transfer base") {
+			lines = append(lines, line)
+		}
+	}
+
+	require.NotEmpty(t, lines)
+	require.LessOrEqual(t, len(lines), workersannouncementresponder.TransferFaultLogBudget+1)
+
+	for _, line := range lines {
+		require.Contains(t, line, "the database is away")
+		require.NotContains(t, line, sample.accountID.String(), "a line names the frame's account")
+	}
+}
+
+// successorControl is the draft of a certificate that moves sample's account
+// to key epoch 1, as the hub announces it: no acceptances.
+func successorControl(t *testing.T, sample *fixture) (*artifacts.AccountCertificate, pairing.Control) {
+	t.Helper()
+
+	certificate := sample.certificate(t)
+	certificate.KeyEpoch = 1
+
+	return certificate, sample.certificateControl(certificate, nil)
+}
+
+// While the build announces share restore, the draft of a certificate above
+// key epoch 0 reaches the acceptance of a successor, whether or not the
+// signer holds an account row, as the frame carried it, and the acceptance
+// it answers is the response. It reaches neither the local half of a
+// certificate check nor the ceremonies' acceptance: no Attempt or Accept
+// expectation is armed, so either call fails the test by name.
+func TestADraftAboveKeyEpochZeroReachesTheAcceptanceOfASuccessor(t *testing.T) {
+	t.Parallel()
+
+	for name, held := range map[string]bool{"a held account": true, "an account without a row": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			self := newRestoreHarness(t)
+			sample := newFixture(t)
+			self.accounts.value = nil
+
+			if held {
+				self.accounts.value = sample.accountRow(account.StateActive)
+			}
+
+			signed := artifact.Signed{Canonical: []byte("my acceptance"), IdentitySignature: []byte("my signature")}
+			self.transfers.draftOutcome = transfer.Outcome{Acceptance: signed.Encode()}
+
+			_, control := successorControl(t, sample)
+			frame := self.announce(t, control)
+
+			response := requireResponse(t, frame, pairing.ResponseCertificateAcceptance)
+			require.Equal(t, signed.Canonical, response.Artifact.Canonical)
+			require.Equal(t, signed.IdentitySignature, response.Artifact.IdentitySignature)
+			require.Equal(t, []recordedBase{{
+				accountID: ids.AccountID(sample.accountID),
+				frame:     pairing.CertificateFrame{Canonical: control.Canonical, Acceptances: nil},
+			}}, self.transfers.draftCalls())
+
+			histories, _ := self.histories.calls()
+			require.Empty(t, histories, "a draft was kept as history")
+		})
+	}
+}
+
+// A draft at key epoch 0 keeps the ceremonies' path while the build
+// announces share restore: it is accepted there and never reaches the
+// acceptance of a successor.
+func TestADraftAtKeyEpochZeroIsAcceptedByTheCeremonies(t *testing.T) {
+	t.Parallel()
+
+	self := newRestoreHarness(t)
+	sample := newFixture(t)
+	self.accounts.value = sample.accountRow(account.StateProvisioning)
+	withAcceptedVault(self, sample)
+	withDKGAttempt(t, self, sample, 1)
+
+	accepted := self.acceptCertificate(t, &account.Certificate{
+		AcceptanceBytes: artifact.Signed{
+			Canonical: []byte("my acceptance"), IdentitySignature: []byte("my signature"),
+		}.Encode(),
+	}, nil)
+
+	frame := self.announce(t, sample.certificateControl(sample.certificate(t), nil))
+
+	requireResponse(t, frame, pairing.ResponseCertificateAcceptance)
+	waittest.Within(t, accepted, recordWait, "the draft never reached the ceremonies")
+	require.Empty(t, self.transfers.draftCalls(), "a draft at key epoch 0 reached the acceptance of a successor")
+}
+
+// A draft the acceptance of a successor cannot judge yet is answered with
+// no frame, and one it refuses with the error frame of the reason, naming
+// the account, the manifest, the key epoch and the attempt the draft names:
+// a successor's is the transfer's attempt.
+func TestTheAnswerToADraftAboveKeyEpochZeroIsTheAcceptancesOutcome(t *testing.T) {
+	t.Parallel()
+
+	t.Run("silent", func(t *testing.T) {
+		t.Parallel()
+
+		self := newRestoreHarness(t)
+		sample := newFixture(t)
+		self.transfers.draftOutcome = transfer.Outcome{Silent: transfer.ReasonPredecessorNotYet}
+
+		_, control := successorControl(t, sample)
+		require.Nil(t, self.announce(t, control), "a draft the signer cannot judge yet was answered")
+		require.Len(t, self.transfers.draftCalls(), 1)
+	})
+
+	for _, tc := range []struct {
+		reason transfer.Reason
+		code   pairing.ErrorCode
+	}{
+		{reason: transfer.ReasonCertificateConflict, code: pairing.ErrorStaleAttempt},
+		{reason: transfer.ReasonExpired, code: pairing.ErrorAttemptExpired},
+	} {
+		t.Run(string(tc.reason), func(t *testing.T) {
+			t.Parallel()
+
+			self := newRestoreHarness(t)
+			sample := newFixture(t)
+			self.transfers.draftOutcome = transfer.Outcome{
+				Refusal: &transfer.Refusal{Expired: tc.code == pairing.ErrorAttemptExpired, Reason: tc.reason},
+			}
+
+			certificate, control := successorControl(t, sample)
+			refusal := requireRefusal(t, self.announce(t, control), tc.code)
+
+			epoch := certificate.KeyEpoch
+			requireCorrelation(t, refusal, wireCorrelation{
+				accountID: sample.accountID, manifestHash: certificate.AccountManifestHash, keyEpoch: &epoch,
+				attemptID: ids.AttemptID(certificate.DKGAttemptID), resourceID: uuid.Nil,
+			})
+		})
+	}
+}
+
+// A complete certificate above key epoch 0 keeps the path of a key
+// generation's certificate while the build announces share restore: it
+// never reaches the acceptance of a successor, and the stale-attempt
+// refusal answers it, with nothing accepted (no Accept expectation is
+// armed).
+func TestACompleteCertificateAboveKeyEpochZeroIsNotASuccessorsDraft(t *testing.T) {
+	t.Parallel()
+
+	self := newRestoreHarness(t)
+	sample := newFixture(t)
+	self.accounts.value = sample.accountRow(account.StateProvisioning)
+	self.accounts.value.KeyEpoch = 1
+	withAcceptedVault(self, sample)
+	withDKGAttempt(t, self, sample, 1)
+
+	certificate := sample.certificate(t)
+	certificate.KeyEpoch = 1
+	acceptances := sample.acceptancesFor(t, certificate, sample.roster)
+	frame := self.announce(t, sample.certificateControl(certificate, acceptances))
+
+	requireRefusal(t, frame, pairing.ErrorStaleAttempt)
+	require.Empty(t, self.transfers.draftCalls(), "a complete certificate reached the acceptance of a successor")
 }

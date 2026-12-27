@@ -41,30 +41,6 @@ func (q *Queries) AccountHistoryFindByCertificateHash(ctx context.Context, db DB
 	return i, err
 }
 
-const accountHistoryFindGreatest = `-- name: AccountHistoryFindGreatest :one
-SELECT account_id, key_epoch, vault_id, vault_hash, certificate_hash, certificate_file, stored_at
-FROM account_history
-WHERE account_id = $1
-ORDER BY key_epoch DESC
-LIMIT 1
-`
-
-// The history row of an account with the greatest key epoch.
-func (q *Queries) AccountHistoryFindGreatest(ctx context.Context, db DBTX, accountID uuid.UUID) (AccountHistory, error) {
-	row := db.QueryRow(ctx, accountHistoryFindGreatest, accountID)
-	var i AccountHistory
-	err := row.Scan(
-		&i.AccountID,
-		&i.KeyEpoch,
-		&i.VaultID,
-		&i.VaultHash,
-		&i.CertificateHash,
-		&i.CertificateFile,
-		&i.StoredAt,
-	)
-	return i, err
-}
-
 const accountHistoryInsert = `-- name: AccountHistoryInsert :execrows
 
 INSERT INTO account_history (
@@ -116,4 +92,46 @@ func (q *Queries) AccountHistoryInsert(ctx context.Context, db DBTX, arg Account
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const accountHistorySelectStates = `-- name: AccountHistorySelectStates :many
+SELECT key_epoch, vault_id, vault_hash, certificate_hash
+FROM account_history
+WHERE account_id = $1
+ORDER BY key_epoch
+`
+
+type AccountHistorySelectStatesRow struct {
+	KeyEpoch        int64     `db:"key_epoch"`
+	VaultID         uuid.UUID `db:"vault_id"`
+	VaultHash       string    `db:"vault_hash"`
+	CertificateHash string    `db:"certificate_hash"`
+}
+
+// The key epoch, version and certificate hash of each history row of an
+// account, by key epoch, served by the account prefix of
+// account_history_pkey.
+func (q *Queries) AccountHistorySelectStates(ctx context.Context, db DBTX, accountID uuid.UUID) ([]AccountHistorySelectStatesRow, error) {
+	rows, err := db.Query(ctx, accountHistorySelectStates, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AccountHistorySelectStatesRow
+	for rows.Next() {
+		var i AccountHistorySelectStatesRow
+		if err := rows.Scan(
+			&i.KeyEpoch,
+			&i.VaultID,
+			&i.VaultHash,
+			&i.CertificateHash,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

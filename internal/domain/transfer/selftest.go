@@ -16,21 +16,21 @@ import (
 // waits for is never ended early by the node.
 const MaxSelfTestLifetime = 10 * time.Minute
 
-// SelfTestTryBudget is how many tries of one account and key epoch the node
-// runs self-tests for within one count's life, for each quorum it may run.
+// SelfTestTryBudget is how many tries of one account the node runs
+// self-tests for within one count's life, for each quorum it may run.
 const SelfTestTryBudget = 8
 
-// SelfTestOperations is how many operations on one account and key epoch may
-// fail at the self-test within the count's life.
+// SelfTestOperations is how many operations on one account may fail at the
+// self-test within the count's life.
 const SelfTestOperations = 4
 
 // SelfTestCountLifetime is how long the count of the self-tests of one
-// account and key epoch lasts from its first self-test: the longest window a
-// transfer manifest may have (artifact.TransferMaxWindowMs, which a test
-// holds it equal to). The count's life is the node's own, whatever
-// window the hub gave the try that took it, so a hub that opens tries with
-// short windows cannot end a count early and start a fresh one: SelfTestCap
-// holds per account and key epoch for this long. A manifest may be created
+// account lasts from its first self-test: the longest window a transfer
+// manifest may have (artifact.TransferMaxWindowMs, which a test holds it
+// equal to). The count's life is the node's own, whatever window the hub
+// gave the try that took it, so a hub that opens tries with short windows,
+// or at other key epochs, cannot end a count early and start a fresh one:
+// SelfTestCap holds per account for this long. A manifest may be created
 // up to artifact.TransferMaxFutureSkewMs ahead of the node's clock, so a
 // try's window can outlast the count taken at its admission by at most that
 // much; a self-test in that tail starts a new count. A count is never
@@ -95,8 +95,8 @@ func QuorumOf(rule accessrule.Rule, quorum []ids.SignerID, self ids.SignerID) ([
 	return nil, false
 }
 
-// SelfTestCap is the most self-tests the node runs for one account and key
-// epoch within a count's life: the rule's minimal quorums that contain self,
+// SelfTestCap is the most self-tests the node runs for one account within a
+// count's life: the rule's minimal quorums that contain self,
 // each for SelfTestTryBudget tries and SelfTestOperations operations. A rule
 // MinimalQuorums refuses is refused.
 func SelfTestCap(rule accessrule.Rule, self ids.SignerID) (int, error) {

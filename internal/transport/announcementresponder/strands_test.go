@@ -1,6 +1,8 @@
 package announcementresponder_test
 
 import (
+	"context"
+	"sync"
 	"testing"
 
 	"github.com/google/uuid"
@@ -8,6 +10,7 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	"github.com/vilna-io/vks-signer/internal/report"
 	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
 )
 
@@ -253,4 +256,134 @@ func TestAStateDependentRefusalReachesTheReactionAgainOnceTheStateMoved(t *testi
 	// own reconciliation behaviour, not a second working of one announcement.
 	require.GreaterOrEqual(t, len(self.controls.announced()), 2,
 		"the state-dependent refusal was remembered: the Hub's retry never reached the reaction again")
+}
+
+// followedAcceptance is a reaction's answer of a stored acceptance followed
+// by a refusal of the attempt, the follower carrying follow of its own.
+func followedAcceptance(attemptID ids.AttemptID, follow *pairing.SignerFrame) *pairing.SignerFrame {
+	return &pairing.SignerFrame{
+		Kind: pairing.SignerFrameResponse,
+		Response: &pairing.ControlResponse{
+			Class: pairing.ResponseCertificateAcceptance,
+			Artifact: pairing.SignedArtifact{
+				Canonical: []byte("the stored acceptance"), IdentitySignature: []byte("the signature"),
+			},
+		},
+		Follow: &pairing.SignerFrame{
+			Kind: pairing.SignerFrameError,
+			Error: &pairing.ProtocolError{
+				Code: pairing.ErrorStaleAttempt, Message: "the key epoch is refused", AttemptID: attemptID,
+			},
+			Follow: follow,
+		},
+	}
+}
+
+// A reaction answering a frame with a follower makes the session send the
+// frame and then the follower, stamped like any refusal the session sends;
+// a follower with a follower of its own is the node's defect: the first two
+// frames are sent, the third is not, and the defect is reported once.
+// Serial: the reporter is process-wide.
+//
+//nolint:paralleltest // registers the process-wide reporter
+func TestAFollowingFrameIsSentAfterTheFirst(t *testing.T) {
+	var (
+		mu       sync.Mutex
+		reported []error
+	)
+
+	report.Register(func(_ context.Context, err error, _ string) {
+		mu.Lock()
+		defer mu.Unlock()
+
+		reported = append(reported, err)
+	})
+	t.Cleanup(func() { report.Register(nil) })
+
+	for name, nested := range map[string]*pairing.SignerFrame{
+		"a follower": nil,
+		"a follower with its own": {
+			Kind:  pairing.SignerFrameError,
+			Error: &pairing.ProtocolError{Code: pairing.ErrorControlOverload, Message: "never sent"},
+		},
+	} {
+		mu.Lock()
+		reported = nil
+		mu.Unlock()
+
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
+		self.pairings.appear()
+		self.expectMaybeSessions(t)
+
+		attemptID := ids.AttemptID(uuid.New())
+		self.controls.reply = followedAcceptance(attemptID, nested)
+
+		self.start(t)
+
+		stream := dialer.stream(t, 0)
+		self.handshake(t, stream)
+		self.awaitStatus(t, announcementresponder.StatusConnected)
+
+		control := controlFrame(pairing.ControlAccountManifest, attemptID)
+		stream.push(t, control)
+		require.Eventually(t, func() bool { return len(errorAnswers(stream, pairing.ErrorStaleAttempt)) == 1 },
+			patience, tick/2, "%s: the follower never reached the Hub", name)
+
+		// A marker the lane sends only after the first reaction settled: the
+		// same control again, answered by a run that starts once the first
+		// one released its key, so every frame the first settling sent,
+		// a wrongly sent third one included, is on the wire before it.
+		self.controls.reply = &pairing.SignerFrame{
+			Kind: pairing.SignerFrameResponse,
+			Response: &pairing.ControlResponse{
+				Class: pairing.ResponseTransactionApproval,
+				Artifact: pairing.SignedArtifact{
+					Canonical: []byte("the marker"), IdentitySignature: []byte("the signature"),
+				},
+			},
+		}
+
+		var answers []pairing.SignerFrame
+
+		require.Eventually(t, func() bool {
+			stream.push(t, control)
+
+			answers = answers[:0]
+
+			for _, frame := range stream.written() {
+				if frame.Kind == pairing.SignerFrameResponse &&
+					frame.Response.Class == pairing.ResponseTransactionApproval {
+					return true
+				}
+
+				if frame.Kind == pairing.SignerFrameResponse || frame.Kind == pairing.SignerFrameError {
+					answers = append(answers, frame)
+				}
+			}
+
+			return false
+		}, patience, tick/2, "%s: the marker never reached the Hub", name)
+
+		require.Len(t, answers, 2, name)
+		require.Equal(t, pairing.SignerFrameResponse, answers[0].Kind, "%s: the follower went first", name)
+		require.Nil(t, answers[0].Follow, "%s: the first frame was sent with its follower", name)
+		require.Equal(t, pairing.SignerFrameError, answers[1].Kind, name)
+		require.Nil(t, answers[1].Follow, "%s: the follower was sent with a follower", name)
+		require.Equal(t, self.identity.meta.SignerID, answers[1].Error.SignerID, "%s: the follower is unstamped", name)
+		require.Equal(t, uint64(self.pairings.generation), answers[1].Error.SessionGeneration, name)
+		require.Equal(t, attemptID, answers[1].Error.AttemptID, name)
+
+		mu.Lock()
+		defects := len(reported)
+		mu.Unlock()
+
+		if nested == nil {
+			require.Zero(t, defects, "%s: an ordinary follower was reported", name)
+		} else {
+			require.Equal(t, 1, defects, "%s: the nested follower was not reported once", name)
+		}
+
+		require.NoError(t, self.stop(t))
+	}
 }

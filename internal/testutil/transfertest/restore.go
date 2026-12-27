@@ -1,6 +1,7 @@
 package transfertest
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -64,42 +65,9 @@ func (w *World) RestoreSeat(t *testing.T, lost *Party) Restoration {
 	require.Nil(t, admitted.Refusal, "the newcomer refused its try's manifest")
 	require.Empty(t, admitted.Silent, "the newcomer did not admit its try's manifest")
 
-	request := pairing.RestoreRequest{
-		AccountID: w.Account.ID, AttemptID: attemptID, Manifest: manifest.Canonical(), Seat: seat,
-		BackupHash: w.copyHash(t, kept[0], seat), DeadlineUnixMs: time.Now().Add(restoreDeadline).UnixMilli(),
-		IncludeBackup: false, Certificate: nil,
-	}
+	r := Restoration{New: newcomer, Kept: kept, Seat: seat, Manifest: manifest, AttemptID: attemptID}
 
-	parts := make([]pairing.SignedArtifact, 0, len(kept))
-
-	for _, issuer := range kept {
-		outcome, issueErr := w.Transfers(t, issuer).Issue(t.Context(), request, w.Directory())
-		require.NoError(t, issueErr)
-		require.NotNil(t, outcome.Part, "party %s answered no part", issuer.ID)
-		parts = append(parts, pairing.SignedArtifact{
-			Canonical: outcome.Part.Canonical, IdentitySignature: outcome.Part.IdentitySignature,
-		})
-	}
-
-	// The round's recovery keys: those of the holders it ran among.
-	keys := make([]pairing.SignedArtifact, 0, len(holders))
-
-	for _, holder := range holders {
-		key, found, keyErr := postgres.NewRecoveryKeyRepo(holder.Owner).Newest(t.Context(), w.VaultID())
-		require.NoError(t, keyErr)
-		require.True(t, found)
-
-		keys = append(keys, pairing.SignedArtifact{
-			Canonical: key.Announcement.Canonical, IdentitySignature: key.Announcement.IdentitySignature,
-		})
-	}
-
-	copied := storedCopy(t, kept[0], request.BackupHash)
-	outcome, err := w.Transfers(t, newcomer).Restore(t.Context(), pairing.RestoreBundle{
-		AccountID: w.Account.ID, AttemptID: attemptID, Manifest: request.Manifest,
-		Certificate: *CertificateFrame(w.Account.Certificate),
-		Backup:      copied, Parts: parts, RecoveryKeys: keys, DeadlineUnixMs: request.DeadlineUnixMs,
-	})
+	outcome, err := w.Transfers(t, newcomer).Restore(t.Context(), w.Bundle(t, r))
 	require.NoError(t, err)
 	require.NotNil(t, outcome.Attestation, "the newcomer answered no restore attestation")
 
@@ -107,7 +75,83 @@ func (w *World) RestoreSeat(t *testing.T, lost *Party) Restoration {
 	require.NoError(t, err)
 	require.Empty(t, attestation.Refusal, "the newcomer refused the restore")
 
-	return Restoration{New: newcomer, Kept: kept, Seat: seat, Manifest: manifest, AttemptID: attemptID}
+	return r
+}
+
+// Bundle is the bundle an honest hub assembles for the restore of r's seat
+// in r's try: every kept holder issues its part from its own store through
+// its request door, and the copy is the newest one of the seat the first
+// kept holder holds, with the recovery keys of the holders the round ran
+// among.
+func (w *World) Bundle(t *testing.T, r Restoration) pairing.RestoreBundle {
+	t.Helper()
+
+	request := pairing.RestoreRequest{
+		AccountID: w.Account.ID, AttemptID: r.AttemptID, Manifest: r.Manifest.Canonical(), Seat: r.Seat,
+		BackupHash: w.copyHash(t, r.Kept[0], r.Seat), DeadlineUnixMs: time.Now().Add(restoreDeadline).UnixMilli(),
+		IncludeBackup: false, Certificate: nil, SpentEpochProofs: nil,
+	}
+
+	parts := make([]pairing.SignedArtifact, 0, len(r.Kept))
+
+	for _, issuer := range r.Kept {
+		outcome, err := w.Transfers(t, issuer).Issue(t.Context(), request, w.Directory())
+		require.NoError(t, err)
+		require.NotNil(t, outcome.Part, "party %s answered no part", issuer.ID)
+		parts = append(parts, pairing.SignedArtifact{
+			Canonical: outcome.Part.Canonical, IdentitySignature: outcome.Part.IdentitySignature,
+		})
+	}
+
+	copied := storedCopy(t, r.Kept[0], request.BackupHash)
+
+	// The round's recovery keys: those of the holders it ran among, the
+	// parties seated in the version the copy was made under.
+	holders := w.roundHolders(t, copied)
+	keys := make([]pairing.SignedArtifact, 0, len(holders))
+
+	for _, holder := range holders {
+		key, found, err := postgres.NewRecoveryKeyRepo(holder.Owner).Newest(t.Context(), w.VaultID())
+		require.NoError(t, err)
+		require.True(t, found)
+
+		keys = append(keys, pairing.SignedArtifact{
+			Canonical: key.Announcement.Canonical, IdentitySignature: key.Announcement.IdentitySignature,
+		})
+	}
+
+	return pairing.RestoreBundle{
+		AccountID: w.Account.ID, AttemptID: r.AttemptID, Manifest: request.Manifest,
+		Certificate: *CertificateFrame(w.Account.Certificate),
+		Backup:      copied, Parts: parts, RecoveryKeys: keys, DeadlineUnixMs: request.DeadlineUnixMs,
+	}
+}
+
+// roundHolders are the parties seated in the version of the vault's
+// lineage that copied was made under, in the order of their signer ids.
+func (w *World) roundHolders(t *testing.T, copied pairing.SignedArtifact) []*Party {
+	t.Helper()
+
+	decoded, err := artifacts.DecodeShareBackup(copied.Canonical)
+	require.NoError(t, err)
+
+	index := slices.IndexFunc(w.lineage, func(entry artifacts.LineageEntry) bool {
+		return entry.Manifest.Hash() == decoded.VaultHash
+	})
+	require.GreaterOrEqual(t, index, 0, "the copy names no version of the vault's lineage")
+
+	version := w.lineage[index].Manifest
+	holders := make([]*Party, 0, len(version.Participants))
+
+	for _, party := range w.Parties {
+		if _, seated := version.SeatOf(party.ID.UUID()); seated {
+			holders = append(holders, party)
+		}
+	}
+
+	slices.SortFunc(holders, compareParties)
+
+	return holders
 }
 
 // Admission is what the manifest door hands the transfer service for the
@@ -115,7 +159,7 @@ func (w *World) RestoreSeat(t *testing.T, lost *Party) Restoration {
 func (w *World) Admission(manifest artifacts.AccountManifest, attemptID ids.AttemptID) transferservice.Admission {
 	return transferservice.Admission{
 		AccountID: w.Account.ID, AttemptID: attemptID, Manifest: manifest.Canonical(),
-		BaseKeyEpoch: null.From(w.Account.Certificate.KeyEpoch), Certificate: nil,
+		BaseKeyEpoch: null.From(w.Account.Certificate.KeyEpoch), Certificate: nil, Proofs: nil,
 	}
 }
 

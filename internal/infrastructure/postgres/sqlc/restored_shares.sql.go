@@ -15,12 +15,37 @@ import (
 const restoredShareDelete = `-- name: RestoredShareDelete :execrows
 DELETE FROM restored_shares
 WHERE account_id = $1
+  AND attempt_id IS NOT NULL
 `
 
-// A later restore of the account replaces its share: the unit deletes the
-// one it holds before it stores the next.
+// A later restore of the account's one try replaces the share that try
+// holds: the unit deletes it before it stores the next. A share detached
+// from its try, which an acceptance attests, is never deleted here,
+// whatever the caller read before.
 func (q *Queries) RestoredShareDelete(ctx context.Context, db DBTX, accountID uuid.UUID) (int64, error) {
 	result, err := db.Exec(ctx, restoredShareDelete, accountID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const restoredShareDetach = `-- name: RestoredShareDetach :execrows
+UPDATE restored_shares
+SET attempt_id = NULL
+WHERE account_id = $1
+  AND attempt_id = $2::uuid
+`
+
+type RestoredShareDetachParams struct {
+	AccountID uuid.UUID `db:"account_id"`
+	AttemptID uuid.UUID `db:"attempt_id"`
+}
+
+// A share is detached from its try only from the try it belongs to; a share
+// detached already, or one of another try, is left as it is.
+func (q *Queries) RestoredShareDetach(ctx context.Context, db DBTX, arg RestoredShareDetachParams) (int64, error) {
+	result, err := db.Exec(ctx, restoredShareDetach, arg.AccountID, arg.AttemptID)
 	if err != nil {
 		return 0, err
 	}
@@ -34,10 +59,36 @@ FROM restored_shares
 WHERE account_id = $1
 `
 
-// The seat shares the node restored as a seat's new holder, one per account.
+// The seat shares the node restored as a seat's new holder, one per account,
+// each with the try it belongs to or detached from every try.
 // The share the node holds of an account; one at most.
 func (q *Queries) RestoredShareFind(ctx context.Context, db DBTX, accountID uuid.UUID) (RestoredShare, error) {
 	row := db.QueryRow(ctx, restoredShareFind, accountID)
+	var i RestoredShare
+	err := row.Scan(
+		&i.AccountID,
+		&i.KeyEpoch,
+		&i.AttemptID,
+		&i.Seat,
+		&i.Suite,
+		&i.BackendVersion,
+		&i.SealedBytes,
+		&i.SealedHash,
+		&i.OwnPublicShare,
+		&i.StoredAt,
+	)
+	return i, err
+}
+
+const restoredShareGetLock = `-- name: RestoredShareGetLock :one
+SELECT account_id, key_epoch, attempt_id, seat, suite, backend_version, sealed_bytes, sealed_hash, own_public_share, stored_at
+FROM restored_shares
+WHERE account_id = $1
+FOR UPDATE
+`
+
+func (q *Queries) RestoredShareGetLock(ctx context.Context, db DBTX, accountID uuid.UUID) (RestoredShare, error) {
+	row := db.QueryRow(ctx, restoredShareGetLock, accountID)
 	var i RestoredShare
 	err := row.Scan(
 		&i.AccountID,
@@ -83,7 +134,7 @@ INSERT INTO restored_shares (
 type RestoredShareInsertParams struct {
 	AccountID      uuid.UUID          `db:"account_id"`
 	KeyEpoch       int64              `db:"key_epoch"`
-	AttemptID      uuid.UUID          `db:"attempt_id"`
+	AttemptID      pgtype.UUID        `db:"attempt_id"`
 	Seat           string             `db:"seat"`
 	Suite          string             `db:"suite"`
 	BackendVersion string             `db:"backend_version"`

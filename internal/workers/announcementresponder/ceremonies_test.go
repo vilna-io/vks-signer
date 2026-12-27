@@ -719,8 +719,9 @@ func TestWithoutTheRestoreCapabilityAManifestAboveKeyEpochZeroIsRefused(t *testi
 
 // With the restore capability, an account manifest above key epoch zero is
 // a transfer: it goes to the transfer admission with the frame's account and
-// attempt, the manifest's bytes and the base key epoch it names, and nothing
-// of a key generation runs or is written. An admitted try is answered with no
+// attempt, the manifest's bytes, and the base key epoch and the proofs of a
+// spent key epoch it names, and nothing of a key generation runs or is
+// written. An admitted try is answered with no
 // frame.
 //
 //nolint:paralleltest // three throwaway databases per test; see product_live_test.go.
@@ -743,6 +744,8 @@ func TestAManifestAboveKeyEpochZeroGoesToTheTransfer(t *testing.T) {
 	control.Canonical = manifest.Canonical()
 	control.KeyEpoch = 1
 	control.BaseKeyEpoch = 0
+	proofs := []pairing.SignedArtifact{{Canonical: []byte("a proof"), IdentitySignature: []byte("signed")}}
+	control.SpentEpochProofs = proofs
 
 	frame, err := worker.Announce(t.Context(), control, nil)
 	require.NoError(t, err)
@@ -750,6 +753,7 @@ func TestAManifestAboveKeyEpochZeroGoesToTheTransfer(t *testing.T) {
 
 	require.Equal(t, []workersannouncementresponder.TransferManifest{{
 		AccountID: ids.AccountID(live.accountID), AttemptID: attempt, Manifest: manifest.Canonical(), BaseKeyEpoch: 0,
+		Proofs: proofs,
 	}}, transfers.calls())
 	require.Equal(t, before, ceremonyRows(t, signer), "a transfer's manifest wrote a key generation row")
 }
@@ -836,6 +840,41 @@ func TestAKeyAttestationAnswersTheTransferManifest(t *testing.T) {
 	require.Empty(t, self.admissions.started, "a transfer reached key generation admission")
 }
 
+// A refusal of the key epoch beside the node's stored acceptance is told as
+// two frames: the acceptance first, as a certificate_acceptance response of
+// its exact bytes, and the error frame naming the attempt and the account
+// after it, so that the hub reads the node's floor before it judges the
+// refusal.
+func TestTheWorkerAnswersAToldMarkBeforeTheRefusal(t *testing.T) {
+	t.Parallel()
+
+	self := newRestoreHarness(t)
+	sample := newFixture(t)
+	told := artifact.Signed{Canonical: []byte("an acceptance"), IdentitySignature: []byte("signed")}
+	self.transfers.outcome = transfer.Outcome{
+		Refusal: &transfer.Refusal{Expired: false, Reason: transfer.ReasonEpochRefused}, Mark: told.Encode(),
+	}
+
+	attempt := attemptID(t)
+	control := sample.accountManifestControl(attempt)
+	manifest := sample.accountM
+	manifest.KeyEpoch = 40
+	control.Canonical = manifest.Canonical()
+	control.KeyEpoch = 40
+
+	frame := self.announce(t, control)
+	response := requireResponse(t, frame, pairing.ResponseCertificateAcceptance)
+	require.Equal(t, told.Canonical, response.Artifact.Canonical)
+	require.Equal(t, told.IdentitySignature, response.Artifact.IdentitySignature)
+	require.Empty(t, response.QuorumSignature)
+
+	refusal := requireRefusal(t, frame.Follow, pairing.ErrorStaleAttempt)
+	require.Equal(t, attempt, refusal.AttemptID)
+	require.Equal(t, ids.AccountID(manifest.AccountID), refusal.AccountID)
+	require.Equal(t, manifest.Hash(), string(refusal.AccountManifestHash))
+	require.Nil(t, frame.Follow.Follow, "the refusal carries a follower of its own")
+}
+
 // With the restore capability, an account manifest at key epoch zero is
 // still a key generation: the transfer admission is never asked.
 func TestTheForkKeepsKeyGenerationAtEpochZero(t *testing.T) {
@@ -865,16 +904,30 @@ func TestTheForkKeepsKeyGenerationAtEpochZero(t *testing.T) {
 }
 
 // fakeTransfers records every manifest the worker hands the transfer
-// admission, answering each with outcome, and every abort it hands the
-// tries, answering each with abortErr.
+// admission, answering each with outcome, every abort it hands the tries,
+// answering each with abortErr, every certificate it hands the record of a
+// try's base, answering each with baseErr, and every draft it hands the
+// acceptance of a successor, answering each with draftOutcome and draftErr.
 type fakeTransfers struct {
 	mu sync.Mutex
 
-	outcome   transfer.Outcome
-	err       error
-	manifests []workersannouncementresponder.TransferManifest
-	abortErr  error
-	aborts    []pairing.CeremonyAbort
+	outcome      transfer.Outcome
+	err          error
+	manifests    []workersannouncementresponder.TransferManifest
+	abortErr     error
+	aborts       []pairing.CeremonyAbort
+	baseErr      error
+	bases        []recordedBase
+	draftOutcome transfer.Outcome
+	draftErr     error
+	drafts       []recordedBase
+}
+
+// recordedBase is one certificate the worker handed the record of a try's
+// base, with the account it named.
+type recordedBase struct {
+	accountID ids.AccountID
+	frame     pairing.CertificateFrame
 }
 
 func (f *fakeTransfers) AdmitManifest(
@@ -895,6 +948,40 @@ func (f *fakeTransfers) Abort(_ context.Context, abort pairing.CeremonyAbort) er
 	f.aborts = append(f.aborts, abort)
 
 	return f.abortErr
+}
+
+func (f *fakeTransfers) RecordHeld(_ context.Context, accountID ids.AccountID, frame pairing.CertificateFrame) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.bases = append(f.bases, recordedBase{accountID: accountID, frame: frame})
+
+	return f.baseErr
+}
+
+func (f *fakeTransfers) AcceptDraft(
+	_ context.Context, accountID ids.AccountID, frame pairing.CertificateFrame,
+) (transfer.Outcome, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.drafts = append(f.drafts, recordedBase{accountID: accountID, frame: frame})
+
+	return f.draftOutcome, f.draftErr
+}
+
+func (f *fakeTransfers) draftCalls() []recordedBase {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return slices.Clone(f.drafts)
+}
+
+func (f *fakeTransfers) baseCalls() []recordedBase {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return slices.Clone(f.bases)
 }
 
 func (f *fakeTransfers) calls() []workersannouncementresponder.TransferManifest {

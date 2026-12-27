@@ -16,7 +16,7 @@ import (
 // silence: it changes nothing, records nothing and opens no unit.
 //
 // No rule of the node waits for an abort: a try also ends when the next try
-// of its account and key epoch replaces it, and at the end of its
+// of its account replaces it, whatever its key epoch, and at the end of its
 // manifest's window, where the expiry sweep drops it. The unit locks the
 // try's vault row first, as every unit that writes a try does, and deletes
 // the try only if it still is the one the abort names, so a try that

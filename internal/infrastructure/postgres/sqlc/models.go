@@ -41,6 +41,14 @@ type AccountAcceptance struct {
 	AcceptedAt      pgtype.Timestamptz `db:"accepted_at"`
 }
 
+// The count of the node's acceptances of an account above key epoch zero within one life of thirty days: at most 16, never extended, counted as none past expires_at.
+type AccountAcceptanceCount struct {
+	AccountID uuid.UUID          `db:"account_id"`
+	Accepted  int32              `db:"accepted"`
+	ExpiresAt pgtype.Timestamptz `db:"expires_at"`
+	UpdatedAt pgtype.Timestamptz `db:"updated_at"`
+}
+
 type AccountCertificate struct {
 	AccountID        uuid.UUID          `db:"account_id"`
 	KeyEpoch         int64              `db:"key_epoch"`
@@ -285,9 +293,10 @@ type RecoveryKeysSeen struct {
 }
 
 type RestoredShare struct {
-	AccountID      uuid.UUID          `db:"account_id"`
-	KeyEpoch       int64              `db:"key_epoch"`
-	AttemptID      uuid.UUID          `db:"attempt_id"`
+	AccountID uuid.UUID `db:"account_id"`
+	KeyEpoch  int64     `db:"key_epoch"`
+	// The try the share belongs to and goes with; null once an acceptance the node signed attests the share, after which no abort, replacement or sweep removes it.
+	AttemptID      pgtype.UUID        `db:"attempt_id"`
 	Seat           string             `db:"seat"`
 	Suite          string             `db:"suite"`
 	BackendVersion string             `db:"backend_version"`
@@ -393,7 +402,8 @@ type TransferSelfTest struct {
 }
 
 type TransferSelfTestCount struct {
-	AccountID uuid.UUID          `db:"account_id"`
+	AccountID uuid.UUID `db:"account_id"`
+	// The key epoch of the try that started the count.
 	KeyEpoch  int64              `db:"key_epoch"`
 	Started   int32              `db:"started"`
 	ExpiresAt pgtype.Timestamptz `db:"expires_at"`

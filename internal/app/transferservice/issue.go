@@ -85,7 +85,7 @@ func (t *Transfers) Issue(
 
 	result, err := t.admit(ctx, Admission{
 		AccountID: req.AccountID, AttemptID: req.AttemptID, Manifest: req.Manifest,
-		BaseKeyEpoch: null.Null[uint64]{}, Certificate: req.Certificate,
+		BaseKeyEpoch: null.Null[uint64]{}, Certificate: req.Certificate, Proofs: req.SpentEpochProofs,
 	})
 	if err != nil && result.refusal == nil {
 		return transfer.Outcome{}, err
@@ -98,7 +98,14 @@ func (t *Transfers) Issue(
 		return t.signUnstored(ctx, req, manifest, result)
 	case result.try == nil:
 		return transfer.Outcome{
-			Part: nil, Backup: nil, Attestation: nil, KeyAttestation: nil, Refusal: nil, Silent: result.silent,
+			Part:           nil,
+			Backup:         nil,
+			Attestation:    nil,
+			KeyAttestation: nil,
+			Refusal:        nil,
+			Mark:           nil,
+			Acceptance:     nil,
+			Silent:         result.silent,
 		}, nil
 	}
 
@@ -114,14 +121,18 @@ func refusedWith(reason transfer.Reason) transfer.Outcome {
 }
 
 func refusedAs(refusal *transfer.Refusal) transfer.Outcome {
-	return transfer.Outcome{Part: nil, Backup: nil, Attestation: nil, KeyAttestation: nil, Refusal: refusal, Silent: ""}
+	return transfer.Outcome{
+		Part: nil, Backup: nil, Attestation: nil, KeyAttestation: nil, Refusal: refusal, Mark: nil, Acceptance: nil,
+		Silent: "",
+	}
 }
 
 // answeredWith is the signed answer part, with the copy it was made from
 // when copied is set.
 func answeredWith(part transfer.Signed, copied *transfer.Signed) transfer.Outcome {
 	return transfer.Outcome{
-		Part: &part, Backup: copied, Attestation: nil, KeyAttestation: nil, Refusal: nil, Silent: "",
+		Part: &part, Backup: copied, Attestation: nil, KeyAttestation: nil, Refusal: nil, Mark: nil, Acceptance: nil,
+		Silent: "",
 	}
 }
 
@@ -420,7 +431,7 @@ func (t *Transfers) seal(
 // admitted under and the node's standing in it holds, and, for a part,
 // while the copy it was made from is still stored. An
 // answer stored meanwhile is answered instead. A part is recorded on the
-// audit chain once per account, target version, key epoch, seat and copy.
+// audit chain once per account, target version, seat and copy.
 // The answer is read back from its row.
 func (t *Transfers) storeAnswer(ctx context.Context, r request, answer transfer.Answer) (transfer.Outcome, error) {
 	var outcome transfer.Outcome
@@ -486,12 +497,12 @@ func (t *Transfers) answerLocked(
 // since the request was admitted, then the standing the restorer's storing
 // unit judges (tryStanding) on the try as the row has it.
 func (t *Transfers) judgeLocked(ctx context.Context, r request, memory vault.Memory) (transfer.Reason, error) {
-	stored, found, err := t.tries.LockTry(ctx, r.req.AccountID, r.try.KeyEpoch)
+	stored, found, err := t.tries.LockAccountTry(ctx, r.req.AccountID)
 	if err != nil {
 		return "", werr.Wrapf(err, "locking the transfer try")
 	}
 
-	if !found || stored.AttemptID != r.try.AttemptID || stored.ManifestHash != r.try.ManifestHash {
+	if !found || !sameTry(*stored, r.try) {
 		return transfer.ReasonTryGone, nil
 	}
 
@@ -560,7 +571,7 @@ func (t *Transfers) putAnswer(ctx context.Context, r request, answer transfer.An
 	}
 
 	_, err = t.auditor.AppendIfAbsent(ctx, subject, audit.EventTypeRestorePartIssued,
-		PartKey(r.req.AccountID, r.try.TargetHash, r.try.KeyEpoch, r.req.Seat, r.req.BackupHash), answer.StoredAt)
+		PartKey(r.req.AccountID, r.try.TargetHash, r.req.Seat, r.req.BackupHash), answer.StoredAt)
 	if err != nil {
 		return werr.Wrapf(err, "recording the part issued")
 	}

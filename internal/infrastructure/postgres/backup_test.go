@@ -945,3 +945,60 @@ func TestTheInventoryReadStopsOnePastTheList(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, entries, pairing.MaxInventoryEntries+1)
 }
+
+// attestWith attests the round with one copy of each seat, each carrying
+// the own public share filled with the seat's byte.
+func (f *accountRounds) attestWith(t *testing.T, roundID ids.RoundID, shares map[string]byte) {
+	t.Helper()
+
+	copies := make([]backup.Copy, 0, len(shares))
+	for _, seat := range fixtureSeats() {
+		fill, listed := shares[seat]
+		if !listed {
+			continue
+		}
+
+		stored := f.copyOf(roundID, seat)
+		stored.OwnPublicShare = fixedBytes(fill, 33)
+		copies = append(copies, stored)
+	}
+
+	f.do(t, func(ctx context.Context) error {
+		return f.store.backups.RecordAttestation(ctx, f.account, roundID, attestationOf(roundID), copies,
+			f.store.now.Add(time.Minute))
+	})
+}
+
+// The seat shares are every own public share the node stores for a seat of
+// the account, in the copies of every round and in the seat's pin, each
+// once; another account's copies are not read, and a seat the node stores
+// nothing for has no entry.
+func TestSeatSharesReadEveryCopyAndPinOfTheAccount(t *testing.T) {
+	t.Parallel()
+
+	store := newBackupStore(t)
+	fixture := store.backupAccount(t, store.acceptedVault(t))
+	other := store.backupAccount(t, store.acceptedVault(t))
+	hash := hashOf("version one")
+
+	fixture.start(t, roundAt(2), hash)
+	fixture.attestWith(t, roundAt(2), map[string]byte{"a-seat": 0x02, "b-seat": 0x02})
+	fixture.start(t, roundAt(3), hash)
+	fixture.attestWith(t, roundAt(3), map[string]byte{"a-seat": 0x04, "b-seat": 0x02})
+	fixture.pin(t, "a-seat")
+	fixture.pin(t, "Z-seat")
+	other.start(t, roundAt(4), hash)
+	other.attestWith(t, roundAt(4), map[string]byte{"a-seat": 0x05})
+
+	shares, err := store.backups.SeatShares(t.Context(), fixture.account)
+	require.NoError(t, err)
+	require.Equal(t, map[string][][]byte{
+		"Z-seat": {fixedBytes(0x03, 33)},
+		"a-seat": {fixedBytes(0x02, 33), fixedBytes(0x03, 33), fixedBytes(0x04, 33)},
+		"b-seat": {fixedBytes(0x02, 33)},
+	}, shares)
+
+	shares, err = store.backups.SeatShares(t.Context(), ids.AccountID(uuid.Must(uuid.NewV7())))
+	require.NoError(t, err)
+	require.Empty(t, shares)
+}

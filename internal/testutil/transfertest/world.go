@@ -90,8 +90,12 @@ type World struct {
 	Current artifacts.VaultManifest
 	Account backuptest.Account
 
-	mu     sync.Mutex
-	minted time.Time
+	// lineage is the vault's versions from First to Current, each with the
+	// acceptances it was made final with, as a certificate of the second
+	// layout carries them.
+	lineage []artifacts.LineageEntry
+	mu      sync.Mutex
+	minted  time.Time
 }
 
 // NewWorld makes a vault of three parties under the access rule made by rule,
@@ -129,8 +133,8 @@ func NewWorldOf(
 	}
 
 	world := &World{
-		Layout: layout, Parties: nil, First: first, Current: first, Account: certified, mu: sync.Mutex{},
-		minted: time.Time{},
+		Layout: layout, Parties: nil, First: first, Current: first, Account: certified,
+		lineage: firstLineage(first, certified.Certificate), mu: sync.Mutex{}, minted: time.Time{},
 	}
 
 	for _, signer := range signers {
@@ -144,6 +148,18 @@ func NewWorldOf(
 	world.Round(t)
 
 	return world
+}
+
+// firstLineage is the lineage of the vault's first version: the one the
+// account's certificate of the second layout carries, and for the first
+// layout the version alone, as a certificate of the second layout that
+// continues it carries it.
+func firstLineage(first artifacts.VaultManifest, certificate *artifacts.AccountCertificate) []artifacts.LineageEntry {
+	if certificate.Version == artifacts.AccountCertificateVersion2 {
+		return slices.Clone(certificate.Lineage)
+	}
+
+	return []artifacts.LineageEntry{{Manifest: first, Acceptances: nil}}
 }
 
 // Chains is the chain set the world's EVM account is certified and verified
@@ -254,6 +270,7 @@ func (w *World) Replace(t *testing.T, lost *Party) *Party {
 	backuptest.StoreFinalSuccessor(t, newcomer.Database, newcomer.Party, entry)
 
 	w.Current = entry.Manifest
+	w.lineage = append(w.lineage, entry)
 	w.Parties = append(w.Parties, newcomer)
 	w.Settle(t, newcomer, GenerousLimit)
 	w.issueKey(t, newcomer)
@@ -402,6 +419,7 @@ func (w *World) TransfersParams(t *testing.T, party *Party) transferservice.Tran
 		Auditor:      auditservice.NewChain(postgres.NewAuditEventRepo(party.Worker), party.Custodian),
 		Audits:       postgres.NewAuditEventRepo(party.Worker),
 		Signer:       party.Custodian,
+		Chains:       Chains(),
 		Now:          func() time.Time { return time.Now().UTC() },
 	}
 }

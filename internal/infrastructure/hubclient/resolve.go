@@ -56,6 +56,7 @@ func (s *Stream) ResolveSigners(
 		Artifact:       nil,
 		Attached:       nil,
 		Inventory:      nil,
+		Follow:         nil,
 	}
 	if !s.queueLookup(ctx, frame) {
 		return nil, directoryUnavailable()

@@ -3,11 +3,13 @@ package transferservice
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/gokern/null"
 	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/artifacts"
+	"github.com/vilna-io/vks-core/chain"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
@@ -15,14 +17,15 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	domainsettings "github.com/vilna-io/vks-signer/internal/domain/settings"
+	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 )
 
 // Transfers admits the tries of transfers of existing accounts to a later
-// version of their vault: a try of the node's own for one account and key
-// epoch, without key generation, for an account it holds and for one it
+// version of their vault: one try of the node's own per account, at the
+// key epoch the hub names, without key generation, for an account it holds and for one it
 // holds only the history of. As an issuer it answers a request for its part
 // of a restore of a seat of such a try.
 //
@@ -48,6 +51,7 @@ type Transfers struct {
 	auditor      Auditor
 	audits       AuditLookup
 	signer       Signer
+	chains       chain.Set
 	now          func() time.Time
 }
 
@@ -66,7 +70,8 @@ type TransfersParams struct {
 	Acceptances Acceptances
 	Histories   HistoryStore
 	// Recorder keeps the certificate a request carries as the history of an
-	// account the node holds no state of, when that is the try's base.
+	// account the node holds no state of, when that is the try's base, and
+	// the certificate of an account the node holds active (RecordHeld).
 	Recorder *Histories
 	Tries    TryStore
 	// OwnShares caches the own public share a kept holder's key
@@ -85,7 +90,10 @@ type TransfersParams struct {
 	Auditor  Auditor
 	Audits   AuditLookup
 	Signer   Signer
-	Now      func() time.Time
+	// Chains is the set of chain families this process serves, which a
+	// successor's draft is verified under.
+	Chains chain.Set
+	Now    func() time.Time
 }
 
 // The dependencies the services of this package share, as a constructor
@@ -101,6 +109,7 @@ const (
 	needsTryStore          = "the try store"
 	needsRestoreStore      = "the restore store"
 	needsIdentitySigner    = "the identity signer"
+	needsChains            = "the chain set"
 	needsClock             = "the clock"
 )
 
@@ -130,6 +139,7 @@ func NewTransfers(p TransfersParams) (*Transfers, error) {
 		{p.Auditor == nil, "the audit chain"},
 		{p.Audits == nil, "the audit lookup"},
 		{p.Signer == nil, needsIdentitySigner},
+		{len(p.Chains) == 0, needsChains},
 		{p.Now == nil, needsClock},
 	} {
 		if dependency.missing {
@@ -158,20 +168,24 @@ func NewTransfers(p TransfersParams) (*Transfers, error) {
 		auditor:      p.Auditor,
 		audits:       p.Audits,
 		signer:       p.Signer,
+		chains:       p.Chains,
 		now:          p.Now,
 	}, nil
 }
 
 // Admission is one frame that asks the node to admit a try: the account and
-// attempt the frame names and the manifest it carries. BaseKeyEpoch is set on
-// the manifest door only, and Certificate, the certificate a request carries,
-// on the request door only.
+// attempt the frame names, the manifest it carries and the proofs of a spent
+// key epoch beside it. BaseKeyEpoch is set on the manifest door only, and
+// Certificate, the certificate a request carries, on the request door only.
 type Admission struct {
 	AccountID    ids.AccountID
 	AttemptID    ids.AttemptID
 	Manifest     []byte
 	BaseKeyEpoch null.Null[uint64]
 	Certificate  *pairing.CertificateFrame
+	// Proofs are the holders' acceptances the hub names as proofs that a key
+	// epoch above the node's floor was spent. Nothing of them is stored.
+	Proofs []pairing.SignedArtifact
 }
 
 // admitted is what admitting a frame came to. Exactly one of try, signed,
@@ -208,7 +222,7 @@ type limitRefusal struct {
 func overLimit(try transfer.Try, recorded bool) admitted {
 	result := refused(transfer.ReasonOverLimit)
 	result.atLimit = &limitRefusal{
-		vaultID: try.VaultID, key: LimitKey(try.AccountID, try.TargetHash, try.KeyEpoch), recorded: recorded,
+		vaultID: try.VaultID, key: LimitKey(try.AccountID, try.TargetHash), recorded: recorded,
 	}
 
 	return result
@@ -249,6 +263,10 @@ func signedRefusal(
 // attestation included, which leaves the try stored. The manifest door
 // answers the refusals the request door signs with the error frame.
 //
+// A refusal of the key epoch carries the node's stored acceptance of the
+// account as Mark, when it holds one, so that the hub learns the floor the
+// node judged against; nothing is signed for it.
+//
 // An error beside a Refusal is a refusal at the account limit the node
 // failed to record on the audit chain: the refusal stands and is answered,
 // and the error is the caller's to report. An error with no Refusal is the
@@ -259,6 +277,22 @@ func (t *Transfers) AdmitManifest(ctx context.Context, a Admission) (transfer.Ou
 		return transfer.Outcome{}, err
 	}
 
+	if result.refusal != nil && result.refusal.Reason == transfer.ReasonEpochRefused {
+		return t.toldMark(ctx, a.AccountID, result.refusal)
+	}
+
+	outcome, attestErr := t.manifestOutcome(ctx, result)
+	if attestErr != nil {
+		return transfer.Outcome{}, attestErr
+	}
+
+	return outcome, err
+}
+
+// manifestOutcome is the manifest door's answer to what admitting came to:
+// the refusal, the refusal of the version or the seat the request door
+// signs, silence, or the key attestation of an admitted try.
+func (t *Transfers) manifestOutcome(ctx context.Context, result admitted) (transfer.Outcome, error) {
 	var outcome transfer.Outcome
 
 	switch {
@@ -283,23 +317,47 @@ func (t *Transfers) AdmitManifest(ctx context.Context, a Admission) (transfer.Ou
 		outcome.KeyAttestation = attestation
 	}
 
-	return outcome, err
+	return outcome, nil
+}
+
+// toldMark is the refusal of a manifest's key epoch with the node's stored
+// acceptance of the account beside it, read after the judgement with
+// nothing locked; the refusal alone when the node accepted nothing of the
+// account. A failure to read the row is the node's own, and the frame is
+// handled again.
+func (t *Transfers) toldMark(
+	ctx context.Context, accountID ids.AccountID, refusal *transfer.Refusal,
+) (transfer.Outcome, error) {
+	stored, found, err := t.acceptances.Get(ctx, accountID)
+	if err != nil {
+		return transfer.Outcome{}, werr.Wrapf(err, "reading the account's acceptance to tell")
+	}
+
+	outcome := refusedAs(refusal)
+	if found {
+		outcome.Mark = stored.Bytes
+	}
+
+	return outcome, nil
 }
 
 // admit judges a and stores the try it asks for, for both doors, in this
 // order: the manifest; the base the try starts from; the vault and the
 // account the base names; the target version; the node's seat in it; that
-// the target is later than the base; the key epoch; on the manifest door the
-// base key epoch the manifest names; the account limit; and the node's role.
+// the target is later than the base; on the manifest door the base key
+// epoch the manifest names; the proofs of a spent key epoch the frame
+// names; the key epoch, unless the frame repeats the account's stored try;
+// the node's role; and the account limit.
 //
 // Everything is judged first in one consistent read, the account limit
 // included. Only a try that passed opens the storing unit, which takes the
-// vault row, the settings row when the node holds no account row, and the
-// try row, in that order, and judges again on what it reads under them: it
-// is the authority for admitting. A try refused at the account limit is
-// recorded on the audit chain once per account, target version and key
-// epoch, in a unit of its own after any storing unit ended; a refusal the
-// chain holds already is answered from the read alone. A failure to record
+// vault row, the settings row when no provisioning or active account row
+// counts the account, and the account's try row, in that order, and judges
+// again on what it reads under them: it is the authority for admitting. A
+// try refused at the account limit is recorded on the audit chain once per
+// account, target version and key epoch, in a unit of its own after any
+// storing unit ended; a refusal the chain holds already is answered from
+// the read alone. A failure to record
 // it is returned beside the refusal, which stands.
 func (t *Transfers) admit(ctx context.Context, a Admission) (admitted, error) {
 	manifest, err := artifacts.DecodeAccountManifest(a.Manifest)
@@ -313,7 +371,7 @@ func (t *Transfers) admit(ctx context.Context, a Admission) (admitted, error) {
 		return admitted{}, werr.Wrapf(err, "reading the node's identity")
 	}
 
-	first, err := t.firstLook(ctx, a, *manifest, self.SignerID)
+	first, err := t.firstLook(ctx, a, *manifest, self)
 	if err != nil {
 		return admitted{}, err
 	}
@@ -322,7 +380,7 @@ func (t *Transfers) admit(ctx context.Context, a Admission) (admitted, error) {
 		return first, t.recordLimitRefusal(ctx, first.atLimit)
 	}
 
-	result, err := t.store(ctx, a, *manifest, self.SignerID, first)
+	result, err := t.store(ctx, a, *manifest, self, first)
 	if err != nil {
 		return admitted{}, err
 	}
@@ -337,7 +395,7 @@ func (t *Transfers) admit(ctx context.Context, a Admission) (admitted, error) {
 // account's history, and is judged again on it: a certificate refused is an
 // error frame, and one the node cannot judge yet leaves the request silent.
 func (t *Transfers) firstLook(
-	ctx context.Context, a Admission, manifest artifacts.AccountManifest, self ids.SignerID,
+	ctx context.Context, a Admission, manifest artifacts.AccountManifest, self domainsigner.Identity,
 ) (admitted, error) {
 	first, err := t.look(ctx, a, manifest, self)
 	if err != nil || first.silent != transfer.ReasonBaseNotYet || a.Certificate == nil {
@@ -361,20 +419,21 @@ func (t *Transfers) firstLook(
 	}
 }
 
-// look judges a in one consistent read.
+// look judges a in one consistent read, on the account row and the
+// account's stored try as they stand.
 func (t *Transfers) look(
-	ctx context.Context, a Admission, manifest artifacts.AccountManifest, self ids.SignerID,
+	ctx context.Context, a Admission, manifest artifacts.AccountManifest, self domainsigner.Identity,
 ) (admitted, error) {
 	var result admitted
 
 	err := t.manager.DoConsistentRead(ctx, func(ctx context.Context) error {
-		held, err := t.heldAccount(ctx, a.AccountID)
+		rows, err := t.readRows(ctx, a.AccountID)
 		if err != nil {
 			return err
 		}
 
-		result, err = t.judge(ctx, a, manifest, self, held, t.versions.LoadMemory)
-		if err != nil || result.try == nil || held != nil {
+		result, err = t.judge(ctx, a, manifest, self, rows, t.versions.LoadMemory)
+		if err != nil || result.try == nil || countedByRow(rows.held) {
 			return err
 		}
 
@@ -390,9 +449,9 @@ func (t *Transfers) look(
 }
 
 // limitOnRead judges the account limit in the first look, for an account
-// the node holds no row of, on the settings as they stand: a refusal there
-// opens no storing unit, and one the audit chain holds already opens no unit
-// at all. A try it passes is judged again under the settings lock.
+// no row counts (countedByRow), on the settings as they stand: a refusal
+// there opens no storing unit, and one the audit chain holds already opens
+// no unit at all. A try it passes is judged again under the settings lock.
 func (t *Transfers) limitOnRead(ctx context.Context, result admitted) (admitted, error) {
 	settings, found, err := t.settings.Get(ctx)
 	if err != nil {
@@ -429,6 +488,30 @@ func (t *Transfers) limitOnRead(ctx context.Context, result admitted) (admitted,
 	return refusal, nil
 }
 
+// readRows reads, with nothing locked, the account row and the account's
+// stored try, whatever its key epoch.
+func (t *Transfers) readRows(ctx context.Context, accountID ids.AccountID) (underLocks, error) {
+	var rows underLocks
+
+	held, err := t.heldAccount(ctx, accountID)
+	if err != nil {
+		return rows, err
+	}
+
+	stored, found, err := t.tries.AccountTry(ctx, accountID)
+	if err != nil {
+		return rows, werr.Wrapf(err, "reading the account's try")
+	}
+
+	if found {
+		rows.stored = stored
+	}
+
+	rows.held = held
+
+	return rows, nil
+}
+
 // heldAccount is the node's account row of accountID; nil when it holds none.
 func (t *Transfers) heldAccount(ctx context.Context, accountID ids.AccountID) (*account.Account, error) {
 	held, found, err := t.accounts.GetByAccountID(ctx, accountID)
@@ -453,17 +536,17 @@ type grounds struct {
 }
 
 // judge is every check of a try but the account limit, on what the open
-// unit or read gives: held is the node's account row, nil when it holds
-// none, and memoryOf reads the node's memory of the base's vault.
+// unit or read gives: rows holds the node's account row and the account's
+// stored try, and memoryOf reads the node's memory of the base's vault.
 func (t *Transfers) judge(
 	ctx context.Context,
 	a Admission,
 	manifest artifacts.AccountManifest,
-	self ids.SignerID,
-	held *account.Account,
+	self domainsigner.Identity,
+	rows underLocks,
 	memoryOf func(ctx context.Context, vaultID ids.VaultID) (vault.Memory, error),
 ) (admitted, error) {
-	found, decided, err := t.ground(ctx, a, manifest, held, memoryOf)
+	found, decided, err := t.ground(ctx, a, manifest, rows.held, memoryOf)
 	if err != nil {
 		return admitted{}, err
 	}
@@ -472,7 +555,7 @@ func (t *Transfers) judge(
 		return *decided, nil
 	}
 
-	return t.judgeTarget(ctx, a, manifest, self, held, found)
+	return t.judgeTarget(ctx, a, manifest, self, rows, found)
 }
 
 // ground judges the manifest, the base and the account the base names. It
@@ -499,7 +582,7 @@ func (t *Transfers) ground(
 		return decidedBy(found, refused(reason))
 	}
 
-	base, reason, err := t.base(ctx, a.AccountID, held)
+	taken, reason, err := t.base(ctx, a.AccountID, held, memoryOf)
 	if err != nil {
 		return found, nil, err
 	}
@@ -508,11 +591,7 @@ func (t *Transfers) ground(
 		return decidedBy(found, refusedOrSilent(reason))
 	}
 
-	memory, err := memoryOf(ctx, ids.VaultID(base.VaultManifest.VaultID))
-	if err != nil {
-		return found, nil, werr.Wrapf(err, "reading the base's vault")
-	}
-
+	base, memory := taken.certificate, taken.memory
 	if memory.Vault == nil {
 		// Every base names a vault the node holds a row of: the account row
 		// and the history row both reference it.
@@ -542,17 +621,40 @@ func refusedOrSilent(reason transfer.Reason) admitted {
 	return refused(reason)
 }
 
+// countedByRow reports whether the account row held, nil when the node
+// holds none, counts the account against the account limit: a provisioning
+// or active row does, and a failed one, whose key generation never
+// completed, does not.
+func countedByRow(held *account.Account) bool {
+	return held != nil && (held.State == account.StateProvisioning || held.State == account.StateActive)
+}
+
+// sameRowState reports whether two reads of the account row agree on
+// whether there is one and on its state.
+func sameRowState(was, is *account.Account) bool {
+	if was == nil || is == nil {
+		return was == is
+	}
+
+	return was.State == is.State
+}
+
 // judgeTarget judges the target version, the node's seat in it, the
-// epochs, and the node's role, on the grounds the try stands on.
+// epochs, and the node's role, on the grounds the try stands on. A frame of
+// the account's stored try -- its attempt and its manifest -- is a repeat:
+// its key epoch was judged when the try was stored, and since then the
+// node may have signed at that epoch, which raised its mark there, so the
+// floor and the window are not judged again for it. Every other check,
+// its proofs' validity included, is.
 func (t *Transfers) judgeTarget(
 	ctx context.Context,
 	a Admission,
 	manifest artifacts.AccountManifest,
-	self ids.SignerID,
-	held *account.Account,
+	self domainsigner.Identity,
+	rows underLocks,
 	found grounds,
 ) (admitted, error) {
-	current, silent, signed := standing(found.memory, manifest.VaultHash, self)
+	current, silent, signed := standing(found.memory, manifest.VaultHash, self.SignerID)
 	if silent != "" {
 		return silenced(silent), nil
 	}
@@ -566,22 +668,25 @@ func (t *Transfers) judgeTarget(
 		return signedRefusal(signed, target, found.base), nil
 	}
 
-	reason, err := t.checkEpochs(ctx, a, manifest, found.base, found.memory)
+	reason, err := t.checkEpochs(ctx, a, manifest, epochGrounds{
+		base: found.base, memory: found.memory, target: current, self: self,
+		repeat: repeatsTry(rows.stored, a.AttemptID, manifest.Hash()),
+	})
 	if err != nil {
 		return admitted{}, err
 	}
 
 	if reason != "" {
-		return refused(reason), nil
+		return refusedOrSilent(reason), nil
 	}
 
-	try, mismatch := t.tryOf(a, manifest, found.base, current, self)
+	try, mismatch := t.tryOf(a, manifest, found.base, current, self.SignerID)
 	if mismatch != "" {
 		return refused(mismatch), nil
 	}
 
 	var result admitted
-	result.try, result.target, result.base, result.held, result.memory = &try, current, found.base, held, found.memory
+	result.try, result.target, result.base, result.held, result.memory = &try, current, found.base, rows.held, found.memory
 
 	return result, nil
 }
@@ -607,38 +712,130 @@ func (t *Transfers) checkManifest(manifest artifacts.AccountManifest, target *va
 	}
 }
 
-// base is the final certificate the try starts from: the active certificate
-// of an account the node holds, or the history row of the greatest key epoch
-// of one it holds no row of. base_not_yet when it holds neither, and
-// base_state_invalid for an account row that is not active.
+// takenBase is the final certificate a try starts from and the node's
+// memory of its vault.
+type takenBase struct {
+	certificate *artifacts.AccountCertificate
+	memory      vault.Memory
+}
+
+// base is the final certificate the try starts from and the node's memory
+// of its vault: the active certificate of an account the node holds as
+// active, and otherwise -- no account row, or a row of a key generation
+// that is provisioning or failed -- the history row of the certificate the
+// node would take as the account's state (historyBase). base_not_yet when
+// it holds neither.
 func (t *Transfers) base(
-	ctx context.Context, accountID ids.AccountID, held *account.Account,
-) (*artifacts.AccountCertificate, transfer.Reason, error) {
-	if held != nil {
-		if held.State != account.StateActive {
-			return nil, transfer.ReasonBaseStateInvalid, nil
-		}
-
-		certificate, err := t.activeCertificate(ctx, held)
-
-		return certificate, "", err
+	ctx context.Context,
+	accountID ids.AccountID,
+	held *account.Account,
+	memoryOf func(ctx context.Context, vaultID ids.VaultID) (vault.Memory, error),
+) (takenBase, transfer.Reason, error) {
+	if held == nil || held.State != account.StateActive {
+		return t.historyBase(ctx, accountID, memoryOf)
 	}
 
-	history, found, err := t.histories.Greatest(ctx, accountID)
+	certificate, err := t.activeCertificate(ctx, held)
 	if err != nil {
-		return nil, "", werr.Wrapf(err, "reading the account history")
+		return takenBase{}, "", err
+	}
+
+	memory, err := memoryOf(ctx, ids.VaultID(certificate.VaultManifest.VaultID))
+	if err != nil {
+		return takenBase{}, "", werr.Wrapf(err, "reading the base's vault")
+	}
+
+	return takenBase{certificate: certificate, memory: memory}, "", nil
+}
+
+// historyBase is the history row of the account the node would take as its
+// state (account.CurrentOf) among the rows whose version lies on the node's
+// chain of their vault, with the node's memory of that vault. A row off the
+// chain is no base: the node cannot place it, so a node without a row on
+// the chain holds no base yet. The version of the base need not seat the
+// node. Every row of an account names one vault: rows of two vaults are a
+// defect of the node's own storage.
+func (t *Transfers) historyBase(
+	ctx context.Context,
+	accountID ids.AccountID,
+	memoryOf func(ctx context.Context, vaultID ids.VaultID) (vault.Memory, error),
+) (takenBase, transfer.Reason, error) {
+	var none takenBase
+
+	states, err := t.histories.States(ctx, accountID)
+	if err != nil {
+		return none, "", werr.Wrapf(err, "reading the account history")
+	}
+
+	if len(states) == 0 {
+		return none, transfer.ReasonBaseNotYet, nil
+	}
+
+	vaultID := states[0].VaultID
+	if slices.ContainsFunc(states, func(state transfer.HistoryState) bool { return state.VaultID != vaultID }) {
+		return none, "", werr.Wrapf(errorz.StorageFailure, "the account history names two vaults")
+	}
+
+	memory, err := memoryOf(ctx, vaultID)
+	if err != nil {
+		return none, "", werr.Wrapf(err, "reading the history's vault")
+	}
+
+	placed := placedOnChain(memory, states)
+	if len(placed) == 0 {
+		return none, transfer.ReasonBaseNotYet, nil
+	}
+
+	current, err := account.CurrentOf(placed)
+	if err != nil {
+		return none, "", werr.Wrapf(errors.Join(errorz.StorageFailure, err), "ordering the account history")
+	}
+
+	certificate, err := t.historyCertificate(ctx, accountID, current)
+	if err != nil {
+		return none, "", err
+	}
+
+	return takenBase{certificate: certificate, memory: memory}, "", nil
+}
+
+// placedOnChain is each of states whose version lies on the node's chain in
+// memory, placed at its index there.
+func placedOnChain(memory vault.Memory, states []transfer.HistoryState) []account.CertifiedState {
+	placed := make([]account.CertifiedState, 0, len(states))
+
+	for _, state := range states {
+		index, onChain := memory.ChainIndex(state.VaultHash)
+		if onChain {
+			placed = append(placed, account.CertifiedState{
+				CertificateHash: state.CertificateHash, KeyEpoch: state.KeyEpoch, ChainIndex: index,
+			})
+		}
+	}
+
+	return placed
+}
+
+// historyCertificate is the certificate of the account's history row in
+// state, read from its file.
+func (t *Transfers) historyCertificate(
+	ctx context.Context, accountID ids.AccountID, state account.CertifiedState,
+) (*artifacts.AccountCertificate, error) {
+	history, found, err := t.histories.ByHash(ctx, accountID, state.CertificateHash)
+	if err != nil {
+		return nil, werr.Wrapf(err, "reading the account history")
 	}
 
 	if !found {
-		return nil, transfer.ReasonBaseNotYet, nil
+		return nil, werr.Wrapf(errorz.StorageFailure, "a history row the account's states name is not stored")
 	}
 
 	certificate, err := artifacts.DecodeAccountCertificateFile(history.File)
-	if err != nil || certificate.Hash() != history.CertificateHash {
-		return nil, "", werr.Wrapf(errorz.StorageFailure, "the stored account history is not the certificate it names")
+	if err != nil || certificate.KeyEpoch != state.KeyEpoch || certificate.Hash() != state.CertificateHash {
+		return nil, werr.Wrapf(errorz.StorageFailure, "the stored account history is not the certificate it names")
 	}
 
-	return certificate, "", nil
+	return certificate, nil
 }
 
 // activeCertificate is the active certificate of an account the node holds.
@@ -741,30 +938,67 @@ func standing(
 	return current, "", ""
 }
 
-// checkEpochs refuses a target that is not later on the node's chain than
-// the base, a key epoch outside the epochs the node admits above the base
-// and its mark, and, on the manifest door, a base key epoch other than the
-// base's.
-func (t *Transfers) checkEpochs(
-	ctx context.Context,
-	a Admission,
-	manifest artifacts.AccountManifest,
-	base *artifacts.AccountCertificate,
-	memory vault.Memory,
-) (transfer.Reason, error) {
-	targetDepth, _ := memory.ChainIndex(manifest.VaultHash)
+// epochGrounds are what the epochs of a frame are judged on: the base, the
+// node's memory of its vault, the target version as the node's current
+// final one, the node itself, and whether the frame repeats the account's
+// stored try.
+type epochGrounds struct {
+	base   *artifacts.AccountCertificate
+	memory vault.Memory
+	target vault.Version
+	self   domainsigner.Identity
+	repeat bool
+}
 
-	baseDepth, onChain := memory.ChainIndex(base.VaultHash)
+// repeatsTry reports whether stored, nil when the account has no try, is
+// the try of attemptID under the manifest with manifestHash.
+func repeatsTry(stored *transfer.Try, attemptID ids.AttemptID, manifestHash string) bool {
+	return stored != nil && stored.AttemptID == attemptID && stored.ManifestHash == manifestHash
+}
+
+// checkEpochs, in this order, refuses a target that is not later on the
+// node's chain than the base; on the manifest door, judges the base key
+// epoch the manifest names (statedBase); judges the proofs of a spent key
+// epoch the frame names (spentEpochs); and, unless the frame repeats the
+// stored try, refuses a key epoch outside the epochs the node admits above
+// the base and its mark, the floor raised by the proofs under the target's
+// access rule (account.CheckTransferEpoch).
+func (t *Transfers) checkEpochs(
+	ctx context.Context, a Admission, manifest artifacts.AccountManifest, facts epochGrounds,
+) (transfer.Reason, error) {
+	base := facts.base
+	targetDepth, _ := facts.memory.ChainIndex(manifest.VaultHash)
+
+	baseDepth, onChain := facts.memory.ChainIndex(base.VaultHash)
 	if !onChain || targetDepth <= baseDepth {
 		return transfer.ReasonVersionNotLater, nil
 	}
 
-	mark, err := t.mark(ctx, a.AccountID)
+	if stated, named := a.BaseKeyEpoch.Get(); named && stated != base.KeyEpoch {
+		return t.statedBase(ctx, a.AccountID, stated, base.KeyEpoch)
+	}
+
+	proofs, reason, err := spentEpochs(manifest, facts.target, base, a.Proofs, facts.self)
+	if err != nil || reason != "" || facts.repeat {
+		return reason, err
+	}
+
+	return t.checkKeyEpoch(ctx, a.AccountID, manifest.KeyEpoch, base.KeyEpoch, proofs, facts.target)
+}
+
+// checkKeyEpoch refuses a key epoch outside the window above the floor: the
+// greater of the base's key epoch and the node's mark, raised by the valid
+// proofs under the target's access rule.
+func (t *Transfers) checkKeyEpoch(
+	ctx context.Context, accountID ids.AccountID, keyEpoch, baseEpoch uint64, proofs []account.SpentEpoch,
+	target vault.Version,
+) (transfer.Reason, error) {
+	mark, err := t.mark(ctx, accountID)
 	if err != nil {
 		return "", err
 	}
 
-	err = account.CheckTransferEpoch(manifest.KeyEpoch, base.KeyEpoch, mark)
+	err = account.CheckTransferEpoch(keyEpoch, baseEpoch, mark, proofs, authorizedBy(target))
 	if errors.Is(err, account.ErrTransferEpochRefused) {
 		return transfer.ReasonEpochRefused, nil
 	}
@@ -773,11 +1007,49 @@ func (t *Transfers) checkEpochs(
 		return "", werr.Wrapf(err, "judging the key epoch")
 	}
 
-	if stated, named := a.BaseKeyEpoch.Get(); named && stated != base.KeyEpoch {
+	return "", nil
+}
+
+// statedBase judges a base key epoch the manifest names other than chosen,
+// the key epoch of the base the node takes. One above chosen at which the
+// node holds neither a certificate row nor a history row of the account is
+// base_not_yet: the certificate has not reached the node yet, and the hub
+// sends the manifest again. One below chosen, or one at which the node holds
+// a certificate it does not take as the account's state, is
+// base_epoch_mismatch.
+func (t *Transfers) statedBase(
+	ctx context.Context, accountID ids.AccountID, stated, chosen uint64,
+) (transfer.Reason, error) {
+	if stated < chosen {
 		return transfer.ReasonBaseEpochMismatch, nil
 	}
 
-	return "", nil
+	// An epoch no column stores names no row the node can hold.
+	if !account.StorableEpoch(stated) {
+		return transfer.ReasonBaseNotYet, nil
+	}
+
+	_, certified, err := t.certificates.GetByAccountIDAndKeyEpoch(ctx, accountID, int64(stated))
+	if err != nil {
+		return "", werr.Wrapf(err, "reading the account certificate")
+	}
+
+	if certified {
+		return transfer.ReasonBaseEpochMismatch, nil
+	}
+
+	states, err := t.histories.States(ctx, accountID)
+	if err != nil {
+		return "", werr.Wrapf(err, "reading the account history")
+	}
+
+	for _, state := range states {
+		if state.KeyEpoch == stated {
+			return transfer.ReasonBaseEpochMismatch, nil
+		}
+	}
+
+	return transfer.ReasonBaseNotYet, nil
 }
 
 // mark is the node's mark of the account, read from its acceptance row
@@ -843,15 +1115,16 @@ func (t *Transfers) tryOf(
 var errRefusedInUnit = errors.New("the storing unit refused the try")
 
 // store is the storing unit of a try the first look admitted. It takes the
-// vault row, then the settings row when the first look found no account row,
-// reads the account row, takes the try row and judges again on what it reads
-// under them, the account limit included. A judgement that differs from the
-// first look on the version, the base or the node's seat is version_moved,
-// and so is an account row the first look did not see. The same try stored
-// already is a repeat; a try of the account and key epoch under another
-// attempt or manifest is replaced.
+// vault row, then the settings row when no account row counted the account
+// in the first look (countedByRow), reads the account row, takes the
+// account's try row and judges again on what it reads under them, the
+// account limit included. A judgement that differs from the first look on
+// the version, the base or the node's seat is version_moved, and so is an
+// account row whose presence or state differs from the first look's. The
+// same try stored already is a repeat; the account's try under another
+// attempt or manifest, at any key epoch, is replaced.
 func (t *Transfers) store(
-	ctx context.Context, a Admission, manifest artifacts.AccountManifest, self ids.SignerID, first admitted,
+	ctx context.Context, a Admission, manifest artifacts.AccountManifest, self domainsigner.Identity, first admitted,
 ) (admitted, error) {
 	var result admitted
 
@@ -879,10 +1152,11 @@ func (t *Transfers) store(
 	}
 }
 
-// underLocks is what the storing unit reads under its locks: the settings,
-// nil when the unit takes no settings lock or the node has none; the
-// account row, nil when the node holds none; and the stored try of the
-// account and key epoch, nil when there is none.
+// underLocks is what the storing unit reads under its locks, and the first
+// look reads without them: the settings, nil when the unit takes no
+// settings lock or the node has none, and always nil in the first look; the
+// account row, nil when the node holds none; and the account's stored try,
+// whatever its key epoch, nil when there is none.
 type underLocks struct {
 	settings *domainsettings.Settings
 	held     *account.Account
@@ -894,20 +1168,20 @@ func (t *Transfers) storeLocked(
 	ctx context.Context,
 	a Admission,
 	manifest artifacts.AccountManifest,
-	self ids.SignerID,
+	self domainsigner.Identity,
 	first admitted,
 	memory vault.Memory,
 ) (admitted, error) {
-	rows, err := t.lockRows(ctx, a.AccountID, manifest.KeyEpoch, first.held)
+	rows, err := t.lockRows(ctx, a.AccountID, first.held)
 	if err != nil {
 		return admitted{}, err
 	}
 
-	if rows.held != nil && first.held == nil {
+	if !sameRowState(first.held, rows.held) {
 		return refused(transfer.ReasonVersionMoved), nil
 	}
 
-	again, err := t.judge(ctx, a, manifest, self, rows.held,
+	again, err := t.judge(ctx, a, manifest, self, rows,
 		func(ctx context.Context, vaultID ids.VaultID) (vault.Memory, error) {
 			if vaultID == first.try.VaultID {
 				return memory, nil
@@ -932,12 +1206,12 @@ func (t *Transfers) storeLocked(
 }
 
 // limitLocked judges the account limit under the settings row lock for an
-// account the node holds no row of. The answer has a refusal set when it
+// account no row counts (countedByRow). The answer has a refusal set when it
 // refuses, and nothing set when the try may be stored.
 func (t *Transfers) limitLocked(ctx context.Context, try transfer.Try, rows underLocks) (admitted, error) {
 	var passed admitted
 
-	if rows.held != nil {
+	if countedByRow(rows.held) {
 		return passed, nil
 	}
 
@@ -957,15 +1231,16 @@ func (t *Transfers) limitLocked(ctx context.Context, try transfer.Try, rows unde
 	return passed, nil
 }
 
-// lockRows takes, in the lock order, the settings row when the first look
-// found no account row (firstHeld nil), reads the account row and takes the
-// try row of the account and key epoch.
+// lockRows takes, in the lock order, the settings row when no account row
+// counted the account in the first look (firstHeld, nil when it found
+// none), reads the account row and takes the account's try row, whatever
+// its key epoch.
 func (t *Transfers) lockRows(
-	ctx context.Context, accountID ids.AccountID, keyEpoch uint64, firstHeld *account.Account,
+	ctx context.Context, accountID ids.AccountID, firstHeld *account.Account,
 ) (underLocks, error) {
 	var rows underLocks
 
-	if firstHeld == nil {
+	if !countedByRow(firstHeld) {
 		settings, found, err := t.settings.GetLockBySingleton(ctx)
 		if err != nil {
 			return rows, werr.Wrapf(err, "locking the settings")
@@ -981,7 +1256,7 @@ func (t *Transfers) lockRows(
 		return rows, err
 	}
 
-	stored, found, err := t.tries.LockTry(ctx, accountID, keyEpoch)
+	stored, found, err := t.tries.LockAccountTry(ctx, accountID)
 	if err != nil {
 		return rows, werr.Wrapf(err, "locking the transfer try")
 	}
@@ -1019,10 +1294,11 @@ func movedSince(first, again admitted) *admitted {
 	return nil
 }
 
-// limitReason judges the account limit for an account the node holds no
-// row of, against settings, nil when the node has none: an account with a
-// try at any key epoch is counted already, and any other is refused while
-// the node holds as many accounts as its settings allow.
+// limitReason judges the account limit for an account no row counts,
+// against settings, nil when the node has none: an account with a try, or
+// with an acceptance of the node's above key epoch zero, is counted already,
+// and any other is refused while the node holds as many accounts as its
+// settings allow.
 func (t *Transfers) limitReason(
 	ctx context.Context, accountID ids.AccountID, settings *domainsettings.Settings,
 ) (transfer.Reason, error) {
@@ -1030,13 +1306,9 @@ func (t *Transfers) limitReason(
 		return transfer.ReasonNoSettings, nil
 	}
 
-	counted, err := t.tries.HasTries(ctx, accountID)
-	if err != nil {
-		return "", werr.Wrapf(err, "reading the account's tries")
-	}
-
-	if counted {
-		return "", nil
+	counted, err := t.countedAlready(ctx, accountID)
+	if err != nil || counted {
+		return "", err
 	}
 
 	count, err := t.accounts.CountNonterminal(ctx)
@@ -1051,16 +1323,41 @@ func (t *Transfers) limitReason(
 	return "", nil
 }
 
+// countedAlready reports whether the account limit counts the account
+// without a provisioning or active row: through its try, or through the
+// node's acceptance of a successor of it, above key epoch zero. An
+// acceptance at key epoch zero is of an account the node made, which its
+// own row counts.
+func (t *Transfers) countedAlready(ctx context.Context, accountID ids.AccountID) (bool, error) {
+	_, tried, err := t.tries.AccountTry(ctx, accountID)
+	if err != nil {
+		return false, werr.Wrapf(err, "reading the account's try")
+	}
+
+	if tried {
+		return true, nil
+	}
+
+	accepted, found, err := t.acceptances.Get(ctx, accountID)
+	if err != nil {
+		return false, werr.Wrapf(err, "reading the account's acceptance")
+	}
+
+	return found && accepted.KeyEpoch >= 1, nil
+}
+
 // put stores try under the try row lock: nothing for the same try stored
-// already, a replacement of a stored try of another attempt or manifest,
-// and an insert otherwise. A failed insert ends the unit with its error.
+// already, a replacement of the account's stored try of another attempt or
+// manifest, whatever its key epoch, and an insert otherwise. A replaced try
+// goes with everything stored for it. A failed insert ends the unit with
+// its error.
 func (t *Transfers) put(ctx context.Context, try transfer.Try, stored *transfer.Try) error {
 	if stored != nil {
 		if stored.AttemptID == try.AttemptID && stored.ManifestHash == try.ManifestHash {
 			return nil
 		}
 
-		err := t.tries.DeleteTry(ctx, try.AccountID, try.KeyEpoch)
+		err := t.tries.DeleteTry(ctx, stored.AccountID, stored.KeyEpoch)
 		if err != nil {
 			return werr.Wrapf(err, "replacing the transfer try")
 		}
@@ -1079,8 +1376,8 @@ func (t *Transfers) put(ctx context.Context, try transfer.Try, stored *transfer.
 }
 
 // recordLimitRefusal records a refusal at the account limit on the audit
-// chain, once per account, target version and key epoch, in a unit of its
-// own. Nothing is done for no refusal, or for one the chain holds already.
+// chain, once per account and target version, in a unit of its own.
+// Nothing is done for no refusal, or for one the chain holds already.
 func (t *Transfers) recordLimitRefusal(ctx context.Context, refusal *limitRefusal) error {
 	if refusal == nil || refusal.recorded {
 		return nil

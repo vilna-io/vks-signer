@@ -21,8 +21,6 @@ const (
 	ReasonBaseNotYet Reason = "base_not_yet"
 	// ReasonBaseInvalid is a Reason of type base_invalid.
 	ReasonBaseInvalid Reason = "base_invalid"
-	// ReasonBaseStateInvalid is a Reason of type base_state_invalid.
-	ReasonBaseStateInvalid Reason = "base_state_invalid"
 	// ReasonRestoredVault is a Reason of type restored_vault.
 	ReasonRestoredVault Reason = "restored_vault"
 	// ReasonVersionNotYet is a Reason of type version_not_yet.
@@ -91,6 +89,22 @@ const (
 	ReasonQuorumUsed Reason = "quorum_used"
 	// ReasonSelfTestLimit is a Reason of type self_test_limit.
 	ReasonSelfTestLimit Reason = "self_test_limit"
+	// ReasonProofInvalid is a Reason of type proof_invalid.
+	ReasonProofInvalid Reason = "proof_invalid"
+	// ReasonPredecessorNotYet is a Reason of type predecessor_not_yet.
+	ReasonPredecessorNotYet Reason = "predecessor_not_yet"
+	// ReasonCertificateConflict is a Reason of type certificate_conflict.
+	ReasonCertificateConflict Reason = "certificate_conflict"
+	// ReasonCertificateInvalid is a Reason of type certificate_invalid.
+	ReasonCertificateInvalid Reason = "certificate_invalid"
+	// ReasonShareMismatch is a Reason of type share_mismatch.
+	ReasonShareMismatch Reason = "share_mismatch"
+	// ReasonShareAttested is a Reason of type share_attested.
+	ReasonShareAttested Reason = "share_attested"
+	// ReasonNoKeyAttestation is a Reason of type no_key_attestation.
+	ReasonNoKeyAttestation Reason = "no_key_attestation"
+	// ReasonAcceptanceLimit is a Reason of type acceptance_limit.
+	ReasonAcceptanceLimit Reason = "acceptance_limit"
 )
 
 var ErrInvalidReason = errors.New("not a valid Reason")
@@ -103,7 +117,6 @@ func ReasonValues() []Reason {
 		ReasonManifestInvalid,
 		ReasonBaseNotYet,
 		ReasonBaseInvalid,
-		ReasonBaseStateInvalid,
 		ReasonRestoredVault,
 		ReasonVersionNotYet,
 		ReasonVersionNotCurrent,
@@ -138,6 +151,14 @@ func ReasonValues() []Reason {
 		ReasonQuorumInvalid,
 		ReasonQuorumUsed,
 		ReasonSelfTestLimit,
+		ReasonProofInvalid,
+		ReasonPredecessorNotYet,
+		ReasonCertificateConflict,
+		ReasonCertificateInvalid,
+		ReasonShareMismatch,
+		ReasonShareAttested,
+		ReasonNoKeyAttestation,
+		ReasonAcceptanceLimit,
 	}
 }
 
@@ -154,46 +175,53 @@ func (x Reason) IsValid() bool {
 }
 
 var _ReasonValue = map[string]Reason{
-	"expired":             ReasonExpired,
-	"account_mismatch":    ReasonAccountMismatch,
-	"manifest_invalid":    ReasonManifestInvalid,
-	"base_not_yet":        ReasonBaseNotYet,
-	"base_invalid":        ReasonBaseInvalid,
-	"base_state_invalid":  ReasonBaseStateInvalid,
-	"restored_vault":      ReasonRestoredVault,
-	"version_not_yet":     ReasonVersionNotYet,
-	"version_not_current": ReasonVersionNotCurrent,
-	"no_seat":             ReasonNoSeat,
-	"version_not_later":   ReasonVersionNotLater,
-	"epoch_refused":       ReasonEpochRefused,
-	"base_epoch_mismatch": ReasonBaseEpochMismatch,
-	"over_limit":          ReasonOverLimit,
-	"no_settings":         ReasonNoSettings,
-	"attempt_reused":      ReasonAttemptReused,
-	"version_moved":       ReasonVersionMoved,
-	"copy_changed":        ReasonCopyChanged,
-	"own_seat_requested":  ReasonOwnSeatRequested,
-	"not_matched":         ReasonNotMatched,
-	"try_gone":            ReasonTryGone,
-	"not_member":          ReasonNotMember,
-	"inventory_too_soon":  ReasonInventoryTooSoon,
-	"inventory_too_large": ReasonInventoryTooLarge,
-	"account_changed":     ReasonAccountChanged,
-	"request_too_soon":    ReasonRequestTooSoon,
-	"bundle_too_soon":     ReasonBundleTooSoon,
-	"try_not_yet":         ReasonTryNotYet,
-	"share_not_yet":       ReasonShareNotYet,
-	"self_test_busy":      ReasonSelfTestBusy,
-	"self_test_too_soon":  ReasonSelfTestTooSoon,
-	"attempt_mismatch":    ReasonAttemptMismatch,
-	"deadline_missing":    ReasonDeadlineMissing,
-	"holder_mismatch":     ReasonHolderMismatch,
-	"no_restored_share":   ReasonNoRestoredShare,
-	"base_moved":          ReasonBaseMoved,
-	"challenge_invalid":   ReasonChallengeInvalid,
-	"quorum_invalid":      ReasonQuorumInvalid,
-	"quorum_used":         ReasonQuorumUsed,
-	"self_test_limit":     ReasonSelfTestLimit,
+	"expired":              ReasonExpired,
+	"account_mismatch":     ReasonAccountMismatch,
+	"manifest_invalid":     ReasonManifestInvalid,
+	"base_not_yet":         ReasonBaseNotYet,
+	"base_invalid":         ReasonBaseInvalid,
+	"restored_vault":       ReasonRestoredVault,
+	"version_not_yet":      ReasonVersionNotYet,
+	"version_not_current":  ReasonVersionNotCurrent,
+	"no_seat":              ReasonNoSeat,
+	"version_not_later":    ReasonVersionNotLater,
+	"epoch_refused":        ReasonEpochRefused,
+	"base_epoch_mismatch":  ReasonBaseEpochMismatch,
+	"over_limit":           ReasonOverLimit,
+	"no_settings":          ReasonNoSettings,
+	"attempt_reused":       ReasonAttemptReused,
+	"version_moved":        ReasonVersionMoved,
+	"copy_changed":         ReasonCopyChanged,
+	"own_seat_requested":   ReasonOwnSeatRequested,
+	"not_matched":          ReasonNotMatched,
+	"try_gone":             ReasonTryGone,
+	"not_member":           ReasonNotMember,
+	"inventory_too_soon":   ReasonInventoryTooSoon,
+	"inventory_too_large":  ReasonInventoryTooLarge,
+	"account_changed":      ReasonAccountChanged,
+	"request_too_soon":     ReasonRequestTooSoon,
+	"bundle_too_soon":      ReasonBundleTooSoon,
+	"try_not_yet":          ReasonTryNotYet,
+	"share_not_yet":        ReasonShareNotYet,
+	"self_test_busy":       ReasonSelfTestBusy,
+	"self_test_too_soon":   ReasonSelfTestTooSoon,
+	"attempt_mismatch":     ReasonAttemptMismatch,
+	"deadline_missing":     ReasonDeadlineMissing,
+	"holder_mismatch":      ReasonHolderMismatch,
+	"no_restored_share":    ReasonNoRestoredShare,
+	"base_moved":           ReasonBaseMoved,
+	"challenge_invalid":    ReasonChallengeInvalid,
+	"quorum_invalid":       ReasonQuorumInvalid,
+	"quorum_used":          ReasonQuorumUsed,
+	"self_test_limit":      ReasonSelfTestLimit,
+	"proof_invalid":        ReasonProofInvalid,
+	"predecessor_not_yet":  ReasonPredecessorNotYet,
+	"certificate_conflict": ReasonCertificateConflict,
+	"certificate_invalid":  ReasonCertificateInvalid,
+	"share_mismatch":       ReasonShareMismatch,
+	"share_attested":       ReasonShareAttested,
+	"no_key_attestation":   ReasonNoKeyAttestation,
+	"acceptance_limit":     ReasonAcceptanceLimit,
 }
 
 // ParseReason attempts to convert a string to a Reason.

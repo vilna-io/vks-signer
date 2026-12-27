@@ -23,10 +23,11 @@ type doorCase struct {
 	prepare func(t *testing.T) scenario
 }
 
-// doorCases are every refusal both doors carry the input of, the two silent
-// cases, the account limit and both roles a try is admitted with.
+// doorCases are every refusal both doors carry the input of, the silent
+// cases, the account limit, both roles a try is admitted with, and the
+// account rows that are not active, which fall through to the history.
 func doorCases() []doorCase {
-	cases := make([]doorCase, 0, len(refusalCases())+5)
+	cases := make([]doorCase, 0, len(refusalCases())+9)
 
 	for _, refusal := range refusalCases() {
 		// The base key epoch travels on the manifest door only; the
@@ -40,6 +41,8 @@ func doorCases() []doorCase {
 			prepare: refusal.prepare,
 		})
 	}
+
+	cases = append(cases, inactiveRowCases()...)
 
 	return append(cases,
 		doorCase{
@@ -109,13 +112,56 @@ func doorCases() []doorCase {
 	)
 }
 
+// inactiveRowCases are an account row of a key generation that is not
+// active, failed or still provisioning: the node takes the account's state
+// from its history as though it held no row, so without a history row the
+// frame is unanswered and with one a try is admitted as the seat's new
+// holder.
+func inactiveRowCases() []doorCase {
+	cases := make([]doorCase, 0, 4)
+
+	for _, state := range []account.State{account.StateFailed, account.StateProvisioning} {
+		cases = append(cases,
+			doorCase{
+				name: "a " + string(state) + " account row without history, unanswered", reason: "", signed: "",
+				silent: transfer.ReasonBaseNotYet, role: "",
+				prepare: func(t *testing.T) scenario {
+					t.Helper()
+
+					made := newHolderWorld(t)
+					row := made.live.holdAccount(t, made.account.Manifest, made.target.Manifest, state)
+					manifest := made.manifest(1)
+					manifest.AccountID = row.UUID()
+
+					return scenario{live: made.live, admission: manifestDoor(manifest, 0), transfers: nil}
+				},
+			},
+			doorCase{
+				name: "a " + string(state) + " account row with history, a new holder", reason: "", signed: "",
+				silent: "", role: transfer.RoleNew,
+				prepare: func(t *testing.T) scenario {
+					t.Helper()
+
+					made := newHolderWorld(t)
+					made.live.holdAccountAs(t, made.account.ID, made.account.Manifest, made.target.Manifest, state)
+
+					return scenario{live: made.live, admission: manifestDoor(made.manifest(1), 0), transfers: nil}
+				},
+			},
+		)
+	}
+
+	return cases
+}
+
 // The manifest door and the request door run one admission: every case
 // gives the same try, the same silence or the same refusal through both,
 // except that the request door signs its refusals of the target version and
 // of the node's seat in it. Both doors judge one prepared node: a refusal
 // and a silence change nothing a judgement reads, and an admitted case runs
 // the request door one key epoch higher, so that it is judged afresh rather
-// than answered as a repeat.
+// than answered as a repeat; its try replaces the manifest door's, which is
+// read before.
 func TestBothDoorsAdmitAndRefuseTheSameTries(t *testing.T) {
 	t.Parallel()
 
@@ -128,7 +174,16 @@ func TestBothDoorsAdmitAndRefuseTheSameTries(t *testing.T) {
 			outcome := admitManifest(t, transfers, prepared.admission)
 
 			request := requestDoor(prepared.admission)
+
+			var viaManifest *transfer.Try
+
 			if tc.role != "" {
+				var found bool
+
+				viaManifest, found = prepared.live.try(t, prepared.admission.AccountID,
+					keyEpochOf(t, prepared.admission))
+				require.True(t, found)
+
 				request = nextEpoch(t, request)
 			}
 
@@ -159,12 +214,6 @@ func TestBothDoorsAdmitAndRefuseTheSameTries(t *testing.T) {
 
 				require.NotNil(t, result.Try)
 
-				viaManifest, found := prepared.live.try(
-					t,
-					prepared.admission.AccountID,
-					keyEpochOf(t, prepared.admission),
-				)
-				require.True(t, found)
 				viaRequest, found := prepared.live.try(t, request.AccountID, keyEpochOf(t, request))
 				require.True(t, found)
 

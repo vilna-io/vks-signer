@@ -107,6 +107,10 @@ func (s *selfTestStore) begin(t *testing.T, attemptID ids.AttemptID, at time.Tim
 	return begun
 }
 
+// takeCount takes one count of the account in one signer-process unit for
+// the account's try at the key epoch, as the self-test's unit does under
+// the try row lock: a try of the account at another key epoch is replaced
+// first, as an admission replaces it.
 func (s *selfTestStore) takeCount(
 	t *testing.T, accountID ids.AccountID, keyEpoch uint64, limit int32, expiresAt, now time.Time,
 ) bool {
@@ -115,35 +119,63 @@ func (s *selfTestStore) takeCount(
 	var taken bool
 
 	require.NoError(t, s.do(t, func(ctx context.Context) error {
-		var takeErr error
-		taken, takeErr = s.selfTests.TakeCount(ctx, accountID, keyEpoch, limit, expiresAt, now)
+		stored, found, err := s.tries.LockAccountTry(ctx, accountID)
+		if err != nil {
+			return err
+		}
 
-		return takeErr
+		if !found || stored.KeyEpoch != keyEpoch {
+			if found {
+				err = s.tries.DeleteTry(ctx, accountID, stored.KeyEpoch)
+				if err != nil {
+					return err
+				}
+			}
+
+			_, err = s.tries.PutTry(ctx, s.try(accountID, keyEpoch, "counted", transfer.RoleKept))
+			if err != nil {
+				return err
+			}
+		}
+
+		taken, err = s.selfTests.TakeCount(ctx, accountID, limit, expiresAt, now)
+
+		return err
 	}))
 
 	return taken
 }
 
-// storedCount reads the count of the account at the key epoch as the owner
-// sees it; false when there is none.
-func (s *selfTestStore) storedCount(t *testing.T, accountID ids.AccountID, keyEpoch uint64) (int, time.Time, bool) {
+// storedCount is an account's count row as the owner reads it.
+type storedCount struct {
+	started   int
+	expiresAt time.Time
+	keyEpoch  uint64
+}
+
+// storedCount reads the count of the account as the owner sees it, with the
+// key epoch it records; false when there is none.
+func (s *selfTestStore) storedCount(t *testing.T, accountID ids.AccountID) (storedCount, bool) {
 	t.Helper()
 
 	var (
-		started   int
-		expiresAt time.Time
+		count    storedCount
+		keyEpoch int64
 	)
 
 	err := s.owner.QueryRow(t.Context(),
-		`SELECT started, expires_at FROM transfer_self_test_counts WHERE account_id = $1 AND key_epoch = $2`,
-		accountID.UUID(), int64(keyEpoch)).Scan(&started, &expiresAt)
+		`SELECT started, expires_at, key_epoch FROM transfer_self_test_counts WHERE account_id = $1`,
+		accountID.UUID()).Scan(&count.started, &count.expiresAt, &keyEpoch)
 	if err != nil {
 		require.ErrorContains(t, err, "no rows")
 
-		return 0, time.Time{}, false
+		return storedCount{}, false
 	}
 
-	return started, expiresAt.UTC(), true
+	count.expiresAt = count.expiresAt.UTC()
+	count.keyEpoch = uint64(keyEpoch)
+
+	return count, true
 }
 
 // A self-test reads back as it was adopted, as the attempt the worker's
@@ -201,9 +233,9 @@ func TestASelfTestGoesWithItsTry(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, found, "a self-test outlived its try")
 
-	started, _, found := store.storedCount(t, try.AccountID, try.KeyEpoch)
+	counted, found := store.storedCount(t, try.AccountID)
 	require.True(t, found, "the count went with the try")
-	require.Equal(t, 1, started)
+	require.Equal(t, 1, counted.started)
 }
 
 // A try holds one self-test per quorum and one live at a time: a second
@@ -293,8 +325,7 @@ func TestASelfTestOfAReplacedTryIsRefused(t *testing.T) {
 	require.False(t, found)
 }
 
-// The count of an account and key epoch stops at its cap and reports so;
-// another epoch counts on its own.
+// The count of an account stops at its cap and reports so.
 func TestTheCountStopsAtItsCap(t *testing.T) {
 	t.Parallel()
 
@@ -308,15 +339,62 @@ func TestTheCountStopsAtItsCap(t *testing.T) {
 
 	require.False(t, store.takeCount(t, accountID, 1, 3, expiresAt, store.now), "a take past the cap was counted")
 
-	started, _, found := store.storedCount(t, accountID, 1)
+	counted, found := store.storedCount(t, accountID)
 	require.True(t, found)
-	require.Equal(t, 3, started)
+	require.Equal(t, 3, counted.started)
+}
 
-	require.True(t, store.takeCount(t, accountID, 2, 3, expiresAt, store.now))
+// One count serves every try of an account: the tries at 3 and then 5
+// count in one row, which keeps the end and the key epoch of the take that
+// started it, and at the cap a take is refused whatever the try's key epoch.
+// A count that starts again records the key epoch of the try that takes it.
+func TestTheSelfTestCountIsPerAccount(t *testing.T) {
+	t.Parallel()
 
-	started, _, found = store.storedCount(t, accountID, 2)
+	store := newSelfTestStore(t)
+	accountID := newAccountID()
+	window := store.now.Add(time.Hour)
+
+	require.True(t, store.takeCount(t, accountID, 3, 2, window, store.now))
+	require.True(t, store.takeCount(t, accountID, 5, 2, window.Add(time.Hour), store.now))
+
+	counted, found := store.storedCount(t, accountID)
 	require.True(t, found)
-	require.Equal(t, 1, started)
+	require.Equal(t, storedCount{started: 2, expiresAt: window, keyEpoch: 3}, counted,
+		"the try at another key epoch started a count of its own")
+
+	var rows int
+	require.NoError(t, store.owner.QueryRow(t.Context(),
+		`SELECT count(*) FROM transfer_self_test_counts WHERE account_id = $1`, accountID.UUID()).Scan(&rows))
+	require.Equal(t, 1, rows)
+
+	require.False(t, store.takeCount(t, accountID, 7, 2, window, store.now), "a take past the cap was counted")
+
+	require.True(t, store.takeCount(t, accountID, 7, 2, window.Add(time.Hour), window))
+
+	counted, found = store.storedCount(t, accountID)
+	require.True(t, found)
+	require.Equal(t, 1, counted.started)
+	require.Equal(t, uint64(7), counted.keyEpoch, "a count that started again kept the key epoch of an earlier try")
+}
+
+// A take needs the account's try, whose key epoch a count records; without
+// one it stores nothing and fails.
+func TestACountWithoutATryIsRefused(t *testing.T) {
+	t.Parallel()
+
+	store := newSelfTestStore(t)
+	accountID := newAccountID()
+
+	err := store.do(t, func(ctx context.Context) error {
+		_, takeErr := store.selfTests.TakeCount(ctx, accountID, 3, store.now.Add(time.Hour), store.now)
+
+		return takeErr
+	})
+	require.ErrorIs(t, err, errorz.StorageFailure)
+
+	_, found := store.storedCount(t, accountID)
+	require.False(t, found)
 }
 
 // A count whose window ended counts as absent before the sweep deletes it:
@@ -336,10 +414,10 @@ func TestAnExpiredCountStartsAgain(t *testing.T) {
 	nextWindow := later.Add(time.Hour)
 	require.True(t, store.takeCount(t, accountID, 1, 2, nextWindow, later), "an expired count refused a take")
 
-	started, expiresAt, found := store.storedCount(t, accountID, 1)
+	counted, found := store.storedCount(t, accountID)
 	require.True(t, found)
-	require.Equal(t, 1, started)
-	require.Equal(t, nextWindow, expiresAt)
+	require.Equal(t, 1, counted.started)
+	require.Equal(t, nextWindow, counted.expiresAt)
 }
 
 // The count read is what a take judges: none before the first take, the
@@ -352,7 +430,7 @@ func TestTheCountReadsAsATakeJudgesIt(t *testing.T) {
 	window := store.now.Add(time.Hour)
 
 	readCount := func(now time.Time) int32 {
-		started, err := store.selfTests.Started(t.Context(), accountID, 1, now)
+		started, err := store.selfTests.Started(t.Context(), accountID, now)
 		require.NoError(t, err)
 
 		return started
@@ -430,7 +508,7 @@ func TestExpiredCountsAreSweptOldestFirst(t *testing.T) {
 	}
 
 	stored := func(accountID ids.AccountID) bool {
-		_, _, found := store.storedCount(t, accountID, 1)
+		_, found := store.storedCount(t, accountID)
 
 		return found
 	}
@@ -510,9 +588,9 @@ func TestRestartMarksOnlyLiveSelfTestsLost(t *testing.T) {
 	_, found := store.restored(t, restoredTry.AccountID)
 	require.True(t, found, "a restart dropped a restored share")
 
-	started, _, found := store.storedCount(t, restoredTry.AccountID, 1)
+	counted, found := store.storedCount(t, restoredTry.AccountID)
 	require.True(t, found)
-	require.Equal(t, 1, started)
+	require.Equal(t, 1, counted.started)
 }
 
 // The node's own public share is cached once per account and key epoch:

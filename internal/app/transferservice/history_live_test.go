@@ -99,7 +99,14 @@ type node struct {
 func newNode(t *testing.T, made shape) *node {
 	t.Helper()
 
-	all := backuptest.NewParties(t, 5)
+	return newNodeOf(t, made, 5)
+}
+
+// newNodeOf is newNode among parties parties, the node itself included.
+func newNodeOf(t *testing.T, made shape, parties int) *node {
+	t.Helper()
+
+	all := backuptest.NewParties(t, parties)
 	self := all[1]
 
 	database := pgtest.New(t, migrations())
@@ -302,7 +309,7 @@ func record(
 
 // A newcomer that joined a vault holds no state of the accounts made in it
 // before it joined. The final certificate of such an account verifies
-// against the node's chain and is kept as the account's history: Greatest
+// against the node's chain and is kept as the account's history: ByHash
 // reads it back, with the certificate and every acceptance in its file.
 func TestAFinalCertificateOfAnAccountWithoutStateIsKeptAsHistory(t *testing.T) {
 	t.Parallel()
@@ -328,7 +335,8 @@ func aFinalCertificateIsKeptAsHistory(t *testing.T, made shape) {
 	require.Equal(t, transfer.RecordedStored,
 		record(t, live.histories(t), vaultMade.account.ID, frameOf(certificate)))
 
-	stored, found, err := postgres.NewHistoryRepo(live.worker).Greatest(t.Context(), vaultMade.account.ID)
+	stored, found, err := postgres.NewHistoryRepo(live.worker).ByHash(t.Context(), vaultMade.account.ID,
+		certificate.Hash())
 	require.NoError(t, err)
 	require.True(t, found)
 	require.Equal(t, vaultMade.account.ID, stored.AccountID)
@@ -655,8 +663,9 @@ func TestADifferentCertificateOfAStoredEpochKeepsTheFirstRow(t *testing.T) {
 }
 
 // A kept holder's own complete certificate, the base of a transfer of an
-// account the node holds, is kept as history like any other: ByHash and
-// Greatest read the row with the complete file, every acceptance included.
+// account the node holds, is kept as history like any other: ByHash
+// reads the row with the complete file, every acceptance included, and
+// States its one place.
 func TestAHeldAccountsCompleteCertificateIsKeptAsHistory(t *testing.T) {
 	t.Parallel()
 
@@ -679,10 +688,12 @@ func TestAHeldAccountsCompleteCertificateIsKeptAsHistory(t *testing.T) {
 			require.NoError(t, err)
 			require.True(t, found)
 
-			greatest, found, err := repo.Greatest(t.Context(), held.ID)
+			states, err := repo.States(t.Context(), held.ID)
 			require.NoError(t, err)
-			require.True(t, found)
-			require.Equal(t, byHash, greatest)
+			require.Equal(t, []transfer.HistoryState{{
+				KeyEpoch: certificate.KeyEpoch, VaultID: ids.VaultID(first.VaultID), VaultHash: certificate.VaultHash,
+				CertificateHash: certificate.Hash(),
+			}}, states)
 
 			require.Equal(t, certificate.KeyEpoch, byHash.KeyEpoch)
 			require.Equal(t, ids.VaultID(first.VaultID), byHash.VaultID)
@@ -798,11 +809,11 @@ func TestARepeatIsFoundByItsHashAtAnyEpoch(t *testing.T) {
 	require.Equal(t, before, live.rows(t))
 }
 
-// The base of a try is chosen as it is without history of held accounts:
-// a node without the account's state starts from its greatest history row,
+// A node without the account's state starts a try from the history row it
+// would take as the account's state, here the later of two on one version,
 // and a node that holds the account from its active certificate, though it
 // holds a history row of the account at a greater key epoch.
-func TestTheBaseOfAnAccountWithoutStateIsItsGreatestHistory(t *testing.T) {
+func TestTheBaseIsTheStateTheNodeWouldTake(t *testing.T) {
 	t.Parallel()
 
 	t.Run("without state", func(t *testing.T) {

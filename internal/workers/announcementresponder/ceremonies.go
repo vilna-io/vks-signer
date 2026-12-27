@@ -73,11 +73,14 @@ func (w *Worker) accountManifest(
 // bundle, and the Hub sends the manifest again. A refusal is the error frame
 // its reason names; a fault the admission reports beside a refusal (the
 // refusal could not be recorded) does not change it, and is logged within
-// the worker's budget.
+// the worker's budget. A refusal told with the node's mark is two frames:
+// the stored acceptance as a certificate_acceptance response first, and the
+// error frame after it on the same session, because the Hub reads the mark
+// before it judges the refusal.
 func (w *Worker) transferManifest(ctx context.Context, control announcement) (*pairing.SignerFrame, error) {
 	outcome, err := w.transfers.AdmitManifest(ctx, TransferManifest{
 		AccountID: control.AccountID, AttemptID: control.AttemptID,
-		Manifest: control.Canonical, BaseKeyEpoch: control.BaseKeyEpoch,
+		Manifest: control.Canonical, BaseKeyEpoch: control.BaseKeyEpoch, Proofs: control.SpentEpochProofs,
 	})
 
 	if outcome.Refusal != nil {
@@ -85,7 +88,19 @@ func (w *Worker) transferManifest(ctx context.Context, control announcement) (*p
 			w.logTransferFault(err, outcome.Refusal.Reason)
 		}
 
-		return transferRefusal(*outcome.Refusal, control), nil
+		refusal := transferRefusal(*outcome.Refusal, control)
+		if outcome.Mark == nil {
+			return refusal, nil
+		}
+
+		told, answerErr := answer(pairing.ResponseCertificateAcceptance, outcome.Mark)
+		if answerErr != nil {
+			return nil, werr.Wrapf(answerErr, "telling the account's mark")
+		}
+
+		told.Follow = refusal
+
+		return told, nil
 	}
 
 	if err != nil {
@@ -113,13 +128,22 @@ const (
 // logTransferFault logs a fault reported beside a transfer refusal, with
 // the refusal's reason code and nothing the frame carried.
 func (w *Worker) logTransferFault(cause error, reason transfer.Reason) {
-	count := w.transferFaults.Add(1)
-	if count > transferFaultLogBudget && count%transferFaultLogInterval != 0 {
+	count, logged := w.transferFaultLogged()
+	if !logged {
 		return
 	}
 
 	log.Error().Err(cause).Str("reason", string(reason)).Int64("seen_so_far", count).
 		Msg("a transfer refusal was answered but not recorded")
+}
+
+// transferFaultLogged counts one more transfer fault and reports whether
+// its line is within the budget: one rule for every fault reported beside
+// an answer, whichever frame it came with.
+func (w *Worker) transferFaultLogged() (int64, bool) {
+	count := w.transferFaults.Add(1)
+
+	return count, count <= transferFaultLogBudget || count%transferFaultLogInterval == 0
 }
 
 // checkAnnouncedBinding refuses an announcement whose own correlation fields

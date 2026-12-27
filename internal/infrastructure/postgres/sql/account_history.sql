@@ -24,13 +24,14 @@ INSERT INTO account_history (
 )
 ON CONFLICT (account_id, key_epoch) DO NOTHING;
 
--- The history row of an account with the greatest key epoch.
--- name: AccountHistoryFindGreatest :one
-SELECT *
+-- The key epoch, version and certificate hash of each history row of an
+-- account, by key epoch, served by the account prefix of
+-- account_history_pkey.
+-- name: AccountHistorySelectStates :many
+SELECT key_epoch, vault_id, vault_hash, certificate_hash
 FROM account_history
 WHERE account_id = sqlc.arg('account_id')
-ORDER BY key_epoch DESC
-LIMIT 1;
+ORDER BY key_epoch;
 
 -- The history row of an account with the certificate hash, served by the
 -- unique certificate hash.
