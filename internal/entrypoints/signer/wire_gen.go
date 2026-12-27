@@ -271,7 +271,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	accountReader := ProvideBackupAccounts(accountRepo, materialRepo, certificateRepo)
 	backupserviceLibrary := ProvideBackupLibrary(backend)
 	backupserviceCustody := ProvideBackupCustody(custodian)
-	roundsParams := ProvideRoundsParams(manager, vaultRepo, vaultVersionRepo, recoveryKeyRepo, backupRepo, accountReader, backupserviceLibrary, backupserviceCustody, custodian, auditserviceChain, chains, v)
+	roundsParams := ProvideRoundsParams(manager, vaultRepo, vaultVersionRepo, recoveryKeyRepo, backupRepo, accountReader, backupserviceLibrary, backupserviceCustody, custodian, auditserviceChain, switches, chains, v)
 	rounds, err := backupservice.NewRounds(roundsParams)
 	if err != nil {
 		return nil, err

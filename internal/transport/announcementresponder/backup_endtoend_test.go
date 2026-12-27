@@ -296,7 +296,7 @@ func composedNodeOf(
 
 	worker := workersannouncementresponder.New(workersannouncementresponder.Dependencies{
 		Transfers:        entrypoint.ProvideTransfers(transfers),
-		Switches:         composedSwitches(t, parts.handle, self, parts.auditChain, parts.now),
+		Switches:         entrypoint.ProvideSwitches(parts.switches),
 		Relay:            workersannouncementresponder.NewRelay(nil, nil, parts.now),
 		Chains:           entrypoint.ProvideChainSet(),
 		Now:              parts.now,
@@ -306,18 +306,21 @@ func composedNodeOf(
 	return composedNode{plane: plane, control: announcementresponder.ProvideControlReactions(worker)}
 }
 
-// backupParts are the pieces of a composed backup plane.
+// backupParts are the pieces of a composed backup plane, and the switch of
+// accounts its rounds take a later certificate through, which the worker
+// shares.
 type backupParts struct {
 	handle     postgres.Handle
+	switches   *transferservice.Switches
 	rounds     *backupservice.Rounds
 	keys       *backupservice.Keys
 	auditChain *auditservice.Chain
 	now        func() time.Time
 }
 
-// composedBackups composes the backup rounds and the recovery keys over
-// database under the signer process's role, with self's backend and
-// custodian.
+// composedBackups composes the backup rounds, with the switch of accounts
+// they take a later certificate through, and the recovery keys over database
+// under the signer process's role, with self's backend and custodian.
 func composedBackups(t *testing.T, database *pgtest.Database, self backuptest.Party) backupParts {
 	t.Helper()
 
@@ -338,12 +341,14 @@ func composedBackups(t *testing.T, database *pgtest.Database, self backuptest.Pa
 	accounts := entrypoint.ProvideBackupAccounts(
 		postgres.NewAccountRepo(handle), postgres.NewMaterialRepo(handle), postgres.NewCertificateRepo(handle))
 
+	switches := composedSwitches(t, handle, self, auditChain, now)
+
 	rounds, err := backupservice.NewRounds(entrypoint.ProvideRoundsParams(
 		manager, vaults, versions, recoveryKeys, postgres.NewBackupRepo(handle), accounts, library, custody,
-		self.Custodian, auditChain, entrypoint.ProvideChainSet(), now))
+		self.Custodian, auditChain, switches, entrypoint.ProvideChainSet(), now))
 	require.NoError(t, err)
 
-	return backupParts{handle: handle, rounds: rounds, keys: keys, auditChain: auditChain, now: now}
+	return backupParts{handle: handle, switches: switches, rounds: rounds, keys: keys, auditChain: auditChain, now: now}
 }
 
 // composedTransfers is the transfers as the signer process composes them,
@@ -398,7 +403,7 @@ func composedTransfers(
 // custodian.
 func composedSwitches(
 	t *testing.T, handle postgres.Handle, self backuptest.Party, auditChain *auditservice.Chain, now func() time.Time,
-) workersannouncementresponder.Switches {
+) *transferservice.Switches {
 	t.Helper()
 
 	manager := postgres.NewManager(handle)
@@ -434,7 +439,7 @@ func composedSwitches(
 	))
 	require.NoError(t, err)
 
-	return entrypoint.ProvideSwitches(switches)
+	return switches
 }
 
 // workerHandle is database under the signer process's own role.

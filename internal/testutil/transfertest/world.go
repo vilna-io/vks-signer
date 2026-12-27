@@ -283,7 +283,9 @@ func (w *World) Replace(t *testing.T, lost *Party) *Party {
 // holder's recovery key announcement and publishes a copy of its share when
 // it holds one, verifies and attests every copy published, and confirms the
 // round on every holder's attestation. A holder without the account's state
-// takes part with the account's certificate the frames carry.
+// takes part with the account's certificate the frames carry, and a holder
+// the certificate is a later state of the account for is taken through its
+// switch first.
 func (w *World) Round(t *testing.T) {
 	t.Helper()
 
@@ -370,12 +372,15 @@ func (w *World) RoundStart(t *testing.T) pairing.BackupFrame {
 	}
 }
 
-// Rounds composes party's backup rounds over its database under the signer
-// process's role, as the signer process does.
-func (*World) Rounds(t *testing.T, party *Party) *backupservice.Rounds {
+// RoundsParams is what the signer process composes party's backup rounds
+// with, over its database under the signer process's role, its own backend
+// and custodian, and its own switch of accounts, which a round start's
+// certificate is taken through. A test may change any of it before it
+// composes the service.
+func (w *World) RoundsParams(t *testing.T, party *Party) backupservice.RoundsParams {
 	t.Helper()
 
-	rounds, err := backupservice.NewRounds(backupservice.RoundsParams{
+	return backupservice.RoundsParams{
 		Manager:   postgres.NewManager(party.Worker),
 		Vaults:    postgres.NewVaultRepo(party.Worker),
 		Versions:  postgres.NewVaultVersionRepo(party.Worker),
@@ -389,9 +394,17 @@ func (*World) Rounds(t *testing.T, party *Party) *backupservice.Rounds {
 		Custody:   backupCustody{custodian: party.Custodian},
 		Signer:    party.Custodian,
 		Auditor:   auditservice.NewChain(postgres.NewAuditEventRepo(party.Worker), party.Custodian),
+		Switches:  w.Switches(t, party),
 		Chains:    Chains(),
 		Now:       func() time.Time { return time.Now().UTC() },
-	})
+	}
+}
+
+// Rounds composes party's backup rounds as the signer process does.
+func (w *World) Rounds(t *testing.T, party *Party) *backupservice.Rounds {
+	t.Helper()
+
+	rounds, err := backupservice.NewRounds(w.RoundsParams(t, party))
 	require.NoError(t, err)
 
 	return rounds

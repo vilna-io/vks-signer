@@ -544,7 +544,7 @@ func composedFullNodeOf(t *testing.T, party *transfertest.Party, announcement pa
 		Evidence:         workersannouncementresponder.ProvideEvidence(records),
 		Execution:        execution,
 		Transfers:        entrypoint.ProvideTransfers(transfers),
-		Switches:         composedSwitches(t, handle, party.Party, parts.auditChain, parts.now),
+		Switches:         entrypoint.ProvideSwitches(parts.switches),
 		TrySelfTests:     entrypoint.ProvideTrySelfTests(selfTests),
 		Relay:            relay,
 		Chains:           entrypoint.ProvideChainSet(),

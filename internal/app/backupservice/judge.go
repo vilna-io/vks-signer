@@ -232,9 +232,10 @@ func (r *Rounds) underRoundLimit(
 
 // certificateOf is the account certificate the round runs under and the
 // account row when the node holds the account: its own stored active
-// certificate, or, for a holder without the account, the frame's
-// certificate once it verified under the node's chain set and is bound to
-// the frame's account and a version of the node's own chain.
+// certificate, which the frame must carry or leave out, or, for a holder
+// without the account, the frame's certificate once it verified under the
+// node's chain set and is bound to the frame's account and a version of the
+// node's own chain.
 func (r *Rounds) certificateOf(
 	ctx context.Context, frame pairing.BackupFrame, memory vault.Memory, vaultID ids.VaultID,
 ) (*artifacts.AccountCertificate, *account.Account, error) {
@@ -247,6 +248,10 @@ func (r *Rounds) certificateOf(
 		certificate, ownErr := r.ownCertificate(ctx, held, vaultID)
 		if ownErr != nil {
 			return nil, nil, ownErr
+		}
+
+		if !carriedOrLeftOut(frame.Certificate, certificate) {
+			return nil, nil, refuse(backup.RefusalCertificateNotCurrent)
 		}
 
 		return certificate, held, nil
@@ -334,6 +339,21 @@ func (r *Rounds) ownCertificate(
 	}
 
 	return certificate, nil
+}
+
+// carriedOrLeftOut reports whether a round start carries active, the node's
+// own active certificate, in framed, or no certificate at all. The node takes
+// part in a round of an account it holds only under its own active
+// certificate, so its attestation of the round shows the state it stands
+// on; a round under any other is refused as not current.
+func carriedOrLeftOut(framed *pairing.CertificateFrame, active *artifacts.AccountCertificate) bool {
+	if framed == nil {
+		return true
+	}
+
+	carried, err := artifacts.DecodeAccountCertificate(framed.Canonical)
+
+	return err == nil && carried.Hash() == active.Hash()
 }
 
 // certificateStill judges again, under the vault's lock, the account

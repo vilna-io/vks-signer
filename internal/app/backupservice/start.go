@@ -14,6 +14,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
+	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 )
@@ -86,6 +87,15 @@ func refusalOf(err error) (backup.Refusal, error) {
 // recovery key announcement. An error is the node's own failure, never a
 // verdict on the frame; no error text quotes the frame's bytes.
 //
+// A frame that carries a certificate above key epoch 0 other than the active
+// certificate of the node's active account row is first handed to the
+// switch of the account, in a unit of the switch's own, committed before
+// the round is judged: the node may stand on that certificate afterwards,
+// keep it as history, or stay where it was. The round is then judged from
+// the start, whatever came of it, except that a certificate the switch
+// refused refuses the round as not current. A node that holds the account
+// takes part only under its own active certificate.
+//
 // A round the node stored already is answered with its stored copy and
 // nothing is recomputed. Otherwise:
 //
@@ -113,6 +123,15 @@ func (r *Rounds) Start(ctx context.Context, frame pairing.BackupFrame) (backup.O
 		return none, err
 	}
 
+	reason, err := r.switchFirst(ctx, frame)
+	if err != nil {
+		return none, err
+	}
+
+	if reason != "" {
+		return refused(reason), nil
+	}
+
 	now := r.now().UTC().Truncate(time.Millisecond)
 
 	look, stored, err := r.firstLook(ctx, frame, self, now)
@@ -120,7 +139,7 @@ func (r *Rounds) Start(ctx context.Context, frame pairing.BackupFrame) (backup.O
 		return backup.Outcome{Answer: stored.OwnCopy, Refused: false, Reason: ""}, nil
 	}
 
-	reason, err := refusalOf(err)
+	reason, err = refusalOf(err)
 	if err != nil {
 		return none, err
 	}
@@ -130,6 +149,71 @@ func (r *Rounds) Start(ctx context.Context, frame pairing.BackupFrame) (backup.O
 	}
 
 	return r.takePart(ctx, frame, self, look, now)
+}
+
+// switchFirst hands the frame's certificate to the switch of the account
+// when it may be a later state of the account for the node: a certificate
+// above key epoch 0, which never reaches the switch at key epoch 0, that is
+// not the active certificate of an active account row the node holds. It
+// returns the refusal of the round when the switch refused the certificate.
+// A certificate that does not decode is left to the judgement, which refuses
+// it.
+func (r *Rounds) switchFirst(ctx context.Context, frame pairing.BackupFrame) (backup.Refusal, error) {
+	if frame.Certificate == nil {
+		return "", nil
+	}
+
+	certificate, err := artifacts.DecodeAccountCertificate(frame.Certificate.Canonical)
+	if err != nil || certificate.KeyEpoch == 0 {
+		return "", nil //nolint:nilerr // a frame's bytes are judged with the round, never an error of the node's.
+	}
+
+	current, err := r.standsOn(ctx, frame.AccountID, certificate.Hash())
+	if err != nil || current {
+		return "", err
+	}
+
+	switched, err := r.switches.Take(ctx, frame.AccountID, *frame.Certificate)
+	if err != nil {
+		return "", werr.Wrapf(err, "taking the round's certificate through the switch")
+	}
+
+	switch switched.Outcome {
+	case transfer.SwitchOutcomeSwitched, transfer.SwitchOutcomeStored,
+		transfer.SwitchOutcomeHistory, transfer.SwitchOutcomeNotYet:
+		return "", nil
+	case transfer.SwitchOutcomeRefused:
+		return backup.RefusalCertificateNotCurrent, nil
+	}
+
+	return "", werr.Wrapf(errorz.BackendFailure, "the switch answered a round's certificate with %q", switched.Outcome)
+}
+
+// standsOn reports whether the node holds the account active on the
+// certificate of hash.
+func (r *Rounds) standsOn(ctx context.Context, accountID ids.AccountID, hash string) (bool, error) {
+	var current bool
+
+	err := r.manager.DoConsistentRead(ctx, func(ctx context.Context) error {
+		held, found, err := r.accounts.GetByAccountID(ctx, accountID)
+		if err != nil {
+			return werr.Wrapf(err, "reading the account")
+		}
+
+		if !found {
+			return nil
+		}
+
+		activeHash, active := held.ActiveCertificateHash.Get()
+		current = held.State == account.StateActive && active && account.PrefixedHash(activeHash) == hash
+
+		return nil
+	})
+	if err != nil {
+		return false, werr.Wrapf(err, "reading the account the round names")
+	}
+
+	return current, nil
 }
 
 // takePart makes the node's copy when it publishes one and stores the

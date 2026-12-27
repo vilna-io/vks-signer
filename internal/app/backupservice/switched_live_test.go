@@ -192,23 +192,27 @@ func TestACopyFromTheLeavingHolderIsRefusedUnderTheNewCertificate(t *testing.T) 
 	require.Equal(t, sortedSeats(live.seatOf(t, alice), live.seatOf(t, live.self)), sortedSeats(seats...))
 }
 
-// A start that carries made's certificate to B after the switch runs under
-// next, as one that carries none: a node that holds the account reads its
-// own certificate and never the frame's.
-func TestARoundStartsCertificateIsIgnoredForAHeldAccount(t *testing.T) {
+// A start that carries made's certificate to B after the switch is refused
+// as not current: a node that holds the account takes part in a round only
+// under its own active certificate. Nothing is stored or answered, and a
+// certificate at key epoch 0 is never handed to the switch.
+func TestARoundStartCarryingTheAccountsEarlierCertificateIsRefused(t *testing.T) {
 	t.Parallel()
 
 	live := newSwitching(t)
 	live.switchAccount(t)
 
+	before := live.backupRows(t)
+	switcher := backupservice.NewMockSwitcher(t)
+
 	frame := live.frame(t)
 	frame.Certificate = certificateFrame(live.made.Certificate)
-	requirePublished(t, live.start(t, frame))
+	requireRefused(t, live.start(t, frame, func(p *backupservice.RoundsParams) { p.Switches = switcher }),
+		backup.RefusalCertificateNotCurrent)
 
-	round, found := live.storedRound(t, live.account.ID, frame.RoundID)
-	require.True(t, found)
-	require.Equal(t, live.next.Certificate.Hash(), round.CertificateHash)
-	require.Nil(t, round.CertificateFile)
+	_, found := live.storedRound(t, live.account.ID, frame.RoundID)
+	require.False(t, found, "the round was stored")
+	require.Equal(t, before, live.backupRows(t))
 }
 
 // Eight attested rounds under a certificate the account left do not fill
