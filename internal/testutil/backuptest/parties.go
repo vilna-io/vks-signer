@@ -36,6 +36,7 @@ type Party struct {
 	decisions  *keyprotector.APICustodian
 	identities *identityStore
 	lineages   *lineageMemory
+	dataDir    string
 }
 
 // NewParties opens n parties, sorted by signer id: a vault manifest lists its
@@ -80,7 +81,39 @@ func newParty(t *testing.T) Party {
 		decisions:  decisions,
 		identities: store,
 		lineages:   newLineageMemory(),
+		dataDir:    dataDir,
 	}
+}
+
+// Reopened is the party as a signer process started again finds it: its
+// custodians closed and opened anew over the same data directory and
+// identity, and a backend of its own. Nothing the process held in memory
+// carries over; what the party knows of its vaults' lineages, which stands
+// for what it holds outside any database, does.
+func (p Party) Reopened(t *testing.T) Party {
+	t.Helper()
+
+	cleanup := context.WithoutCancel(t.Context())
+	require.NoError(t, p.Custodian.Close(cleanup))
+	require.NoError(t, p.decisions.Close(cleanup))
+
+	custodian, err := keyprotector.OpenSigner(t.Context(), p.dataDir, p.identities)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, custodian.Close(cleanup)) })
+
+	decisions, err := keyprotector.OpenAPI(t.Context(), p.dataDir, p.identities)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, decisions.Close(cleanup)) })
+
+	identity, err := custodian.Metadata(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, p.ID, identity.SignerID, "the reopened custodian holds another identity")
+
+	reopened := p
+	reopened.Custodian, reopened.decisions = custodian, decisions
+	reopened.Backend, reopened.Identity = cbmpc.New(), identity
+
+	return reopened
 }
 
 // SignTransactionApproval signs canonical, the canonical bytes of a
