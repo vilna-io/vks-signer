@@ -194,6 +194,15 @@ var _ = [pgservertest.MaxConnections - concurrentTests*maxTestDatabases*database
 // slots bounds how many tests of one package hold throwaway databases at a
 // time.
 //
+// A slot is taken by the first New of a test and given back when that test
+// ends, which for a test with subtests is after its last subtest ends. A
+// test that holds a database therefore runs its subtests in sequence: a
+// parallel subtest waits for the testing package's parallel limit, which
+// tests waiting here for a slot can fill, while its parent keeps its slot,
+// and once every slot is held by such a parent no test moves again. A
+// subtest that creates a database takes a slot of its own, so it belongs to
+// a parent that holds none, or it is a test of its own.
+//
 //nolint:gochecknoglobals // a package-wide resource bound has no other home.
 var slots = make(chan struct{}, concurrentTests)
 

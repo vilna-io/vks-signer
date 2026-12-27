@@ -268,6 +268,8 @@ func (a accepting) otherDraft() *artifacts.AccountCertificate {
 // both pass the first look and are both signed, but one acceptance row and
 // one event exist, the other is refused, and its signature is answered to
 // no one.
+//
+//nolint:tparallel // the subtests run in turn on this test's databases: a test holding a throwaway database does not wait for parallel subtests (pgtest's slots).
 func TestTwoDraftsOfOneEpochGetOneAcceptance(t *testing.T) {
 	t.Parallel()
 
@@ -275,9 +277,8 @@ func TestTwoDraftsOfOneEpochGetOneAcceptance(t *testing.T) {
 	other := made.otherDraft()
 	require.NotEqual(t, made.draft.Hash(), other.Hash())
 
+	//nolint:paralleltest // the subtests run in turn; see above.
 	t.Run("one after the other", func(t *testing.T) {
-		t.Parallel()
-
 		party := made.kept
 		made.recordBase(t, party)
 
@@ -295,9 +296,8 @@ func TestTwoDraftsOfOneEpochGetOneAcceptance(t *testing.T) {
 		require.Equal(t, made.draft.Hash(), made.storedAcceptanceOf(t, party).CertificateHash)
 	})
 
+	//nolint:paralleltest // the subtests run in turn; see above.
 	t.Run("at once", func(t *testing.T) {
-		t.Parallel()
-
 		party := made.restoration.Kept[1]
 		made.recordBase(t, party)
 
@@ -834,6 +834,8 @@ func TestADraftOfAStateKeptAsHistoryIsAnsweredFromTheHistoryRow(t *testing.T) {
 // another certificate at that key epoch, and the draft of the certificate
 // itself, which the node never accepted, are each certificate_conflict, and
 // nothing is signed.
+//
+//nolint:tparallel // the subtests run in turn on this test's databases: a test holding a throwaway database does not wait for parallel subtests (pgtest's slots).
 func TestADraftAtAHistoryKeyEpochIsAConflictUnlessItIsTheNodesOwn(t *testing.T) {
 	t.Parallel()
 
@@ -841,13 +843,12 @@ func TestADraftAtAHistoryKeyEpochIsAConflictUnlessItIsTheNodesOwn(t *testing.T) 
 	joiner := made.world.Replace(t, made.restoration.Kept[1])
 	requireSwitchSilent(t, made.take(t, joiner), transfer.SwitchOutcomeHistory)
 
+	//nolint:paralleltest // the subtests run in turn; see above.
 	for name, draft := range map[string]*artifacts.AccountCertificate{
 		"another certificate":               made.otherDraft(),
 		"the history row's own certificate": made.draft,
 	} {
 		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-
 			signer := newCountingSigner()
 			outcome, err := made.signing(t, joiner, signer).
 				AcceptDraft(t.Context(), made.world.Account.ID, draftFrame(draft))

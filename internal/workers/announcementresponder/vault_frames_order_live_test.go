@@ -165,7 +165,7 @@ func countOf(list []ids.VaultID, vaultID ids.VaultID) int {
 
 // framesStore is one database: the table owner that seeds what earlier steps
 // of a vault's life stored, the signer process's role the worker runs under,
-// and this node.
+// and this node. Each lane of a run has a store of its own.
 type framesStore struct {
 	owner  postgres.Handle
 	worker postgres.Handle
@@ -184,7 +184,9 @@ func newFramesStore(t *testing.T) *framesStore {
 
 	config, err := pgxpool.ParseConfig(dsn.String())
 	require.NoError(t, err)
-	config.MaxConns = framesLanes + 2
+	// One lane's worker runs over this pool: four connections, the most
+	// pgtest's bound allows a login role's pool.
+	config.MaxConns = 4
 
 	pool, err := pgxpool.NewWithConfig(t.Context(), config)
 	require.NoError(t, err)
@@ -605,7 +607,8 @@ func storedOnce(memory vault.Memory, vaultHash string) (vault.Version, bool) {
 
 // ── the orders ───────────────────────────────────────────────────────────
 
-// framesLanes is how many runs go at once, each over its own vault.
+// framesLanes is how many lanes the orders are split into, each lane a node
+// with a database of its own and each run a vault of its own.
 const framesLanes = 8
 
 // frameOrders is every order of the six frames' first deliveries, 720 in
@@ -658,11 +661,13 @@ func permute(prefix []int, each func([]int)) {
 // cannot verify claimed, no fabricated or mis-kinded frame changing
 // anything, and the same state whatever the order.
 //
+// The test holds no database itself: each lane builds a node of its own, so
+// no database stays held while the lanes wait to run.
+//
 //nolint:tparallel // the runs go in parallel lanes inside one subtest, which the comparison after it waits for.
 func TestVaultFramesInEveryOrderLeaveOneConsistentChain(t *testing.T) {
 	t.Parallel()
 
-	store := newFramesStore(t)
 	orders := frameOrders()
 	require.Len(t, orders, 720)
 
@@ -673,7 +678,7 @@ func TestVaultFramesInEveryOrderLeaveOneConsistentChain(t *testing.T) {
 			t.Run(fmt.Sprintf("lane %d", lane), func(t *testing.T) {
 				t.Parallel()
 
-				runner := store.lane(t)
+				runner := newFramesStore(t).lane(t)
 
 				for index := lane; index < len(orders); index += framesLanes {
 					states[index] = runner.run(t, orders[index])
