@@ -1,6 +1,7 @@
 package transferservice_test
 
 import (
+	"bytes"
 	"context"
 	"slices"
 	"sync"
@@ -1135,8 +1136,10 @@ func (s switching) approve(t *testing.T, party *transfertest.Party, stored *tran
 	require.NoError(t, approval.Validate())
 
 	canonical := approval.Canonical()
-	encoded := artifact.Signed{Canonical: canonical, IdentitySignature: party.SignTransactionApproval(t, canonical)}.
-		Encode()
+	signature, err := party.SignTransactionApproval(t.Context(), canonical)
+	require.NoError(t, err)
+
+	encoded := artifact.Signed{Canonical: canonical, IdentitySignature: signature}.Encode()
 
 	approved := stored.Clone()
 	approved.State = transactiondomain.StateApproved
@@ -1330,4 +1333,97 @@ func TestRestartLeavesASwitchedAccountAlone(t *testing.T) {
 	require.NoError(t, restart.QuarantinePendingMaterial(t.Context()))
 	require.Equal(t, before, switchRows(t, party))
 	made.requireOnTheFinal(t, party)
+}
+
+// countingLibrary counts the own public shares the library reads.
+type countingLibrary struct {
+	transferservice.Library
+
+	mu    sync.Mutex
+	reads int
+}
+
+func (l *countingLibrary) OwnPublicShare(ctx context.Context, material mpc.Material) ([]byte, error) {
+	l.mu.Lock()
+	l.reads++
+	l.mu.Unlock()
+
+	return l.Library.OwnPublicShare(ctx, material)
+}
+
+// A kept holder with no cached own public share reads it from the share it
+// opens, finds it to be the one the final certificate names for its seat,
+// and switches: the share sealed again under the final's key epoch is the
+// one it compared.
+func TestAKeptHolderWithNoCachedShareReadsItFromTheShare(t *testing.T) {
+	t.Parallel()
+
+	made := newSwitching(t)
+	party := made.kept
+
+	_, err := party.Database.Owner.Exec(t.Context(), "DELETE FROM own_public_shares")
+	require.NoError(t, err)
+
+	params := made.world.SwitchesParams(t, party)
+	library := &countingLibrary{Library: params.Library, mu: sync.Mutex{}, reads: 0}
+	params.Library = library
+
+	requireSwitched(t, made.takeWith(t, transfertest.ComposeSwitches(t, params), made.final), made.ownIn(t, party))
+	made.requireOnTheFinal(t, party)
+	require.Equal(t, 1, library.reads, "the share's own public share was not read once")
+
+	material, found, err := postgres.NewMaterialRepo(party.Owner).
+		GetByAccountIDAndKeyEpoch(t.Context(), made.world.Account.ID, int64(made.final.KeyEpoch))
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, made.seatShare(t, party), openedOwnShare(t, party, material),
+		"the share sealed under the final's key epoch is not the one compared")
+}
+
+// A kept holder whose active share answers another key than the final
+// certificate's has no share of the certificate's state: certificate_invalid,
+// and nothing is written.
+func TestAShareOfAnotherKeySwitchesNothing(t *testing.T) {
+	t.Parallel()
+
+	made := newSwitching(t)
+	party := made.kept
+
+	other := bytes.Clone(made.final.PublicKey)
+	other[len(other)-1] ^= 0x01
+
+	_, err := party.Database.Owner.Exec(t.Context(),
+		"UPDATE key_material SET public_key = $2 WHERE account_id = $1 AND key_epoch = 0",
+		made.world.Account.ID.UUID(), other)
+	require.NoError(t, err)
+
+	before := switchRows(t, party)
+
+	requireSwitchRefused(t, made.take(t, party), transfer.ReasonCertificateInvalid)
+	require.Equal(t, before, switchRows(t, party))
+}
+
+// The unit judges the acceptance row it reads under its lock, not the one
+// the first look read: a mark above the final's key epoch at the first look,
+// moved by the owner to the final's key epoch under another certificate
+// before the unit, is certificate_conflict, and nothing is written.
+func TestTheUnitJudgesAMarkThatMovedFromAboveTheKeyEpoch(t *testing.T) {
+	t.Parallel()
+
+	made := newSwitching(t)
+	party := made.kept
+	made.raiseMark(t, party, made.final.KeyEpoch+1)
+
+	before := switchRows(t, party)
+	custody := &switchCustody{}
+	custody.sealed = func(ctx context.Context) {
+		_, err := party.Database.Owner.Exec(ctx,
+			"UPDATE account_acceptances SET key_epoch = $2, certificate_hash = $3 WHERE account_id = $1",
+			made.world.Account.ID.UUID(), int64(made.final.KeyEpoch), "sha256:"+hexOf("e"))
+		require.NoError(t, err)
+	}
+
+	requireSwitchRefused(t, made.takeWith(t, made.watching(t, party, custody), made.final),
+		transfer.ReasonCertificateConflict)
+	requireRowsBut(t, before, switchRows(t, party), "account_acceptances")
 }

@@ -86,14 +86,9 @@ func newParty(t *testing.T) Party {
 // SignTransactionApproval signs canonical, the canonical bytes of a
 // transaction approval, with the party's API custodian, as the node signs
 // its managers' approval of a transaction.
-func (p Party) SignTransactionApproval(t *testing.T, canonical []byte) []byte {
-	t.Helper()
-
-	signature, err := p.decisions.SignTransactionDecisionCanonical(t.Context(),
-		domainsigner.TransactionDecisionCanonical(canonical))
-	require.NoError(t, err)
-
-	return signature
+func (p Party) SignTransactionApproval(ctx context.Context, canonical []byte) ([]byte, error) {
+	//nolint:wrapcheck // the caller asserts the error.
+	return p.decisions.SignTransactionDecisionCanonical(ctx, domainsigner.TransactionDecisionCanonical(canonical))
 }
 
 // createShare runs the party's side of a key generation on its own backend.

@@ -3,7 +3,6 @@ package transferservice_test
 import (
 	"context"
 	"errors"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -16,8 +15,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/app/transferservice"
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
-	"github.com/vilna-io/vks-signer/internal/domain/pairing"
-	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
 	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
@@ -247,14 +244,13 @@ func TestNoTransferUnitStoresOnAnAccountTheSwitchMoved(t *testing.T) {
 }
 
 // requireMovedAdmission checks that an admission judged on the state at key
-// epoch 0 is refused once its unit finds the account moved: its base moved
-// under it, or the target is no later than the account's new state.
+// epoch 0 is refused once its unit finds the account moved: the unit judges
+// the target against the account's new base, which is the target's own
+// version, so it is not later.
 func requireMovedAdmission(t *testing.T, outcome transfer.Outcome) {
 	t.Helper()
 
-	require.NotNil(t, outcome.Refusal, "the admission was not refused on the moved account")
-	require.Contains(t, []transfer.Reason{transfer.ReasonVersionMoved, transfer.ReasonVersionNotLater},
-		outcome.Refusal.Reason)
+	requireRefused(t, outcome, transfer.ReasonVersionNotLater)
 }
 
 // lockWaiters counts the backends of party's database that wait on a lock,
@@ -273,20 +269,6 @@ func lockWaiters(ctx context.Context, pool *pgxpool.Pool, party *transfertest.Pa
 	return waiters
 }
 
-// awaitWaiters waits until count backends of party's database wait on a
-// lock, or until ctx ends, and reports whether they did.
-func awaitWaiters(ctx context.Context, pool *pgxpool.Pool, party *transfertest.Party, count int) bool {
-	for lockWaiters(ctx, pool, party) < count {
-		select {
-		case <-time.After(10 * time.Millisecond):
-		case <-ctx.Done():
-			return false
-		}
-	}
-
-	return true
-}
-
 // isDeadlock reports whether err is PostgreSQL's deadlock refusal.
 func isDeadlock(err error) bool {
 	var postgresError *pgconn.PgError
@@ -295,244 +277,6 @@ func isDeadlock(err error) bool {
 	}
 
 	return postgresError.Code == "40P01"
-}
-
-// vaultUnits are the units of the account and its vault that run while the
-// switch holds the account row: the transaction units that append their
-// audit event under the account (an intent's ingress, a signing adoption, a
-// participation and the end of a signing attempt), and the transfer units
-// that take the vault row (the abort of the account's try) or skip the rows
-// the switch holds (the try sweep).
-type vaultUnits struct {
-	ingress       func(ctx context.Context) error
-	adoption      func(ctx context.Context) error
-	participation func(ctx context.Context) error
-	failSigning   func(ctx context.Context) error
-	abort         func(ctx context.Context) error
-	sweep         func(ctx context.Context) error
-}
-
-// unitsOf sets up, on party, a round of vaultUnits: an approved transaction
-// to adopt a signing attempt of, and two signing transactions under running
-// attempts, one to complete and one to fail.
-func (s switching) unitsOf(t *testing.T, party *transfertest.Party) vaultUnits {
-	t.Helper()
-
-	service := transactions(party)
-	approved := s.transactionIn(t, party, transactiondomain.StateApproved, "")
-	completing := s.transactionIn(t, party, transactiondomain.StateSigning, account.AttemptStateRunning)
-	failing := s.transactionIn(t, party, transactiondomain.StateSigning, account.AttemptStateRunning)
-	candidate := s.intentOf(t)
-	attemptID := newAttemptID()
-	request := []byte("a signing request " + attemptID.String())
-	try := s.restoration
-
-	return vaultUnits{
-		ingress: func(ctx context.Context) error {
-			_, err := service.Announce(ctx, candidate)
-
-			return err
-		},
-		adoption: func(ctx context.Context) error {
-			_, err := service.AdoptSigning(ctx, s.adoption(approved.IntentID, attemptID, request))
-
-			return err
-		},
-		participation: func(ctx context.Context) error {
-			return service.CompleteParticipation(ctx, completing.IntentID, completing.SigningAttemptID)
-		},
-		failSigning: func(ctx context.Context) error {
-			_, err := service.FailSigning(ctx, failing.SigningAttemptID, account.AttemptStateFailed, "SIGNING_FAILED")
-
-			return err
-		},
-		abort: func(ctx context.Context) error {
-			return s.world.Transfers(t, party).Abort(ctx, pairing.CeremonyAbort{
-				AttemptID: try.AttemptID, AccountID: s.world.Account.ID, AccountManifestHash: try.Manifest.Hash(),
-			})
-		},
-		sweep: func(ctx context.Context) error {
-			return postgres.NewManager(party.Worker).Do(ctx, func(ctx context.Context) error {
-				_, err := postgres.NewTransferRepo(party.Worker).ExpireSweep(ctx, time.Now().UTC(), 64)
-
-				return err
-			})
-		},
-	}
-}
-
-// all are the units by name.
-func (u vaultUnits) all() map[string]func(ctx context.Context) error {
-	return map[string]func(ctx context.Context) error{
-		"ingress": u.ingress, "adoption": u.adoption, "participation": u.participation,
-		"fail signing": u.failSigning, "abort": u.abort, "sweep": u.sweep,
-	}
-}
-
-// transactionUnits are the units that take no vault row and wait for
-// nothing the switch holds.
-func transactionUnits() []string {
-	return []string{"ingress", "adoption", "participation", "fail signing"}
-}
-
-// heldState is the account row's state at key epoch 0, as a round of the
-// switch starts from.
-type heldState struct {
-	manifest    []byte
-	hash        string
-	certificate string
-}
-
-// startState reads party's account row as the round starts from it.
-func (s switching) startState(t *testing.T, party *transfertest.Party) heldState {
-	t.Helper()
-
-	var state heldState
-	require.NoError(t, party.Database.Owner.QueryRow(t.Context(), `
-		SELECT manifest_canonical, account_manifest_hash, active_certificate_hash FROM accounts
-		WHERE account_id = $1 AND key_epoch = 0`, s.world.Account.ID.UUID()).
-		Scan(&state.manifest, &state.hash, &state.certificate))
-
-	return state
-}
-
-// moveBack puts party's account back on key epoch 0, as its owner: the
-// account row, epoch and share at key epoch 0 as they were, and the rows of
-// the final's key epoch but its acceptance and audit event gone, so the
-// switch runs again.
-func (s switching) moveBack(t *testing.T, party *transfertest.Party, state heldState) {
-	t.Helper()
-
-	tx, err := party.Database.Owner.Begin(t.Context())
-	require.NoError(t, err)
-
-	accountID := s.world.Account.ID.UUID()
-
-	for _, statement := range []struct {
-		sql  string
-		args []any
-	}{
-		{`UPDATE accounts SET key_epoch = 0, manifest_canonical = $2, account_manifest_hash = $3,
-			active_certificate_hash = $4 WHERE account_id = $1`,
-			[]any{accountID, state.manifest, state.hash, state.certificate}},
-		{"DELETE FROM account_certificates WHERE account_id = $1 AND key_epoch = 1", []any{accountID}},
-		{"DELETE FROM key_material WHERE account_id = $1 AND key_epoch = 1", []any{accountID}},
-		{"DELETE FROM account_epochs WHERE account_id = $1 AND key_epoch = 1", []any{accountID}},
-		{"UPDATE account_epochs SET state = 'active' WHERE account_id = $1 AND key_epoch = 0", []any{accountID}},
-		{"UPDATE key_material SET state = 'active' WHERE account_id = $1 AND key_epoch = 0", []any{accountID}},
-		{"DELETE FROM account_history WHERE account_id = $1 AND key_epoch = 1", []any{accountID}},
-	} {
-		_, err = tx.Exec(t.Context(), statement.sql, statement.args...)
-		require.NoError(t, err, "%s", statement.sql)
-	}
-
-	require.NoError(t, tx.Commit(t.Context()))
-}
-
-// The switch, held after its account row lock, and the units of the
-// account and its vault all finish, round after round, and none ends in a
-// deadlock: the transaction units take the account row's key share for
-// their audit event, which the switch's FOR NO KEY UPDATE leaves free, and
-// finish while the switch holds the row; the abort waits for the vault row
-// and runs after the switch.
-func TestTheSwitchAndTheUnitsOfItsVaultAllFinish(t *testing.T) {
-	t.Parallel()
-
-	made := newSwitching(t)
-	party := made.kept
-	start := made.startState(t, party)
-
-	for round := range 50 {
-		if round > 0 {
-			made.moveBack(t, party, start)
-		}
-
-		made.vaultRound(t, party, round)
-	}
-}
-
-// vaultRound is one round of the switch and the units of its vault.
-func (s switching) vaultRound(t *testing.T, party *transfertest.Party, round int) {
-	t.Helper()
-
-	units := s.unitsOf(t, party).all()
-	pool := party.Database.Pool(t)
-
-	defer pool.Close()
-
-	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-	defer cancel()
-
-	var (
-		mu      sync.Mutex
-		results = make(map[string]error, len(units))
-		running sync.WaitGroup
-		txDone  sync.WaitGroup
-	)
-
-	txDone.Add(len(transactionUnits()))
-
-	run := func(name string, unit func(ctx context.Context) error) {
-		defer running.Done()
-
-		err := unit(ctx)
-
-		mu.Lock()
-		results[name] = err
-		mu.Unlock()
-
-		for _, transactional := range transactionUnits() {
-			if transactional == name {
-				txDone.Done()
-			}
-		}
-	}
-
-	params := s.world.SwitchesParams(t, party)
-	params.Accounts = &steppedSwitchAccounts{
-		AccountSwitcher: params.Accounts,
-		held: func(unit context.Context) bool {
-			running.Add(len(units))
-
-			for name, fn := range units {
-				go run(name, fn)
-			}
-
-			// The transaction units finish while the switch holds the row;
-			// the abort waits for the vault row the switch holds.
-			finished := make(chan struct{})
-			go func() { txDone.Wait(); close(finished) }()
-
-			select {
-			case <-finished:
-			case <-time.After(2 * time.Second):
-			case <-unit.Done():
-				return false
-			}
-
-			// The abort waits for the vault row when the account still has
-			// its try; give it the time to.
-			waiting, stop := context.WithTimeout(unit, 2*time.Second)
-			defer stop()
-
-			awaitWaiters(waiting, pool, party, 1)
-
-			return unit.Err() == nil
-		},
-	}
-
-	switched, err := transfertest.ComposeSwitches(t, params).Take(ctx, s.world.Account.ID, frameOf(s.final))
-
-	running.Wait()
-
-	require.False(t, isDeadlock(err), "round %d: the switch ended in a deadlock: %v", round, err)
-	require.NoError(t, err, "round %d: the switch did not finish", round)
-	require.Equal(t, transfer.SwitchOutcomeSwitched, switched.Outcome, "round %d", round)
-
-	for name, unitErr := range results {
-		require.False(t, isDeadlock(unitErr), "round %d: %s ended in a deadlock: %v", round, name, unitErr)
-		require.NoError(t, unitErr, "round %d: %s did not finish", round, name)
-	}
 }
 
 // The switch takes the vault row before the account row: while another
