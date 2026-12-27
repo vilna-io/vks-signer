@@ -1,6 +1,7 @@
 package account_test
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -692,6 +693,10 @@ func TestTheSwitchMovesAnAccountForwardOnly(t *testing.T) {
 	manifest := validManifest()
 	otherFormat := manifest
 	otherFormat.AddressFormat = protocol.AddressFormatTron
+	otherAccount := manifest
+	otherAccount.AccountID = uuid.Must(uuid.NewV7())
+	otherSuite := manifest
+	otherSuite.Protocol.Suite = protocol.SuiteCBMPCEddsaMPACv1
 
 	cases := []struct {
 		name     string
@@ -714,6 +719,21 @@ func TestTheSwitchMovesAnAccountForwardOnly(t *testing.T) {
 			account.StateActive,
 			0,
 			projectionAt(vaultID, otherFormat, 3),
+			account.ErrSwitchRefused,
+		},
+		{"another account", account.StateActive, 0, projectionAt(vaultID, otherAccount, 3), account.ErrSwitchRefused},
+		{"another suite", account.StateActive, 0, projectionAt(vaultID, otherSuite, 3), account.ErrSwitchRefused},
+		{"failed to key epoch 0", account.StateFailed, 0, projectionAt(vaultID, manifest, 0), account.ErrSwitchRefused},
+		{
+			"provisioning to key epoch 0", account.StateProvisioning, 0, projectionAt(vaultID, manifest, 0),
+			account.ErrSwitchRefused,
+		},
+		{
+			"failed past the int64 range", account.StateFailed, 0, projectionAt(vaultID, manifest, math.MaxInt64+1),
+			account.ErrSwitchRefused,
+		},
+		{
+			"active past the int64 range", account.StateActive, 0, projectionAt(vaultID, manifest, math.MaxInt64+1),
 			account.ErrSwitchRefused,
 		},
 	}

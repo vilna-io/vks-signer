@@ -179,10 +179,12 @@ type Projection struct {
 //
 // The row's vault, address format and suite are columns the signer process
 // cannot update, so a state of another vault, address format or suite, or of
-// another account, is refused. An active row moves only to a greater key
-// epoch: the rule is checked here rather than in the table, which keeps
-// active an end for every other command. A failed or provisioning row is
-// asked of the table, which leads both to active.
+// another account, is refused. The switch takes a key epoch of 1 or more
+// that a row's key_epoch column can hold, whatever the row's state. An
+// active row moves only to a greater key epoch: the rule is checked here
+// rather than in the table, which keeps active an end for every other
+// command. A failed or provisioning row is asked of the table, which leads
+// both to active.
 func (a *Account) Switch(to Projection, now time.Time) error {
 	switch {
 	case ids.AccountID(to.Manifest.AccountID) != a.AccountID:
@@ -196,8 +198,12 @@ func (a *Account) Switch(to Projection, now time.Time) error {
 		return werr.Wrapf(ErrSwitchRefused, "the state is of suite %s, not %s", to.Manifest.Protocol.Suite, a.Suite)
 	}
 
+	if to.Manifest.KeyEpoch == 0 || to.Manifest.KeyEpoch > math.MaxInt64 {
+		return werr.Wrapf(ErrSwitchRefused, "the switch does not take key epoch %d", to.Manifest.KeyEpoch)
+	}
+
 	if a.State == StateActive {
-		if to.Manifest.KeyEpoch > math.MaxInt64 || a.KeyEpoch >= int64(to.Manifest.KeyEpoch) {
+		if a.KeyEpoch >= int64(to.Manifest.KeyEpoch) {
 			return werr.Wrapf(ErrSwitchRefused, "an active account at key epoch %d does not move to key epoch %d",
 				a.KeyEpoch, to.Manifest.KeyEpoch)
 		}

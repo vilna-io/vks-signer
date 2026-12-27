@@ -322,3 +322,16 @@ func TestASigningTransactionMayFail(t *testing.T) {
 	require.ErrorIs(t, refused.Fail(transaction.ReasonIntentInvalid, signingInstant()), transition.ErrForbidden)
 	require.Equal(t, transaction.StateSigning, refused.State)
 }
+
+// An undecided row closed for a key epoch change carries no decision, as an
+// ingress refusal does, and is still not one: its code is the closure's.
+func TestAnUndecidedRowClosedForAKeyEpochIsNotAnIngressRefusal(t *testing.T) {
+	t.Parallel()
+
+	value := transactionIn(transaction.StatePendingDecision)
+
+	require.NoError(t, value.CloseForKeyEpoch(signingInstant()))
+	require.Equal(t, transaction.StateFailed, value.State)
+	require.Nil(t, value.Decision)
+	require.False(t, value.RefusedAtIngress(), "a closure for a key epoch change was read as an ingress refusal")
+}

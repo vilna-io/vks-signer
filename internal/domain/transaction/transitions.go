@@ -204,6 +204,11 @@ func (t *Transaction) CloseForKeyEpoch(now time.Time) error {
 // reads it to answer a redelivery from the record, without asking the chain
 // family about bytes it has already refused.
 //
+// A row closed for a key epoch change before any manager decided it carries
+// no decision either, and is not an ingress refusal: its code says the
+// account moved on, not that the intent was invalid, so the predicate
+// leaves it out by its reason.
+//
 // The reason is part of the predicate rather than an assumption its callers
 // make: what they answer the Hub with is the recorded code, so a row that
 // carries none is not a refusal they can answer FROM. The storage CHECK
@@ -212,7 +217,8 @@ func (t *Transaction) CloseForKeyEpoch(now time.Time) error {
 // double that yields such a row is answered here instead of dereferencing a
 // nil pointer on the Hub-facing ingress.
 func (t *Transaction) RefusedAtIngress() bool {
-	return t != nil && t.State == StateFailed && t.Decision == nil && t.FailureCode.Valid
+	return t != nil && t.State == StateFailed && t.Decision == nil && t.FailureCode.Valid &&
+		t.FailureCode.Val != ReasonKeyEpochChanged
 }
 
 // AwaitingDecision reports whether the manager may still decide this
