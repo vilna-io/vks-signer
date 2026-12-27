@@ -136,5 +136,29 @@ func TestTheAcceptedKeyNamesTheAccountTheEpochAndTheCertificate(t *testing.T) {
 	}
 }
 
+// The key the node's switch of an account is recorded under names the
+// account, the key epoch and the certificate, each a fact of its own, and no
+// key of another event: an acceptance of the same certificate included.
+func TestTheSwitchedKeyNamesTheAccountTheEpochAndTheCertificate(t *testing.T) {
+	t.Parallel()
+
+	accountID := ids.AccountID(uuid.Must(uuid.NewV7()))
+	certificate := "sha256:" + hexOf("a")
+
+	base := transferservice.SwitchedKey(accountID, 1, certificate)
+	require.Regexp(t, `^sha256:[0-9a-f]{64}$`, base, "a key is a payload hash the audit chain stores")
+	require.Equal(t, base, transferservice.SwitchedKey(accountID, 1, certificate))
+	require.NotEqual(t, transferservice.AcceptedKey(accountID, 1, certificate), base,
+		"a switch is recorded under a key of its own")
+
+	for name, changed := range map[string]string{
+		"another account":     transferservice.SwitchedKey(ids.AccountID(uuid.Must(uuid.NewV7())), 1, certificate),
+		"another epoch":       transferservice.SwitchedKey(accountID, 2, certificate),
+		"another certificate": transferservice.SwitchedKey(accountID, 1, "sha256:"+hexOf("b")),
+	} {
+		require.NotEqual(t, base, changed, "%s gives a key of its own", name)
+	}
+}
+
 // hexOf is 64 hex characters made of one repeated digit.
 func hexOf(digit string) string { return strings.Repeat(digit, 64) }

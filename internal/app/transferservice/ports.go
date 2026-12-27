@@ -61,6 +61,87 @@ type AccountReader interface {
 	CountNonterminal(ctx context.Context) (int64, error)
 }
 
+// AccountSwitcher reads and writes the account row the switch moves.
+// GetNoKeyLock locks the row FOR NO KEY UPDATE for the rest of the caller's
+// unit, after the vault row lock and, when the caller may insert the row,
+// the settings row lock; false when there is none, and nothing is locked.
+// InsertActive inserts a seat's new holder's row active, and reports false
+// when a row of the account exists. Switch rewrites the row to the state the
+// account holds from the key epoch and state the caller judged under its
+// lock, and reports how many rows it rewrote. The writes run inside the
+// caller's unit.
+//
+// Implemented by internal/infrastructure/postgres.AccountRepo.
+type AccountSwitcher interface {
+	GetByAccountID(ctx context.Context, accountID ids.AccountID) (*account.Account, bool, error)
+	GetNoKeyLock(ctx context.Context, accountID ids.AccountID) (*account.Account, bool, error)
+	InsertActive(ctx context.Context, value *account.Account) (bool, error)
+	Switch(
+		ctx context.Context, value *account.Account, expectedKeyEpoch int64, expectedState account.State,
+	) (int64, error)
+}
+
+// EpochWriter reads and writes the account's epoch rows the switch retires,
+// closes and inserts, inside the caller's unit and without a row lock: each
+// write is an update that changes no key. Insert reports false when the
+// epoch exists; Close fails every open epoch of the account under reason.
+//
+// Implemented by internal/infrastructure/postgres.EpochRepo.
+type EpochWriter interface {
+	GetByAccountIDAndKeyEpoch(
+		ctx context.Context, accountID ids.AccountID, keyEpoch int64,
+	) (*account.Epoch, bool, error)
+	Insert(ctx context.Context, value *account.Epoch) (bool, error)
+	UpdateState(ctx context.Context, value *account.Epoch) (int64, error)
+	Close(ctx context.Context, accountID ids.AccountID, reason string, updatedAt time.Time) (int64, error)
+}
+
+// MaterialWriter is Materials with the writes of the switch, inside the
+// caller's unit and without a row lock: Insert reports false when the key
+// epoch holds a share already, UpdateState retires one and Abandon
+// abandons the account's pending shares.
+//
+// Implemented by internal/infrastructure/postgres.MaterialRepo.
+type MaterialWriter interface {
+	Materials
+	Insert(ctx context.Context, value *account.Material) (bool, error)
+	UpdateState(ctx context.Context, value *account.Material) (int64, error)
+	Abandon(ctx context.Context, accountID ids.AccountID, updatedAt time.Time) (int64, error)
+}
+
+// CertificateWriter is Certificates with the insert of the switch, inside
+// the caller's unit; false when the key epoch holds a certificate row.
+//
+// Implemented by internal/infrastructure/postgres.CertificateRepo.
+type CertificateWriter interface {
+	Certificates
+	Insert(ctx context.Context, value *account.Certificate) (bool, error)
+}
+
+// TransactionCloser closes, inside the switch's unit, the account's
+// transactions bound to a key epoch other than the one it moves to:
+// FailOfOtherEpochs the undecided and approved ones, and
+// FailSigningOfOtherEpochs the signing ones whose attempt ended without
+// success. Each reports how many it closed.
+//
+// Implemented by internal/infrastructure/postgres.TransactionRepo.
+type TransactionCloser interface {
+	FailOfOtherEpochs(
+		ctx context.Context, accountID ids.AccountID, keyEpoch int64, code string, now time.Time,
+	) (int64, error)
+	FailSigningOfOtherEpochs(
+		ctx context.Context, accountID ids.AccountID, keyEpoch int64, code string, now time.Time,
+	) (int64, error)
+}
+
+// HistoryRecorder keeps a final certificate as the history of an account in
+// a unit of its own, and answers what that came to.
+//
+// Implemented by Histories.
+type HistoryRecorder interface {
+	Record(ctx context.Context, accountID ids.AccountID, frame pairing.CertificateFrame) (transfer.Recorded, error)
+}
+
 // Materials reads the node's sealed share of an account at a key epoch;
 // false when it holds none.
 //
@@ -175,7 +256,10 @@ type TryStore interface {
 // which the unit runs no further statement. Restored reads the account's
 // restored share and LockRestored locks its row as well; false when there is
 // none. Detach detaches the share of the try with the attempt from it and
-// reports false when the account holds no share of that attempt.
+// reports false when the account holds no share of that attempt. Consume
+// deletes the account's attested share under the sealed hash, the one the
+// switch sealed again as the account's key material, and reports false when
+// the account holds none under it.
 //
 // Implemented by internal/infrastructure/postgres.TransferRepo.
 type RestoreStore interface {
@@ -191,6 +275,7 @@ type RestoreStore interface {
 	Restored(ctx context.Context, accountID ids.AccountID) (*transfer.RestoredShare, bool, error)
 	LockRestored(ctx context.Context, accountID ids.AccountID) (*transfer.RestoredShare, bool, error)
 	Detach(ctx context.Context, accountID ids.AccountID, attemptID ids.AttemptID) (bool, error)
+	Consume(ctx context.Context, accountID ids.AccountID, sealedHash string) (bool, error)
 }
 
 // OwnShares caches the node's own public share of an account at the key

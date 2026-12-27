@@ -8,15 +8,17 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 )
 
-// The reasons are the texts of log lines and error frames, and the roles and
-// recording outcomes are stored and compared by their text: each value is
-// fixed, so a renamed constant cannot change what a peer or a stored row
-// reads.
+// The reasons are the texts of log lines and error frames, and the roles,
+// the recording outcomes and the switch outcomes are stored and compared by
+// their text: each value is fixed, so a renamed constant cannot change what
+// a peer or a stored row reads.
 func TestTheTransferVocabularyIsFixed(t *testing.T) {
 	t.Parallel()
 
 	require.Equal(t, []transfer.Role{"kept", "new"}, transfer.RoleValues())
 	require.Equal(t, []transfer.Recorded{"stored", "repeated", "refused", "not_yet"}, transfer.RecordedValues())
+	require.Equal(t, []transfer.SwitchOutcome{"switched", "stored", "history", "not_yet", "refused"},
+		transfer.SwitchOutcomeValues())
 	require.Equal(t, []transfer.Reason{
 		"expired", "account_mismatch", "manifest_invalid", "base_not_yet", "base_invalid",
 		"restored_vault", "version_not_yet", "version_not_current", "no_seat",

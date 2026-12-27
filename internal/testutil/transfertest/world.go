@@ -441,6 +441,55 @@ func Compose(t *testing.T, params transferservice.TransfersParams) *transferserv
 	return transfers
 }
 
+// SwitchesParams is what the signer process composes party's switch of
+// accounts to a later certificate with, over its database under the signer
+// process's role, its own backend and its own restore custodian. A test may
+// change any of it before it composes the service.
+func (w *World) SwitchesParams(t *testing.T, party *Party) transferservice.SwitchesParams {
+	t.Helper()
+
+	return transferservice.SwitchesParams{
+		Manager:      postgres.NewManager(party.Worker),
+		Vaults:       postgres.NewVaultRepo(party.Worker),
+		Versions:     postgres.NewVaultVersionRepo(party.Worker),
+		Accounts:     postgres.NewAccountRepo(party.Worker),
+		Epochs:       postgres.NewEpochRepo(party.Worker),
+		Materials:    postgres.NewMaterialRepo(party.Worker),
+		Certificates: postgres.NewCertificateRepo(party.Worker),
+		Acceptances:  postgres.NewAcceptanceRepo(party.Worker),
+		Histories:    postgres.NewHistoryRepo(party.Worker),
+		Recorder:     w.Histories(t, party),
+		Tries:        postgres.NewTransferRepo(party.Worker),
+		Restores:     postgres.NewTransferRepo(party.Worker),
+		OwnShares:    postgres.NewOwnShareRepo(party.Worker),
+		Transactions: postgres.NewTransactionRepo(party.Worker),
+		Settings:     postgres.NewSettingsRepo(party.Worker),
+		Library:      party.Backend,
+		Custody:      party.Custodian.Restore(),
+		Auditor:      auditservice.NewChain(postgres.NewAuditEventRepo(party.Worker), party.Custodian),
+		Signer:       party.Custodian,
+		Chains:       Chains(),
+		Now:          func() time.Time { return time.Now().UTC() },
+	}
+}
+
+// Switches composes party's switch of accounts as the signer process does.
+func (w *World) Switches(t *testing.T, party *Party) *transferservice.Switches {
+	t.Helper()
+
+	return ComposeSwitches(t, w.SwitchesParams(t, party))
+}
+
+// ComposeSwitches composes the switch params says.
+func ComposeSwitches(t *testing.T, params transferservice.SwitchesParams) *transferservice.Switches {
+	t.Helper()
+
+	switches, err := transferservice.NewSwitches(params)
+	require.NoError(t, err)
+
+	return switches
+}
+
 // Directory answers every party's keys as the party's own identity holds
 // them: an honest hub's directory.
 func (w *World) Directory() *Directory {

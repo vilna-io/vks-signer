@@ -346,9 +346,8 @@ only that the three key attestation columns are set together, so that a try
 of role `new` can hold a key attestation signed from such a share without a
 restore attestation of its own. `audit_events_once_fact_idx` replaces
 `audit_events_once_payload_idx` and also covers the
-`transfer_certificate_accepted` events and `account_switched`, a type the
-index names and this build does not write; the partial index
-`account_acceptances_successor_idx` serves the account count's read of
+`transfer_certificate_accepted` and `account_switched` events; the partial
+index `account_acceptances_successor_idx` serves the account count's read of
 acceptances above key epoch 0. It adds `account_acceptance_counts`, the
 count of the node's acceptances of each account above key epoch 0: one row
 per account (the primary key), with no reference to accounts, holding 1 to

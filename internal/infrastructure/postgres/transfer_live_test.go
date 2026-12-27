@@ -415,9 +415,9 @@ func TestTheOncePerFactTypesAreTheIndexedOnes(t *testing.T) {
 		"the index predicate and the statement's type list name different types")
 }
 
-// The lookup of each once-per-fact type, the two this schema indexes ahead
-// of their writers included, is served by audit_events_once_fact_idx: the
-// statement's type list is the index predicate, so every plan can use it.
+// The lookup of each once-per-fact type is served by
+// audit_events_once_fact_idx: the statement's type list is the index
+// predicate, so every plan can use it.
 func TestTheOnceIndexServesTheTransferEvents(t *testing.T) {
 	t.Parallel()
 
