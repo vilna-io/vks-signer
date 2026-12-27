@@ -214,7 +214,7 @@ func (r *TransferRepo) AttestKey(
 
 // PutAnswer stores an answer and reports whether it did: false when the try
 // already has an answer for the seat, which is left as it is. An answer that
-// names an attempt no stored try of the account and key epoch holds is
+// names an attempt the account's stored try does not hold is
 // transfer.ErrTryGone and stores nothing; the unit cannot run further
 // statements and the caller ends it.
 func (r *TransferRepo) PutAnswer(ctx context.Context, a transfer.Answer) (bool, error) {
@@ -268,8 +268,8 @@ func (r *TransferRepo) Answer(
 // holds, if any. The share it holds belongs to the account's one try, the
 // try the next share names, so the attestations stand. A share an
 // acceptance attests is never replaced: transfer.ErrShareAttested, and the
-// stored share stays as it is. A share that names an attempt no stored try
-// of the account and key epoch holds is transfer.ErrTryGone and stores
+// stored share stays as it is. A share that names an attempt the account's
+// stored try does not hold is transfer.ErrTryGone and stores
 // nothing; the unit cannot run further statements and the caller ends it.
 // It runs inside the caller's unit, after the caller locked the account's
 // try row.
@@ -289,9 +289,15 @@ func (r *TransferRepo) PutRestored(ctx context.Context, share transfer.RestoredS
 	}
 
 	if found {
-		_, err = r.sql.RestoredShareDelete(ctx, r.TxClient(ctx), previous.AccountID.UUID())
-		if err != nil {
-			return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "deleting a replaced restored share")
+		deleted, deleteErr := r.sql.RestoredShareDelete(ctx, r.TxClient(ctx), previous.AccountID.UUID())
+		if deleteErr != nil {
+			return werr.Wrapf(errors.Join(errorz.StorageFailure, deleteErr), "deleting a replaced restored share")
+		}
+
+		// The statement deletes no detached share: one detached since the
+		// read above is attested, and stays.
+		if deleted == 0 {
+			return werr.Wrapf(transfer.ErrShareAttested, "storing a restored share")
 		}
 	}
 

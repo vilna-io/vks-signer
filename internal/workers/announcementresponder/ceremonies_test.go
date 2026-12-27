@@ -950,7 +950,7 @@ func (f *fakeTransfers) Abort(_ context.Context, abort pairing.CeremonyAbort) er
 	return f.abortErr
 }
 
-func (f *fakeTransfers) RecordBase(_ context.Context, accountID ids.AccountID, frame pairing.CertificateFrame) error {
+func (f *fakeTransfers) RecordHeld(_ context.Context, accountID ids.AccountID, frame pairing.CertificateFrame) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 

@@ -13,10 +13,11 @@ const MaxAcceptanceBytes = 2048
 // MaxAcceptancesPerCount is the most acceptances of one account above key
 // epoch 0 the node signs within one count's life. It bounds the audit
 // chain, which gains one event per acceptance, and how fast a hub that
-// colludes with one holder can raise the node's mark: each acceptance raises
-// it by at most SpentEpochReach plus TransferEpochWindow, so 16 of them in
-// AcceptanceCountLifetime raise it by at most 16 × (2^32 + 16), and the
-// greatest storable key epoch stays out of reach for millions of years.
+// colludes with one holder can raise the node's mark: on that holder's word
+// one acceptance raises it by at most SpentEpochReach plus
+// TransferEpochWindow, so 16 of them in AcceptanceCountLifetime raise it by
+// at most 16 × (2^32 + 16), and the greatest storable key epoch stays out
+// of reach for millions of years.
 const MaxAcceptancesPerCount = 16
 
 // AcceptanceCountLifetime is how long the count of an account's acceptances

@@ -138,7 +138,7 @@ type Settings interface {
 // the try has an answer for the seat already, which stays as it was stored;
 // transfer.ErrTryGone when no stored try holds the answer's attempt, after
 // which the unit runs no further statement. Answer reads the answer for a
-// seat of the try of an account and key epoch; false when there is none.
+// seat of the account's try at a key epoch; false when there is none.
 //
 // Implemented by internal/infrastructure/postgres.TransferRepo.
 type TryStore interface {

@@ -15,10 +15,13 @@ import (
 const restoredShareDelete = `-- name: RestoredShareDelete :execrows
 DELETE FROM restored_shares
 WHERE account_id = $1
+  AND attempt_id IS NOT NULL
 `
 
-// A later restore of the account replaces its share: the unit deletes the
-// one it holds before it stores the next.
+// A later restore of the account's one try replaces the share that try
+// holds: the unit deletes it before it stores the next. A share detached
+// from its try, which an acceptance attests, is never deleted here,
+// whatever the caller read before.
 func (q *Queries) RestoredShareDelete(ctx context.Context, db DBTX, accountID uuid.UUID) (int64, error) {
 	result, err := db.Exec(ctx, restoredShareDelete, accountID)
 	if err != nil {

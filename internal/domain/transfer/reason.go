@@ -65,8 +65,8 @@ package transfer
 //     version that contains the node;
 //   - quorum_used: the try already holds a self-test for the quorum under
 //     another attempt;
-//   - self_test_limit: the node ran as many self-tests of the account and key
-//     epoch as it may;
+//   - self_test_limit: the node ran as many self-tests of the account as it
+//     may within the count's life;
 //   - proof_invalid: a proof of a spent key epoch does not decode, names
 //     another account, is signed by no holder of the target version, repeats
 //     a holder or does not verify;

@@ -24,8 +24,8 @@ import (
 )
 
 // Transfers admits the tries of transfers of existing accounts to a later
-// version of their vault: a try of the node's own for one account and key
-// epoch, without key generation, for an account it holds and for one it
+// version of their vault: one try of the node's own per account, at the
+// key epoch the hub names, without key generation, for an account it holds and for one it
 // holds only the history of. As an issuer it answers a request for its part
 // of a restore of a seat of such a try.
 //
@@ -70,7 +70,8 @@ type TransfersParams struct {
 	Acceptances Acceptances
 	Histories   HistoryStore
 	// Recorder keeps the certificate a request carries as the history of an
-	// account the node holds no state of, when that is the try's base.
+	// account the node holds no state of, when that is the try's base, and
+	// the certificate of an account the node holds active (RecordHeld).
 	Recorder *Histories
 	Tries    TryStore
 	// OwnShares caches the own public share a kept holder's key
@@ -221,7 +222,7 @@ type limitRefusal struct {
 func overLimit(try transfer.Try, recorded bool) admitted {
 	result := refused(transfer.ReasonOverLimit)
 	result.atLimit = &limitRefusal{
-		vaultID: try.VaultID, key: LimitKey(try.AccountID, try.TargetHash, try.KeyEpoch), recorded: recorded,
+		vaultID: try.VaultID, key: LimitKey(try.AccountID, try.TargetHash), recorded: recorded,
 	}
 
 	return result
@@ -1375,8 +1376,8 @@ func (t *Transfers) put(ctx context.Context, try transfer.Try, stored *transfer.
 }
 
 // recordLimitRefusal records a refusal at the account limit on the audit
-// chain, once per account, target version and key epoch, in a unit of its
-// own. Nothing is done for no refusal, or for one the chain holds already.
+// chain, once per account and target version, in a unit of its own.
+// Nothing is done for no refusal, or for one the chain holds already.
 func (t *Transfers) recordLimitRefusal(ctx context.Context, refusal *limitRefusal) error {
 	if refusal == nil || refusal.recorded {
 		return nil

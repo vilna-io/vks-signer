@@ -23,6 +23,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
+	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres/sqlc"
 )
 
 // transferStore is the version store with the transfer repository of each
@@ -1112,6 +1113,35 @@ func TestALaterRestoreDoesNotReplaceAnAttestedShare(t *testing.T) {
 	err := store.putRestored(t, store.restoredShare(*later, 0x49))
 	require.ErrorIs(t, err, transfer.ErrShareAttested)
 	require.Equal(t, before, store.restoredRow(t, accountID), "the attested share changed")
+}
+
+// The statement that deletes an account's restored share before a later
+// one is stored deletes only a share attached to a try: run as the signer
+// process, it leaves a detached share byte for byte, whatever its caller
+// checked before.
+func TestTheRestoredShareDeleteLeavesADetachedShare(t *testing.T) {
+	t.Parallel()
+
+	store := newTransferStore(t)
+	accountID := newAccountID()
+	try := store.try(accountID, 1, "detached", transfer.RoleNew)
+	require.True(t, store.putTry(t, try))
+	require.NoError(t, store.putRestored(t, store.restoredShare(try, 0x4a)))
+	require.True(t, store.detach(t, accountID, try.AttemptID))
+
+	before := store.restoredRow(t, accountID)
+
+	var deleted int64
+
+	require.NoError(t, store.do(t, func(ctx context.Context) error {
+		var err error
+		deleted, err = sqlc.New().RestoredShareDelete(ctx, store.worker.Client(ctx), accountID.UUID())
+
+		return err
+	}))
+
+	require.Zero(t, deleted, "the statement deleted a detached share")
+	require.Equal(t, before, store.restoredRow(t, accountID), "the detached share changed")
 }
 
 // LockRestored reads the account's share under its row lock, attached or

@@ -991,9 +991,10 @@ func TestAdmitRefusesAManifestOfAnotherAccountThanItsBase(t *testing.T) {
 }
 
 // At the account limit a try of an account the node holds no row of is
-// refused, and the refusal is recorded once per account, version and key
-// epoch however often the hub sends it, under fresh attempts or through the
-// other door. An account the node counts already is admitted at the limit.
+// refused, and the refusal is recorded once per account and version however
+// often the hub sends it, under fresh attempts, at other key epochs or
+// through the other door. An account the node counts already is admitted at
+// the limit.
 func TestATryOverTheLimitIsRefusedAndAuditedOnce(t *testing.T) {
 	t.Parallel()
 
@@ -1031,7 +1032,8 @@ func TestATryOverTheLimitIsRefusedAndAuditedOnce(t *testing.T) {
 	require.Equal(t, int64(1), made.live.limitEvents(t, made.vaultID()), "the same refusal was recorded again")
 
 	requireRefused(t, admitManifest(t, transfers, manifestDoor(made.manifest(2), 0)), transfer.ReasonOverLimit)
-	require.Equal(t, int64(2), made.live.limitEvents(t, made.vaultID()), "another key epoch is another refusal")
+	require.Equal(t, int64(1), made.live.limitEvents(t, made.vaultID()),
+		"another key epoch recorded the same refusal again")
 
 	requireAnswersNothing(t, admitManifest(t, transfers,
 		manifestDoor(transferManifest(counted.Manifest, made.target.Manifest, 2), 0)), "")

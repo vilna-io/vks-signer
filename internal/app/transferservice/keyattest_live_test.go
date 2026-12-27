@@ -266,7 +266,8 @@ func TestARepeatedManifestIsAnsweredWithTheStoredKeyAttestation(t *testing.T) {
 // gives the service the account, the attempt, the manifest and the base
 // epoch, nothing else. A fresh attempt replaces the try and is attested
 // anew for that attempt; the fact on the chain is the same, so the chain
-// holds one event.
+// holds one event, and so it does after a try at another key epoch. A try
+// of another target version is another fact.
 func TestAKeyAttestationNamesTheTryAsTheNodeRecordedIt(t *testing.T) {
 	t.Parallel()
 
@@ -292,6 +293,13 @@ func TestAKeyAttestationNamesTheTryAsTheNodeRecordedIt(t *testing.T) {
 	require.Equal(t, freshOutcome.KeyAttestation, stored.KeyAttestation)
 
 	require.Equal(t, 1, keyAttestedEvents(t, made.a), "the same fact was recorded twice")
+
+	keyAttestationOf(t, made.world, made.a, admitManifest(t, transfers, manifestDoor(made.world.Manifest(2), 0)))
+	require.Equal(t, 1, keyAttestedEvents(t, made.a), "another key epoch recorded the same fact again")
+
+	made.world.Replace(t, made.b)
+	keyAttestationOf(t, made.world, made.a, admitManifest(t, transfers, manifestDoor(made.world.Manifest(3), 0)))
+	require.Equal(t, 2, keyAttestedEvents(t, made.a), "another target version is no fact of its own")
 }
 
 // A first-layout base records no own public share: the node opens its

@@ -109,8 +109,8 @@ func (w *Worker) ceremonyCertificate(
 // answerAccepted answers a certificate the signer accepted with its stored
 // acceptance. A complete certificate -- told apart by the acceptances the
 // frame carries, as verifyCertificate tells the rounds apart -- at key epoch
-// 0 is handed to the record of a transfer try's base only once its answer
-// is decided.
+// 0 is handed to the record of a held account's certificate as transfer
+// history only once its answer is decided.
 func (w *Worker) answerAccepted(
 	ctx context.Context, certificate *artifacts.AccountCertificate, control announcement, stored *account.Certificate,
 ) (*pairing.SignerFrame, error) {
@@ -120,19 +120,20 @@ func (w *Worker) answerAccepted(
 	}
 
 	if len(control.Acceptances) > 0 && certificate.KeyEpoch == 0 {
-		w.recordBase(ctx, ids.AccountID(certificate.AccountID), control)
+		w.recordHeld(ctx, ids.AccountID(certificate.AccountID), control)
 	}
 
 	return reply, nil
 }
 
-// recordBase hands the complete certificate of a held account at key epoch
-// 0 to the record of a transfer try's base, after its answer is decided. A
-// failure to record is logged within the budget of transfer faults and
-// leaves the answer as it is: the hub sends the base again while the try
-// lives, and the record judges each delivery afresh.
-func (w *Worker) recordBase(ctx context.Context, accountID ids.AccountID, control announcement) {
-	err := w.transfers.RecordBase(ctx, accountID, pairing.CertificateFrame{
+// recordHeld hands the complete certificate of a held account at key epoch
+// 0 to the transfer service, which keeps the account's own as the history a
+// later try starts from, after its answer is decided, whether or not a try
+// is stored. A failure to record is logged within the budget of transfer
+// faults and leaves the answer as it is: the hub sends the certificate
+// again, and the record judges each delivery afresh.
+func (w *Worker) recordHeld(ctx context.Context, accountID ids.AccountID, control announcement) {
+	err := w.transfers.RecordHeld(ctx, accountID, pairing.CertificateFrame{
 		Canonical: control.Canonical, Acceptances: control.Acceptances,
 	})
 	if err == nil {

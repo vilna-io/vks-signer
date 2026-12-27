@@ -54,7 +54,7 @@ func newAccepting(t *testing.T, layout transfertest.Layout) accepting {
 func (a accepting) recordBase(t *testing.T, party *transfertest.Party) {
 	t.Helper()
 
-	require.NoError(t, a.world.Transfers(t, party).RecordBase(t.Context(), a.world.Account.ID,
+	require.NoError(t, a.world.Transfers(t, party).RecordHeld(t.Context(), a.world.Account.ID,
 		*transfertest.CertificateFrame(a.world.Account.Certificate)))
 }
 
@@ -644,6 +644,39 @@ func TestATryReplacedWhileTheAcceptanceIsSignedIsNotAccepted(t *testing.T) {
 	require.Zero(t, acceptedEvents(t, party))
 }
 
+// A try the node replaces between the first look and the acceptance's unit
+// by a try of the same manifest and key epoch under another attempt is
+// not_matched there: the attempt alone tells the two tries apart, the
+// signature made meanwhile is answered to no one, and nothing is stored.
+func TestATryOfAnotherAttemptAtTheSameEpochIsNotAccepted(t *testing.T) {
+	t.Parallel()
+
+	made := newAccepting(t, transfertest.LayoutTwo)
+	party := made.kept
+	made.recordBase(t, party)
+
+	signer := newCountingSigner()
+	signer.before = func(ctx context.Context) {
+		replaced, err := made.world.Transfers(t, party).AdmitManifest(ctx,
+			made.world.Admission(made.restoration.Manifest, newAttemptID()))
+		require.NoError(t, err)
+		require.Nil(t, replaced.Refusal, "the try of another attempt was refused")
+	}
+
+	outcome, err := made.signing(t, party, signer).
+		AcceptDraft(t.Context(), made.world.Account.ID, draftFrame(made.draft))
+	require.NoError(t, err)
+
+	stored := storedTry(t, party, made.world.Account.ID, made.draft.KeyEpoch)
+	require.NotEqual(t, made.restoration.AttemptID, stored.AttemptID, "the try was not replaced")
+	require.Equal(t, made.restoration.Manifest.Hash(), stored.ManifestHash)
+
+	requireRefused(t, outcome, transfer.ReasonNotMatched)
+	require.Len(t, signer.signed(), 1, "the acceptance was not signed before the unit")
+	require.Zero(t, made.storedAcceptanceOf(t, party).KeyEpoch, "an acceptance of a replaced try was stored")
+	require.Zero(t, acceptedEvents(t, party))
+}
+
 // A frame that is no draft of a successor of the account named is
 // certificate_invalid before anything is read or signed: one that carries
 // acceptances, one of another account, one at key epoch 0 and bytes that
@@ -709,4 +742,28 @@ func TestANewHolderAtItsLimitAdmitsALaterTryOfAnAccountItAccepted(t *testing.T) 
 	require.NoError(t, err)
 	require.Nil(t, later.Refusal, "a later try of an account the acceptance counts was refused at the limit")
 	require.Equal(t, 1, count(t, newcomer, "SELECT count(*) FROM transfer_tries WHERE key_epoch = 2"))
+}
+
+// The hub sends a kept holder the account's certificate before the
+// manifest of its try, and the draft after both: the node keeps the
+// certificate it holds the account at as history when it arrives, with no
+// try stored yet, and accepts the draft.
+func TestAKeptHolderAcceptsInTheHubsOrder(t *testing.T) {
+	t.Parallel()
+
+	world := transfertest.NewWorld(t, backuptest.AnyTwo, transfertest.LayoutTwo)
+	kept := world.Parties[0]
+
+	require.NoError(t, world.Transfers(t, kept).RecordHeld(t.Context(), world.Account.ID,
+		*transfertest.CertificateFrame(world.Account.Certificate)))
+	require.Zero(t, count(t, kept, "SELECT count(*) FROM transfer_tries"), "a try was stored before the manifest")
+
+	restoration := world.RestoreSeat(t, world.Parties[len(world.Parties)-1])
+	require.Contains(t, restoration.Kept, kept)
+
+	draft := world.Draft(t, world.Test(t, restoration))
+
+	outcome, err := world.Transfers(t, kept).AcceptDraft(t.Context(), world.Account.ID, draftFrame(draft))
+	require.NoError(t, err)
+	requireAccepted(t, outcome, draft, kept)
 }

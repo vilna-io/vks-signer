@@ -460,9 +460,10 @@ func TestARepeatedRequestIsAnsweredFromStorage(t *testing.T) {
 	require.Equal(t, 1, partEvents(t, made.world, made.a).all)
 }
 
-// A second try of the same account, version, key epoch, seat and copy, under
-// a fresh attempt, decrypts again and stores its own part; the audit chain
-// still holds one restore_part_issued.
+// A second try of the same account, version, seat and copy, under a fresh
+// attempt, decrypts again and stores its own part; the audit chain still
+// holds one restore_part_issued, and so it does after a try of the same
+// facts at another key epoch.
 func TestAReissueForANewTryAppendsNoSecondEvent(t *testing.T) {
 	t.Parallel()
 
@@ -484,6 +485,10 @@ func TestAReissueForANewTryAppendsNoSecondEvent(t *testing.T) {
 	require.Equal(t, 1, answerRows(t, made.a), "the replaced try's answer went with it")
 
 	require.Equal(t, 1, partEvents(t, made.world, made.a).all)
+
+	later := requestWith(made.world.Manifest(2), made.seat, first.BackupHash)
+	requirePartFor(t, issue(t, watching.transfers, later, made.world.Directory()), made.a, made.n)
+	require.Equal(t, 1, partEvents(t, made.world, made.a).all, "another key epoch recorded the same part again")
 }
 
 // Every buffer the issuer opened is zeroed however the issue ends: the

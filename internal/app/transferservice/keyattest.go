@@ -603,7 +603,7 @@ func (t *Transfers) putKeyAttestation(
 	}
 
 	_, err = t.auditor.AppendIfAbsent(ctx, subject, audit.EventTypeTransferKeyAttested, KeyAttestedKey(KeyAttested{
-		AccountID: try.AccountID, TargetHash: try.TargetHash, KeyEpoch: try.KeyEpoch, Seat: try.OwnSeat,
+		AccountID: try.AccountID, TargetHash: try.TargetHash, Seat: try.OwnSeat,
 		Origin: fact.origin, OwnPublicShare: fact.share, BaseCertificateHash: try.BaseCertificateHash,
 	}), now)
 	if err != nil {

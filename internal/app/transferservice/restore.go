@@ -879,16 +879,15 @@ func (t *Transfers) refuseRestore(
 
 // storeRestore is the unit that stores the try's attestation, and beside a
 // restored one the key attestation and the share: it locks the vault row,
-// then the try row of the account's restored share when another try holds
-// it and this try's row, both rows of the account in key epoch order, and
-// stores only while the try is the one the bundle matched, the target is
-// still the node's current final version on the try's seat, and the try has
-// no attestation yet. An attestation stored meanwhile is answered instead.
-// A restored share replaces the account's previous one, whose try loses
-// both its attestations with it, and is recorded on the audit chain once
-// per account, target version, key epoch, seat and copy; its key
-// attestation once per fact of KeyAttestedKey. The answer is read back from
-// the try's row.
+// then the account's try row, then the account's restored share
+// (heldRestore), and stores only while the try is the one the bundle
+// matched, the target is still the node's current final version on the
+// try's seat, and the try has no attestation yet. An attestation stored
+// meanwhile is answered instead. A share an acceptance attests is never
+// replaced (heldRestore). A restored share is recorded on the audit chain
+// once per account, target version, seat and copy; its key attestation
+// once per fact of KeyAttestedKey. The answer is read back from the try's
+// row.
 func (t *Transfers) storeRestore(
 	ctx context.Context, r restoring, attestation transfer.Signed, restored *restoredSeat, now time.Time,
 ) (transfer.Outcome, error) {
@@ -1009,8 +1008,9 @@ func (t *Transfers) heldRestore(
 	return nil, "", nil
 }
 
-// lockRestoreTries takes the account's try row, the one row of the storing
-// unit: the account's restored share, if it holds one, belongs to that try.
+// lockRestoreTries takes the account's try row, the one try row of the
+// storing unit: the account's restored share, if it holds one, belongs to
+// that try or, attested by an acceptance, to no try.
 // try_gone when this try was deleted or replaced since the bundle was
 // matched.
 func (t *Transfers) lockRestoreTries(ctx context.Context, try transfer.Try) (*transfer.Try, transfer.Reason, error) {
@@ -1029,10 +1029,10 @@ func (t *Transfers) lockRestoreTries(ctx context.Context, try transfer.Try) (*tr
 // putRestored stores, after the restore attestation, the key attestation,
 // then the restored share, then their events: filed under the account in
 // the vault when the node holds the account, under the vault otherwise. The
-// share's event key holds the try's account, target, key epoch and seat and
-// the hash of the copy the node verified; the key attestation's holds the
-// try's values, its origin and the own public share the restore compared,
-// none of them a value the node did not judge.
+// share's event key holds the try's account, target and seat and the hash
+// of the copy the node verified; the key attestation's holds the try's
+// account, target, seat and base, its origin and the own public share the
+// restore compared, none of them a value the node did not judge.
 func (t *Transfers) putRestored(ctx context.Context, r restoring, restored restoredSeat) error {
 	share := restored.share
 
@@ -1064,13 +1064,13 @@ func (t *Transfers) putRestored(ctx context.Context, r restoring, restored resto
 	}
 
 	_, err = t.auditor.AppendIfAbsent(ctx, subject, audit.EventTypeShareRestored,
-		ShareKey(r.try.AccountID, r.try.TargetHash, r.try.KeyEpoch, r.try.OwnSeat, r.backupHash), share.StoredAt)
+		ShareKey(r.try.AccountID, r.try.TargetHash, r.try.OwnSeat, r.backupHash), share.StoredAt)
 	if err != nil {
 		return werr.Wrapf(err, "recording the share restored")
 	}
 
 	_, err = t.auditor.AppendIfAbsent(ctx, subject, audit.EventTypeTransferKeyAttested, KeyAttestedKey(KeyAttested{
-		AccountID: r.try.AccountID, TargetHash: r.try.TargetHash, KeyEpoch: r.try.KeyEpoch, Seat: r.try.OwnSeat,
+		AccountID: r.try.AccountID, TargetHash: r.try.TargetHash, Seat: r.try.OwnSeat,
 		Origin: artifacts.KeyOriginRestored, OwnPublicShare: share.OwnPublicShare,
 		BaseCertificateHash: r.try.BaseCertificateHash,
 	}), share.StoredAt)

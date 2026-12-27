@@ -883,7 +883,9 @@ func TestAWrongPartThenAnotherSetRestores(t *testing.T) {
 // A later try of the account replaces the earlier one with its share and
 // attestations: after the later try's restore one share row remains, the
 // later try's; the earlier try is gone, and its bundle, sent again, stores
-// nothing and leaves the later try's share as it is.
+// nothing and leaves the later try's share as it is. The later try restores
+// the same share from the same copy at another key epoch: the chain holds
+// one share_restored and one transfer_key_attested.
 func TestASecondSuccessfulRestoreReplacesTheShare(t *testing.T) {
 	t.Parallel()
 
@@ -914,6 +916,8 @@ func TestASecondSuccessfulRestoreReplacesTheShare(t *testing.T) {
 	}
 
 	requireLaterShare()
+	require.Equal(t, 1, shareEvents(t, r.n), "another key epoch recorded the same share again")
+	require.Equal(t, 1, keyAttestedEvents(t, r.n), "another key epoch recorded the same key attestation again")
 
 	again := restoreWith(t, transfers, firstBundle)
 	require.Nil(t, again.Attestation, "the bundle of a replaced try was answered with an attestation")

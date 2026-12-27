@@ -431,7 +431,7 @@ func (t *Transfers) seal(
 // admitted under and the node's standing in it holds, and, for a part,
 // while the copy it was made from is still stored. An
 // answer stored meanwhile is answered instead. A part is recorded on the
-// audit chain once per account, target version, key epoch, seat and copy.
+// audit chain once per account, target version, seat and copy.
 // The answer is read back from its row.
 func (t *Transfers) storeAnswer(ctx context.Context, r request, answer transfer.Answer) (transfer.Outcome, error) {
 	var outcome transfer.Outcome
@@ -571,7 +571,7 @@ func (t *Transfers) putAnswer(ctx context.Context, r request, answer transfer.An
 	}
 
 	_, err = t.auditor.AppendIfAbsent(ctx, subject, audit.EventTypeRestorePartIssued,
-		PartKey(r.req.AccountID, r.try.TargetHash, r.try.KeyEpoch, r.req.Seat, r.req.BackupHash), answer.StoredAt)
+		PartKey(r.req.AccountID, r.try.TargetHash, r.req.Seat, r.req.BackupHash), answer.StoredAt)
 	if err != nil {
 		return werr.Wrapf(err, "recording the part issued")
 	}

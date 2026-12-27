@@ -23,8 +23,8 @@ import (
 // its target version and carries it through its life: adopted pending,
 // running, then succeeded or ended, or gone with its try. A try runs each
 // quorum once and one self-test at a time, and the node counts the
-// self-tests of an account and key epoch across the tries that replace one
-// another.
+// self-tests of an account across the tries that replace one another,
+// whatever their key epochs.
 //
 // Kind: worker-facing surface.
 type SelfTests struct {

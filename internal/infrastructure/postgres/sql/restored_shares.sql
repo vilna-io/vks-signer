@@ -21,11 +21,14 @@ SET attempt_id = NULL
 WHERE account_id = sqlc.arg('account_id')
   AND attempt_id = sqlc.arg('attempt_id')::uuid;
 
--- A later restore of the account replaces its share: the unit deletes the
--- one it holds before it stores the next.
+-- A later restore of the account's one try replaces the share that try
+-- holds: the unit deletes it before it stores the next. A share detached
+-- from its try, which an acceptance attests, is never deleted here,
+-- whatever the caller read before.
 -- name: RestoredShareDelete :execrows
 DELETE FROM restored_shares
-WHERE account_id = sqlc.arg('account_id');
+WHERE account_id = sqlc.arg('account_id')
+  AND attempt_id IS NOT NULL;
 
 -- A share names its try's attempt, so one for a try that was replaced or
 -- deleted fails on restored_shares_try_fkey. The unit deleted the account's

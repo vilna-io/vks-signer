@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"github.com/vilna-io/vks-core/artifacts"
 
 	"github.com/vilna-io/vks-signer/internal/app/transferservice"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
@@ -14,10 +15,11 @@ import (
 	"github.com/vilna-io/vks-signer/internal/testutil/transfertest"
 )
 
-// A kept holder keeps the complete certificate its stored try starts from
-// in its history: the certificate door hands the service every complete
-// certificate of an account the node holds at key epoch 0, and only the one
-// the try names, while its window is open, is verified and stored.
+// A kept holder keeps the complete certificate of an account it holds
+// active at key epoch 0 in its history whenever the hub sends it, with or
+// without a try: the hub sends the base before the manifest, and a draft is
+// judged against the history. A certificate that is not the account's own
+// stored one is neither verified nor stored.
 
 // basing is a kept holder of the world's account, its transfers composed
 // with a history recorder whose chain set counts the addresses it derives,
@@ -75,37 +77,14 @@ func (b basing) admit(t *testing.T) {
 func (b basing) recordBase(t *testing.T) {
 	t.Helper()
 
-	require.NoError(t, b.transfers.RecordBase(t.Context(), b.made.world.Account.ID, b.frame))
+	require.NoError(t, b.transfers.RecordHeld(t.Context(), b.made.world.Account.ID, b.frame))
 }
 
-// While its try names the account's certificate as its base, the complete
-// certificate is verified and kept as one history row of it, the complete
-// file included.
-func TestAKeptHoldersBaseIsRecordedWhileItsTryNamesIt(t *testing.T) {
-	t.Parallel()
-
-	b := newBasing(t)
-	b.admit(t)
-
-	certificate := b.made.world.Account.Certificate
-	require.Equal(t, certificate.Hash(), storedTry(t, b.made.a, b.made.world.Account.ID, 1).BaseCertificateHash)
-
-	b.recordBase(t)
-
-	require.Equal(t, 1, historyRows(t, b.made.a))
-	require.Positive(t, b.derived.Load(), "the base was stored without being verified")
-
-	stored, found, err := postgres.NewHistoryRepo(b.made.a.Owner).ByHash(
-		t.Context(), b.made.world.Account.ID, certificate.Hash())
-	require.NoError(t, err)
-	require.True(t, found, "no history row of the base")
-	require.Equal(t, certificate.KeyEpoch, stored.KeyEpoch)
-	require.Equal(t, certificate.EncodeFile(), stored.File)
-}
-
-// A certificate no stored try names, or one a try names after its window
-// ended, costs the try's read alone: nothing is verified and nothing stored.
-func TestACertificateNoTryNamesIsNotRecorded(t *testing.T) {
+// The account's own certificate is verified and kept as one history row
+// of it, the complete file included, whatever try the node stores of the
+// account: none, as before the hub's manifest, one that starts from it,
+// one of another base, or one whose window ended.
+func TestAHeldAccountsCertificateIsRecordedWithOrWithoutATry(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct {
@@ -113,6 +92,12 @@ func TestACertificateNoTryNamesIsNotRecorded(t *testing.T) {
 		prepare func(t *testing.T, b basing)
 	}{
 		{name: "no try", prepare: func(*testing.T, basing) {}},
+		{name: "a try of the certificate", prepare: func(t *testing.T, b basing) {
+			t.Helper()
+			b.admit(t)
+			require.Equal(t, b.made.world.Account.Certificate.Hash(),
+				storedTry(t, b.made.a, b.made.world.Account.ID, 1).BaseCertificateHash)
+		}},
 		{name: "a try of another base", prepare: func(t *testing.T, b basing) {
 			t.Helper()
 			b.admit(t)
@@ -134,19 +119,43 @@ func TestACertificateNoTryNamesIsNotRecorded(t *testing.T) {
 
 			b.recordBase(t)
 
-			require.Zero(t, historyRows(t, b.made.a), "a certificate no try names was stored")
-			require.Zero(t, b.derived.Load(), "a certificate no try names was verified")
+			require.Equal(t, 1, historyRows(t, b.made.a))
+			require.Positive(t, b.derived.Load(), "the certificate was stored without being verified")
+
+			certificate := b.made.world.Account.Certificate
+			stored, found, err := postgres.NewHistoryRepo(b.made.a.Owner).ByHash(
+				t.Context(), b.made.world.Account.ID, certificate.Hash())
+			require.NoError(t, err)
+			require.True(t, found, "no history row of the account's certificate")
+			require.Equal(t, certificate.KeyEpoch, stored.KeyEpoch)
+			require.Equal(t, certificate.EncodeFile(), stored.File)
 		})
 	}
 }
 
-// A second delivery of the recorded base is a repeat: it is neither
+// A complete certificate of a held account that is not the account's own
+// stored one costs the account's read alone: nothing is verified and
+// nothing stored.
+func TestACertificateThatIsNotTheHeldOneIsNotRecorded(t *testing.T) {
+	t.Parallel()
+
+	b := newBasing(t)
+	rebase(t, b.made.world, b.made.a, func(certificate *artifacts.AccountCertificate) {
+		certificate.CreatedAtUnixMs++
+	})
+
+	b.recordBase(t)
+
+	require.Zero(t, historyRows(t, b.made.a), "a certificate that is not the held one was stored")
+	require.Zero(t, b.derived.Load(), "a certificate that is not the held one was verified")
+}
+
+// A second delivery of the recorded certificate is a repeat: it is neither
 // verified again nor written.
 func TestARecordedBaseIsNotRecordedAgain(t *testing.T) {
 	t.Parallel()
 
 	b := newBasing(t)
-	b.admit(t)
 	b.recordBase(t)
 	require.Equal(t, 1, historyRows(t, b.made.a))
 

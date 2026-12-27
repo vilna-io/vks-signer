@@ -127,14 +127,17 @@ func (s attestedSeat) selfTestOf(t *testing.T, r transfertest.Restoration) trans
 // The manifest of a later try of the attested seat is answered with a key
 // attestation of origin restored, signed from the attested share: its own
 // public share, the base's key, address and hash, and the later try's key
-// epoch and attempt. A repeat is answered from the try row byte for byte,
-// and the chain holds one event of the fact.
+// epoch and attempt. A repeat is answered from the try row byte for byte.
+// The fact is the one the restore recorded -- the same account, target,
+// seat, origin, own public share and base at another key epoch -- so the
+// chain gains no event.
 func TestALaterTryOfAnAttestedSeatIsAnsweredWithARestoredKeyAttestation(t *testing.T) {
 	t.Parallel()
 
 	held := newAttestedSeat(t)
 	base := held.made.world.Account.Certificate
 	events := keyAttestedEvents(t, held.newcomer)
+	require.Positive(t, events, "the restore recorded no key attestation")
 
 	first := held.admitLater(t)
 	key := keyAttestationOf(t, held.made.world, held.newcomer, first)
@@ -150,7 +153,7 @@ func TestALaterTryOfAnAttestedSeatIsAnsweredWithARestoredKeyAttestation(t *testi
 
 	second := held.admitLater(t)
 	require.Equal(t, first.KeyAttestation, second.KeyAttestation, "the repeat was not answered byte for byte")
-	require.Equal(t, events+1, keyAttestedEvents(t, held.newcomer))
+	require.Equal(t, events, keyAttestedEvents(t, held.newcomer), "the restore's fact was recorded again")
 
 	try := storedTry(t, held.newcomer, held.made.world.Account.ID, 2)
 	require.Equal(t, first.KeyAttestation, try.KeyAttestation)

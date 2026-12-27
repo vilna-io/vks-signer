@@ -49,16 +49,16 @@ import (
 // (the node stored a restore part it made from its copy of a seat for the
 // seat's new holder) and share_restored (the node stored a seat's share it
 // restored as the seat's new holder); each is written once per account,
-// target version, key epoch, seat and copy, however often the hub opens a try
-// of the same facts. transfer_key_attested records a key attestation the node
-// signed for a try, once per account, target version, key epoch, seat, origin,
-// own public share and base certificate. transfer_certificate_accepted
-// records the node's acceptance of a draft of a certificate that moves an
-// account to a later key epoch, once per account, key epoch and
-// certificate. A try refused at the account limit
-// is recorded with account_refused_max_accounts once per account, target
-// version and key epoch; no event records a restore refusal, an admitted try,
-// a self-test or an abort.
+// target version, seat and copy, however often the hub opens a try of the
+// same facts, at whatever key epoch. transfer_key_attested records a key
+// attestation the node signed for a try, once per account, target version,
+// seat, origin, own public share and base certificate.
+// transfer_certificate_accepted records the node's acceptance of a draft of
+// a certificate that moves an account to a later key epoch, once per
+// account, key epoch and certificate. A try refused at the account limit is
+// recorded with account_refused_max_accounts once per account and target
+// version; no event records a restore refusal, an admitted try, a self-test
+// or an abort.
 //
 // ENUM(SignerInitialized=signer_initialized, HubPaired=hub_paired, HubUnpaired=hub_unpaired,
 // RPCSourceReplaced=rpc_source_replaced, RPCSourceDeleted=rpc_source_deleted,

@@ -164,10 +164,10 @@ func (a transfersAdapter) Abort(ctx context.Context, abort pairing.CeremonyAbort
 	return a.transfers.Abort(ctx, abort) //nolint:wrapcheck // the service's own wrapped error.
 }
 
-func (a transfersAdapter) RecordBase(
+func (a transfersAdapter) RecordHeld(
 	ctx context.Context, accountID ids.AccountID, frame pairing.CertificateFrame,
 ) error {
-	return a.transfers.RecordBase(ctx, accountID, frame) //nolint:wrapcheck // the service's own wrapped error.
+	return a.transfers.RecordHeld(ctx, accountID, frame) //nolint:wrapcheck // the service's own wrapped error.
 }
 
 func (a transfersAdapter) AcceptDraft(
