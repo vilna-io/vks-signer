@@ -325,16 +325,23 @@ func TestARoundIsJudgedAsWithoutTheSwitchWhateverItAnswers(t *testing.T) {
 }
 
 // A holder seated in the round's version that joined at it and holds no
-// earlier file of the account, nor any share of it, keeps the round's
-// certificate as history through the switch and takes part in the round
-// without a copy, under the certificate it verified on its own.
+// earlier file of the account, nor any share or acceptance of it, keeps the
+// round's certificate as history through the switch and takes part in the
+// round without a copy, under the certificate it verified on its own. The
+// fixture is the new holder with every row of the account's transfer
+// removed: its try, its restored share, its acceptance with its count, and
+// its history. It stands for a holder of the round's version that keeps
+// nothing of the transfer to it: no share to carry into the account and no
+// earlier file to check the certificate against.
 func TestALaterJoinerVerifiesARoundsContinuingCertificate(t *testing.T) {
 	t.Parallel()
 
 	made := newFinalRound(t)
 	joiner := made.restoration.New
 
-	for _, table := range []string{"transfer_tries", "restored_shares", "account_history"} {
+	for _, table := range []string{
+		"transfer_tries", "restored_shares", "account_acceptances", "account_acceptance_counts", "account_history",
+	} {
 		_, err := joiner.Database.Owner.Exec(t.Context(),
 			"DELETE FROM "+table+" WHERE account_id = $1", made.world.Account.ID.UUID())
 		require.NoError(t, err)
@@ -345,6 +352,12 @@ func TestALaterJoinerVerifiesARoundsContinuingCertificate(t *testing.T) {
 
 	_, found := made.row(t, joiner)
 	require.False(t, found, "the joiner holds an account row")
+
+	history, found, err := postgres.NewHistoryRepo(joiner.Owner).ByHash(t.Context(), made.world.Account.ID,
+		made.final.Hash())
+	require.NoError(t, err)
+	require.True(t, found, "the joiner keeps the round's certificate in no history row")
+	require.Equal(t, made.final.EncodeFile(), history.File)
 
 	round, stored := made.round(t, joiner, frame.RoundID)
 	require.True(t, stored)
@@ -362,7 +375,7 @@ func TestTheSwitchIsNotNestedInTheRoundsUnit(t *testing.T) {
 	made := newFinalRound(t)
 	kept := made.restoration.Kept[0]
 
-	switcher := &committedSwitch{switches: made.world.Switches(t, kept), made: made, party: kept}
+	switcher := &committedSwitch{t: t, switches: made.world.Switches(t, kept), made: made, party: kept}
 	params := made.world.RoundsParams(t, kept)
 	params.Switches = switcher
 
@@ -433,7 +446,9 @@ func TestTheFirstRoundAfterTheSwitchConfirmsForEveryHolder(t *testing.T) {
 // committedSwitch takes a certificate through the real switch and records,
 // when the switch returns, whether another connection reads the account on
 // the final certificate already, and whether the round was stored before.
+// A failed read fails the test.
 type committedSwitch struct {
+	t        *testing.T
 	switches *transferservice.Switches
 	made     finalRound
 	party    *transfertest.Party
@@ -459,10 +474,9 @@ func (s *committedSwitch) Take(
 		`SELECT a.key_epoch, (SELECT count(*) FROM backup_rounds r WHERE r.account_id = a.account_id
 			AND r.certificate_hash = $2)
 		FROM accounts a WHERE a.account_id = $1`, accountID.UUID(), s.made.final.Hash()).Scan(&keyEpoch, &rounds)
-	if readErr == nil {
-		s.committed.Store(keyEpoch == int64(s.made.final.KeyEpoch))
-		s.roundBefore.Store(rounds > 0)
-	}
+	require.NoError(s.t, readErr, "reading the account after the switch")
+	s.committed.Store(keyEpoch == int64(s.made.final.KeyEpoch))
+	s.roundBefore.Store(rounds > 0)
 
 	return switched, err
 }

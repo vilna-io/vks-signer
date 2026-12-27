@@ -114,26 +114,43 @@ func rowOn(
 // A round start that carries a certificate above key epoch 0 other than the
 // active one of an active row is handed to the switch once, before the
 // round is judged, and the round is judged after it whatever the switch
-// answered, an outcome this build does not know included.
+// answered. Start reads no outcome, so every outcome, one this build does
+// not know included, runs for one row, and each other row runs with one.
 func TestARoundStartHandsALaterCertificateToTheSwitchFirst(t *testing.T) {
 	t.Parallel()
 
 	accountID := ids.AccountID(uuid.Must(uuid.NewV7()))
 	later := certificateAt(accountID, 1)
 
-	rows := map[string]*account.Account{
-		"no row":                     nil,
-		"an active row on another":   rowOn(t, accountID, account.StateActive, certificateAt(accountID, 0)),
-		"a row that is not active":   rowOn(t, accountID, account.StateFailed, later),
-		"an active row on a sibling": rowOn(t, accountID, account.StateActive, certificateAt(accountID, 2)),
+	cases := []struct {
+		name     string
+		held     *account.Account
+		outcomes []transfer.SwitchOutcome
+	}{
+		{name: "no row", held: nil, outcomes: append(transfer.SwitchOutcomeValues(), "moved")},
+		{
+			name:     "an active row on another",
+			held:     rowOn(t, accountID, account.StateActive, certificateAt(accountID, 0)),
+			outcomes: []transfer.SwitchOutcome{transfer.SwitchOutcomeSwitched},
+		},
+		{
+			name:     "a row that is not active",
+			held:     rowOn(t, accountID, account.StateFailed, later),
+			outcomes: []transfer.SwitchOutcome{transfer.SwitchOutcomeNotYet},
+		},
+		{
+			name:     "an active row on a sibling",
+			held:     rowOn(t, accountID, account.StateActive, certificateAt(accountID, 2)),
+			outcomes: []transfer.SwitchOutcome{transfer.SwitchOutcomeHistory},
+		},
 	}
 
-	for name, held := range rows {
-		for _, outcome := range append(transfer.SwitchOutcomeValues(), "moved") {
-			t.Run(name+", "+outcome.String(), func(t *testing.T) {
+	for _, tc := range cases {
+		for _, outcome := range tc.outcomes {
+			t.Run(tc.name+", "+outcome.String(), func(t *testing.T) {
 				t.Parallel()
 
-				step := newSwitchStep(t, accountID, held)
+				step := newSwitchStep(t, accountID, tc.held)
 				step.expectTake(later, transfer.Switched{Outcome: outcome}, nil)
 
 				_, err := step.start(t, later)
