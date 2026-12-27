@@ -594,10 +594,11 @@ and original data directory, preserve owner UID 65532 and directory mode 0700,
 and check the retained migration ledger before starting the worker and then API.
 Do not create a replacement master key or initialize a new identity over restored
 encrypted material. Reapply migrations only through the supported upgrade path;
-a dirty ledger requires investigation rather than forcing a version. The one
-exception is a down step that refused: its ledger is forced to the version the
-schema still holds, as [the release notes](release.md#upgrading-to-share-restore)
-describe.
+a dirty ledger requires investigation rather than forcing a version. The
+exceptions are a down step that refused and an up of 000042 that did not
+finish: the ledger is forced to the version the schema still holds, as the
+release notes for [share restore](release.md#upgrading-to-share-restore) and
+[completed transfers](release.md#upgrading-to-completed-transfers) describe.
 
 Keep the original installation fenced during recovery so two copies cannot run
 with the same identity. Validate readiness and authenticated management access

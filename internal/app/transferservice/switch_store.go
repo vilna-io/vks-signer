@@ -437,9 +437,9 @@ func (s *Switches) insertEpoch(ctx context.Context, accountID ids.AccountID, key
 	return nil
 }
 
-// insertMaterial inserts the share sealed again under the certificate's key
-// epoch, active, with the certificate's key and the source's suite and
-// backend version.
+// insertMaterial inserts, active at the certificate's key epoch, the share
+// the custodian sealed again for that key epoch, stored beside the
+// certificate's public key with the source's suite and backend version.
 func (s *Switches) insertMaterial(ctx context.Context, look switchLook, resealed secret.Sealed, now time.Time) error {
 	encoded := resealed.Encode()
 
