@@ -19,8 +19,10 @@ docker volume create --driver local --opt type=tmpfs --opt device=tmpfs \
 pg=$(docker run -d --rm --network "$network" --network-alias postgres -e POSTGRES_USER=app -e POSTGRES_PASSWORD=app -e POSTGRES_DB=vks_signer postgres:18)
 containers+=("$pg")
 ready=false
+# Over TCP: while the image initialises it runs a server on the Unix socket
+# alone, before the database exists, and that server answers a socket probe.
 for _ in {1..60}; do
-  if docker exec "$pg" pg_isready -U app -d vks_signer >/dev/null 2>&1; then ready=true; break; fi
+  if docker exec "$pg" pg_isready -h 127.0.0.1 -U app -d vks_signer >/dev/null 2>&1; then ready=true; break; fi
   sleep 1
 done
 [ "$ready" = true ]
