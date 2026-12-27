@@ -1,8 +1,12 @@
 package accountservice_test
 
 import (
+	"context"
 	"testing"
+	"time"
 
+	"github.com/gokern/null"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
@@ -10,6 +14,9 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
+	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
+	"github.com/vilna-io/vks-signer/internal/testutil/factories/faketransaction"
 )
 
 // A restart has no native MPC state. Every locally non-terminal attempt is
@@ -160,4 +167,102 @@ func TestAShareWhoseKeyGenerationNeverFinishedIsQuarantined(t *testing.T) {
 	epoch, _, err := live.ceremonies.Epoch(t.Context(), seeded.accountID, 0)
 	require.NoError(t, err)
 	require.Equal(t, account.EpochStateQuarantined, epoch.State)
+}
+
+// A signing transaction of an account that moved to a later key epoch, whose
+// attempt was running when the process stopped, is closed by the restart
+// under the code of a key epoch change: the attempt the restart ends can no
+// longer sign it, and no other attempt can either.
+func TestARestartClosesSigningRowsLeftBehind(t *testing.T) {
+	t.Parallel()
+
+	live := newLiveCeremonies(t)
+	seeded := live.seedAccount(t)
+	left := live.seedSigning(t, seeded)
+	live.moveAccount(t, seeded)
+
+	require.NoError(t, live.ceremonies.ReconcileNativeState(t.Context()))
+
+	closed, found, err := postgres.NewTransactionRepo(live.handle).GetByIntentID(t.Context(), left.IntentID)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, transactiondomain.StateFailed, closed.State, "the signing row was left behind")
+	require.Equal(t, null.From(transactiondomain.ReasonKeyEpochChanged), closed.FailureCode)
+	require.Equal(t, left.SigningAttemptID, closed.SigningAttemptID)
+
+	ended, _, err := live.ceremonies.Attempt(t.Context(), left.SigningAttemptID)
+	require.NoError(t, err)
+	require.Equal(t, account.AttemptStateNativeStateLost, ended.State)
+}
+
+// seedSigning stores, at key epoch 0 of the seeded account, an approved
+// transaction and a running signing attempt it signs under, and returns the
+// transaction.
+func (l *liveCeremonies) seedSigning(t *testing.T, seeded seededAccount) *transactiondomain.Transaction {
+	t.Helper()
+
+	now := liveNow()
+	request := []byte("the signing request")
+	attempt, err := account.NewAttempt(account.AttemptParams{
+		AttemptID: ids.AttemptID(uuid.Must(uuid.NewV7())), AccountID: seeded.accountID, KeyEpoch: 0,
+		Kind: account.AttemptKindSigning, RequestBytes: request, RequestHash: artifact.Hash(request),
+		ExpiresAt: now.Add(time.Hour),
+	}, now)
+	require.NoError(t, err)
+
+	value := faketransaction.Transaction()
+	value.AccountID, value.KeyEpoch = seeded.accountID, 0
+	approval := []byte("the manager's approval")
+
+	attempts := postgres.NewCeremonyAttemptRepo(l.handle)
+	transactions := postgres.NewTransactionRepo(l.handle)
+
+	require.NoError(t, l.manager.Do(t.Context(), func(ctx context.Context) error {
+		inserted, insertErr := attempts.Insert(ctx, attempt)
+		require.NoError(t, insertErr)
+		require.True(t, inserted)
+		require.NoError(t, attempt.Run(now))
+
+		affected, updateErr := attempts.UpdateOutcome(ctx, attempt)
+		require.NoError(t, updateErr)
+		require.Equal(t, int64(1), affected)
+
+		inserted, insertErr = transactions.Insert(ctx, value)
+		require.NoError(t, insertErr)
+		require.True(t, inserted)
+
+		value.State = transactiondomain.StateApproved
+		value.Decision = &transactiondomain.StoredDecision{
+			Decision: transactiondomain.DecisionApproved, Source: transactiondomain.DecisionSourceManager,
+			ArtifactBytes: approval, ArtifactHash: artifact.Hash(approval), DecidedAt: now,
+		}
+		affected, updateErr = transactions.UpdateDecision(ctx, value)
+		require.NoError(t, updateErr)
+		require.Equal(t, int64(1), affected)
+
+		value.State, value.SigningAttemptID = transactiondomain.StateSigning, attempt.AttemptID
+		affected, updateErr = transactions.UpdateSigningAttempt(ctx, value, ids.AttemptID{})
+		require.NoError(t, updateErr)
+		require.Equal(t, int64(1), affected)
+
+		return nil
+	}))
+
+	return value
+}
+
+// moveAccount puts the seeded account on key epoch 1, as its owner: the
+// epoch row of key epoch 1 and the account row's key epoch, which is what a
+// switch of the account leaves for the transactions bound to key epoch 0.
+func (l *liveCeremonies) moveAccount(t *testing.T, seeded seededAccount) {
+	t.Helper()
+
+	for _, statement := range []string{
+		`INSERT INTO account_epochs (account_id, key_epoch, state, created_at, updated_at)
+			VALUES ($1, 1, 'preparing', $2, $2)`,
+		"UPDATE accounts SET key_epoch = 1, updated_at = $2 WHERE account_id = $1",
+	} {
+		_, err := l.database.Owner.Exec(t.Context(), statement, seeded.accountID.UUID(), liveNow())
+		require.NoError(t, err, "%s", statement)
+	}
 }

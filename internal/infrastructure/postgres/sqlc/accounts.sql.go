@@ -171,6 +171,42 @@ func (q *Queries) AccountGetNoKeyLockByAccountID(ctx context.Context, db DBTX, a
 	return i, err
 }
 
+const accountGetShareLockByAccountID = `-- name: AccountGetShareLockByAccountID :one
+SELECT account_id, vault_id, address_format, chain_family, suite, key_epoch, state, manifest_canonical, account_manifest_hash, public_key, address, active_certificate_hash, failure_code, created_at, updated_at
+FROM accounts
+WHERE account_id = $1
+FOR SHARE
+`
+
+// The lock of the unit that ends a signing attempt, taken before the
+// attempt's transaction row: FOR SHARE conflicts with the switch's FOR NO
+// KEY UPDATE, so the unit reads the key epoch the account stands on either
+// before the switch or after it commits, never in between; it leaves free
+// the FOR KEY SHARE a transaction unit's audit event takes while that unit
+// holds its transaction row.
+func (q *Queries) AccountGetShareLockByAccountID(ctx context.Context, db DBTX, accountID uuid.UUID) (Account, error) {
+	row := db.QueryRow(ctx, accountGetShareLockByAccountID, accountID)
+	var i Account
+	err := row.Scan(
+		&i.AccountID,
+		&i.VaultID,
+		&i.AddressFormat,
+		&i.ChainFamily,
+		&i.Suite,
+		&i.KeyEpoch,
+		&i.State,
+		&i.ManifestCanonical,
+		&i.AccountManifestHash,
+		&i.PublicKey,
+		&i.Address,
+		&i.ActiveCertificateHash,
+		&i.FailureCode,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const accountHasTransferState = `-- name: AccountHasTransferState :one
 SELECT (EXISTS (
     SELECT 1

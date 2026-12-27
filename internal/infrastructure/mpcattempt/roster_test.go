@@ -411,3 +411,116 @@ func (v *mpcVault) nameVersion(t *testing.T, vaultHash string) {
 		party.bindings.account = v.storedAccount(t)
 	}
 }
+
+// switchAccount moves the account, on every party, to its state at key epoch
+// 1 under the vault's final version 1, as a switch to a later certificate
+// leaves it: the account manifest names that version and party 0's share is
+// of key epoch 1. It returns the version.
+func (v *mpcVault) switchAccount(t *testing.T) artifacts.VaultManifest {
+	t.Helper()
+
+	var target vault.Version
+
+	for _, version := range v.parties[0].bindings.later {
+		if version.Sequence == 1 && version.Status == vault.VersionStatusFinal {
+			target = version
+		}
+	}
+
+	require.Equal(t, uint64(1), target.Sequence, "the vault holds no final version 1 to switch to")
+
+	v.account.KeyEpoch = 1
+	v.nameVersion(t, target.VaultHash)
+	v.parties[0].bindings.material.KeyEpoch = 1
+
+	return target.Manifest
+}
+
+// signingAt is a signing attempt of the account at the key epoch, over an
+// intent naming the manifest hash and the key epoch.
+func (v *mpcVault) signingAt(
+	t *testing.T, keyEpoch int64, manifestHash string, quorum []ids.SignerID,
+) mpc.SigningRequest {
+	t.Helper()
+
+	adopted := v.attempt(account.AttemptKindSigning)
+	adopted.KeyEpoch = keyEpoch
+
+	intent := v.intent(t, "eip155:11155111", 11155111)
+	intent.KeyEpoch = uint64(keyEpoch)
+	intent.AccountManifestHash = manifestHash
+
+	return mpc.SigningRequest{Attempt: adopted, Intent: intent, Quorum: quorum}
+}
+
+// TestASigningAttemptOfThePreviousStateOpensNoShare checks that a signing
+// attempt adopted at the key epoch the account left is refused as a
+// manifest mismatch before the share is opened, any peer is resolved or
+// anything is computed.
+func TestASigningAttemptOfThePreviousStateOpensNoShare(t *testing.T) {
+	t.Parallel()
+
+	live := newMPCVault(t)
+	party := newSessionParty(t, live)
+	party.generate(t)
+
+	newcomer := newMPCParty(t)
+	live.directory.parties = append(live.directory.parties, newcomer)
+	live.replace(t, 1, newcomer)
+
+	previous := live.accountManifestHash()
+	live.switchAccount(t)
+	party.reset()
+
+	_, _, err := party.execution.RunSigning(t.Context(), live.signingAt(t, 0, previous, live.quorum(0, 2)))
+	require.ErrorIs(t, err, mpc.ErrManifestMismatch)
+	require.Zero(t, party.opens.Load(), "a signing attempt of the previous state opened the share")
+	require.Zero(t, party.lookups.Load(), "a signing attempt of the previous state resolved its peers")
+	require.Empty(t, party.order.taken(), "a signing attempt of the previous state started computing")
+}
+
+// TestTheSessionNamesPartiesByTheNewVersion checks that a signing attempt of
+// an account that moved to a later version runs with the seats and holders
+// of that version: the holder that took the replaced seat is admitted beside
+// the holders that kept theirs, the holder that left is refused, and the
+// signature runs under the later version.
+func TestTheSessionNamesPartiesByTheNewVersion(t *testing.T) {
+	t.Parallel()
+
+	live := newMPCVault(t)
+	party := newSessionParty(t, live)
+	party.generate(t)
+
+	newcomer := newMPCParty(t)
+	live.directory.parties = append(live.directory.parties, newcomer)
+	live.replace(t, 2, newcomer)
+
+	target := live.switchAccount(t)
+
+	cases := []struct {
+		name    string
+		members []ids.SignerID
+		admits  bool
+	}{
+		{"the holder that took the replaced seat", []ids.SignerID{live.parties[0].signerID, newcomer.signerID}, true},
+		{"two holders that kept their seats", live.quorum(0, 1), true},
+		{"the holder that was replaced", live.quorum(0, 2), false},
+	}
+
+	for _, tc := range cases {
+		party.reset()
+
+		_, _, err := party.execution.RunSigning(t.Context(),
+			live.signingAt(t, 1, live.accountManifestHash(), tc.members))
+		if !tc.admits {
+			requireUntrusted(t, party, err)
+
+			continue
+		}
+
+		require.NoError(t, err, "%s were refused", tc.name)
+		require.Positive(t, party.lookups.Load(), "%s never resolved its peers", tc.name)
+		require.Equal(t, []artifacts.VaultManifest{target}, *party.signedAs,
+			"%s did not sign under the account's later version", tc.name)
+	}
+}

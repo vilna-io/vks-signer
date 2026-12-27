@@ -30,12 +30,15 @@ import (
 
 // unitsRound is one round of the units of the account and its vault that
 // run while the switch holds its unit open. racing are the units that take
-// locks of the account or of its transactions and no vault row: they run
-// beside the switch and finish while it holds the account row, since the
-// key share their audit event takes is free under FOR NO KEY UPDATE. held
-// are the units of the vault, and of other accounts in it, started once the
-// switch holds its rows: waiting is how many of them wait for the vault row
-// the switch holds, and every one finishes once the switch commits.
+// locks of the account or of its transactions and no vault row, started
+// beside the switch: those that lock a transaction or attempt row first
+// finish while it holds the account row, since the key share their audit
+// event takes is free under FOR NO KEY UPDATE, and the end of a signing
+// attempt, which takes the account row FOR SHARE before anything else, waits
+// for the switch holding nothing and finishes after it. held are the units
+// of the vault, and of other accounts in it, started once the switch holds
+// its rows: waiting is how many of them wait for the vault row the switch
+// holds, and every one finishes once the switch commits.
 type unitsRound struct {
 	racing  map[string]func(ctx context.Context) error
 	held    map[string]func(ctx context.Context) error
@@ -514,8 +517,10 @@ func (s switching) moveBack(t *testing.T, party *transfertest.Party, state heldS
 // deadlock. The racing units take the account row's key share for their
 // audit event while they hold a transaction or attempt row and the audit
 // chain; the switch's FOR NO KEY UPDATE leaves the share free, so they
-// finish while it holds the row. The held units wait for the vault row
-// the switch holds, or for nothing it holds, and finish after it.
+// finish while it holds the row. The end of a signing attempt takes the
+// account row FOR SHARE first and waits for the switch holding nothing. The
+// held units wait for the vault row the switch holds, or for nothing it
+// holds, and finish after it.
 func TestTheSwitchAndTheUnitsOfItsVaultAllFinish(t *testing.T) {
 	t.Parallel()
 

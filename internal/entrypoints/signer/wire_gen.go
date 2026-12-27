@@ -131,6 +131,8 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	certificateIdentity := accountservice.ProvideCertificateIdentity(custodian)
 	selfTestRepo := postgres.NewSelfTestRepo(handle)
 	selfTestLoss := accountservice.ProvideSelfTestLoss(selfTestRepo)
+	transactionRepo := postgres.NewTransactionRepo(handle)
+	signingLeftBehind := accountservice.ProvideSigningLeftBehind(transactionRepo)
 	ceremoniesParams := accountservice.CeremoniesParams{
 		Manager:      accountserviceManager,
 		Outermost:    outermostManager,
@@ -144,6 +146,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 		Auditor:      accountserviceAuditAppender,
 		Identity:     certificateIdentity,
 		SelfTests:    selfTestLoss,
+		LeftBehind:   signingLeftBehind,
 		Now:          v,
 	}
 	ceremonies := accountservice.NewCeremonies(ceremoniesParams)
@@ -172,7 +175,6 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	announcementresponderAdmissions := ProvideAdmissions(admissions)
 	announcementresponderCeremonies := ProvideCeremonies(ceremonies)
 	transactionserviceManager := transactionservice.ProvideManager(manager)
-	transactionRepo := postgres.NewTransactionRepo(handle)
 	transactionserviceAnnouncementRepository := transactionservice.ProvideAnnouncementRepository(transactionRepo)
 	attemptRepository := transactionservice.ProvideAttemptRepository(ceremonyAttemptRepo)
 	announcementAccounts := transactionservice.ProvideAnnouncementAccounts(accountRepo)
@@ -338,6 +340,8 @@ func WireReconciler(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian)
 	certificateIdentity := accountservice.ProvideCertificateIdentity(custodian)
 	selfTestRepo := postgres.NewSelfTestRepo(handle)
 	selfTestLoss := accountservice.ProvideSelfTestLoss(selfTestRepo)
+	transactionRepo := postgres.NewTransactionRepo(handle)
+	signingLeftBehind := accountservice.ProvideSigningLeftBehind(transactionRepo)
 	v := ProvideClock()
 	ceremoniesParams := accountservice.CeremoniesParams{
 		Manager:      accountserviceManager,
@@ -352,6 +356,7 @@ func WireReconciler(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian)
 		Auditor:      auditAppender,
 		Identity:     certificateIdentity,
 		SelfTests:    selfTestLoss,
+		LeftBehind:   signingLeftBehind,
 		Now:          v,
 	}
 	ceremonies := accountservice.NewCeremonies(ceremoniesParams)

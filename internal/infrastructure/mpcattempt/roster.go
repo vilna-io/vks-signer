@@ -406,9 +406,12 @@ func (e *Execution) committed(ctx context.Context, adopted *account.Attempt) (co
 // refuses every way it can fail to be that version.
 //
 // The account manifest names its vault version by hash, and that version is
-// the one the account was created under: a later version of the vault
-// becoming final does not take it away, so an account keeps signing under
-// the holders it was generated for.
+// the one of the account's current state: the version its key was generated
+// under, or the one a switch to a later certificate of the account moved it
+// to, which rewrites the manifest with the account's key epoch. A later
+// version of the vault becoming final does not by itself take the account's
+// version away, so an account keeps signing under the holders of its own
+// state until the account itself moves.
 //
 // The chain check is the "my vault" half of the same question the hashes ask:
 // only a version on this signer's chain authorises a ceremony — the first

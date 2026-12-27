@@ -78,19 +78,21 @@
 // unit of the transaction service holds its transaction row and the audit
 // chain when its audit event, filed under the account, takes a key share of
 // the account row; FOR UPDATE would make that unit wait for the switch while
-// the switch waits for its transaction row to close it. The switch writes the
-// account, epoch and share rows by updates that change no key, so a key share
-// stays free throughout. The admission's unit reads the account row without a
-// row lock: under the settings row lock, which a key generation holds while
-// it inserts an account row, when no provisioning or active row counted the
-// account in the first look, and without it otherwise. A row that appeared,
-// or whose state moved, before that read is version_moved. A key
-// generation that activates or fails a provisioning row after the read
-// locks only the account row, so the unit does not see it; that is
-// harmless: the stored try is the one the two units give when the
-// admission commits first, and the count stays as it was, since a
-// provisioning or active row counts the account and a failed one leaves it
-// counted through its try.
+// the switch waits for its transaction row to close it. The unit of the
+// transaction service that ends a signing attempt takes the account row FOR
+// SHARE before its transaction row, so it waits for the switch holding
+// nothing, and closes a transaction the switch left to its live attempt. The
+// switch writes the account, epoch and share rows by updates that change no
+// key, so a key share stays free throughout. The admission's unit reads the
+// account row without a row lock: under the settings row lock, which a key
+// generation holds while it inserts an account row, when no provisioning or
+// active row counted the account in the first look, and without it otherwise.
+// A row that appeared, or whose state moved, before that read is
+// version_moved. A key generation that activates or fails a provisioning row
+// after the read locks only the account row, so the unit does not see it; that
+// is harmless: the stored try is the one the two units give when the admission
+// commits first, and the count stays as it was, since a provisioning or active
+// row counts the account and a failed one leaves it counted through its try.
 //
 // Kind: noun service.
 package transferservice

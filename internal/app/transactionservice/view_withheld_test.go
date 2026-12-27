@@ -116,6 +116,10 @@ func (a *withheldAccounts) GetByAccountID(
 	return a.value, a.value != nil, nil
 }
 
+func (*withheldAccounts) GetShareLock(context.Context, ids.AccountID) (*account.Account, bool, error) {
+	panic("the view step takes no lock")
+}
+
 // withheldAccount is the active EVM account the intent names, carrying the
 // curve's generator as its public key: a real key of the right shape, so the
 // chain account the view step builds is refused by the stub family's View

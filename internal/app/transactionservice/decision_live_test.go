@@ -199,6 +199,7 @@ type liveTransactions struct {
 	repo     *postgres.TransactionRepo
 	handle   postgres.Handle
 	pool     *pgxpool.Pool
+	database *pgtest.Database
 	audit    *auditservice.Chain
 	identity *liveIdentity
 }
@@ -238,6 +239,7 @@ func newLiveTransactions(
 		repo:     repo,
 		handle:   handle,
 		pool:     pool,
+		database: database,
 		audit:    auditor,
 		identity: identity,
 	}

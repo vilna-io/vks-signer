@@ -57,6 +57,18 @@ FROM accounts
 WHERE account_id = sqlc.arg('account_id')
 FOR NO KEY UPDATE;
 
+-- The lock of the unit that ends a signing attempt, taken before the
+-- attempt's transaction row: FOR SHARE conflicts with the switch's FOR NO
+-- KEY UPDATE, so the unit reads the key epoch the account stands on either
+-- before the switch or after it commits, never in between; it leaves free
+-- the FOR KEY SHARE a transaction unit's audit event takes while that unit
+-- holds its transaction row.
+-- name: AccountGetShareLockByAccountID :one
+SELECT *
+FROM accounts
+WHERE account_id = sqlc.arg('account_id')
+FOR SHARE;
+
 -- A seat's new holder inserts the account row active at the key epoch of
 -- the certificate it switches to, before that certificate's row exists:
 -- accounts_active_certificate_fkey and accounts_active_epoch_fkey are

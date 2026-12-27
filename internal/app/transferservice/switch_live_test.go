@@ -880,6 +880,7 @@ func ceremonies(party *transfertest.Party) *accountservice.Ceremonies {
 		Auditor:      auditservice.NewChain(postgres.NewAuditEventRepo(handle), party.Custodian),
 		Identity:     party.Custodian,
 		SelfTests:    postgres.NewSelfTestRepo(handle),
+		LeftBehind:   postgres.NewTransactionRepo(handle),
 		Now:          func() time.Time { return time.Now().UTC() },
 	})
 }

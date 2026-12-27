@@ -177,20 +177,21 @@ func NewSwitches(p SwitchesParams) (*Switches, error) {
 // One below it, or none, is raised to the node's own acceptance in the
 // certificate. A judgement that decides the frame writes nothing.
 //
-// The unit then retires the previous state before it activates the new
-// one: a provisioning row's open epochs fail and its pending shares are
+// The unit then retires the previous state before it activates the new one:
+// a provisioning row's open epochs fail and its pending shares are
 // abandoned; an active row's epoch and share are retired. A new holder's
-// account row is inserted active; the epoch, the share sealed again and
-// the certificate row of the key epoch are inserted; an existing row is
+// account row is inserted active; the epoch, the share sealed again and the
+// certificate row of the key epoch are inserted; an existing row is
 // rewritten in place. The certificate joins the history, the node's
 // undecided and approved transactions of other key epochs and its signing
 // ones whose attempt ended without success fail with
-// transaction.ReasonKeyEpochChanged, the account's try is deleted unless
-// the certificate is its base, a new holder's attested share is deleted,
-// and account_switched is recorded once per account, key epoch and
-// certificate. The answer is the node's own acceptance. Nothing is counted
-// against the account limit or the count of acceptances, and nothing is
-// signed.
+// transaction.ReasonKeyEpochChanged (a signing one whose attempt is live is
+// left to it, and the unit that ends the attempt closes it), the account's
+// try is deleted unless the certificate is its base, a new holder's attested
+// share is deleted, and account_switched is recorded once per account, key
+// epoch and certificate. The answer is the node's own acceptance. Nothing is
+// counted against the account limit or the count of acceptances, and nothing
+// is signed.
 //
 // A certificate the switch does not take is kept by HistoryRecorder in a
 // unit of its own and answered with nothing, whatever the history makes of

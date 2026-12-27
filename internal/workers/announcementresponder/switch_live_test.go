@@ -53,6 +53,7 @@ func transferWorker(
 		Auditor:      accountservice.ProvideAuditAppender(auditChain),
 		Identity:     accountservice.ProvideCertificateIdentity(party.Custodian),
 		SelfTests:    accountservice.ProvideSelfTestLoss(postgres.NewSelfTestRepo(handle)),
+		LeftBehind:   accountservice.ProvideSigningLeftBehind(postgres.NewTransactionRepo(handle)),
 		Now:          now,
 	})
 

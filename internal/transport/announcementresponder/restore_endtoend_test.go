@@ -517,6 +517,7 @@ func composedFullNodeOf(t *testing.T, party *transfertest.Party, announcement pa
 		Auditor:      accountservice.ProvideAuditAppender(parts.auditChain),
 		Identity:     accountservice.ProvideCertificateIdentity(custodian),
 		SelfTests:    accountservice.ProvideSelfTestLoss(selfTestRows),
+		LeftBehind:   accountservice.ProvideSigningLeftBehind(postgres.NewTransactionRepo(handle)),
 		Now:          parts.now,
 	})
 

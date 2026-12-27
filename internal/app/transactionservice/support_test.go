@@ -427,6 +427,12 @@ func (a *testAccounts) GetByAccountID(
 	return a.value, a.value != nil, a.err
 }
 
+// GetShareLock rounds out AnnouncementAccounts; only the unit that ends a
+// signing attempt takes it, and the live tests are where that unit runs.
+func (*testAccounts) GetShareLock(context.Context, ids.AccountID) (*account.Account, bool, error) {
+	panic("not exercised — see live PostgreSQL coverage")
+}
+
 // describedAccount is the account row behind the fixture intent's axis: the
 // suite the ceremony would run and the key the DKG would publish. The fake
 // family ignores both, but the describe step builds the seam's account from
@@ -476,6 +482,18 @@ func (*testRepository) UpdateParticipation(
 	context.Context,
 	*transactiondomain.Transaction,
 	ids.AttemptID,
+) (int64, error) {
+	panic("not exercised — see live PostgreSQL coverage")
+}
+
+func (*testRepository) GetBySigningAttempt(
+	context.Context, ids.AttemptID,
+) (*transactiondomain.Transaction, bool, error) {
+	panic("not exercised — see live PostgreSQL coverage")
+}
+
+func (*testRepository) UpdateFailure(
+	context.Context, *transactiondomain.Transaction, transactiondomain.State,
 ) (int64, error) {
 	panic("not exercised — see live PostgreSQL coverage")
 }

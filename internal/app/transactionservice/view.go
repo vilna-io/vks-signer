@@ -14,12 +14,15 @@ import (
 	"github.com/vilna-io/vks-signer/internal/errorz"
 )
 
-// AnnouncementAccounts is the one account read the view step makes: the row
-// behind the account the intent names. The address format, suite and public
-// key on it are the account as the chain family sees it — never key material,
-// only what the ceremony published (chain.Account).
+// AnnouncementAccounts is the account row as the announcements read it. The
+// view step reads the row behind the account the intent names: the address
+// format, suite and public key on it are the account as the chain family sees
+// it — never key material, only what the ceremony published (chain.Account).
+// The unit that ends a signing attempt locks the row FOR SHARE (GetShareLock)
+// before its transaction row, for the key epoch the account stands on.
 type AnnouncementAccounts interface {
 	GetByAccountID(ctx context.Context, accountID ids.AccountID) (*account.Account, bool, error)
+	GetShareLock(ctx context.Context, accountID ids.AccountID) (*account.Account, bool, error)
 }
 
 // viewIntent resolves the local account and chain family, then computes the

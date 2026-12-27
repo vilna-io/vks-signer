@@ -113,6 +113,7 @@ func liveCeremoniesParams(
 		Auditor:      auditservice.NewChain(postgres.NewAuditEventRepo(handle), identity),
 		Identity:     identity,
 		SelfTests:    postgres.NewSelfTestRepo(handle),
+		LeftBehind:   postgres.NewTransactionRepo(handle),
 		Now:          liveNow,
 	}
 }

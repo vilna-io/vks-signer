@@ -144,6 +144,28 @@ func (r *AccountRepo) GetNoKeyLock(ctx context.Context, accountID ids.AccountID)
 	return stored, true, nil
 }
 
+// GetShareLock reads the account row and locks it FOR SHARE for the rest of
+// the caller's unit: the lock of the unit that ends a signing attempt, which
+// waits for the switch of the account and leaves free the key share an
+// insert referencing the account takes; false when there is no row.
+func (r *AccountRepo) GetShareLock(ctx context.Context, accountID ids.AccountID) (*account.Account, bool, error) {
+	row, found, err := lookup(r.sql.AccountGetShareLockByAccountID(ctx, r.TxClient(ctx), accountID.UUID()))
+	if err != nil {
+		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "locking account")
+	}
+
+	if !found {
+		return nil, false, nil
+	}
+
+	stored, err := r.decoder.Account(row)
+	if err != nil {
+		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding account")
+	}
+
+	return stored, true, nil
+}
+
 // InsertActive inserts a seat's new holder's account row active, before its
 // epoch and certificate rows, which the caller's unit inserts after it: the
 // row's references to both are checked when the unit commits. It reports

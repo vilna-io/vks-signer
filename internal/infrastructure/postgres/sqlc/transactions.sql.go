@@ -228,6 +228,52 @@ func (q *Queries) TransactionFindByIntentID(ctx context.Context, db DBTX, intent
 	return i, err
 }
 
+const transactionFindBySigningAttempt = `-- name: TransactionFindBySigningAttempt :one
+SELECT intent_id, account_id, key_epoch, kind, chain_gid, state, intent_bytes, intent_hash, decision, decision_source, decision_artifact_bytes, decision_artifact_hash, decided_at, signing_attempt_id, signing_attempt_kind, raw_transaction, transaction_hash, result_payload_bytes, result_payload_hash, failure_code, failure_detail, received_at, expires_at, created_at, updated_at, view, result_form
+FROM transactions
+WHERE signing_attempt_id = $1
+`
+
+// The transaction a signing attempt signs, read without a lock by the unit
+// that ends the attempt, which then locks it by its intent. A transaction
+// repointed at a replacement names the replacement instead, and this finds
+// nothing for the attempt it left. transactions_signing_attempt_key serves
+// the read.
+func (q *Queries) TransactionFindBySigningAttempt(ctx context.Context, db DBTX, signingAttemptID pgtype.UUID) (Transaction, error) {
+	row := db.QueryRow(ctx, transactionFindBySigningAttempt, signingAttemptID)
+	var i Transaction
+	err := row.Scan(
+		&i.IntentID,
+		&i.AccountID,
+		&i.KeyEpoch,
+		&i.Kind,
+		&i.ChainGid,
+		&i.State,
+		&i.IntentBytes,
+		&i.IntentHash,
+		&i.Decision,
+		&i.DecisionSource,
+		&i.DecisionArtifactBytes,
+		&i.DecisionArtifactHash,
+		&i.DecidedAt,
+		&i.SigningAttemptID,
+		&i.SigningAttemptKind,
+		&i.RawTransaction,
+		&i.TransactionHash,
+		&i.ResultPayloadBytes,
+		&i.ResultPayloadHash,
+		&i.FailureCode,
+		&i.FailureDetail,
+		&i.ReceivedAt,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.View,
+		&i.ResultForm,
+	)
+	return i, err
+}
+
 const transactionGetLockByIntentID = `-- name: TransactionGetLockByIntentID :one
 SELECT intent_id, account_id, key_epoch, kind, chain_gid, state, intent_bytes, intent_hash, decision, decision_source, decision_artifact_bytes, decision_artifact_hash, decided_at, signing_attempt_id, signing_attempt_kind, raw_transaction, transaction_hash, result_payload_bytes, result_payload_hash, failure_code, failure_detail, received_at, expires_at, created_at, updated_at, view, result_form
 FROM transactions
@@ -493,6 +539,40 @@ func (q *Queries) TransactionUpdateDecision(ctx context.Context, db DBTX, arg Tr
 		arg.DecidedAt,
 		arg.UpdatedAt,
 		arg.IntentID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const transactionUpdateFailure = `-- name: TransactionUpdateFailure :execrows
+UPDATE transactions
+SET state = $1,
+    failure_code = $2,
+    updated_at = $3
+WHERE intent_id = $4
+  AND state = $5
+`
+
+type TransactionUpdateFailureParams struct {
+	State         string             `db:"state"`
+	FailureCode   pgtype.Text        `db:"failure_code"`
+	UpdatedAt     pgtype.Timestamptz `db:"updated_at"`
+	IntentID      uuid.UUID          `db:"intent_id"`
+	ExpectedState string             `db:"expected_state"`
+}
+
+// One transaction's failure, from the state its caller read under its lock:
+// the closure of a signing row whose attempt ended after its account moved
+// to another key epoch. The row keeps its decision and its attempt.
+func (q *Queries) TransactionUpdateFailure(ctx context.Context, db DBTX, arg TransactionUpdateFailureParams) (int64, error) {
+	result, err := db.Exec(ctx, transactionUpdateFailure,
+		arg.State,
+		arg.FailureCode,
+		arg.UpdatedAt,
+		arg.IntentID,
+		arg.ExpectedState,
 	)
 	if err != nil {
 		return 0, err

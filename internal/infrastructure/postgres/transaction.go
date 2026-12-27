@@ -88,6 +88,31 @@ func (r *TransactionRepo) GetLockByIntentID(
 	return stored, true, nil
 }
 
+// GetBySigningAttempt reads, without a lock, the transaction that names
+// the signing attempt; false when none does, which is also the answer for
+// an attempt its transaction was repointed from.
+func (r *TransactionRepo) GetBySigningAttempt(
+	ctx context.Context,
+	attemptID ids.AttemptID,
+) (*transactiondomain.Transaction, bool, error) {
+	row, found, err := lookup(r.sql.TransactionFindBySigningAttempt(ctx, r.Client(ctx),
+		pgconv.UUIDZeroIsNull(attemptID.UUID())))
+	if err != nil {
+		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err),
+			"getting the transaction of a signing attempt")
+	}
+	if !found {
+		return nil, false, nil
+	}
+
+	stored, err := r.decoder.Transaction(row)
+	if err != nil {
+		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding transaction intent")
+	}
+
+	return stored, true, nil
+}
+
 func (r *TransactionRepo) UpdateDecision(
 	ctx context.Context,
 	value *transactiondomain.Transaction,
@@ -146,6 +171,26 @@ func (r *TransactionRepo) UpdateParticipation(
 	)
 	if err != nil {
 		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "storing signing participation")
+	}
+
+	return affected, nil
+}
+
+// UpdateFailure writes one transaction's failed state and code from the
+// state its caller read under the row's lock, and reports the rows it
+// matched: 0 when the row is in another state.
+func (r *TransactionRepo) UpdateFailure(
+	ctx context.Context,
+	value *transactiondomain.Transaction,
+	expected transactiondomain.State,
+) (int64, error) {
+	affected, err := r.sql.TransactionUpdateFailure(ctx, r.TxClient(ctx), sqlc.TransactionUpdateFailureParams{
+		State: string(value.State), FailureCode: pgconv.TextNullable(value.FailureCode),
+		UpdatedAt: pgconv.Timestamptz(value.UpdatedAt), IntentID: value.IntentID.UUID(),
+		ExpectedState: string(expected),
+	})
+	if err != nil {
+		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "storing transaction failure")
 	}
 
 	return affected, nil

@@ -47,6 +47,27 @@ FROM transactions
 WHERE intent_id = sqlc.arg('intent_id')
 FOR UPDATE;
 
+-- The transaction a signing attempt signs, read without a lock by the unit
+-- that ends the attempt, which then locks it by its intent. A transaction
+-- repointed at a replacement names the replacement instead, and this finds
+-- nothing for the attempt it left. transactions_signing_attempt_key serves
+-- the read.
+-- name: TransactionFindBySigningAttempt :one
+SELECT *
+FROM transactions
+WHERE signing_attempt_id = sqlc.arg('signing_attempt_id');
+
+-- One transaction's failure, from the state its caller read under its lock:
+-- the closure of a signing row whose attempt ended after its account moved
+-- to another key epoch. The row keeps its decision and its attempt.
+-- name: TransactionUpdateFailure :execrows
+UPDATE transactions
+SET state = sqlc.arg('state'),
+    failure_code = sqlc.arg('failure_code'),
+    updated_at = sqlc.arg('updated_at')
+WHERE intent_id = sqlc.arg('intent_id')
+  AND state = sqlc.arg('expected_state');
+
 -- name: TransactionUpdateDecision :execrows
 UPDATE transactions
 SET state = sqlc.arg('state'),
