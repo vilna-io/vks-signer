@@ -41,6 +41,14 @@ type AccountAcceptance struct {
 	AcceptedAt      pgtype.Timestamptz `db:"accepted_at"`
 }
 
+// The count of the node's acceptances of an account above key epoch zero within one life of thirty days: at most 16, never extended, counted as none past expires_at.
+type AccountAcceptanceCount struct {
+	AccountID uuid.UUID          `db:"account_id"`
+	Accepted  int32              `db:"accepted"`
+	ExpiresAt pgtype.Timestamptz `db:"expires_at"`
+	UpdatedAt pgtype.Timestamptz `db:"updated_at"`
+}
+
 type AccountCertificate struct {
 	AccountID        uuid.UUID          `db:"account_id"`
 	KeyEpoch         int64              `db:"key_epoch"`

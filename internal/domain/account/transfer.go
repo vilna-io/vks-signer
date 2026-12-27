@@ -24,9 +24,9 @@ const MaxSpentEpochProofs = 5
 
 // SpentEpochReach is how far above the floor one holder's proof of a spent
 // key epoch raises it. It bounds what a single dishonest holder's word can
-// cost the account: the epochs it skips are at most this many, far fewer than
-// a storable key epoch leaves, so the account keeps room for every transfer
-// after it.
+// cost the account: the epochs one acceptance skips are at most this many,
+// and MaxAcceptancesPerCount bounds the acceptances within a count's life,
+// so the account keeps room for every transfer after it.
 const SpentEpochReach uint64 = 1 << 32
 
 // SpentEpoch is one valid proof of a spent key epoch as the floor rule reads

@@ -42,7 +42,9 @@
 // settings row, the account's try row, then the leaf rows of a try -- the
 // self-test count, the cache of the node's own public shares, the
 // self-tests and the account's restored share -- then the account's
-// acceptance row, and the audit chain. The admission reads the mark from
+// acceptance row, the account's count of acceptances, and the audit chain.
+// Only the acceptance's unit takes the count, after the acceptance row.
+// The admission reads the mark from
 // the acceptance row without a lock: every writer raises it under the vault
 // row lock, so the storing unit judges again on the mark as it stands.
 // As a holder of a try's target version the node accepts the draft of the
@@ -50,7 +52,9 @@
 // own try, the base its history holds and every share it stores of the
 // other seats, signed outside any unit, and stored once per account and key
 // epoch above its mark in a unit that judges again under the vault row, the
-// try row, a new holder's restored share and the acceptance row. The
+// try row, a new holder's restored share and the acceptance row, and takes
+// the account's count of acceptances: at most
+// account.MaxAcceptancesPerCount within account.AcceptanceCountLifetime. The
 // acceptance detaches a new holder's restored share from its try, so that
 // it outlives the try; nothing of the account's state is written. A unit
 // that moves a self-test through its life locks that self-test's row

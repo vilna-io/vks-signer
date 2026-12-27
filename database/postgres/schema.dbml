@@ -790,6 +790,14 @@ Table "account_acceptances" {
   }
 }
 
+Table "account_acceptance_counts" {
+  "account_id" uuid [pk, not null]
+  "accepted" int4 [not null, check: `(accepted >= 1) AND (accepted <= 16)`]
+  "expires_at" timestamptz [not null]
+  "updated_at" timestamptz [not null]
+  Note: '''The count of the node\'s acceptances of an account above key epoch zero within one life of thirty days: at most 16, never extended, counted as none past expires_at.'''
+}
+
 Ref "account_acceptances_vault_fkey":"vaults"."vault_id" <? "account_acceptances"."vault_id" [delete: restrict]
 
 Ref "account_certificates_epoch_fkey":"account_epochs".("account_id", "key_epoch") <? "account_certificates".("account_id", "key_epoch") [delete: restrict]

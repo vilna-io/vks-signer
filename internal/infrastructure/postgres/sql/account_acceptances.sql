@@ -44,3 +44,32 @@ SET key_epoch = EXCLUDED.key_epoch,
     accepted_at = EXCLUDED.accepted_at
 WHERE account_acceptances.key_epoch < EXCLUDED.key_epoch
   AND account_acceptances.vault_id = EXCLUDED.vault_id;
+
+-- A take counts one new acceptance of the account above key epoch zero and
+-- returns the count; no row means the count is at its cap. The unit that
+-- takes it stores that acceptance, under the vault row lock. A count whose
+-- end has passed counts as absent: it starts again at one with expires_at,
+-- the count's own end, thirty days from this take. A count that goes on
+-- keeps its end.
+-- name: AccountAcceptanceCountTake :one
+INSERT INTO account_acceptance_counts (account_id, accepted, expires_at, updated_at)
+VALUES (sqlc.arg('account_id'), 1, sqlc.arg('expires_at'), sqlc.arg('now'))
+ON CONFLICT (account_id) DO UPDATE
+SET accepted = CASE WHEN account_acceptance_counts.expires_at <= sqlc.arg('now') THEN 1
+                    ELSE account_acceptance_counts.accepted + 1 END,
+    expires_at = CASE WHEN account_acceptance_counts.expires_at <= sqlc.arg('now') THEN sqlc.arg('expires_at')
+                      ELSE account_acceptance_counts.expires_at END,
+    updated_at = sqlc.arg('now')
+WHERE account_acceptance_counts.expires_at <= sqlc.arg('now')
+   OR account_acceptance_counts.accepted < sqlc.arg('cap')::integer
+RETURNING accepted;
+
+-- The acceptances counted for the account; a count whose end has passed
+-- counts none, as a take treats it.
+-- name: AccountAcceptanceCountAccepted :one
+SELECT COALESCE((
+    SELECT accepted
+    FROM account_acceptance_counts
+    WHERE account_id = sqlc.arg('account_id')
+      AND expires_at > sqlc.arg('now')
+), 0)::integer AS accepted;

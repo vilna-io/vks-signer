@@ -103,6 +103,8 @@ const (
 	ReasonShareAttested Reason = "share_attested"
 	// ReasonNoKeyAttestation is a Reason of type no_key_attestation.
 	ReasonNoKeyAttestation Reason = "no_key_attestation"
+	// ReasonAcceptanceLimit is a Reason of type acceptance_limit.
+	ReasonAcceptanceLimit Reason = "acceptance_limit"
 )
 
 var ErrInvalidReason = errors.New("not a valid Reason")
@@ -156,6 +158,7 @@ func ReasonValues() []Reason {
 		ReasonShareMismatch,
 		ReasonShareAttested,
 		ReasonNoKeyAttestation,
+		ReasonAcceptanceLimit,
 	}
 }
 
@@ -218,6 +221,7 @@ var _ReasonValue = map[string]Reason{
 	"share_mismatch":       ReasonShareMismatch,
 	"share_attested":       ReasonShareAttested,
 	"no_key_attestation":   ReasonNoKeyAttestation,
+	"acceptance_limit":     ReasonAcceptanceLimit,
 }
 
 // ParseReason attempts to convert a string to a Reason.

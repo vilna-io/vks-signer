@@ -205,6 +205,7 @@ func transferRefusals() map[transfer.Reason]string {
 		transfer.ReasonShareMismatch:       "the new holder's share is not the one this draft names for its seat",
 		transfer.ReasonShareAttested:       "this signer attested another share of this account",
 		transfer.ReasonNoKeyAttestation:    "this signer has no key attestation of this try",
+		transfer.ReasonAcceptanceLimit:     "this signer accepted as many certificates of this account as it may for now",
 	}
 }
 

@@ -92,13 +92,20 @@ type Certificates interface {
 // accepted none, and GetLock then locks nothing. Raise stores an acceptance
 // as the account's mark inside the caller's unit and reports false when the
 // stored mark is at or above its key epoch, when the stored row names
-// another vault, or when the node holds no row of the vault.
+// another vault, or when the node holds no row of the vault. Counted reads
+// how many acceptances of the account above key epoch 0 its count holds at
+// now, none past the count's end. TakeCount counts one inside the caller's
+// unit, after the acceptance row lock, and reports false when the count is
+// at limit; a count it starts, or starts again past its end, ends at
+// expiresAt.
 //
 // Implemented by internal/infrastructure/postgres.AcceptanceRepo.
 type Acceptances interface {
 	Get(ctx context.Context, accountID ids.AccountID) (*account.Acceptance, bool, error)
 	GetLock(ctx context.Context, accountID ids.AccountID) (*account.Acceptance, bool, error)
 	Raise(ctx context.Context, a account.Acceptance) (bool, error)
+	Counted(ctx context.Context, accountID ids.AccountID, now time.Time) (int32, error)
+	TakeCount(ctx context.Context, accountID ids.AccountID, limit int32, expiresAt, now time.Time) (bool, error)
 }
 
 // Settings reads the node's settings, as they stand or under their row lock

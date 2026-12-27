@@ -53,8 +53,9 @@ func decidedDraft(outcome transfer.Outcome) draftJudged {
 // key epoch above 0 with the node's acceptance of it: stored and answered
 // from storage when the node accepted it already, signed once and stored
 // otherwise. Nothing of the account's state is written: no account, epoch,
-// material or certificate row; only the acceptance row, the detachment of a
-// new holder's restored share from its try, and one audit event.
+// material or certificate row; only the acceptance row, the account's count
+// of acceptances, the detachment of a new holder's restored share from its
+// try, and one audit event.
 //
 // The draft is judged in one consistent read, with nothing locked, in this
 // order: a repeat of a certificate, a history row or an acceptance the node
@@ -64,18 +65,23 @@ func decidedDraft(outcome transfer.Outcome) draftJudged {
 // must still stand in it (tryStanding) and must hold the try's base as
 // history (predecessor_not_yet, unanswered: the hub sends the base), which,
 // for an account the node holds active, is its active certificate
-// (base_moved); the try must hold the node's key attestation
-// (no_key_attestation); the draft must pass artifact.VerifySuccessorDraft
-// against that predecessor, the try and every own public share the node
-// stores of the other seats (certificate_invalid); and a new holder's
-// restored share must be the try's or attested, on the try's seat, with the
-// own public share the draft names for it (share_mismatch).
+// (base_moved); the account's count of acceptances must be below
+// account.MaxAcceptancesPerCount (acceptance_limit); the try must hold the
+// node's key attestation (no_key_attestation); the draft must pass
+// artifact.VerifySuccessorDraft against that predecessor, the try and every
+// own public share the node stores of the other seats
+// (certificate_invalid); and a new holder's restored share must be the
+// try's or attested, on the try's seat, with the own public share the
+// draft names for it (share_mismatch).
 //
 // The acceptance is signed outside any unit. The unit that stores it takes
-// the vault row, the try row, the restored share's row and the acceptance
-// row, in that order, and judges every step but the verification again on
-// what it reads: a try replaced meanwhile is not_matched, and an acceptance
-// stored meanwhile is the answer, the fresh signature returned to no one.
+// the vault row, the try row, the restored share's row, the acceptance row
+// and the account's count of acceptances, in that order, and judges every
+// step but the verification again on what it reads: a try replaced
+// meanwhile is not_matched, an acceptance stored meanwhile is the answer,
+// and a count that reached its cap meanwhile is acceptance_limit, the fresh
+// signature returned to no one. Only a newly stored acceptance takes from
+// the count.
 func (t *Transfers) AcceptDraft(
 	ctx context.Context, accountID ids.AccountID, frame pairing.CertificateFrame,
 ) (transfer.Outcome, error) {
@@ -228,7 +234,7 @@ func restoredOf(
 
 // judgeDraft judges draft on rows and on the memory of the try's vault that
 // memoryOf reads, in the order AcceptDraft states: the repeats, the try, the
-// node's standing in it and the predecessor. The first look goes on with
+// node's standing in it, the predecessor and the count of acceptances. The first look goes on with
 // verifyDraft, which the unit does not run again, and both end with
 // sharedAsDrafted.
 func (t *Transfers) judgeDraft(
@@ -259,9 +265,30 @@ func (t *Transfers) judgeDraft(
 	}
 
 	judged, err := t.judgePredecessor(ctx, try, rows.held)
+	if err != nil || judged.decided != nil {
+		return judged, err
+	}
+
 	judged.memory = memory
 
-	return judged, err
+	return t.withinCount(ctx, judged)
+}
+
+// withinCount refuses a draft the node would sign while the account's
+// count of acceptances is at account.MaxAcceptancesPerCount:
+// acceptance_limit. A repeat was answered before, so it never reaches the
+// count.
+func (t *Transfers) withinCount(ctx context.Context, judged draftJudged) (draftJudged, error) {
+	accepted, err := t.acceptances.Counted(ctx, judged.try.AccountID, t.now())
+	if err != nil {
+		return draftJudged{}, werr.Wrapf(err, "reading the account's count of acceptances")
+	}
+
+	if accepted >= account.MaxAcceptancesPerCount {
+		return decidedDraft(refusedWith(transfer.ReasonAcceptanceLimit)), nil
+	}
+
+	return judged, nil
 }
 
 // judgePredecessor is the judgement of a draft of try that reached its
@@ -582,8 +609,9 @@ func (t *Transfers) storeAcceptance(
 // acceptanceLocked is the body of the acceptance's unit, after the vault
 // row lock: the try row, a new holder's restored share and the acceptance
 // row are locked in that order, the draft is judged again on what the unit
-// reads, and the acceptance, the share's detachment and the event are
-// stored. A judgement that decides the frame writes nothing.
+// reads, and the count is taken and the acceptance, the share's detachment
+// and the event are stored. A judgement that decides the frame writes
+// nothing.
 func (t *Transfers) acceptanceLocked(
 	ctx context.Context,
 	signedFor transfer.Try,
@@ -661,15 +689,27 @@ func (t *Transfers) lockDraftRows(ctx context.Context, accountID ids.AccountID) 
 	return draftRows{held: held, acceptance: acceptance, try: try, restored: restored}, nil
 }
 
-// putAcceptance stores the acceptance signed of draft as the account's
-// mark, detaches a new holder's share from try first when it is still
-// attached, and records the acceptance on the audit chain once per fact:
+// putAcceptance takes the account's count of acceptances, stores the
+// acceptance signed of draft as the account's mark, detaches a new holder's
+// share from try first when it is still attached, and records the
+// acceptance on the audit chain once per fact:
 // under the account in the vault when the node holds an account row, under
 // the vault otherwise. The answer is what is stored.
 func (t *Transfers) putAcceptance(
 	ctx context.Context, try transfer.Try, rows draftRows, draft *artifacts.AccountCertificate, signed artifact.Signed,
 ) (transfer.Outcome, error) {
 	now := t.now()
+
+	// The count is taken first, so that a count at its cap writes nothing.
+	taken, err := t.acceptances.TakeCount(ctx, try.AccountID, account.MaxAcceptancesPerCount,
+		account.AcceptanceCountEnd(now), now)
+	if err != nil {
+		return transfer.Outcome{}, werr.Wrapf(err, "taking the account's count of acceptances")
+	}
+
+	if !taken {
+		return refusedWith(transfer.ReasonAcceptanceLimit), nil
+	}
 
 	if rows.restored != nil && !rows.restored.Attested() {
 		detached, err := t.restores.Detach(ctx, try.AccountID, try.AttemptID)

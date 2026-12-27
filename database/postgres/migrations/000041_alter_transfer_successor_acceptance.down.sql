@@ -22,6 +22,10 @@ BEGIN
 END;
 $$;
 
+-- The earlier build signs no acceptance above key epoch zero and reads no
+-- count of them.
+DROP TABLE public.account_acceptance_counts;
+
 DROP INDEX public.account_acceptances_successor_idx;
 
 CREATE INDEX audit_events_once_payload_idx ON public.audit_events USING btree (event_type, event_payload_hash) WHERE (event_type = ANY (ARRAY['restore_part_issued'::text, 'share_restored'::text, 'account_refused_max_accounts'::text, 'transfer_key_attested'::text]));

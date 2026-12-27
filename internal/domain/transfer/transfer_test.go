@@ -28,5 +28,6 @@ func TestTheTransferVocabularyIsFixed(t *testing.T) {
 		"no_restored_share", "base_moved", "challenge_invalid", "quorum_invalid", "quorum_used",
 		"self_test_limit", "proof_invalid", "predecessor_not_yet", "certificate_conflict",
 		"certificate_invalid", "share_mismatch", "share_attested", "no_key_attestation",
+		"acceptance_limit",
 	}, transfer.ReasonValues())
 }

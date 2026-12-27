@@ -74,3 +74,29 @@ DROP INDEX public.audit_events_once_payload_idx;
 CREATE INDEX account_acceptances_successor_idx ON public.account_acceptances USING btree (account_id) WHERE (key_epoch >= 1);
 
 COMMENT ON INDEX public.account_acceptances_successor_idx IS 'Serves the account count''s read of acceptances above key epoch zero, which keep an account without a row counted.';
+
+-- The count of the node's acceptances of an account above key epoch zero,
+-- one row per account, taken in the unit that stores a new acceptance: at
+-- most 16 within a life of thirty days from the first acceptance it counts.
+-- A count is never extended; past its end it counts as none, and the next
+-- acceptance starts it again at one. Like the acceptance row, a count is
+-- never deleted, so the table holds at most one row per account the node
+-- accepted above key epoch zero. There is no reference to accounts: a node
+-- accepts before it holds an account row.
+CREATE TABLE public.account_acceptance_counts (
+    account_id uuid NOT NULL,
+    accepted integer NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    updated_at timestamp with time zone NOT NULL,
+    CONSTRAINT account_acceptance_counts_accepted_check CHECK (((accepted >= 1) AND (accepted <= 16)))
+);
+
+ALTER TABLE ONLY public.account_acceptance_counts
+    ADD CONSTRAINT account_acceptance_counts_pkey PRIMARY KEY (account_id);
+
+COMMENT ON TABLE public.account_acceptance_counts IS 'The count of the node''s acceptances of an account above key epoch zero within one life of thirty days: at most 16, never extended, counted as none past expires_at.';
+
+-- The signer process takes and reads a count and starts it again past its
+-- end; it never deletes one. The API role has no grant on the table.
+GRANT SELECT, INSERT ON TABLE public.account_acceptance_counts TO vks_signer_signer;
+GRANT UPDATE (accepted, expires_at, updated_at) ON TABLE public.account_acceptance_counts TO vks_signer_signer;

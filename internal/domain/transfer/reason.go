@@ -78,7 +78,9 @@ package transfer
 //     for its seat;
 //   - share_attested: a rebuilt share differs from the share the node already
 //     attested for the account;
-//   - no_key_attestation: the try holds no key attestation of the node.
+//   - no_key_attestation: the try holds no key attestation of the node;
+//   - acceptance_limit: the node signed as many acceptances of the account
+//     as it may within the count's life (account.MaxAcceptancesPerCount).
 //
 // ENUM(expired, account_mismatch, manifest_invalid, base_not_yet,
 // base_invalid, restored_vault, version_not_yet,
@@ -91,7 +93,7 @@ package transfer
 // holder_mismatch, no_restored_share, base_moved, challenge_invalid,
 // quorum_invalid, quorum_used, self_test_limit, proof_invalid,
 // predecessor_not_yet, certificate_conflict, certificate_invalid,
-// share_mismatch, share_attested, no_key_attestation)
+// share_mismatch, share_attested, no_key_attestation, acceptance_limit)
 //
 //go:generate go tool go-enum --values
 type Reason string

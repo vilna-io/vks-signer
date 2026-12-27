@@ -48,7 +48,8 @@ func TestTheAcceptanceAndTheUnitsOfItsTryAllFinish(t *testing.T) {
 
 // resetRound puts party back where the acceptance and the self-test
 // adoption of a round each reach their unit: the acceptance row at its
-// original mark, and the try without self-tests or a count.
+// original mark without a count of acceptances, and the try without
+// self-tests or a count.
 func (a accepting) resetRound(t *testing.T, party *transfertest.Party, original *account.Acceptance) {
 	t.Helper()
 
@@ -63,6 +64,7 @@ func (a accepting) resetRound(t *testing.T, party *transfertest.Party, original 
 	for _, statement := range []string{
 		"DELETE FROM transfer_self_tests WHERE account_id = $1",
 		"DELETE FROM transfer_self_test_counts WHERE account_id = $1",
+		"DELETE FROM account_acceptance_counts WHERE account_id = $1",
 	} {
 		_, err = party.Database.Owner.Exec(t.Context(), statement, accountID)
 		require.NoError(t, err)

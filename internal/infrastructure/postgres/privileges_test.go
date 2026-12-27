@@ -833,6 +833,13 @@ func TestTransferTablesHoldExactlyTheirGrants(t *testing.T) {
 				update: []string{"key_epoch", "certificate_hash", "acceptance_bytes", "acceptance_hash", "accepted_at"},
 			},
 		},
+		"account_acceptance_counts": {
+			apiRole: {},
+			signerRole: {
+				selects: true, insert: allColumns(t, owner, "account_acceptance_counts"),
+				update: []string{"accepted", "expires_at", "updated_at"},
+			},
+		},
 		"transfer_self_tests": {
 			apiRole: {},
 			signerRole: {

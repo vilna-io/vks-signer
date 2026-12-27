@@ -47,7 +47,7 @@ func currentProductTables() []string {
 	tables := append(
 		productTables(),
 		"auth_settings", "auth_users", "auth_sessions", "auth_totp", "rpc_sources", "hub_support",
-		"account_acceptances",
+		"account_acceptances", "account_acceptance_counts",
 	)
 	tables = append(tables, vaultVersionTables()...)
 	tables = append(tables, backupTables()...)
