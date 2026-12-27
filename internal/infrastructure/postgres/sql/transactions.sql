@@ -228,8 +228,10 @@ WHERE t.account_id = sqlc.arg('account_id')
 -- attempt. The statement is driven from the live attempts, which
 -- ceremony_attempts_due_idx holds, so it reads no ended history: it reaches
 -- the transaction by transactions_signing_attempt_key and the account by
--- its primary key. It runs before the worker serves, so no unit runs beside
--- it; it locks no attempt or account row.
+-- its primary key. It runs before the worker serves, so no unit of the
+-- worker runs beside it, and the API process, which may run beside it,
+-- decides only undecided rows and writes no signing row; it locks no attempt
+-- or account row.
 -- name: TransactionFailSigningLeftBehind :execrows
 UPDATE transactions AS t
 SET state = 'failed',
