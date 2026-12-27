@@ -14,13 +14,16 @@ import (
 // stateTransitions governs manager decisions, signing adoption, and results.
 // Signing can repoint to a replacement attempt without failing the parent.
 // Ingress refusals become terminal records so redelivery receives the same answer.
+// A transaction of a key epoch its account left fails from pending_decision,
+// approved, or signing once its attempt ended without success
+// (CloseForKeyEpoch); Fail, the ingress refusal, takes an undecided row only.
 // Time-window expiry is checked at decision and adoption boundaries, and an
 // undecided or unsigned intent past its window is moved to expired by the
 // expiry sweep.
 var stateTransitions = transition.New(map[State][]State{
 	StatePendingDecision:        {StateApproved, StateRejected, StateFailed},
-	StateApproved:               {StateSigning},
-	StateSigning:                {StateSigning, StateParticipationCompleted, StateSigned},
+	StateApproved:               {StateSigning, StateFailed},
+	StateSigning:                {StateSigning, StateParticipationCompleted, StateSigned, StateFailed},
 	StateParticipationCompleted: {StateSigning},
 	StateRejected:               nil,
 	StateSigned:                 nil,
@@ -134,14 +137,22 @@ var ErrReasonMissing = errors.New("a terminal failure records no reason")
 // row is written terminally, with the reason the refusal is known by, and
 // carries no decision, no attempt and no result.
 //
-// The table admits it from pending_decision alone. Every other state either
-// carries a manager decision this command would silently discard, or is
-// terminal already; the signing path's own failures do not come through here
+// It is admitted from pending_decision alone, by its own check: the table
+// leads approved and signing rows to failed as well, for CloseForKeyEpoch.
+// Every other state either carries a manager decision this command would
+// silently discard, or is terminal already; the signing path's own failures do not come through here
 // (they end the ATTEMPT and leave the transaction in signing, which is what
 // lets the Hub remint).
 func (t *Transaction) Fail(code string, now time.Time) error {
 	if code == "" {
 		return werr.Wrap(ErrReasonMissing)
+	}
+
+	// The table also leads approved and signing rows to failed, which only
+	// the closure for a key epoch change takes: an ingress refusal is of an
+	// undecided row.
+	if t.State != StatePendingDecision {
+		return werr.Wrap(&transition.Error[State]{From: t.State, To: StateFailed})
 	}
 
 	err := t.allow(StateFailed)
@@ -156,6 +167,35 @@ func (t *Transaction) Fail(code string, now time.Time) error {
 	return nil
 }
 
+// ReasonKeyEpochChanged is the failure code of a transaction closed because
+// its account moved to a later key epoch: nothing signs under the key epoch
+// the transaction is bound to any more.
+const ReasonKeyEpochChanged = "account.key_epoch_changed"
+
+// CloseForKeyEpoch fails a transaction bound to a key epoch its account left,
+// under ReasonKeyEpochChanged. It keeps whatever the row carries: a manager's
+// approval, and the attempt a signing row was signing under. The switch of
+// an account closes such rows in bulk by its own statements
+// (TransactionFailOfOtherEpochs, TransactionFailSigningOfOtherEpochs and, at
+// restart, TransactionFailSigningLeftBehind); this command is the same move
+// for one row.
+//
+// The table admits it from pending_decision, approved and signing. A signing
+// row is closed only once its attempt ended without success, which its
+// caller judges: a live attempt may still store its result.
+func (t *Transaction) CloseForKeyEpoch(now time.Time) error {
+	err := t.allow(StateFailed)
+	if err != nil {
+		return err
+	}
+
+	t.State = StateFailed
+	t.FailureCode = null.From(ReasonKeyEpochChanged)
+	t.UpdatedAt = now
+
+	return nil
+}
+
 // RefusedAtIngress reports whether this row is a refusal recorded before any
 // manager ever saw the intent, rather than a transaction that failed later.
 //
@@ -163,6 +203,11 @@ func (t *Transaction) Fail(code string, now time.Time) error {
 // carries none, because the intent never reached a manager. The announce path
 // reads it to answer a redelivery from the record, without asking the chain
 // family about bytes it has already refused.
+//
+// A row closed for a key epoch change before any manager decided it carries
+// no decision either, and is not an ingress refusal: its code says the
+// account moved on, not that the intent was invalid, so the predicate
+// leaves it out by its reason.
 //
 // The reason is part of the predicate rather than an assumption its callers
 // make: what they answer the Hub with is the recorded code, so a row that
@@ -172,7 +217,8 @@ func (t *Transaction) Fail(code string, now time.Time) error {
 // double that yields such a row is answered here instead of dereferencing a
 // nil pointer on the Hub-facing ingress.
 func (t *Transaction) RefusedAtIngress() bool {
-	return t != nil && t.State == StateFailed && t.Decision == nil && t.FailureCode.Valid
+	return t != nil && t.State == StateFailed && t.Decision == nil && t.FailureCode.Valid &&
+		t.FailureCode.Val != ReasonKeyEpochChanged
 }
 
 // AwaitingDecision reports whether the manager may still decide this

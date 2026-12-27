@@ -73,6 +73,14 @@ type SelfTestLoss interface {
 	MarkNonTerminalNativeStateLost(ctx context.Context, at time.Time) (int64, error)
 }
 
+// SigningLeftBehind is the transactions table as a restart sees it:
+// FailSigningLeftBehind fails, in the caller's unit and under the code, every
+// signing transaction bound to a key epoch its account left whose signing
+// attempt is still pending or running, and reports how many it failed.
+type SigningLeftBehind interface {
+	FailSigningLeftBehind(ctx context.Context, code string, now time.Time) (int64, error)
+}
+
 // Materials is the sealed local share of one account epoch.
 type Materials interface {
 	Insert(ctx context.Context, value *account.Material) (bool, error)
@@ -150,6 +158,7 @@ type Ceremonies struct {
 	auditor      AuditAppender
 	identity     CertificateIdentity
 	selfTests    SelfTestLoss
+	leftBehind   SigningLeftBehind
 	now          func() time.Time
 }
 
@@ -175,7 +184,11 @@ type CeremoniesParams struct {
 	// restart marks lost beside the ceremony attempts. Required by
 	// ReconcileNativeState.
 	SelfTests SelfTestLoss
-	Now       func() time.Time
+	// LeftBehind are the signing transactions of a key epoch their account
+	// left, which the restart closes before it ends the attempts they sign
+	// under. Required by ReconcileNativeState.
+	LeftBehind SigningLeftBehind
+	Now        func() time.Time
 }
 
 func NewCeremonies(params CeremoniesParams) *Ceremonies {
@@ -192,6 +205,7 @@ func NewCeremonies(params CeremoniesParams) *Ceremonies {
 		auditor:      params.Auditor,
 		identity:     params.Identity,
 		selfTests:    params.SelfTests,
+		leftBehind:   params.LeftBehind,
 		now:          params.Now,
 	}
 }

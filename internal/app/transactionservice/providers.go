@@ -21,10 +21,10 @@ func ProvideRepository(repo *postgres.TransactionRepo) Repository { return repo 
 
 func ProvideManager(manager *postgres.Manager) Manager { return manager }
 
-// ProvideAnnouncementAccounts is the account read the view step computes
-// an intent from: the by-account repository, narrowed to the one method an
-// announcement uses. It reads inside the caller's transaction, like every
-// port here.
+// ProvideAnnouncementAccounts is the account row as the announcements use
+// it: the by-account repository, narrowed to the read the view step computes
+// an intent from and the lock the unit that ends a signing attempt takes. It
+// runs inside the caller's transaction, like every port here.
 func ProvideAnnouncementAccounts(repo *postgres.AccountRepo) AnnouncementAccounts { return repo }
 
 // ProvideIdentity narrows the custodian to the one signing domain a

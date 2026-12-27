@@ -124,6 +124,50 @@ func (w *World) Draft(t *testing.T, tested Tested) *artifacts.AccountCertificate
 	return draft
 }
 
+// Later is r again as a later try of the account under a fresh attempt:
+// the same newcomer, kept holders and seat, and the try's manifest at
+// keyEpoch for the current version. No node admits it yet.
+func (w *World) Later(r Restoration, keyEpoch uint64) Restoration {
+	later := r
+	later.Manifest = w.Manifest(keyEpoch)
+	later.AttemptID = ids.AttemptID(uuid.Must(uuid.NewV7()))
+
+	return later
+}
+
+// Complete has every holder of the current version accept draft through its
+// own transfers, a holder of the account at key epoch 0 keeping its
+// certificate as history first, and is the final certificate the hub makes
+// of their acceptances, in holder order.
+func (w *World) Complete(t *testing.T, draft *artifacts.AccountCertificate) *artifacts.AccountCertificate {
+	t.Helper()
+
+	acceptances := make([]artifact.Signed, 0, len(w.Holders()))
+
+	for _, holder := range w.Holders() {
+		transfers := w.Transfers(t, holder)
+		require.NoError(t, transfers.RecordHeld(t.Context(), w.Account.ID, *CertificateFrame(w.Account.Certificate)))
+
+		outcome, err := transfers.AcceptDraft(t.Context(), w.Account.ID, draftFrame(draft))
+		require.NoError(t, err)
+		require.Nil(t, outcome.Refusal, "party %s refused the draft", holder.ID)
+		require.NotNil(t, outcome.Acceptance, "party %s answered the draft with no acceptance", holder.ID)
+
+		signed, err := artifact.Decode(outcome.Acceptance)
+		require.NoError(t, err)
+
+		acceptances = append(acceptances, signed)
+	}
+
+	return w.Final(t, draft, acceptances...)
+}
+
+// draftFrame is the frame the hub announces draft in: its canonical bytes
+// and no acceptance.
+func draftFrame(draft *artifacts.AccountCertificate) pairing.CertificateFrame {
+	return pairing.CertificateFrame{Canonical: draft.Canonical(), Acceptances: nil}
+}
+
 // selfTest runs one self-test of the try r for quorum and returns it as a
 // certificate carries it: the quorum, the challenge's hash, the signature
 // the quorum's result party received and every member's attestation.

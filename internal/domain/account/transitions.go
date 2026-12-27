@@ -1,28 +1,36 @@
 package account
 
 import (
+	"bytes"
 	"errors"
+	"math"
 	"time"
 
 	"github.com/gokern/null"
 	"github.com/gokern/transition"
 	"github.com/gokern/werr/v2"
+	"github.com/vilna-io/vks-core/artifacts"
+
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
 )
 
 // Transition tables describe moves performed by entity commands. Bulk
 // repository transitions are documented separately because they change stored
 // state without invoking an entity command.
 
-// stateTransitions is the account's table. provisioning is the only state a
-// command leaves: a certificate activation publishes the projection
-// (provisioning -> active), the Hub's AccountClosed control retires the
-// account (provisioning -> failed). active and failed are ends -- the
-// closure path refuses an active account, and a terminal one is answered as
-// already terminal without moving. Every declared state is a key; nil means
-// no outgoing edges.
+// stateTransitions is the account's table. A certificate activation
+// publishes the projection (provisioning -> active), the Hub's AccountClosed
+// control retires the account (provisioning -> failed), and the switch to a
+// later certificate of the account makes a provisioning or failed row active
+// (provisioning -> active, failed -> active). active is an end in the table:
+// the closure path refuses an active account, and the switch checks its own
+// rule for an active row, a greater key epoch, instead of asking the table.
+// Activate takes a provisioning row only and Close answers a failed one as
+// already terminal. Every declared state is a key; nil means no outgoing
+// edges.
 var stateTransitions = transition.New(map[State][]State{
 	StateActive:       nil,
-	StateFailed:       nil,
+	StateFailed:       {StateActive},
 	StateProvisioning: {StateActive, StateFailed},
 })
 
@@ -52,19 +60,21 @@ var attemptStateTransitions = transition.New(map[AttemptState][]AttemptState{
 	AttemptStateNativeStateLost: nil,
 })
 
-// epochStateTransitions is the epoch's table, and it holds the ceremony walk
-// only: preparing -> material_pending -> attested -> self_tested -> active,
+// epochStateTransitions is the epoch's table. It holds the ceremony walk,
+// preparing -> material_pending -> attested -> self_tested -> active,
 // forward only, with skips admitted (a DKG outcome walks straight to
-// attested). retired, failed and quarantined carry no rank on purpose -- they
-// are ends rather than steps, and no ceremony outcome may write one.
+// attested), and the switch's retirement of an active epoch (active ->
+// retired) when the account moves to a later key epoch. retired, failed and
+// quarantined carry no rank on purpose -- they are ends rather than steps,
+// and no ceremony outcome may write one: Advance refuses retired, which only
+// Retire writes.
 //
-// The terminal-ward edges the database also sees are written by bulk
+// The other terminal-ward edges the database sees are written by bulk
 // repository statements, not by an entity command: AccountEpochClose moves
-// the four open states to failed on account closure (an active epoch is
-// deliberately left alone), and AccountEpochQuarantineWithQuarantinedMaterial
-// moves them to quarantined after a restart destroyed the share's native
-// state. retired has no writer in this tree; the succession path that retires
-// a failed account's predecessor keeps its edge unmerged.
+// the four open states to failed on account closure and on the switch of a
+// provisioning account (an active epoch is deliberately left alone), and
+// AccountEpochQuarantineWithQuarantinedMaterial moves them to quarantined
+// after a restart destroyed the share's native state.
 var epochStateTransitions = transition.New(map[EpochState][]EpochState{
 	EpochStatePreparing: {
 		EpochStateMaterialPending, EpochStateAttested, EpochStateSelfTested, EpochStateActive,
@@ -72,19 +82,22 @@ var epochStateTransitions = transition.New(map[EpochState][]EpochState{
 	EpochStateMaterialPending: {EpochStateAttested, EpochStateSelfTested, EpochStateActive},
 	EpochStateAttested:        {EpochStateSelfTested, EpochStateActive},
 	EpochStateSelfTested:      {EpochStateActive},
-	EpochStateActive:          nil,
+	EpochStateActive:          {EpochStateRetired},
 	EpochStateRetired:         nil,
 	EpochStateFailed:          nil,
 	EpochStateQuarantined:     nil,
 })
 
-// materialStateTransitions defines allowed material states. Activate is an
-// entity command; repository bulk updates abandon material on account closure
-// or quarantine pending shares after lost native state. Abandoned material is
-// retained, not deleted, and retired currently has no writer.
+// materialStateTransitions defines allowed material states. Activate and
+// Retire are entity commands: a certificate activates a pending share, and
+// the switch to a later key epoch retires the active one (active ->
+// retired). Repository bulk updates abandon material on account closure and
+// on the switch of a provisioning account, or quarantine pending shares
+// after lost native state. Abandoned and retired material is retained, not
+// deleted.
 var materialStateTransitions = transition.New(map[MaterialState][]MaterialState{
 	MaterialStatePending:     {MaterialStateActive},
-	MaterialStateActive:      nil,
+	MaterialStateActive:      {MaterialStateRetired},
 	MaterialStateRetired:     nil,
 	MaterialStateQuarantined: nil,
 	MaterialStateAbandoned:   nil,
@@ -115,12 +128,21 @@ func (m *Material) allow(to MaterialState) error {
 // failure code is cleared, because a certificate is a statement the account
 // is alive.
 //
-// The table admits the move from provisioning only. The service answers an
-// already-active account as a no-op and refuses a terminal one before asking;
-// the method enforces the same shape so no second caller can bypass it.
+// It admits the move from provisioning only, by its own check, since the
+// table leads a failed row to active as well for the switch. The service
+// answers an already-active account as a no-op and refuses a terminal one
+// before asking; the method enforces the same shape so no second caller can
+// bypass it.
 func (a *Account) Activate(
 	keyEpoch int64, certificateHash, address string, publicKey []byte, now time.Time,
 ) error {
+	// The table also leads from failed to active, which only the switch
+	// takes; an activation publishes the first certificate of a row that is
+	// still provisioning.
+	if a.State != StateProvisioning {
+		return werr.Wrap(&transition.Error[State]{From: a.State, To: StateActive})
+	}
+
 	err := a.allow(StateActive)
 	if err != nil {
 		return err
@@ -131,6 +153,74 @@ func (a *Account) Activate(
 	a.ActiveCertificateHash = null.From(certificateHash)
 	a.PublicKey = publicKey
 	a.Address = null.From(address)
+	a.FailureCode = null.Null[string]{}
+	a.UpdatedAt = now
+
+	return nil
+}
+
+// Projection is the state of a final certificate of an account, as the switch
+// writes it onto the account row: the vault and the account manifest of the
+// state, its public key and address, and the certificate's hash in the
+// sha256:-prefixed form account_certificates.certificate_hash holds, which
+// the row's composite reference to its certificate compares with.
+type Projection struct {
+	VaultID         ids.VaultID
+	Manifest        artifacts.AccountManifest
+	PublicKey       []byte
+	Address         string
+	CertificateHash string
+}
+
+// Switch makes a later certificate of the account its active state: the row
+// takes the state's key epoch, manifest, key, address and certificate, and
+// loses a failure code, since a final certificate the node holds a share of
+// is a statement that the account is alive.
+//
+// The row's vault, address format and suite are columns the signer process
+// cannot update, so a state of another vault, address format or suite, or of
+// another account, is refused. The switch takes a key epoch of 1 or more
+// that a row's key_epoch column can hold, whatever the row's state. An
+// active row moves only to a greater key epoch: the rule is checked here
+// rather than in the table, which keeps active an end for every other
+// command. A failed or provisioning row is asked of the table, which leads
+// both to active.
+func (a *Account) Switch(to Projection, now time.Time) error {
+	switch {
+	case ids.AccountID(to.Manifest.AccountID) != a.AccountID:
+		return werr.Wrapf(ErrSwitchRefused, "the state is of account %s, not %s", to.Manifest.AccountID, a.AccountID)
+	case to.VaultID != a.VaultID:
+		return werr.Wrapf(ErrSwitchRefused, "the state is of vault %s, not %s", to.VaultID, a.VaultID)
+	case to.Manifest.AddressFormat != a.AddressFormat:
+		return werr.Wrapf(ErrSwitchRefused, "the state is of address format %s, not %s",
+			to.Manifest.AddressFormat, a.AddressFormat)
+	case to.Manifest.Protocol.Suite != a.Suite:
+		return werr.Wrapf(ErrSwitchRefused, "the state is of suite %s, not %s", to.Manifest.Protocol.Suite, a.Suite)
+	}
+
+	if to.Manifest.KeyEpoch == 0 || to.Manifest.KeyEpoch > math.MaxInt64 {
+		return werr.Wrapf(ErrSwitchRefused, "the switch does not take key epoch %d", to.Manifest.KeyEpoch)
+	}
+
+	if a.State == StateActive {
+		if a.KeyEpoch >= int64(to.Manifest.KeyEpoch) {
+			return werr.Wrapf(ErrSwitchRefused, "an active account at key epoch %d does not move to key epoch %d",
+				a.KeyEpoch, to.Manifest.KeyEpoch)
+		}
+	} else {
+		err := a.allow(StateActive)
+		if err != nil {
+			return err
+		}
+	}
+
+	a.State = StateActive
+	a.KeyEpoch = int64(to.Manifest.KeyEpoch)
+	a.Manifest = to.Manifest
+	a.AccountManifestHash = ManifestHash(to.Manifest)
+	a.PublicKey = bytes.Clone(to.PublicKey)
+	a.Address = null.From(to.Address)
+	a.ActiveCertificateHash = null.From(to.CertificateHash)
 	a.FailureCode = null.Null[string]{}
 	a.UpdatedAt = now
 
@@ -337,13 +427,18 @@ func (a *Attempt) backfillStartedAt(now time.Time) {
 // transition, and the caller answers it without rewriting the row. The first
 // result is that verdict -- whether the epoch moved.
 //
-// The table admits forward moves between ranked states only. retired, failed
-// and quarantined are ends written by the paths that own them (the account
-// closure and the quarantine sweep, both bulk statements named in the
-// table's comment), and no ceremony outcome may write or undo one.
+// It admits forward moves between ranked states only. retired, failed and
+// quarantined are ends written by the paths that own them (Retire, which the
+// switch calls, and the account closure and the quarantine sweep, both bulk
+// statements named in the table's comment), and no ceremony outcome may
+// write or undo one: the table's active -> retired edge is refused here.
 func (e *Epoch) Advance(to EpochState, now time.Time) (bool, error) {
 	if e.State == to {
 		return false, nil
+	}
+
+	if to == EpochStateRetired {
+		return false, werr.Wrap(&transition.Error[EpochState]{From: e.State, To: to})
 	}
 
 	err := e.allow(to)
@@ -368,6 +463,37 @@ func (m *Material) Activate(now time.Time) error {
 	}
 
 	m.State = MaterialStateActive
+	m.UpdatedAt = now
+
+	return nil
+}
+
+// Retire records that a later key epoch of the account superseded this one:
+// the switch retires the active epoch before it activates the next. The
+// table admits the move from active only.
+func (e *Epoch) Retire(now time.Time) error {
+	err := e.allow(EpochStateRetired)
+	if err != nil {
+		return err
+	}
+
+	e.State = EpochStateRetired
+	e.UpdatedAt = now
+
+	return nil
+}
+
+// Retire records that the material of a later key epoch superseded this
+// share: the switch retires the active material before it stores the next.
+// A retired share is kept, never deleted, and never opened again. The table
+// admits the move from active only.
+func (m *Material) Retire(now time.Time) error {
+	err := m.allow(MaterialStateRetired)
+	if err != nil {
+		return err
+	}
+
+	m.State = MaterialStateRetired
 	m.UpdatedAt = now
 
 	return nil

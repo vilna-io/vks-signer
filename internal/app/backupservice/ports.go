@@ -15,6 +15,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/domain/secret"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
+	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 )
 
@@ -215,4 +216,15 @@ type AccountReader interface {
 	GetByAccountID(ctx context.Context, accountID ids.AccountID) (*account.Account, bool, error)
 	Material(ctx context.Context, accountID ids.AccountID, keyEpoch int64) (*account.Material, bool, error)
 	Certificate(ctx context.Context, accountID ids.AccountID, keyEpoch int64) (*account.Certificate, bool, error)
+}
+
+// Switcher takes a final certificate of an account above key epoch 0 as the
+// account's state on the node when the node's rule takes it: in one unit of
+// its own, which it opens and commits itself and so refuses to run inside
+// an open one, it switches the account, keeps the certificate as history,
+// or stores nothing, and reports which.
+//
+// Implemented by internal/app/transferservice.Switches.
+type Switcher interface {
+	Take(ctx context.Context, accountID ids.AccountID, frame pairing.CertificateFrame) (transfer.Switched, error)
 }

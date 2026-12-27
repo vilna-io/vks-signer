@@ -627,9 +627,7 @@ func TestALateVersionAnnouncedAgainIsRejectedOnce(t *testing.T) {
 // The sweep signs nothing in a vault marked as restored from a backup -- the
 // node cannot know what it decided there before the backup -- and marks its
 // overdue invitations expired with no decision in the same pass, while a due
-// invitation of another vault is rejected. A stop there signs nothing either,
-// and neither does a stop or a deadline in a vault marked while the node was
-// signing.
+// invitation of another vault is rejected. A stop there signs nothing either.
 func TestARestoredVaultIsSkippedByTheSweepAndMarkedExpired(t *testing.T) {
 	t.Parallel()
 
@@ -669,42 +667,44 @@ func TestARestoredVaultIsSkippedByTheSweepAndMarkedExpired(t *testing.T) {
 
 	require.Equal(t, []string{event(audit.EventTypeVaultVersionRejected, inMember.Hash(), member.vaultID)},
 		live.events(t))
+}
 
-	t.Run("marked while the node signs", func(t *testing.T) {
-		t.Parallel()
+// A stop or a deadline in a vault marked as restored from a backup while the
+// node was signing is refused, and its signature is discarded unrecorded.
+func TestAVaultMarkedRestoredWhileTheNodeSignsRecordsNoDecision(t *testing.T) {
+	t.Parallel()
 
-		live := newChainLive(t)
-		vlt := live.memberVault(t)
-		stopped, _ := live.nextOf(t, vlt)
-		due := successor(t, vlt.first, live.now.Add(time.Millisecond),
-			map[uuid.UUID]chainHolder{vlt.b.id: live.holder(t)})
-		live.invited(t, stopped)
-		live.invited(t, due)
+	live := newChainLive(t)
+	vlt := live.memberVault(t)
+	stopped, _ := live.nextOf(t, vlt)
+	due := successor(t, vlt.first, live.now.Add(time.Millisecond),
+		map[uuid.UUID]chainHolder{vlt.b.id: live.holder(t)})
+	live.invited(t, stopped)
+	live.invited(t, due)
 
-		live.signer.afterSign = func(string) { live.markRestored(t, vlt.vaultID) }
-		require.Equal(t, refusedAs(vault.ReasonRestoredFromBackup), live.stop(t, stopped))
-		require.Equal(t, vault.InvitationStatePending, live.invitationOf(t, stopped.Hash()).State)
+	live.signer.afterSign = func(string) { live.markRestored(t, vlt.vaultID) }
+	require.Equal(t, refusedAs(vault.ReasonRestoredFromBackup), live.stop(t, stopped))
+	require.Equal(t, vault.InvitationStatePending, live.invitationOf(t, stopped.Hash()).State)
 
-		live.signer.afterSign = nil
-		require.NoError(t, live.ownerUnit.Do(t.Context(), func(ctx context.Context) error {
-			_, err := postgres.NewVaultRepo(live.owner).SetRestoredFromBackup(ctx, vlt.vaultID, false, live.now)
+	live.signer.afterSign = nil
+	require.NoError(t, live.ownerUnit.Do(t.Context(), func(ctx context.Context) error {
+		_, err := postgres.NewVaultRepo(live.owner).SetRestoredFromBackup(ctx, vlt.vaultID, false, live.now)
 
-			return err
-		}))
+		return err
+	}))
 
-		live.signer.afterSign = func(string) { live.markRestored(t, vlt.vaultID) }
-		live.now = live.now.Add(2 * time.Hour)
+	live.signer.afterSign = func(string) { live.markRestored(t, vlt.vaultID) }
+	live.now = live.now.Add(2 * time.Hour)
 
-		handled, err := live.rejections.Reject(t.Context(), due.Hash(), vault.RejectionCauseDeadline)
-		require.NoError(t, err)
-		require.Equal(t, refusedAs(vault.ReasonRestoredFromBackup), handled)
-		require.Equal(t, vault.InvitationStateExpired, live.invitationOf(t, due.Hash()).State)
+	handled, err := live.rejections.Reject(t.Context(), due.Hash(), vault.RejectionCauseDeadline)
+	require.NoError(t, err)
+	require.Equal(t, refusedAs(vault.ReasonRestoredFromBackup), handled)
+	require.Equal(t, vault.InvitationStateExpired, live.invitationOf(t, due.Hash()).State)
 
-		require.Equal(t, 2, live.signer.calls())
-		require.Empty(t, live.events(t), "a discarded signature was audited")
-		require.Nil(t, live.invitationOf(t, stopped.Hash()).NodeRejection)
-		require.Nil(t, live.invitationOf(t, due.Hash()).NodeRejection)
-	})
+	require.Equal(t, 2, live.signer.calls())
+	require.Empty(t, live.events(t), "a discarded signature was audited")
+	require.Nil(t, live.invitationOf(t, stopped.Hash()).NodeRejection)
+	require.Nil(t, live.invitationOf(t, due.Hash()).NodeRejection)
 }
 
 // A vault this node gave up its seat in records nothing more: no stop is

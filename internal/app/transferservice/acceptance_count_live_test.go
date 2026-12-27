@@ -184,15 +184,16 @@ func TestAnAcceptanceAfterTheCountEndsStartsANewCount(t *testing.T) {
 // the signature answered to no one and nothing stored. Two drafts of the
 // epoch delivered at once one below the cap give one acceptance and one
 // taken count.
+//
+//nolint:tparallel // the subtests run in turn on this test's databases: a test holding a throwaway database does not wait for parallel subtests (pgtest's slots).
 func TestTheUnitJudgesTheCountAgain(t *testing.T) {
 	t.Parallel()
 
 	made := newAccepting(t, transfertest.LayoutTwo)
 	below := account.MaxAcceptancesPerCount - 1
 
+	//nolint:paralleltest // the subtests run in turn; see above.
 	t.Run("the count reached the cap meanwhile", func(t *testing.T) {
-		t.Parallel()
-
 		party := made.kept
 		made.recordBase(t, party)
 		made.setAcceptanceCount(t, party, below, time.Now().Add(time.Hour))
@@ -211,9 +212,8 @@ func TestTheUnitJudgesTheCountAgain(t *testing.T) {
 		require.Zero(t, acceptedEvents(t, party))
 	})
 
+	//nolint:paralleltest // the subtests run in turn; see above.
 	t.Run("two drafts at once", func(t *testing.T) {
-		t.Parallel()
-
 		party := made.restoration.Kept[1]
 		made.recordBase(t, party)
 		made.setAcceptanceCount(t, party, below, time.Now().Add(time.Hour))

@@ -415,9 +415,9 @@ func TestTheOncePerFactTypesAreTheIndexedOnes(t *testing.T) {
 		"the index predicate and the statement's type list name different types")
 }
 
-// The lookup of each once-per-fact type, the two this schema indexes ahead
-// of their writers included, is served by audit_events_once_fact_idx: the
-// statement's type list is the index predicate, so every plan can use it.
+// The lookup of each once-per-fact type is served by
+// audit_events_once_fact_idx: the statement's type list is the index
+// predicate, so every plan can use it.
 func TestTheOnceIndexServesTheTransferEvents(t *testing.T) {
 	t.Parallel()
 
@@ -931,6 +931,7 @@ func TestTheKeyAttestationDownRefusesWhileOneIsStored(t *testing.T) {
 	// The later migrations go down first, as a downgrade runs them.
 	downTo := func(tx pgx.Tx) error {
 		for _, name := range []string{
+			"000042_alter_accounts_account_switch",
 			"000041_alter_transfer_successor_acceptance",
 			"000040_create_account_acceptances",
 			"000039_alter_audit_events_once_payload_index",

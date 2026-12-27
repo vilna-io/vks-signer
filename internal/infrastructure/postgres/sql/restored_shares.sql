@@ -24,11 +24,21 @@ WHERE account_id = sqlc.arg('account_id')
 -- A later restore of the account's one try replaces the share that try
 -- holds: the unit deletes it before it stores the next. A share detached
 -- from its try, which an acceptance attests, is never deleted here,
--- whatever the caller read before.
+-- whatever the caller read before; only RestoredShareConsume deletes one.
 -- name: RestoredShareDelete :execrows
 DELETE FROM restored_shares
 WHERE account_id = sqlc.arg('account_id')
   AND attempt_id IS NOT NULL;
+
+-- The switch seals the share an acceptance attests again as the account's
+-- key material and then deletes it, by the sealed hash the reseal was made
+-- from. It is the one statement that deletes a detached share: a share
+-- attached to its try, or one under another sealed hash, is left as it is.
+-- name: RestoredShareConsume :execrows
+DELETE FROM restored_shares
+WHERE account_id = sqlc.arg('account_id')
+  AND attempt_id IS NULL
+  AND sealed_hash = sqlc.arg('sealed_hash');
 
 -- A share names its try's attempt, so one for a try that was replaced or
 -- deleted fails on restored_shares_try_fkey. The unit deleted the account's

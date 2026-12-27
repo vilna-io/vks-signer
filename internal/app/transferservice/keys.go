@@ -19,6 +19,7 @@ const (
 	limitKeyDomain    = "vks-signer:transfer-refused-at-limit:v1"
 	keyAttestedDomain = "vks-signer:transfer-key-attested:v1"
 	acceptedKeyDomain = "vks-signer:transfer-certificate-accepted:v1"
+	switchedKeyDomain = "vks-signer:account-switched:v1"
 )
 
 // PartKey is the key the audit chain records a restore part the node issued
@@ -88,6 +89,24 @@ func AcceptedKey(accountID ids.AccountID, keyEpoch uint64, certificateHash strin
 
 	sum := keyWriter{Hash: sha256.New()}
 	sum.facts(acceptedKeyDomain, accountID, certificateHash)
+	sum.field(epoch[:])
+
+	return sum.key()
+}
+
+// SwitchedKey is the key the audit chain records the node's switch of an
+// account to a later certificate under: the account, the certificate it
+// switched to and that certificate's key epoch. A final certificate
+// delivered again, on the control lane or with a backup round, is answered
+// from storage and is the same fact. The key epoch stays in this key for
+// the reason AcceptedKey keeps it: the node switches only to a certificate
+// it accepted, so account.MaxAcceptancesPerCount bounds these events too.
+func SwitchedKey(accountID ids.AccountID, keyEpoch uint64, certificateHash string) string {
+	var epoch [8]byte
+	binary.BigEndian.PutUint64(epoch[:], keyEpoch)
+
+	sum := keyWriter{Hash: sha256.New()}
+	sum.facts(switchedKeyDomain, accountID, certificateHash)
 	sum.field(epoch[:])
 
 	return sum.key()

@@ -55,7 +55,9 @@ import (
 // seat, origin, own public share and base certificate.
 // transfer_certificate_accepted records the node's acceptance of a draft of
 // a certificate that moves an account to a later key epoch, once per
-// account, key epoch and certificate. A try refused at the account limit is
+// account, key epoch and certificate, and account_switched the node's switch
+// of an account to such a certificate, once per account, key epoch and
+// certificate. A try refused at the account limit is
 // recorded with account_refused_max_accounts once per account and target
 // version; no event records a restore refusal, an admitted try, a self-test
 // or an abort.
@@ -87,7 +89,7 @@ import (
 // BackupRoundConfirmed=backup_round_confirmed,
 // RestorePartIssued=restore_part_issued, ShareRestored=share_restored,
 // TransferKeyAttested=transfer_key_attested,
-// TransferCertificateAccepted=transfer_certificate_accepted)
+// TransferCertificateAccepted=transfer_certificate_accepted, AccountSwitched=account_switched)
 //
 //go:generate go tool go-enum --values
 type EventType string
@@ -99,7 +101,8 @@ type EventType string
 // the statement that find it.
 func RecordedOnceTypes() []EventType {
 	return []EventType{EventTypeRestorePartIssued, EventTypeShareRestored,
-		EventTypeAccountRefusedMaxAccounts, EventTypeTransferKeyAttested, EventTypeTransferCertificateAccepted}
+		EventTypeAccountRefusedMaxAccounts, EventTypeTransferKeyAttested, EventTypeTransferCertificateAccepted,
+		EventTypeAccountSwitched}
 }
 
 // RecordedOnce reports whether the chain records events of this type once

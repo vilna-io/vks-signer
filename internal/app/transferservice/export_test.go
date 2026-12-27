@@ -5,6 +5,7 @@ import (
 
 	"github.com/vilna-io/vks-core/artifacts"
 
+	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
@@ -32,6 +33,12 @@ func JudgeStanding(
 	memory vault.Memory, targetHash string, self ids.SignerID,
 ) (vault.Version, transfer.Reason, artifacts.RestoreRefusal) {
 	return standing(memory, targetHash, self)
+}
+
+// FirstLookSupersedes reports whether the switch's first look takes the certificate
+// over the held account's state on memory's chain of its vault.
+func FirstLookSupersedes(memory vault.Memory, held *account.Account, certificate *artifacts.AccountCertificate) bool {
+	return supersedes(memory, held, certificate)
 }
 
 // TakesCopyVersion reports whether a copy naming copyVaultHash is made under a

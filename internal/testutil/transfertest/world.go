@@ -283,29 +283,20 @@ func (w *World) Replace(t *testing.T, lost *Party) *Party {
 // holder's recovery key announcement and publishes a copy of its share when
 // it holds one, verifies and attests every copy published, and confirms the
 // round on every holder's attestation. A holder without the account's state
-// takes part with the account's certificate the frames carry.
+// takes part with the account's certificate the frames carry, and a holder
+// the certificate is a later state of the account for is taken through its
+// switch first.
 func (w *World) Round(t *testing.T) {
 	t.Helper()
 
 	holders := w.Holders()
-	roundID := w.roundID(t)
-
-	keys := make([]pairing.SignedArtifact, 0, len(holders))
-	for _, holder := range holders {
-		keys = append(keys, w.announcement(t, holder))
-	}
-
-	start := pairing.BackupFrame{
-		Class: pairing.BackupClassRoundStart, AccountID: w.Account.ID, RoundID: roundID,
-		VaultHash: w.Current.Hash(), VaultID: ids.VaultID{}, KeySetHash: "", RecoveryKeys: keys,
-		Certificate: CertificateFrame(w.Account.Certificate), Backups: nil, Attestations: nil, Abort: nil,
-		Request: nil, Bundle: nil,
-	}
+	start := w.RoundStart(t)
+	roundID := start.RoundID
 
 	var copies []pairing.SignedArtifact
 
 	for _, holder := range holders {
-		outcome, err := w.rounds(t, holder).Start(t.Context(), start)
+		outcome, err := w.Rounds(t, holder).Start(t.Context(), start)
 		require.NoError(t, err)
 		require.False(t, outcome.Refused, "party %s refused the round: %s", holder.ID, outcome.Reason)
 
@@ -325,7 +316,7 @@ func (w *World) Round(t *testing.T) {
 	attestations := make([]pairing.SignedBackupAttestation, 0, len(holders))
 
 	for _, holder := range holders {
-		outcome, err := w.rounds(t, holder).Verify(t.Context(), relayed)
+		outcome, err := w.Rounds(t, holder).Verify(t.Context(), relayed)
 		require.NoError(t, err)
 		require.False(t, outcome.Refused, "party %s refused the copies: %s", holder.ID, outcome.Reason)
 		require.NotNil(t, outcome.Answer, "party %s attested nothing", holder.ID)
@@ -354,10 +345,85 @@ func (w *World) Round(t *testing.T) {
 	}
 
 	for _, holder := range holders {
-		outcome, err := w.rounds(t, holder).Confirm(t.Context(), result)
+		outcome, err := w.Rounds(t, holder).Confirm(t.Context(), result)
 		require.NoError(t, err)
 		require.False(t, outcome.Refused, "party %s refused the result: %s", holder.ID, outcome.Reason)
 	}
+}
+
+// RoundStart is the start of a fresh backup round of the account under the
+// current version, as an honest hub sends it to every holder: every
+// holder's recovery key announcement and the account's certificate.
+func (w *World) RoundStart(t *testing.T) pairing.BackupFrame {
+	t.Helper()
+
+	holders := w.Holders()
+	keys := make([]pairing.SignedArtifact, 0, len(holders))
+
+	for _, holder := range holders {
+		keys = append(keys, w.announcement(t, holder))
+	}
+
+	return pairing.BackupFrame{
+		Class: pairing.BackupClassRoundStart, AccountID: w.Account.ID, RoundID: w.roundID(t),
+		VaultHash: w.Current.Hash(), VaultID: ids.VaultID{}, KeySetHash: "", RecoveryKeys: keys,
+		Certificate: CertificateFrame(w.Account.Certificate), Backups: nil, Attestations: nil, Abort: nil,
+		Request: nil, Bundle: nil,
+	}
+}
+
+// RoundsParams is what the signer process composes party's backup rounds
+// with, over its database under the signer process's role, its own backend
+// and custodian, and its own switch of accounts, which a round start's
+// certificate is taken through. A test may change any of it before it
+// composes the service.
+func (w *World) RoundsParams(t *testing.T, party *Party) backupservice.RoundsParams {
+	t.Helper()
+
+	return backupservice.RoundsParams{
+		Manager:   postgres.NewManager(party.Worker),
+		Vaults:    postgres.NewVaultRepo(party.Worker),
+		Versions:  postgres.NewVaultVersionRepo(party.Worker),
+		Keys:      postgres.NewRecoveryKeyRepo(party.Worker),
+		Backups:   postgres.NewBackupRepo(party.Worker),
+		Copies:    postgres.NewBackupRepo(party.Worker),
+		Results:   postgres.NewBackupRepo(party.Worker),
+		Inventory: postgres.NewBackupRepo(party.Worker),
+		Accounts:  accountReader{handle: party.Worker},
+		Library:   party.Backend,
+		Custody:   backupCustody{custodian: party.Custodian},
+		Signer:    party.Custodian,
+		Auditor:   auditservice.NewChain(postgres.NewAuditEventRepo(party.Worker), party.Custodian),
+		Switches:  w.Switches(t, party),
+		Chains:    Chains(),
+		Now:       func() time.Time { return time.Now().UTC() },
+	}
+}
+
+// Rounds composes party's backup rounds as the signer process does.
+func (w *World) Rounds(t *testing.T, party *Party) *backupservice.Rounds {
+	t.Helper()
+
+	rounds, err := backupservice.NewRounds(w.RoundsParams(t, party))
+	require.NoError(t, err)
+
+	return rounds
+}
+
+// WorkerHandle is a handle over party's database under the signer
+// process's role, over a pool of its own.
+func (*World) WorkerHandle(t *testing.T, party *Party) postgres.Handle {
+	t.Helper()
+
+	return postgres.NewHandle(rolePool(t, party.Database, "signer_dev_worker"))
+}
+
+// APIHandle is a handle over party's database under the management API
+// process's role, which stores the managers' decisions.
+func (*World) APIHandle(t *testing.T, party *Party) postgres.Handle {
+	t.Helper()
+
+	return postgres.NewHandle(rolePool(t, party.Database, "signer_dev_api"))
 }
 
 // Settle names party's node and sets its account limit, as its managers do.
@@ -439,6 +505,55 @@ func Compose(t *testing.T, params transferservice.TransfersParams) *transferserv
 	require.NoError(t, err)
 
 	return transfers
+}
+
+// SwitchesParams is what the signer process composes party's switch of
+// accounts to a later certificate with, over its database under the signer
+// process's role, its own backend and its own restore custodian. A test may
+// change any of it before it composes the service.
+func (w *World) SwitchesParams(t *testing.T, party *Party) transferservice.SwitchesParams {
+	t.Helper()
+
+	return transferservice.SwitchesParams{
+		Manager:      postgres.NewManager(party.Worker),
+		Vaults:       postgres.NewVaultRepo(party.Worker),
+		Versions:     postgres.NewVaultVersionRepo(party.Worker),
+		Accounts:     postgres.NewAccountRepo(party.Worker),
+		Epochs:       postgres.NewEpochRepo(party.Worker),
+		Materials:    postgres.NewMaterialRepo(party.Worker),
+		Certificates: postgres.NewCertificateRepo(party.Worker),
+		Acceptances:  postgres.NewAcceptanceRepo(party.Worker),
+		Histories:    postgres.NewHistoryRepo(party.Worker),
+		Recorder:     w.Histories(t, party),
+		Tries:        postgres.NewTransferRepo(party.Worker),
+		Restores:     postgres.NewTransferRepo(party.Worker),
+		OwnShares:    postgres.NewOwnShareRepo(party.Worker),
+		Transactions: postgres.NewTransactionRepo(party.Worker),
+		Settings:     postgres.NewSettingsRepo(party.Worker),
+		Library:      party.Backend,
+		Custody:      party.Custodian.Restore(),
+		Auditor:      auditservice.NewChain(postgres.NewAuditEventRepo(party.Worker), party.Custodian),
+		Signer:       party.Custodian,
+		Chains:       Chains(),
+		Now:          func() time.Time { return time.Now().UTC() },
+	}
+}
+
+// Switches composes party's switch of accounts as the signer process does.
+func (w *World) Switches(t *testing.T, party *Party) *transferservice.Switches {
+	t.Helper()
+
+	return ComposeSwitches(t, w.SwitchesParams(t, party))
+}
+
+// ComposeSwitches composes the switch params says.
+func ComposeSwitches(t *testing.T, params transferservice.SwitchesParams) *transferservice.Switches {
+	t.Helper()
+
+	switches, err := transferservice.NewSwitches(params)
+	require.NoError(t, err)
+
+	return switches
 }
 
 // Directory answers every party's keys as the party's own identity holds
@@ -583,33 +698,6 @@ func (w *World) issueKey(t *testing.T, party *Party) {
 	require.NoError(t, err)
 	require.True(t, slices.ContainsFunc(issued, func(key backup.OwnKey) bool { return key.VaultID == w.VaultID() }),
 		"party %s issued no recovery key of the vault", party.ID)
-}
-
-// rounds composes party's backup rounds over its database under the signer
-// process's role.
-func (*World) rounds(t *testing.T, party *Party) *backupservice.Rounds {
-	t.Helper()
-
-	rounds, err := backupservice.NewRounds(backupservice.RoundsParams{
-		Manager:   postgres.NewManager(party.Worker),
-		Vaults:    postgres.NewVaultRepo(party.Worker),
-		Versions:  postgres.NewVaultVersionRepo(party.Worker),
-		Keys:      postgres.NewRecoveryKeyRepo(party.Worker),
-		Backups:   postgres.NewBackupRepo(party.Worker),
-		Copies:    postgres.NewBackupRepo(party.Worker),
-		Results:   postgres.NewBackupRepo(party.Worker),
-		Inventory: postgres.NewBackupRepo(party.Worker),
-		Accounts:  accountReader{handle: party.Worker},
-		Library:   party.Backend,
-		Custody:   backupCustody{custodian: party.Custodian},
-		Signer:    party.Custodian,
-		Auditor:   auditservice.NewChain(postgres.NewAuditEventRepo(party.Worker), party.Custodian),
-		Chains:    Chains(),
-		Now:       func() time.Time { return time.Now().UTC() },
-	})
-	require.NoError(t, err)
-
-	return rounds
 }
 
 // CertificateFrame is certificate as a frame carries it.

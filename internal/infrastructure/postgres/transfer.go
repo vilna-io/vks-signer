@@ -353,6 +353,22 @@ func (r *TransferRepo) Detach(ctx context.Context, accountID ids.AccountID, atte
 	return affected == 1, nil
 }
 
+// Consume deletes the account's restored share that an acceptance attests,
+// when its sealed hash is sealedHash, and reports whether it did: false when
+// the account holds no detached share under that hash. The switch calls it
+// for the one share it sealed again as the account's key material. It runs
+// inside the caller's unit.
+func (r *TransferRepo) Consume(ctx context.Context, accountID ids.AccountID, sealedHash string) (bool, error) {
+	affected, err := r.sql.RestoredShareConsume(ctx, r.TxClient(ctx), sqlc.RestoredShareConsumeParams{
+		AccountID: accountID.UUID(), SealedHash: sealedHash,
+	})
+	if err != nil {
+		return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "consuming a restored share")
+	}
+
+	return affected == 1, nil
+}
+
 // deleteAttached deletes the account's restored share while it is attached
 // to a try. The statement deletes no detached share: one detached since the
 // caller's read is attested, stays, and is transfer.ErrShareAttested.

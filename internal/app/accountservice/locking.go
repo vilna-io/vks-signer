@@ -20,7 +20,11 @@ import (
 // tries and their leaf rows), then the account's acceptance row, then the
 // audit chain. Accepting a certificate is the one ceremony unit that takes the
 // vault row: it does so before the account row, and no unit here takes the
-// vault row after an account row.
+// vault row after an account row. The switch of an account to a later
+// certificate (transferservice.Switches) takes the vault row, then the
+// settings row when it may insert the account row, before the account row,
+// which it locks FOR NO KEY UPDATE; the units here lock it FOR UPDATE, so
+// the two run one after the other.
 
 // accountIsLive is the row-locking gate shared by every ceremony door. It is
 // taken before an attempt insert, so adoption and Close serialize under READ

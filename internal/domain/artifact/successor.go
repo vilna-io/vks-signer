@@ -6,6 +6,7 @@ import (
 	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/chain"
+	"github.com/vilna-io/vks-core/identity"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 )
@@ -179,4 +180,119 @@ func carriesOwnAttestation(certificate *artifacts.AccountCertificate, seat strin
 	return own != nil && len(signed.Canonical) != 0 &&
 		bytes.Equal(own.Canonical(), signed.Canonical) &&
 		bytes.Equal(own.IdentitySignature, signed.IdentitySignature)
+}
+
+// SuccessorBinding is what a final certificate of a successor is matched to
+// on this node: the account, this node's chain of final versions of the
+// vault by hash, its first version at index 0, and this node's own signer
+// id and identity key, under which its acceptance of the certificate must
+// verify.
+type SuccessorBinding struct {
+	AccountID ids.AccountID
+	Chain     []string
+	SelfID    ids.SignerID
+	SelfKey   identity.PublicKey
+}
+
+// VerifySuccessorFinal checks a final certificate that continues
+// predecessor before this node makes it the account's state, and returns
+// this node's own acceptance in it.
+//
+// vks-core's VerifySuccessor runs first, and every one of its checks must
+// pass: predecessor and final each verify, final is of the second layout,
+// names predecessor by hash and continues its account, key, address, key
+// epoch, lineage, holders and own public shares. The core cannot say whose
+// account and vault it is about, so the binding follows: final certifies
+// bound.AccountID, under a vault version on bound.Chain, with a lineage that
+// is bound.Chain or a start of it (onChain).
+//
+// Last, final must carry exactly one acceptance under bound.SelfID that
+// names final's own hash, account, account manifest hash and key epoch, and
+// verifies under bound.SelfKey. The core verifies each acceptance under the
+// identity key the certificate's own attestations record; this check holds
+// it to the key this node holds itself, so a hub that colludes with other
+// holders cannot make the node take a state it never accepted. The
+// acceptance is not compared with the one the node stores: a draft the
+// node gave up and that completes later is still its own acceptance, and
+// it is taken after the node signed one of a later draft.
+//
+// chains is the set of chain families this process serves, as for
+// VerifyCertificate. Every refusal wraps ErrCertificateInvalid, names the
+// check that failed and quotes no byte of either certificate.
+func VerifySuccessorFinal(
+	predecessor, final *artifacts.AccountCertificate, bound SuccessorBinding, chains chain.Set,
+) (*artifacts.CertificateAcceptance, error) {
+	if predecessor == nil || final == nil {
+		return nil, werr.Wrapf(ErrCertificateInvalid, "no predecessor or no final certificate was given")
+	}
+
+	if len(bound.SelfKey) == 0 || len(bound.Chain) == 0 || bound.AccountID.IsZero() || bound.SelfID.IsZero() {
+		return nil, werr.Wrapf(ErrCertificateInvalid,
+			"the binding names no account, no verified vault version or no identity of this signer")
+	}
+
+	err := coreVerified(artifacts.VerifySuccessor(predecessor, final, chains))
+	if err != nil {
+		return nil, err
+	}
+
+	err = boundToChain(final, FinalBinding{AccountID: bound.AccountID, Chain: bound.Chain})
+	if err != nil {
+		return nil, err
+	}
+
+	return ownAcceptance(final, bound)
+}
+
+// ownAcceptance is final's one acceptance under bound.SelfID, about final
+// and verified under bound.SelfKey.
+func ownAcceptance(
+	final *artifacts.AccountCertificate, bound SuccessorBinding,
+) (*artifacts.CertificateAcceptance, error) {
+	own, err := acceptanceBy(final, bound.SelfID)
+	if err != nil {
+		return nil, err
+	}
+
+	if !about(own, final) {
+		return nil, werr.Wrapf(ErrCertificateInvalid, "this signer's own acceptance in it is about another certificate")
+	}
+
+	if own.Verify(bound.SelfKey) != nil {
+		return nil, werr.Wrapf(ErrCertificateInvalid,
+			"this signer's own acceptance in it does not verify under this signer's identity key")
+	}
+
+	return own, nil
+}
+
+// acceptanceBy is the one acceptance of signer final carries; a refusal
+// when it carries none or more than one.
+func acceptanceBy(final *artifacts.AccountCertificate, signer ids.SignerID) (*artifacts.CertificateAcceptance, error) {
+	var own *artifacts.CertificateAcceptance
+
+	for _, acceptance := range final.Acceptances {
+		if acceptance == nil || ids.SignerID(acceptance.SignerID) != signer {
+			continue
+		}
+
+		if own != nil {
+			return nil, werr.Wrapf(ErrCertificateInvalid, "it carries more than one acceptance of this signer")
+		}
+
+		own = acceptance
+	}
+
+	if own == nil {
+		return nil, werr.Wrapf(ErrCertificateInvalid, "it does not carry this signer's own acceptance")
+	}
+
+	return own, nil
+}
+
+// about reports whether acceptance names final: its hash, account, account
+// manifest hash and key epoch.
+func about(acceptance *artifacts.CertificateAcceptance, final *artifacts.AccountCertificate) bool {
+	return acceptance.KeyEpoch == final.KeyEpoch && acceptance.AccountID == final.AccountID &&
+		acceptance.AccountManifestHash == final.AccountManifestHash && acceptance.CertificateHash == final.Hash()
 }

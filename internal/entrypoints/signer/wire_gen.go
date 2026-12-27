@@ -131,6 +131,8 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	certificateIdentity := accountservice.ProvideCertificateIdentity(custodian)
 	selfTestRepo := postgres.NewSelfTestRepo(handle)
 	selfTestLoss := accountservice.ProvideSelfTestLoss(selfTestRepo)
+	transactionRepo := postgres.NewTransactionRepo(handle)
+	signingLeftBehind := accountservice.ProvideSigningLeftBehind(transactionRepo)
 	ceremoniesParams := accountservice.CeremoniesParams{
 		Manager:      accountserviceManager,
 		Outermost:    outermostManager,
@@ -144,6 +146,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 		Auditor:      accountserviceAuditAppender,
 		Identity:     certificateIdentity,
 		SelfTests:    selfTestLoss,
+		LeftBehind:   signingLeftBehind,
 		Now:          v,
 	}
 	ceremonies := accountservice.NewCeremonies(ceremoniesParams)
@@ -172,7 +175,6 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	announcementresponderAdmissions := ProvideAdmissions(admissions)
 	announcementresponderCeremonies := ProvideCeremonies(ceremonies)
 	transactionserviceManager := transactionservice.ProvideManager(manager)
-	transactionRepo := postgres.NewTransactionRepo(handle)
 	transactionserviceAnnouncementRepository := transactionservice.ProvideAnnouncementRepository(transactionRepo)
 	attemptRepository := transactionservice.ProvideAttemptRepository(ceremonyAttemptRepo)
 	announcementAccounts := transactionservice.ProvideAnnouncementAccounts(accountRepo)
@@ -223,6 +225,12 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 		return nil, err
 	}
 	announcementresponderTransfers := ProvideTransfers(transfers)
+	switchesParams := ProvideSwitchesParams(manager, vaultRepo, vaultVersionRepo, accountRepo, epochRepo, materialRepo, certificateRepo, acceptanceRepo, historyRepo, histories, transferRepo, ownShareRepo, transactionRepo, settingsRepo, library, custody, auditserviceChain, custodian, chains, v)
+	switches, err := transferservice.NewSwitches(switchesParams)
+	if err != nil {
+		return nil, err
+	}
+	announcementresponderSwitches := ProvideSwitches(switches)
 	liveAttempts := ProvideSelfTestLive(relay)
 	selfTestsParams := ProvideSelfTestsParams(manager, vaultRepo, vaultVersionRepo, accountRepo, materialRepo, certificateRepo, historyRepo, transferRepo, selfTestRepo, ceremonyAttemptRepo, liveAttempts, custodian, v)
 	selfTests, err := transferservice.NewSelfTests(selfTestsParams)
@@ -244,6 +252,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 		Closer:           closer,
 		Histories:        announcementresponderHistories,
 		Transfers:        announcementresponderTransfers,
+		Switches:         announcementresponderSwitches,
 		TrySelfTests:     announcementresponderTrySelfTests,
 		Relay:            relay,
 		Chains:           chains,
@@ -262,7 +271,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	accountReader := ProvideBackupAccounts(accountRepo, materialRepo, certificateRepo)
 	backupserviceLibrary := ProvideBackupLibrary(backend)
 	backupserviceCustody := ProvideBackupCustody(custodian)
-	roundsParams := ProvideRoundsParams(manager, vaultRepo, vaultVersionRepo, recoveryKeyRepo, backupRepo, accountReader, backupserviceLibrary, backupserviceCustody, custodian, auditserviceChain, chains, v)
+	roundsParams := ProvideRoundsParams(manager, vaultRepo, vaultVersionRepo, recoveryKeyRepo, backupRepo, accountReader, backupserviceLibrary, backupserviceCustody, custodian, auditserviceChain, switches, chains, v)
 	rounds, err := backupservice.NewRounds(roundsParams)
 	if err != nil {
 		return nil, err
@@ -331,6 +340,8 @@ func WireReconciler(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian)
 	certificateIdentity := accountservice.ProvideCertificateIdentity(custodian)
 	selfTestRepo := postgres.NewSelfTestRepo(handle)
 	selfTestLoss := accountservice.ProvideSelfTestLoss(selfTestRepo)
+	transactionRepo := postgres.NewTransactionRepo(handle)
+	signingLeftBehind := accountservice.ProvideSigningLeftBehind(transactionRepo)
 	v := ProvideClock()
 	ceremoniesParams := accountservice.CeremoniesParams{
 		Manager:      accountserviceManager,
@@ -345,6 +356,7 @@ func WireReconciler(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian)
 		Auditor:      auditAppender,
 		Identity:     certificateIdentity,
 		SelfTests:    selfTestLoss,
+		LeftBehind:   signingLeftBehind,
 		Now:          v,
 	}
 	ceremonies := accountservice.NewCeremonies(ceremoniesParams)

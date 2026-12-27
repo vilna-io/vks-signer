@@ -280,10 +280,10 @@ type composedNode struct {
 // transfers over database under the signer process's role, with self's
 // backend and custodian, and hands one transfer service to the backup plane
 // and to the worker, as the signer process does. The worker is the
-// product's, composed with what an account manifest of a transfer reaches:
-// the transfers, an empty registry of live attempts and whether
-// announcement names share restore. A control of another class is not
-// this composition's to answer.
+// product's, composed with what a transfer's account manifest and its final
+// certificate reach: the transfers, the switch, an empty registry of live
+// attempts and whether announcement names share restore. A control of another
+// class is not this composition's to answer.
 func composedNodeOf(
 	t *testing.T, database *pgtest.Database, self backuptest.Party, announcement pairing.Announcement,
 ) composedNode {
@@ -296,6 +296,7 @@ func composedNodeOf(
 
 	worker := workersannouncementresponder.New(workersannouncementresponder.Dependencies{
 		Transfers:        entrypoint.ProvideTransfers(transfers),
+		Switches:         entrypoint.ProvideSwitches(parts.switches),
 		Relay:            workersannouncementresponder.NewRelay(nil, nil, parts.now),
 		Chains:           entrypoint.ProvideChainSet(),
 		Now:              parts.now,
@@ -305,18 +306,21 @@ func composedNodeOf(
 	return composedNode{plane: plane, control: announcementresponder.ProvideControlReactions(worker)}
 }
 
-// backupParts are the pieces of a composed backup plane.
+// backupParts are the pieces of a composed backup plane, and the switch of
+// accounts its rounds take a later certificate through, which the worker
+// shares.
 type backupParts struct {
 	handle     postgres.Handle
+	switches   *transferservice.Switches
 	rounds     *backupservice.Rounds
 	keys       *backupservice.Keys
 	auditChain *auditservice.Chain
 	now        func() time.Time
 }
 
-// composedBackups composes the backup rounds and the recovery keys over
-// database under the signer process's role, with self's backend and
-// custodian.
+// composedBackups composes the backup rounds, with the switch of accounts
+// they take a later certificate through, and the recovery keys over database
+// under the signer process's role, with self's backend and custodian.
 func composedBackups(t *testing.T, database *pgtest.Database, self backuptest.Party) backupParts {
 	t.Helper()
 
@@ -337,12 +341,14 @@ func composedBackups(t *testing.T, database *pgtest.Database, self backuptest.Pa
 	accounts := entrypoint.ProvideBackupAccounts(
 		postgres.NewAccountRepo(handle), postgres.NewMaterialRepo(handle), postgres.NewCertificateRepo(handle))
 
+	switches := composedSwitches(t, handle, self, auditChain, now)
+
 	rounds, err := backupservice.NewRounds(entrypoint.ProvideRoundsParams(
 		manager, vaults, versions, recoveryKeys, postgres.NewBackupRepo(handle), accounts, library, custody,
-		self.Custodian, auditChain, entrypoint.ProvideChainSet(), now))
+		self.Custodian, auditChain, switches, entrypoint.ProvideChainSet(), now))
 	require.NoError(t, err)
 
-	return backupParts{handle: handle, rounds: rounds, keys: keys, auditChain: auditChain, now: now}
+	return backupParts{handle: handle, switches: switches, rounds: rounds, keys: keys, auditChain: auditChain, now: now}
 }
 
 // composedTransfers is the transfers as the signer process composes them,
@@ -390,6 +396,50 @@ func composedTransfers(
 	require.NoError(t, err)
 
 	return transfers
+}
+
+// composedSwitches is the switch of accounts to a final certificate as the
+// signer process composes it, over handle, with self's backend and
+// custodian.
+func composedSwitches(
+	t *testing.T, handle postgres.Handle, self backuptest.Party, auditChain *auditservice.Chain, now func() time.Time,
+) *transferservice.Switches {
+	t.Helper()
+
+	manager := postgres.NewManager(handle)
+	vaults := postgres.NewVaultRepo(handle)
+	versions := postgres.NewVaultVersionRepo(handle)
+	historyRepo := postgres.NewHistoryRepo(handle)
+
+	histories, err := transferservice.NewHistories(entrypoint.ProvideHistoriesParams(
+		manager, vaults, versions, historyRepo, self.Custodian, entrypoint.ProvideChainSet(), now))
+	require.NoError(t, err)
+
+	switches, err := transferservice.NewSwitches(entrypoint.ProvideSwitchesParams(
+		manager,
+		vaults,
+		versions,
+		postgres.NewAccountRepo(handle),
+		postgres.NewEpochRepo(handle),
+		postgres.NewMaterialRepo(handle),
+		postgres.NewCertificateRepo(handle),
+		postgres.NewAcceptanceRepo(handle),
+		historyRepo,
+		histories,
+		postgres.NewTransferRepo(handle),
+		postgres.NewOwnShareRepo(handle),
+		postgres.NewTransactionRepo(handle),
+		postgres.NewSettingsRepo(handle),
+		entrypoint.ProvideTransferLibrary(self.Backend),
+		entrypoint.ProvideTransferCustody(self.Custodian),
+		auditChain,
+		self.Custodian,
+		entrypoint.ProvideChainSet(),
+		now,
+	))
+	require.NoError(t, err)
+
+	return switches
 }
 
 // workerHandle is database under the signer process's own role.

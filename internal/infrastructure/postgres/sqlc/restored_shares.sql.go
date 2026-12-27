@@ -12,6 +12,30 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const restoredShareConsume = `-- name: RestoredShareConsume :execrows
+DELETE FROM restored_shares
+WHERE account_id = $1
+  AND attempt_id IS NULL
+  AND sealed_hash = $2
+`
+
+type RestoredShareConsumeParams struct {
+	AccountID  uuid.UUID `db:"account_id"`
+	SealedHash string    `db:"sealed_hash"`
+}
+
+// The switch seals the share an acceptance attests again as the account's
+// key material and then deletes it, by the sealed hash the reseal was made
+// from. It is the one statement that deletes a detached share: a share
+// attached to its try, or one under another sealed hash, is left as it is.
+func (q *Queries) RestoredShareConsume(ctx context.Context, db DBTX, arg RestoredShareConsumeParams) (int64, error) {
+	result, err := db.Exec(ctx, restoredShareConsume, arg.AccountID, arg.SealedHash)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const restoredShareDelete = `-- name: RestoredShareDelete :execrows
 DELETE FROM restored_shares
 WHERE account_id = $1
@@ -21,7 +45,7 @@ WHERE account_id = $1
 // A later restore of the account's one try replaces the share that try
 // holds: the unit deletes it before it stores the next. A share detached
 // from its try, which an acceptance attests, is never deleted here,
-// whatever the caller read before.
+// whatever the caller read before; only RestoredShareConsume deletes one.
 func (q *Queries) RestoredShareDelete(ctx context.Context, db DBTX, accountID uuid.UUID) (int64, error) {
 	result, err := db.Exec(ctx, restoredShareDelete, accountID)
 	if err != nil {

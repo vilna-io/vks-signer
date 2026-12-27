@@ -80,4 +80,9 @@ var (
 	// and a certificate names one version, so meeting either is a defect of its
 	// own storage.
 	ErrCertificatesConflict = errors.New("one key epoch carries two different certified states")
+
+	// ErrSwitchRefused reports a state the account row cannot move to: one
+	// of another account, vault, address format or suite, or, for an active
+	// row, one at a key epoch that is not above the row's.
+	ErrSwitchRefused = errors.New("the account cannot move to this state")
 )

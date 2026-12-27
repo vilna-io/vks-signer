@@ -18,7 +18,10 @@ import (
 // and only when its own entry of that set is its own newest recovery key.
 // When it holds the account and its seat's share, it encrypts that share to
 // the set and signs the copy; a holder without the account takes part
-// without a copy of its own, under the account certificate it verified.
+// without a copy of its own, under the account certificate it verified. A
+// node that holds the account takes part only under its own active
+// certificate; a round start that carries a later certificate of the
+// account takes the node through its switch of the account first.
 // It then checks every holder's copy of the round itself, under the same
 // version and key set, stores the copies that pass and signs an attestation
 // that lists exactly them. Last, it confirms the round when every holder
@@ -43,6 +46,7 @@ type Rounds struct {
 	custody  Custody
 	signer   Signer
 	auditor  Auditor
+	switches Switcher
 	chains   chain.Set
 	now      func() time.Time
 }
@@ -62,6 +66,9 @@ type RoundsParams struct {
 	Custody   Custody
 	Signer    Signer
 	Auditor   Auditor
+	// Switches takes a round start's later certificate of an account
+	// through the node's switch of the account before the round is judged.
+	Switches Switcher
 	// Chains is the set of chain families this process serves: a holder
 	// without the account verifies the frame's certificate under it.
 	Chains chain.Set
@@ -87,6 +94,7 @@ func NewRounds(p RoundsParams) (*Rounds, error) {
 		{p.Custody == nil, "the custody"},
 		{p.Signer == nil, "the identity signer"},
 		{p.Auditor == nil, "the audit appender"},
+		{p.Switches == nil, "the account switch"},
 		{len(p.Chains) == 0, "the chain set"},
 		{p.Now == nil, "the clock"},
 	} {
@@ -98,6 +106,7 @@ func NewRounds(p RoundsParams) (*Rounds, error) {
 	return &Rounds{
 		manager: p.Manager, vaults: p.Vaults, versions: p.Versions, keys: p.Keys, backups: p.Backups,
 		copies: p.Copies, results: p.Results, listing: p.Inventory, accounts: p.Accounts, library: p.Library,
-		custody: p.Custody, signer: p.Signer, auditor: p.Auditor, chains: p.Chains, now: p.Now,
+		custody: p.Custody, signer: p.Signer, auditor: p.Auditor, switches: p.Switches, chains: p.Chains,
+		now: p.Now,
 	}, nil
 }

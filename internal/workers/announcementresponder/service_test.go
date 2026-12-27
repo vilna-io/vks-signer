@@ -1179,6 +1179,7 @@ type harness struct {
 	closer         *fakeCloser
 	histories      *fakeHistories
 	transfers      *fakeTransfers
+	switches       *fakeSwitches
 	trySelfTests   *workersannouncementresponder.MockTrySelfTests
 	relay          *workersannouncementresponder.Relay
 	worker         *workersannouncementresponder.Worker
@@ -1203,6 +1204,7 @@ func newHarness(t *testing.T) *harness {
 		closer:         new(fakeCloser),
 		histories:      new(fakeHistories),
 		transfers:      new(fakeTransfers),
+		switches:       new(fakeSwitches),
 		trySelfTests:   workersannouncementresponder.NewMockTrySelfTests(t),
 		relay:          nil,
 		worker:         nil,
@@ -1241,6 +1243,7 @@ func (h *harness) dependencies(restoreAnnounced bool) workersannouncementrespond
 		Closer:           h.closer,
 		Histories:        h.histories,
 		Transfers:        h.transfers,
+		Switches:         h.switches,
 		TrySelfTests:     h.trySelfTests,
 		Relay:            h.relay,
 		Chains:           testChains,

@@ -56,6 +56,9 @@ func TestTransactionCommandsWalkTheWholeTable(t *testing.T) {
 		{"Fail", transaction.StateFailed, func(tx *transaction.Transaction) error {
 			return tx.Fail(transaction.ReasonIntentInvalid, signingInstant())
 		}},
+		{"CloseForKeyEpoch", transaction.StateFailed, func(tx *transaction.Transaction) error {
+			return tx.CloseForKeyEpoch(signingInstant())
+		}},
 	}
 
 	allowedFrom := map[string][]transaction.State{
@@ -69,6 +72,11 @@ func TestTransactionCommandsWalkTheWholeTable(t *testing.T) {
 		"MarkParticipationCompleted": {transaction.StateSigning},
 		"MarkSigned":                 {transaction.StateSigning},
 		"Fail":                       {transaction.StatePendingDecision},
+		"CloseForKeyEpoch": {
+			transaction.StatePendingDecision,
+			transaction.StateApproved,
+			transaction.StateSigning,
+		},
 	}
 
 	for _, from := range transaction.StateValues() {
@@ -161,11 +169,12 @@ func TestStatePredicates(t *testing.T) {
 }
 
 // Both ends are terminal: nothing writes over a row that already reached
-// them. failed has exactly one writer INTO it -- the ingress refusal, from
-// pending_decision -- and expired has none at all: an attempt failing or
-// lapsing leaves the transaction in signing on purpose (the Hub owns the
-// remint rules), and a window that closes is refused at the decide and adopt
-// doors rather than written over the row.
+// them. failed has two writers INTO it -- the ingress refusal, from
+// pending_decision, and the closure of a transaction of a key epoch the
+// account left -- and expired has none at all: an attempt failing or lapsing
+// leaves the transaction in signing on purpose (the Hub owns the remint
+// rules), and a window that closes is refused at the decide and adopt doors
+// rather than written over the row.
 func TestTheTwoRefusalStatesHaveNoWriter(t *testing.T) {
 	t.Parallel()
 
@@ -182,6 +191,7 @@ func TestTheTwoRefusalStatesHaveNoWriter(t *testing.T) {
 			transition.ErrForbidden)
 		require.ErrorIs(t, value.Fail(transaction.ReasonIntentInvalid, signingInstant()),
 			transition.ErrForbidden)
+		require.ErrorIs(t, value.CloseForKeyEpoch(signingInstant()), transition.ErrForbidden)
 		require.Equal(t, state, value.State)
 	}
 }
@@ -258,4 +268,70 @@ func TestAnUndeclaredStateAllowsNoCommand(t *testing.T) {
 	require.ErrorIs(t, transactionIn("bogus").Approve(&transaction.StoredDecision{}, now), transition.ErrForbidden)
 	require.ErrorIs(t, transactionIn("bogus").StartSigning(ids.AttemptID{}, now), transition.ErrForbidden)
 	require.ErrorIs(t, transactionIn("bogus").Fail("code", now), transition.ErrForbidden)
+}
+
+// approvedTransaction is a transaction the manager approved, signing under
+// the attempt when one is given.
+func approvedTransaction(state transaction.State, attemptID ids.AttemptID) *transaction.Transaction {
+	value := transactionIn(state)
+	value.Decision = &transaction.StoredDecision{
+		Decision: transaction.DecisionApproved, Source: transaction.DecisionSourceManager, ArtifactHash: "approval",
+	}
+	value.SigningAttemptID = attemptID
+
+	return value
+}
+
+// An approved transaction of a key epoch the account left fails under the
+// closure's reason and keeps the manager's approval; no attempt is invented.
+// The ingress refusal stays the command of an undecided row alone.
+func TestAnApprovedTransactionMayFail(t *testing.T) {
+	t.Parallel()
+
+	value := approvedTransaction(transaction.StateApproved, ids.AttemptID{})
+
+	require.NoError(t, value.CloseForKeyEpoch(signingInstant()))
+	require.Equal(t, transaction.StateFailed, value.State)
+	require.Equal(t, null.From(transaction.ReasonKeyEpochChanged), value.FailureCode)
+	require.Equal(t, "approval", value.Decision.ArtifactHash, "the closure dropped the approval")
+	require.Equal(t, ids.AttemptID{}, value.SigningAttemptID)
+	require.Equal(t, signingInstant(), value.UpdatedAt)
+
+	refused := approvedTransaction(transaction.StateApproved, ids.AttemptID{})
+	require.ErrorIs(t, refused.Fail(transaction.ReasonIntentInvalid, signingInstant()), transition.ErrForbidden,
+		"an ingress refusal was written over a manager's approval")
+	require.Equal(t, transaction.StateApproved, refused.State)
+}
+
+// A signing transaction whose attempt ended without success fails under the
+// closure's reason and keeps the attempt it was signing under.
+func TestASigningTransactionMayFail(t *testing.T) {
+	t.Parallel()
+
+	attempt := ids.AttemptID(uuid.Must(uuid.NewV7()))
+	value := approvedTransaction(transaction.StateSigning, attempt)
+
+	require.NoError(t, value.CloseForKeyEpoch(signingInstant()))
+	require.Equal(t, transaction.StateFailed, value.State)
+	require.Equal(t, null.From(transaction.ReasonKeyEpochChanged), value.FailureCode)
+	require.Equal(t, attempt, value.SigningAttemptID, "the closure dropped the attempt")
+	require.NotNil(t, value.Decision)
+	require.False(t, value.RefusedAtIngress())
+
+	refused := approvedTransaction(transaction.StateSigning, attempt)
+	require.ErrorIs(t, refused.Fail(transaction.ReasonIntentInvalid, signingInstant()), transition.ErrForbidden)
+	require.Equal(t, transaction.StateSigning, refused.State)
+}
+
+// An undecided row closed for a key epoch change carries no decision, as an
+// ingress refusal does, and is still not one: its code is the closure's.
+func TestAnUndecidedRowClosedForAKeyEpochIsNotAnIngressRefusal(t *testing.T) {
+	t.Parallel()
+
+	value := transactionIn(transaction.StatePendingDecision)
+
+	require.NoError(t, value.CloseForKeyEpoch(signingInstant()))
+	require.Equal(t, transaction.StateFailed, value.State)
+	require.Nil(t, value.Decision)
+	require.False(t, value.RefusedAtIngress(), "a closure for a key epoch change was read as an ingress refusal")
 }

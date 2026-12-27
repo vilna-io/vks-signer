@@ -732,7 +732,7 @@ func TestAManifestAboveKeyEpochZeroGoesToTheTransfer(t *testing.T) {
 
 	signer := live.signers[0]
 	transfers := new(fakeTransfers)
-	worker := signer.restoreWorker(transfers)
+	worker := signer.restoreWorker(transfers, new(fakeSwitches))
 	before := ceremonyRows(t, signer)
 
 	manifest := live.accountM

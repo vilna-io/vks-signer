@@ -143,8 +143,8 @@ type FinalBinding struct {
 
 // VerifyFinalCertificate verifies a complete certificate of an account this
 // signer does not hold: a holder that keeps another participant's backup copy
-// verifies the certificate the copy is made under with this, and has no local
-// key or address to compare it with.
+// verifies the certificate the copy is made under with this, and so does the
+// history of accounts; neither has a local key or address to compare it with.
 //
 // The vault manifest embedded in the certificate is the hub's claim until it
 // is matched to a version this signer verified. A hub can build a certificate
@@ -157,12 +157,18 @@ type FinalBinding struct {
 // defect and refuses, so no caller can accept a certificate by failing to
 // say what it holds.
 //
-// A certificate that continues an earlier certificate, in either layout, is
-// refused first (firstCertificate), then vks-core's checks run, then the
-// binding is compared. chains is the set of chain families this process
-// serves: a family it does not serve fails the address check, and the
-// certificate is refused. Every refusal wraps ErrCertificateInvalid and
-// quotes none of the certificate's bytes.
+// A certificate that continues an earlier one is verified on its own: a
+// node that joined the vault after the version it continues holds no file
+// to check it against, and the certificate carries the acceptance of every
+// holder of a version on the node's chain, each of whom checked it against
+// its own predecessor before it signed. Its shape is judged first
+// (continuation): above key epoch zero it is of the second layout and names
+// the certificate it continues, at key epoch zero it names none. Then
+// vks-core's checks run, then the binding is compared. A caller that holds
+// the predecessor checks the certificate against it as well. chains is the
+// set of chain families this process serves: a family it does not serve
+// fails the address check, and the certificate is refused. Every refusal
+// wraps ErrCertificateInvalid and quotes none of the certificate's bytes.
 func VerifyFinalCertificate(
 	certificate *artifacts.AccountCertificate, bound FinalBinding, chains chain.Set,
 ) error {
@@ -174,7 +180,7 @@ func VerifyFinalCertificate(
 		return werr.Wrapf(ErrCertificateInvalid, "the binding names no account or no verified vault version")
 	}
 
-	err := firstCertificate(certificate)
+	err := continuation(certificate)
 	if err != nil {
 		return err
 	}
@@ -184,6 +190,13 @@ func VerifyFinalCertificate(
 		return err
 	}
 
+	return boundToChain(certificate, bound)
+}
+
+// boundToChain refuses a certificate that is not of bound.AccountID, names
+// as its vault hash a version off bound.Chain, or carries a lineage that is
+// not bound.Chain or a start of it (onChain).
+func boundToChain(certificate *artifacts.AccountCertificate, bound FinalBinding) error {
 	if ids.AccountID(certificate.AccountID) != bound.AccountID {
 		return werr.Wrapf(ErrCertificateInvalid, "it certifies another account than %s", bound.AccountID)
 	}
@@ -192,7 +205,7 @@ func VerifyFinalCertificate(
 		return werr.Wrapf(ErrCertificateInvalid, "it is made under a vault version this signer did not verify")
 	}
 
-	err = onChain(certificate, bound.Chain)
+	err := onChain(certificate, bound.Chain)
 	if err != nil {
 		return werr.Wrapf(errors.Join(ErrCertificateInvalid, err), "the certificate's lineage")
 	}
@@ -200,11 +213,32 @@ func VerifyFinalCertificate(
 	return nil
 }
 
+// continuation refuses, before any core check runs, a certificate whose
+// shape does not say what it continues: one at key epoch zero that names a
+// previous certificate, and one above key epoch zero that is not of the
+// second layout or names none. Only the second layout can name the
+// certificate it continues, and a key epoch above zero is a later key of an
+// account, so every certificate above it names its predecessor.
+func continuation(certificate *artifacts.AccountCertificate) error {
+	switch {
+	case certificate.KeyEpoch == 0 && certificate.PreviousCertificateHash != "":
+		return werr.Wrapf(ErrCertificateInvalid, "it names a previous certificate at key epoch 0")
+	case certificate.KeyEpoch != 0 && certificate.Version != artifacts.AccountCertificateVersion2:
+		return werr.Wrapf(ErrCertificateInvalid,
+			"it is above key epoch 0 in a layout that cannot name the certificate it continues")
+	case certificate.KeyEpoch != 0 && certificate.PreviousCertificateHash == "":
+		return werr.Wrapf(ErrCertificateInvalid, "it is above key epoch 0 and names no certificate it continues")
+	default:
+		return nil
+	}
+}
+
 // firstCertificate refuses, before any core check runs, a certificate of
 // either layout above key epoch zero and one that names a previous
 // certificate (only the second layout can carry one). Such a certificate
-// continues a key an earlier certificate certified, and this signer does not
-// check a certificate against the one it continues, so it accepts none.
+// continues a key an earlier certificate certified, and the doors of an
+// account's creation take no such certificate: one that continues a key is
+// judged against its predecessor (VerifySuccessorDraft, VerifySuccessorFinal).
 // Accounts are created at key epoch zero, so no certificate of an account
 // this signer took part in creating is refused here.
 func firstCertificate(certificate *artifacts.AccountCertificate) error {

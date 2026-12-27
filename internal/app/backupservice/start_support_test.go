@@ -22,6 +22,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/domain/secret"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
+	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 	"github.com/vilna-io/vks-signer/internal/testutil/backuptest"
@@ -87,6 +88,16 @@ func (r accountReader) Certificate(
 	return r.certificates.GetByAccountIDAndKeyEpoch(ctx, accountID, keyEpoch)
 }
 
+// historySwitch keeps every certificate it is handed as history, as the
+// switch of a node that takes no state from it does: the round is then
+// judged as without a switch. The node's rows are written by the fixture,
+// never by a switch here.
+type historySwitch struct{}
+
+func (historySwitch) Take(context.Context, ids.AccountID, pairing.CertificateFrame) (transfer.Switched, error) {
+	return transfer.Switched{Outcome: transfer.SwitchOutcomeHistory, Acceptance: nil, Refusal: nil}, nil
+}
+
 // roundsOption changes what node.rounds composes.
 type roundsOption func(*backupservice.RoundsParams)
 
@@ -109,6 +120,7 @@ func (nd *node) rounds(t *testing.T, now func() time.Time, options ...roundsOpti
 		Custody:   custody{custodian: nd.self.Custodian},
 		Signer:    nd.self.Custodian,
 		Auditor:   auditservice.NewChain(postgres.NewAuditEventRepo(nd.worker), nd.self.Custodian),
+		Switches:  historySwitch{},
 		Chains:    chains(),
 		Now:       now,
 	}

@@ -71,10 +71,12 @@ package transfer
 //     another account, is signed by no holder of the target version, repeats
 //     a holder or does not verify;
 //   - certificate_conflict: the node holds or accepted another certificate of
-//     the account at the draft's key epoch;
-//   - certificate_invalid: a successor draft does not decode or does not
-//     verify against the node's own records;
-//   - share_mismatch: the new holder's share is not the one the draft names
+//     the account at the certificate's key epoch, or holds an account row or
+//     an acceptance of the account in another vault, address format or
+//     suite;
+//   - certificate_invalid: a successor draft or a final certificate does not
+//     decode or does not verify against the node's own records;
+//   - share_mismatch: the node's share is not the one the certificate names
 //     for its seat;
 //   - share_attested: a rebuilt share differs from the share the node already
 //     attested for the account;

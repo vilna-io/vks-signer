@@ -7,6 +7,7 @@ import (
 	"github.com/gokern/werr/v2"
 	"github.com/rs/zerolog/log"
 
+	"github.com/vilna-io/vks-signer/internal/domain/transaction"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 )
 
@@ -23,33 +24,37 @@ import (
 // which is exactly the "uncertain material was activated" outcome the
 // quarantine exists to prevent.
 //
+// Before the attempts are marked, the same unit closes the signing
+// transactions of a key epoch their account left whose attempt is still
+// live: the mark ends those attempts without success, and nothing else can
+// sign such a transaction. The order is load-bearing: the closure finds the
+// transactions through their live attempts, and after the mark there is
+// none. A transaction whose attempt ended before the restart was closed by
+// the switch of its account or by the unit that ended the attempt.
+//
 // The self-tests of transfer tries are native attempts too, and are marked
 // lost in the same unit, after the ceremony attempts; what the tries hold is
 // left as it is.
 func (c *Ceremonies) ReconcileNativeState(ctx context.Context) error {
-	if c.selfTests == nil {
-		return werr.Wrapf(errorz.BackendFailure, "reconciling native attempt state needs the transfer self-tests")
+	if c.selfTests == nil || c.leftBehind == nil {
+		return werr.Wrapf(errorz.BackendFailure,
+			"reconciling native attempt state needs the transfer self-tests and the signing transactions")
 	}
 
 	now := c.now()
 
 	err := c.manager.Do(ctx, func(ctx context.Context) error {
-		attempts, attemptErr := c.attempts.MarkNonTerminalNativeStateLost(ctx, now)
-		if attemptErr != nil {
-			return werr.Wrapf(attemptErr, "marking live attempts lost")
+		found, endErr := c.endLiveAttempts(ctx, now)
+		if endErr != nil {
+			return endErr
 		}
 
-		selfTests, selfTestErr := c.selfTests.MarkNonTerminalNativeStateLost(ctx, now)
-		if selfTestErr != nil {
-			return werr.Wrapf(selfTestErr, "marking live transfer self-tests lost")
+		found.material, endErr = c.quarantine(ctx, now)
+		if endErr != nil {
+			return endErr
 		}
 
-		material, quarantineErr := c.quarantine(ctx, now)
-		if quarantineErr != nil {
-			return quarantineErr
-		}
-
-		logLost(attempts, selfTests, material)
+		logLost(found)
 
 		return nil
 	})
@@ -60,12 +65,40 @@ func (c *Ceremonies) ReconcileNativeState(ctx context.Context) error {
 	return nil
 }
 
+// endLiveAttempts closes the signing transactions left behind by a key
+// epoch change and then marks every live ceremony attempt and transfer
+// self-test lost, in the caller's unit, in ReconcileNativeState's order.
+func (c *Ceremonies) endLiveAttempts(ctx context.Context, now time.Time) (lost, error) {
+	closed, err := c.leftBehind.FailSigningLeftBehind(ctx, transaction.ReasonKeyEpochChanged, now)
+	if err != nil {
+		return lost{}, werr.Wrapf(err, "closing signing transactions of a key epoch their account left")
+	}
+
+	attempts, err := c.attempts.MarkNonTerminalNativeStateLost(ctx, now)
+	if err != nil {
+		return lost{}, werr.Wrapf(err, "marking live attempts lost")
+	}
+
+	selfTests, err := c.selfTests.MarkNonTerminalNativeStateLost(ctx, now)
+	if err != nil {
+		return lost{}, werr.Wrapf(err, "marking live transfer self-tests lost")
+	}
+
+	// The material is quarantined after these, by the caller.
+	return lost{attempts: attempts, selfTests: selfTests, material: 0, closed: closed}, nil
+}
+
+// lost is what a restart found of native state that did not survive it.
+type lost struct {
+	attempts, selfTests, material, closed int64
+}
+
 // logLost logs what a restart found of native state that did not survive it,
 // when it found any.
-func logLost(attempts, selfTests, material int64) {
-	if attempts > 0 || selfTests > 0 || material > 0 {
-		log.Warn().Int64("attempts_lost", attempts).Int64("self_tests_lost", selfTests).
-			Int64("material_quarantined", material).
+func logLost(found lost) {
+	if found.attempts > 0 || found.selfTests > 0 || found.material > 0 || found.closed > 0 {
+		log.Warn().Int64("attempts_lost", found.attempts).Int64("self_tests_lost", found.selfTests).
+			Int64("material_quarantined", found.material).Int64("transactions_closed", found.closed).
 			Msg("native MPC state did not survive the process restart")
 	}
 }

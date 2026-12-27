@@ -70,6 +70,14 @@ func TestRepos_UnitBoundMethodsPanicOutsideAUnit(t *testing.T) {
 			func(ctx context.Context) { _, _, _ = accounts.GetLockByAccountID(ctx, accountID) },
 		},
 		{"AccountRepo.UpdateProjection", func(ctx context.Context) { _, _ = accounts.UpdateProjection(ctx, subject) }},
+		{
+			"AccountRepo.GetNoKeyLock",
+			func(ctx context.Context) { _, _, _ = accounts.GetNoKeyLock(ctx, accountID) },
+		},
+		{"AccountRepo.InsertActive", func(ctx context.Context) { _, _ = accounts.InsertActive(ctx, subject) }},
+		{"AccountRepo.Switch", func(ctx context.Context) {
+			_, _ = accounts.Switch(ctx, subject, 0, account.StateActive)
+		}},
 		{"EpochRepo.GetLockByAccountIDAndKeyEpoch", func(ctx context.Context) {
 			_, _, _ = epochs.GetLockByAccountIDAndKeyEpoch(ctx, accountID, 1)
 		}},
@@ -140,6 +148,15 @@ func TestRepos_UnitBoundMethodsPanicOutsideAUnit(t *testing.T) {
 		},
 		{"TransactionRepo.UpdateParticipation", func(ctx context.Context) {
 			_, _ = transactions.UpdateParticipation(ctx, intent, attemptID)
+		}},
+		{"TransactionRepo.FailOfOtherEpochs", func(ctx context.Context) {
+			_, _ = transactions.FailOfOtherEpochs(ctx, accountID, 1, "code", now)
+		}},
+		{"TransactionRepo.FailSigningOfOtherEpochs", func(ctx context.Context) {
+			_, _ = transactions.FailSigningOfOtherEpochs(ctx, accountID, 1, "code", now)
+		}},
+		{"TransactionRepo.FailSigningLeftBehind", func(ctx context.Context) {
+			_, _ = transactions.FailSigningLeftBehind(ctx, "code", now)
 		}},
 		{
 			"VaultRepo.GetLockByVaultID",
@@ -306,9 +323,9 @@ func backupUnitBound(handle postgres.Handle, vaultID ids.VaultID, now time.Time)
 	}
 }
 
-// transferUnitBound lists the transfer methods that lock a try or write one
-// or its answers, and the lock and the raise of an acceptance row: each one
-// runs inside the caller's unit.
+// transferUnitBound lists the transfer methods that lock a try or write one,
+// its answers or a restored share, and the lock and the raise of an
+// acceptance row: each one runs inside the caller's unit.
 func transferUnitBound(handle postgres.Handle, now time.Time) []unitBound {
 	tries := postgres.NewTransferRepo(handle)
 	acceptances := postgres.NewAcceptanceRepo(handle)
@@ -328,6 +345,7 @@ func transferUnitBound(handle postgres.Handle, now time.Time) []unitBound {
 		{"TransferRepo.PutAnswer", func(ctx context.Context) { _, _ = tries.PutAnswer(ctx, transfer.Answer{}) }},
 		{"TransferRepo.LockRestored", func(ctx context.Context) { _, _, _ = tries.LockRestored(ctx, accountID) }},
 		{"TransferRepo.Detach", func(ctx context.Context) { _, _ = tries.Detach(ctx, accountID, attemptID) }},
+		{"TransferRepo.Consume", func(ctx context.Context) { _, _ = tries.Consume(ctx, accountID, "") }},
 		{"AcceptanceRepo.GetLock", func(ctx context.Context) { _, _, _ = acceptances.GetLock(ctx, accountID) }},
 		{"AcceptanceRepo.Raise", func(ctx context.Context) {
 			_, _ = acceptances.Raise(ctx, account.Acceptance{AccountID: accountID})

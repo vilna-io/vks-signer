@@ -427,6 +427,18 @@ func (seamTransactions) Count(context.Context, ...transactiondomain.State) (int6
 	panic("the seam counts no transactions")
 }
 
+func (seamTransactions) GetBySigningAttempt(
+	context.Context, ids.AttemptID,
+) (*transactiondomain.Transaction, bool, error) {
+	panic("the seam ends no signing attempt")
+}
+
+func (seamTransactions) UpdateFailure(
+	context.Context, *transactiondomain.Transaction, transactiondomain.State,
+) (int64, error) {
+	panic("the seam ends no signing attempt")
+}
+
 // ── the adopted-attempt table ────────────────────────────────────────────
 
 type seamAttempts struct{ store *seamStore }
@@ -480,6 +492,10 @@ func (s seamAccounts) GetByAccountID(
 	context.Context, ids.AccountID,
 ) (*account.Account, bool, error) {
 	return s.store.described.Clone(), s.store.described.Clone() != nil, nil
+}
+
+func (seamAccounts) GetShareLock(context.Context, ids.AccountID) (*account.Account, bool, error) {
+	panic("the seam ends no signing attempt")
 }
 
 // ── the audit chain ──────────────────────────────────────────────────────

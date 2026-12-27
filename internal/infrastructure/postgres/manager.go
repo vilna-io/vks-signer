@@ -28,10 +28,19 @@ func NewManager(handle Handle) *Manager {
 	return &Manager{handle: handle}
 }
 
+// readWrite begins every read-write unit at READ COMMITTED, named rather than
+// taken from the server's default: units lock a row, wait for another unit
+// that holds it, and then rely on each later statement seeing what that unit
+// committed. Under REPEATABLE READ, which an operator could set as the LOGIN's
+// default, a later statement would read the snapshot taken before the wait.
+func readWrite() pgx.TxOptions {
+	return pgx.TxOptions{IsoLevel: pgx.ReadCommitted}
+}
+
 // Do runs a read-write unit of work and joins the one already open in ctx: a
 // repository's own Do inside any unit shares that unit's commit.
 func (m *Manager) Do(ctx context.Context, fn func(context.Context) error) error {
-	return m.execute(ctx, pgx.TxOptions{}, fn)
+	return m.execute(ctx, readWrite(), fn)
 }
 
 // DoOutermost runs a read-write unit of work that must be its own: it refuses
@@ -43,7 +52,7 @@ func (m *Manager) DoOutermost(ctx context.Context, fn func(context.Context) erro
 		return werr.Wrapf(ErrNotOutermost, "postgres: DoOutermost")
 	}
 
-	return m.execute(ctx, pgx.TxOptions{}, fn)
+	return m.execute(ctx, readWrite(), fn)
 }
 
 // DoConsistentRead runs fn inside a read-only REPEATABLE READ unit: every

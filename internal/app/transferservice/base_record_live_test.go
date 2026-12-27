@@ -6,11 +6,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/artifacts"
 
 	"github.com/vilna-io/vks-signer/internal/app/transferservice"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 	"github.com/vilna-io/vks-signer/internal/testutil/transfertest"
 )
@@ -165,4 +167,77 @@ func TestARecordedBaseIsNotRecordedAgain(t *testing.T) {
 
 	require.Equal(t, 1, historyRows(t, b.made.a), "a second delivery wrote a row")
 	require.Equal(t, derived, b.derived.Load(), "a recorded base was verified again")
+}
+
+// After every holder switched to the final certificate, a kept holder's
+// next try starts from it: after a backup round under the certificate, a
+// later version gives the new holder's seat to another newcomer, which
+// restores it in a try at a later key epoch based on the certificate. The
+// kept holder's manifest of that try is answered with a key attestation of
+// origin carried, signed from the node's own record of its seat in the
+// certificate without opening the share, and the try's draft is judged
+// against the certificate as the history holds it.
+func TestANextTryStartsFromTheSwitchedCertificate(t *testing.T) {
+	t.Parallel()
+
+	made := newSwitching(t)
+	world := made.world
+
+	for _, holder := range world.Holders() {
+		requireSwitched(t, made.take(t, holder), made.ownIn(t, holder))
+	}
+
+	world.Account.Certificate = made.final
+	world.Round(t)
+	next := world.RestoreSeatAt(t, made.restoration.New, made.final.KeyEpoch+1)
+
+	transfers, custody := keyWatched(t, world, made.kept)
+	outcome, err := transfers.AdmitManifest(t.Context(), world.Admission(next.Manifest, next.AttemptID))
+	require.NoError(t, err)
+
+	key := keyAttestationOf(t, world, made.kept, outcome)
+	require.Equal(t, artifacts.KeyOriginCarried, key.Origin)
+	require.Equal(t, made.final.Hash(), key.BaseCertificateHash)
+	require.Equal(t, recordedShareOf(t, made.final, world.SeatOf(t, made.kept)), key.OwnPublicShare)
+	require.Equal(t, custodyCalls{signed: 1}, custody.counts(), "the share was opened")
+
+	draft := world.Draft(t, world.Test(t, next))
+	require.Equal(t, made.final.Hash(), draft.PreviousCertificateHash)
+
+	accepted, err := world.Transfers(t, made.kept).AcceptDraft(t.Context(), world.Account.ID, draftFrame(draft))
+	require.NoError(t, err)
+	requireAccepted(t, accepted, draft, made.kept)
+}
+
+// A node without an account row takes as its base the current certificate
+// of its history above key epoch 0 as well: holding the account's
+// certificate at key epoch 0 and two siblings of one later version, a try
+// names the sibling of the greater key epoch.
+func TestANodeWithoutARowTakesTheCurrentHistoryAboveKeyEpochZeroAsItsBase(t *testing.T) {
+	t.Parallel()
+
+	made := newSwitching(t)
+	world := made.world
+	greater := world.Complete(t, world.Draft(t, world.Test(t, world.Later(made.restoration, 2))))
+	base := world.Account.Certificate
+	joiner := world.Replace(t, made.restoration.Kept[1])
+
+	for _, certificate := range []*artifacts.AccountCertificate{base, made.final, greater} {
+		recorded, err := world.Histories(t, joiner).
+			Record(t.Context(), world.Account.ID, *transfertest.CertificateFrame(certificate))
+		require.NoError(t, err)
+		require.Equal(t, transfer.RecordedStored, recorded, "the history refused the certificate at %d",
+			certificate.KeyEpoch)
+	}
+
+	admission := world.Admission(world.Manifest(greater.KeyEpoch+1), newAttemptID())
+	admission.BaseKeyEpoch = null.From(greater.KeyEpoch)
+
+	outcome, err := world.Transfers(t, joiner).AdmitManifest(t.Context(), admission)
+	require.NoError(t, err)
+	require.Nil(t, outcome.Refusal, "the try was refused")
+
+	try := storedTry(t, joiner, world.Account.ID, greater.KeyEpoch+1)
+	require.Equal(t, greater.Hash(), try.BaseCertificateHash)
+	require.Equal(t, greater.KeyEpoch, try.BaseKeyEpoch)
 }

@@ -25,6 +25,8 @@ package backup
 //   - certificate_invalid: the frame's account certificate did not verify;
 //   - certificate_moved: the active certificate of the node's own account is
 //     no longer the one the round started under;
+//   - certificate_not_current: the frame carries an account certificate
+//     other than the active one of the node's own account;
 //   - key_set_refused: the recovery keys do not build a key set of the
 //     version;
 //   - replayed_key: a recovery key is older than, or conflicts with, the
@@ -44,7 +46,7 @@ package backup
 // RoundIDInvalid=round_id_invalid, RoundIDAhead=round_id_ahead,
 // RoundIDLower=round_id_lower, round_limit, account_unknown,
 // certificate_missing, certificate_invalid, certificate_moved,
-// key_set_refused, replayed_key,
+// certificate_not_current, key_set_refused, replayed_key,
 // own_key_mismatch, no_start, version_moved, nothing_verified,
 // attestation_mismatch, copies_missing)
 //

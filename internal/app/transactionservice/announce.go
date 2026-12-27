@@ -111,6 +111,19 @@ type AnnouncementRepository interface {
 		value *transactiondomain.Transaction,
 		attempt ids.AttemptID,
 	) (int64, error)
+	// GetBySigningAttempt reads, without a lock, the transaction that names
+	// the signing attempt; false when none does.
+	GetBySigningAttempt(
+		ctx context.Context,
+		attemptID ids.AttemptID,
+	) (*transactiondomain.Transaction, bool, error)
+	// UpdateFailure writes the row's failed state and code only while it is
+	// still in the expected state, and reports the rows it matched.
+	UpdateFailure(
+		ctx context.Context,
+		value *transactiondomain.Transaction,
+		expected transactiondomain.State,
+	) (int64, error)
 }
 
 func NewAnnouncements(params AnnouncementsParams) *Announcements {
@@ -309,9 +322,32 @@ func (a *Announcements) BeginSigning(ctx context.Context, attemptID ids.AttemptI
 }
 
 // FailSigning commits a signing attempt's terminal failure, reporting whether
-// THIS call is the one that recorded it. The transaction itself is
-// deliberately left in SIGNING: the Hub owns the remint rules, and a signer
-// that failed the parent here would make a replacement attempt impossible.
+// THIS call is the one that recorded it. The transaction itself is left in
+// SIGNING while its account still stands on its key epoch: the Hub owns the
+// remint rules, and a signer that failed the parent here would make a
+// replacement attempt impossible.
+//
+// A transaction whose account moved to another key epoch has no replacement
+// to wait for: an attempt of its key epoch fails before any share is opened.
+// So when the attempt ends without success, the same unit closes its
+// transaction under transaction.ReasonKeyEpochChanged (closeLeftOpen). The
+// switch of the account closed such rows whose attempt had already ended;
+// this closes the ones whose attempt was still live when it ran.
+//
+// The unit takes the account row FOR SHARE, then the transaction row, then
+// the attempt row. The account row first serialises it with the switch,
+// which holds the row FOR NO KEY UPDATE: either the switch commits first and
+// this unit reads the key epoch it wrote, or this unit ends the attempt
+// first and the switch finds it ended. FOR SHARE is the weakest mode the
+// switch's lock conflicts with: FOR KEY SHARE does not conflict with it, so
+// a switch could commit after the read and leave the transaction signing.
+// FOR SHARE does not conflict with itself, so two units that end attempts of
+// one account do not wait for each other, as they would under FOR NO KEY
+// UPDATE; and it leaves free the key share a transaction unit's audit event
+// takes on the account row while that unit holds its transaction row, which
+// only FOR UPDATE would conflict with. The transaction is found by an
+// unlocked read of the attempt it names; an attempt its transaction was
+// repointed from is ended alone.
 //
 // Each terminal state carries its own reason, and the mapping is the domain's
 // own (Attempt.Terminate): Expire pins attempt_expired -- the SAME command
@@ -328,9 +364,100 @@ func (a *Announcements) FailSigning(
 	state account.AttemptState,
 	code string,
 ) (bool, error) {
-	return a.moveAttempt(ctx, attemptID, func(locked *account.Attempt, now time.Time) error {
-		return locked.Terminate(state, code, now)
+	var moved bool
+
+	err := a.manager.Do(ctx, func(ctx context.Context) error {
+		parent, keyEpoch, lockErr := a.lockSigningParent(ctx, attemptID)
+		if lockErr != nil {
+			return lockErr
+		}
+
+		var applyErr error
+
+		moved, applyErr = a.applyToAttempt(ctx, attemptID, func(locked *account.Attempt, now time.Time) error {
+			return locked.Terminate(state, code, now)
+		})
+		if applyErr != nil {
+			return applyErr
+		}
+
+		if !moved {
+			return nil
+		}
+
+		return a.closeLeftOpen(ctx, parent, attemptID, keyEpoch)
 	})
+	if err != nil {
+		return false, werr.Wrapf(err, "moving the signing attempt")
+	}
+
+	return moved, nil
+}
+
+// lockSigningParent locks, in the order FailSigning states, the account row
+// and the transaction a signing attempt signs, and returns the transaction
+// with the key epoch its account stands on. Nil when no transaction names
+// the attempt.
+func (a *Announcements) lockSigningParent(
+	ctx context.Context, attemptID ids.AttemptID,
+) (*transactiondomain.Transaction, int64, error) {
+	named, found, err := a.repo.GetBySigningAttempt(ctx, attemptID)
+	if err != nil {
+		return nil, 0, werr.Wrapf(err, "reading the transaction of the signing attempt")
+	}
+
+	if !found {
+		return nil, 0, nil
+	}
+
+	held, found, err := a.accounts.GetShareLock(ctx, named.AccountID)
+	if err != nil {
+		return nil, 0, werr.Wrapf(err, "locking the account of the signing attempt")
+	}
+
+	if !found {
+		return nil, 0, werr.Wrapf(errorz.StorageFailure, "the transaction %s names no account row", named.IntentID)
+	}
+
+	parent, found, err := a.repo.GetLockByIntentID(ctx, named.IntentID)
+	if err != nil {
+		return nil, 0, werr.Wrapf(err, "locking the transaction")
+	}
+
+	if !found {
+		return nil, 0, werr.Wrapf(errorz.StorageFailure, "the transaction %s is gone", named.IntentID)
+	}
+
+	return parent, held.KeyEpoch, nil
+}
+
+// closeLeftOpen closes a signing transaction whose attempt this unit has just
+// ended without success, when the transaction is bound to a key epoch other
+// than the one its account stands on. A transaction that names another
+// attempt, or that is not SIGNING, is not the attempt's to close.
+func (a *Announcements) closeLeftOpen(
+	ctx context.Context, parent *transactiondomain.Transaction, attemptID ids.AttemptID, keyEpoch int64,
+) error {
+	if parent == nil || parent.State != transactiondomain.StateSigning ||
+		parent.SigningAttemptID != attemptID || parent.KeyEpoch == keyEpoch {
+		return nil
+	}
+
+	err := parent.CloseForKeyEpoch(a.now())
+	if err != nil {
+		return werr.Wrapf(err, "closing the transaction of a key epoch its account left")
+	}
+
+	affected, err := a.repo.UpdateFailure(ctx, parent, transactiondomain.StateSigning)
+	if err != nil {
+		return werr.Wrapf(err, "closing the transaction of a key epoch its account left")
+	}
+
+	if affected != 1 {
+		return werr.Wrapf(errorz.StorageFailure, "the closure of transaction %s matched no row", parent.IntentID)
+	}
+
+	return nil
 }
 
 func (a *Announcements) storeParticipation(ctx context.Context, intentID ids.IntentID, attemptID ids.AttemptID) error {

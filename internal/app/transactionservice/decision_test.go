@@ -420,28 +420,27 @@ func TestDecideRefusesAnExpiredTransactionWithoutSigning(t *testing.T) {
 	}
 }
 
-// Defence in depth against a row shape the schema cannot currently produce.
-
-// transactions_lifecycle_shape_check requires an APPROVED decision on every
-// state past PENDING_DECISION, FAILED included, so "FAILED carrying no
-// decision" is not storable today and nothing reachable takes this branch. It
-// exists because the alternative to refusing is deciding a transaction that
-// has already ended.
-func TestDecideRefusesATerminalTransactionThatCarriesNoDecision(t *testing.T) {
+// A transaction its account's switch closed before any manager decided it
+// is failed with no decision. A manager's approval of it afterwards is
+// refused as not pending a decision: nothing is signed and nothing is
+// appended, for a transaction no attempt can sign any more.
+func TestAnApprovalOfAClosedTransactionIsRefused(t *testing.T) {
 	t.Parallel()
 
 	manager := &testManager{}
 	repo := &testRepository{manager: manager, item: pendingTransaction(t)}
-	repo.item.State = transactiondomain.StateFailed
+	require.NoError(t, repo.item.CloseForKeyEpoch(testNow()))
 
 	identity := newTestIdentity(t, manager)
-	service := newDecisionService(t, repo, manager, identity, &testAuditor{manager: manager})
+	auditor := &testAuditor{manager: manager}
+	service := newDecisionService(t, repo, manager, identity, auditor)
 
 	_, err := service.Decide(t.Context(), decideDTO(repo, transactiondomain.DecisionApproved))
 	require.ErrorIs(t, err, transactiondomain.ErrNotPending)
-
 	require.ErrorIs(t, err, errorz.TransactionNotPending)
+	require.ErrorContains(t, err, "this transaction is not pending a manager decision")
 	require.Zero(t, identity.signCalls)
+	require.Empty(t, auditor.appends)
 }
 
 // The chain records the decision that was signed, at the instant its artifact

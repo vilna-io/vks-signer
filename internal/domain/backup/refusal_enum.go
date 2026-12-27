@@ -37,6 +37,8 @@ const (
 	RefusalCertificateInvalid Refusal = "certificate_invalid"
 	// RefusalCertificateMoved is a Refusal of type certificate_moved.
 	RefusalCertificateMoved Refusal = "certificate_moved"
+	// RefusalCertificateNotCurrent is a Refusal of type certificate_not_current.
+	RefusalCertificateNotCurrent Refusal = "certificate_not_current"
 	// RefusalKeySetRefused is a Refusal of type key_set_refused.
 	RefusalKeySetRefused Refusal = "key_set_refused"
 	// RefusalReplayedKey is a Refusal of type replayed_key.
@@ -73,6 +75,7 @@ func RefusalValues() []Refusal {
 		RefusalCertificateMissing,
 		RefusalCertificateInvalid,
 		RefusalCertificateMoved,
+		RefusalCertificateNotCurrent,
 		RefusalKeySetRefused,
 		RefusalReplayedKey,
 		RefusalOwnKeyMismatch,
@@ -97,27 +100,28 @@ func (x Refusal) IsValid() bool {
 }
 
 var _RefusalValue = map[string]Refusal{
-	"unknown_vault":        RefusalUnknownVault,
-	"not_current_version":  RefusalNotCurrentVersion,
-	"no_seat":              RefusalNoSeat,
-	"not_member":           RefusalNotMember,
-	"restored":             RefusalRestored,
-	"round_id_invalid":     RefusalRoundIDInvalid,
-	"round_id_ahead":       RefusalRoundIDAhead,
-	"round_id_lower":       RefusalRoundIDLower,
-	"round_limit":          RefusalRoundLimit,
-	"account_unknown":      RefusalAccountUnknown,
-	"certificate_missing":  RefusalCertificateMissing,
-	"certificate_invalid":  RefusalCertificateInvalid,
-	"certificate_moved":    RefusalCertificateMoved,
-	"key_set_refused":      RefusalKeySetRefused,
-	"replayed_key":         RefusalReplayedKey,
-	"own_key_mismatch":     RefusalOwnKeyMismatch,
-	"no_start":             RefusalNoStart,
-	"version_moved":        RefusalVersionMoved,
-	"nothing_verified":     RefusalNothingVerified,
-	"attestation_mismatch": RefusalAttestationMismatch,
-	"copies_missing":       RefusalCopiesMissing,
+	"unknown_vault":           RefusalUnknownVault,
+	"not_current_version":     RefusalNotCurrentVersion,
+	"no_seat":                 RefusalNoSeat,
+	"not_member":              RefusalNotMember,
+	"restored":                RefusalRestored,
+	"round_id_invalid":        RefusalRoundIDInvalid,
+	"round_id_ahead":          RefusalRoundIDAhead,
+	"round_id_lower":          RefusalRoundIDLower,
+	"round_limit":             RefusalRoundLimit,
+	"account_unknown":         RefusalAccountUnknown,
+	"certificate_missing":     RefusalCertificateMissing,
+	"certificate_invalid":     RefusalCertificateInvalid,
+	"certificate_moved":       RefusalCertificateMoved,
+	"certificate_not_current": RefusalCertificateNotCurrent,
+	"key_set_refused":         RefusalKeySetRefused,
+	"replayed_key":            RefusalReplayedKey,
+	"own_key_mismatch":        RefusalOwnKeyMismatch,
+	"no_start":                RefusalNoStart,
+	"version_moved":           RefusalVersionMoved,
+	"nothing_verified":        RefusalNothingVerified,
+	"attestation_mismatch":    RefusalAttestationMismatch,
+	"copies_missing":          RefusalCopiesMissing,
 }
 
 // ParseRefusal attempts to convert a string to a Refusal.
