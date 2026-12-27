@@ -88,8 +88,10 @@ func newParty(t *testing.T) Party {
 // Reopened is the party as a signer process started again finds it: its
 // custodians closed and opened anew over the same data directory and
 // identity, and a backend of its own. Nothing the process held in memory
-// carries over; what the party knows of its vaults' lineages, which stands
-// for what it holds outside any database, does.
+// carries over, except what stands for the node's persistent storage: the
+// in-memory identity store, which stands for the node's identity table, and
+// what the party knows of its vaults' lineages, which stands for what it
+// holds outside any database.
 func (p Party) Reopened(t *testing.T) Party {
 	t.Helper()
 

@@ -233,6 +233,7 @@ func TestAReplacementCompletesWithoutAHub(t *testing.T) {
 
 	quorums, err := world.Current.AccessRule.MinimalQuorums()
 	require.NoError(t, err)
+	require.Len(t, quorums, 3, "a two-of-three target has three minimal quorums")
 
 	for _, quorum := range quorums {
 		members := make([]ids.SignerID, 0, len(quorum))
@@ -387,9 +388,23 @@ func TestACrashAfterTheAcceptanceAndBeforeTheFinalLosesNothing(t *testing.T) {
 	require.Equal(t, made.final.KeyEpoch, mark.KeyEpoch)
 	require.Equal(t, made.final.Hash(), mark.CertificateHash)
 
+	try, found, err := postgres.NewTransferRepo(newcomer.Owner).AccountTry(t.Context(), world.Account.ID)
+	require.NoError(t, err)
+	require.True(t, found, "N holds no try")
+
 	newcomer.Party = newcomer.Reopened(t)
 	newcomer.Worker = world.WorkerHandle(t, newcomer)
 	require.NoError(t, restartCeremonies(newcomer.Worker, newcomer.Custodian).ReconcileNativeState(t.Context()))
+
+	restarted, found, err := postgres.NewAcceptanceRepo(newcomer.Owner).Get(t.Context(), world.Account.ID)
+	require.NoError(t, err)
+	require.True(t, found, "the restart lost N's acceptance row")
+	require.Equal(t, mark, restarted, "the restart changed N's acceptance row")
+
+	restartedTry, found, err := postgres.NewTransferRepo(newcomer.Owner).AccountTry(t.Context(), world.Account.ID)
+	require.NoError(t, err)
+	require.True(t, found, "the restart lost N's try")
+	require.Equal(t, try, restartedTry, "the restart changed N's try")
 
 	share, found, err := postgres.NewTransferRepo(newcomer.Owner).Restored(t.Context(), world.Account.ID)
 	require.NoError(t, err)
