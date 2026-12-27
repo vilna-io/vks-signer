@@ -158,10 +158,10 @@ func CertifiedAccount(
 // ContinuingAccount is an account CertifiedAccount makes, certified the way
 // a later certificate of an account is: at keyEpoch, above zero, naming
 // previous as the certificate it continues, every party attesting its share
-// as carried for the key of that certificate. Every core check of the
-// certificate passes, and a node that holds no file of the account verifies
-// it on its own; it continues no certificate the node holds, so it is
-// refused wherever the node checks it against its predecessor.
+// as carried for the key of that certificate. The account is a fresh one,
+// so previous names no certificate of it. Every core check of the
+// certificate passes, and a node that holds no file of the account takes it
+// on its own by the rule for a certificate that continues another.
 func ContinuingAccount(
 	t *testing.T, parties []Party, version artifacts.VaultManifest, chains chain.Set,
 	keyEpoch uint64, previous string,
