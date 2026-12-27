@@ -134,6 +134,43 @@ func (q *Queries) AccountGetLockByAccountID(ctx context.Context, db DBTX, accoun
 	return i, err
 }
 
+const accountGetNoKeyLockByAccountID = `-- name: AccountGetNoKeyLockByAccountID :one
+SELECT account_id, vault_id, address_format, chain_family, suite, key_epoch, state, manifest_canonical, account_manifest_hash, public_key, address, active_certificate_hash, failure_code, created_at, updated_at
+FROM accounts
+WHERE account_id = $1
+FOR NO KEY UPDATE
+`
+
+// The switch's lock of the account row. FOR NO KEY UPDATE conflicts with
+// every other row lock a unit takes on the row (the account service's FOR
+// UPDATE, the FOR SHARE of the unit that ends a signing attempt) and leaves
+// free the FOR KEY SHARE that an insert referencing the account takes: a
+// transaction unit holds its transaction row and the audit chain when its
+// audit event's foreign key takes that key share, so a FOR UPDATE here would
+// close a cycle with it.
+func (q *Queries) AccountGetNoKeyLockByAccountID(ctx context.Context, db DBTX, accountID uuid.UUID) (Account, error) {
+	row := db.QueryRow(ctx, accountGetNoKeyLockByAccountID, accountID)
+	var i Account
+	err := row.Scan(
+		&i.AccountID,
+		&i.VaultID,
+		&i.AddressFormat,
+		&i.ChainFamily,
+		&i.Suite,
+		&i.KeyEpoch,
+		&i.State,
+		&i.ManifestCanonical,
+		&i.AccountManifestHash,
+		&i.PublicKey,
+		&i.Address,
+		&i.ActiveCertificateHash,
+		&i.FailureCode,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const accountHasTransferState = `-- name: AccountHasTransferState :one
 SELECT (EXISTS (
     SELECT 1
@@ -239,6 +276,84 @@ func (q *Queries) AccountInsert(ctx context.Context, db DBTX, arg AccountInsertP
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const accountInsertActive = `-- name: AccountInsertActive :execrows
+INSERT INTO accounts (
+    account_id,
+    vault_id,
+    address_format,
+    chain_family,
+    suite,
+    key_epoch,
+    state,
+    manifest_canonical,
+    account_manifest_hash,
+    public_key,
+    address,
+    active_certificate_hash,
+    created_at,
+    updated_at
+) VALUES (
+    $1,
+    $2,
+    $3,
+    $4,
+    $5,
+    $6,
+    'active',
+    $7,
+    $8,
+    $9,
+    $10,
+    $11,
+    $12,
+    $13
+)
+ON CONFLICT (account_id) DO NOTHING
+`
+
+type AccountInsertActiveParams struct {
+	AccountID             uuid.UUID          `db:"account_id"`
+	VaultID               uuid.UUID          `db:"vault_id"`
+	AddressFormat         string             `db:"address_format"`
+	ChainFamily           string             `db:"chain_family"`
+	Suite                 string             `db:"suite"`
+	KeyEpoch              int64              `db:"key_epoch"`
+	ManifestCanonical     []byte             `db:"manifest_canonical"`
+	AccountManifestHash   string             `db:"account_manifest_hash"`
+	PublicKey             []byte             `db:"public_key"`
+	Address               pgtype.Text        `db:"address"`
+	ActiveCertificateHash pgtype.Text        `db:"active_certificate_hash"`
+	CreatedAt             pgtype.Timestamptz `db:"created_at"`
+	UpdatedAt             pgtype.Timestamptz `db:"updated_at"`
+}
+
+// A seat's new holder inserts the account row active at the key epoch of
+// the certificate it switches to, before that certificate's row exists:
+// accounts_active_certificate_fkey and accounts_active_epoch_fkey are
+// checked at commit. The caller locked the account row and saw none, so a
+// conflict on the account is a failure.
+func (q *Queries) AccountInsertActive(ctx context.Context, db DBTX, arg AccountInsertActiveParams) (int64, error) {
+	result, err := db.Exec(ctx, accountInsertActive,
+		arg.AccountID,
+		arg.VaultID,
+		arg.AddressFormat,
+		arg.ChainFamily,
+		arg.Suite,
+		arg.KeyEpoch,
+		arg.ManifestCanonical,
+		arg.AccountManifestHash,
+		arg.PublicKey,
+		arg.Address,
+		arg.ActiveCertificateHash,
+		arg.CreatedAt,
+		arg.UpdatedAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const accountSelectAll = `-- name: AccountSelectAll :many
@@ -352,6 +467,60 @@ func (q *Queries) AccountSelectByVaultID(ctx context.Context, db DBTX, vaultID u
 	return items, nil
 }
 
+const accountSwitch = `-- name: AccountSwitch :execrows
+UPDATE accounts
+SET state = 'active',
+    key_epoch = $1,
+    manifest_canonical = $2,
+    account_manifest_hash = $3,
+    public_key = $4,
+    address = $5,
+    active_certificate_hash = $6,
+    failure_code = NULL,
+    updated_at = $7
+WHERE account_id = $8
+  AND key_epoch = $9
+  AND state = $10
+`
+
+type AccountSwitchParams struct {
+	KeyEpoch              int64              `db:"key_epoch"`
+	ManifestCanonical     []byte             `db:"manifest_canonical"`
+	AccountManifestHash   string             `db:"account_manifest_hash"`
+	PublicKey             []byte             `db:"public_key"`
+	Address               pgtype.Text        `db:"address"`
+	ActiveCertificateHash pgtype.Text        `db:"active_certificate_hash"`
+	UpdatedAt             pgtype.Timestamptz `db:"updated_at"`
+	AccountID             uuid.UUID          `db:"account_id"`
+	ExpectedKeyEpoch      int64              `db:"expected_key_epoch"`
+	ExpectedState         string             `db:"expected_state"`
+}
+
+// The switch rewrites the row from the state and key epoch it judged under
+// its lock to the state of a later certificate: the projection and the
+// manifest half the signer process may update. The vault binding, address
+// format, family and suite stay. None of the columns it writes is in a
+// unique index but the partial one over provisioning rows, so the update
+// takes no key lock and keeps the switch's FOR NO KEY UPDATE.
+func (q *Queries) AccountSwitch(ctx context.Context, db DBTX, arg AccountSwitchParams) (int64, error) {
+	result, err := db.Exec(ctx, accountSwitch,
+		arg.KeyEpoch,
+		arg.ManifestCanonical,
+		arg.AccountManifestHash,
+		arg.PublicKey,
+		arg.Address,
+		arg.ActiveCertificateHash,
+		arg.UpdatedAt,
+		arg.AccountID,
+		arg.ExpectedKeyEpoch,
+		arg.ExpectedState,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const accountUpdateProjection = `-- name: AccountUpdateProjection :execrows
 UPDATE accounts
 SET state = $1,
@@ -375,11 +544,12 @@ type AccountUpdateProjectionParams struct {
 	AccountID             uuid.UUID          `db:"account_id"`
 }
 
-// The projection update names exactly the columns the signer process holds
-// UPDATE privilege on (migration 000002): state, key_epoch, public_key,
-// address, active_certificate_hash, failure_code, updated_at. The manager's half of the
-// row -- the vault binding and the manifest -- is not writable through this
-// statement by design.
+// The projection update names the projection columns the signer process
+// holds UPDATE privilege on: state, key_epoch, public_key, address,
+// active_certificate_hash, failure_code, updated_at. The manifest half of
+// the row is written by AccountSwitch alone, the one statement that moves
+// an account to a later certificate; the vault binding is not writable by
+// the signer process at all.
 func (q *Queries) AccountUpdateProjection(ctx context.Context, db DBTX, arg AccountUpdateProjectionParams) (int64, error) {
 	result, err := db.Exec(ctx, accountUpdateProjection,
 		arg.State,

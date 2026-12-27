@@ -15,8 +15,9 @@ import (
 // State is an account's lifecycle. The values are lowercase, like every enum
 // in the new canon, and they match accounts_state_check in the baseline
 // migration. An account is born provisioning, becomes active when a
-// certificate activates its first (or a later) key epoch, and failed is
-// terminal with a reason.
+// certificate activates its first key epoch or the account switches to a
+// later certificate, and failed is terminal with a reason for every command
+// but that switch.
 //
 // ENUM(provisioning, active, failed)
 //

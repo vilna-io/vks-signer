@@ -99,13 +99,13 @@ Table "accounts" {
   "address_format" text [not null]
   "chain_family" text [not null]
   "suite" text [not null]
-  "key_epoch" int8 [not null, check: `key_epoch >= 0`, note: 'Read by account_id and updated during activation. No separate index is needed: process roles cannot delete or change account epoch identities.']
+  "key_epoch" int8 [not null, check: `key_epoch >= 0`, note: 'Read by account_id; written at activation and by the switch to a later certificate of the account. No separate index is needed: process roles cannot delete or change account epoch identities.']
   "state" text [not null, check: `state = ANY (ARRAY['provisioning'::text, 'active'::text, 'failed'::text])`]
   "manifest_canonical" bytea [not null]
   "account_manifest_hash" text [not null, check: `account_manifest_hash ~ '^[0-9a-f]{64}$'::text`]
   "public_key" bytea [check: `(public_key IS NULL) OR (octet_length(public_key) > 0)`]
   "address" text
-  "active_certificate_hash" text [note: 'Read by account_id and updated during activation. No separate index is needed: account certificates are append-only and process roles cannot update or delete them.']
+  "active_certificate_hash" text [note: 'Read by account_id; written at activation and by the switch. No separate index is needed: account certificates are append-only and process roles cannot update or delete them.']
   "failure_code" text
   "created_at" timestamptz [not null]
   "updated_at" timestamptz [not null]

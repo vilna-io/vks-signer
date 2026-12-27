@@ -202,3 +202,55 @@ func (r *TransactionRepo) ExpireSweep(ctx context.Context, now time.Time, limit 
 
 	return affected, nil
 }
+
+// FailOfOtherEpochs fails the account's transactions bound to a key epoch
+// other than keyEpoch that are undecided or approved, under the code, and
+// reports how many it failed. It runs inside the caller's unit: the switch
+// of the account.
+func (r *TransactionRepo) FailOfOtherEpochs(
+	ctx context.Context, accountID ids.AccountID, keyEpoch int64, code string, now time.Time,
+) (int64, error) {
+	affected, err := r.sql.TransactionFailOfOtherEpochs(ctx, r.TxClient(ctx), sqlc.TransactionFailOfOtherEpochsParams{
+		Code: pgconv.Text(code), Now: pgconv.Timestamptz(now), AccountID: accountID.UUID(), KeyEpoch: keyEpoch,
+	})
+	if err != nil {
+		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "closing transactions of other key epochs")
+	}
+
+	return affected, nil
+}
+
+// FailSigningOfOtherEpochs fails the account's signing transactions bound
+// to a key epoch other than keyEpoch whose signing attempt ended without
+// success, under the code, and reports how many it failed. A transaction
+// keeps its attempt. It runs inside the caller's unit: the switch of the
+// account.
+func (r *TransactionRepo) FailSigningOfOtherEpochs(
+	ctx context.Context, accountID ids.AccountID, keyEpoch int64, code string, now time.Time,
+) (int64, error) {
+	affected, err := r.sql.TransactionFailSigningOfOtherEpochs(ctx, r.TxClient(ctx),
+		sqlc.TransactionFailSigningOfOtherEpochsParams{
+			Code: pgconv.Text(code), Now: pgconv.Timestamptz(now), AccountID: accountID.UUID(), KeyEpoch: keyEpoch,
+		})
+	if err != nil {
+		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err),
+			"closing signing transactions of other key epochs")
+	}
+
+	return affected, nil
+}
+
+// FailSigningLeftBehind fails, across every account, the signing
+// transactions bound to a key epoch other than their account row's whose
+// signing attempt ended without success, under the code, and reports how
+// many it failed. It runs inside the restart reconciliation's unit.
+func (r *TransactionRepo) FailSigningLeftBehind(ctx context.Context, code string, now time.Time) (int64, error) {
+	affected, err := r.sql.TransactionFailSigningLeftBehind(ctx, r.TxClient(ctx),
+		sqlc.TransactionFailSigningLeftBehindParams{Code: pgconv.Text(code), Now: pgconv.Timestamptz(now)})
+	if err != nil {
+		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err),
+			"closing signing transactions left behind by a key epoch change")
+	}
+
+	return affected, nil
+}

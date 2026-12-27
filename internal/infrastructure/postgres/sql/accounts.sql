@@ -44,6 +44,79 @@ FROM accounts
 WHERE account_id = sqlc.arg('account_id')
 FOR UPDATE;
 
+-- The switch's lock of the account row. FOR NO KEY UPDATE conflicts with
+-- every other row lock a unit takes on the row (the account service's FOR
+-- UPDATE, the FOR SHARE of the unit that ends a signing attempt) and leaves
+-- free the FOR KEY SHARE that an insert referencing the account takes: a
+-- transaction unit holds its transaction row and the audit chain when its
+-- audit event's foreign key takes that key share, so a FOR UPDATE here would
+-- close a cycle with it.
+-- name: AccountGetNoKeyLockByAccountID :one
+SELECT *
+FROM accounts
+WHERE account_id = sqlc.arg('account_id')
+FOR NO KEY UPDATE;
+
+-- A seat's new holder inserts the account row active at the key epoch of
+-- the certificate it switches to, before that certificate's row exists:
+-- accounts_active_certificate_fkey and accounts_active_epoch_fkey are
+-- checked at commit. The caller locked the account row and saw none, so a
+-- conflict on the account is a failure.
+-- name: AccountInsertActive :execrows
+INSERT INTO accounts (
+    account_id,
+    vault_id,
+    address_format,
+    chain_family,
+    suite,
+    key_epoch,
+    state,
+    manifest_canonical,
+    account_manifest_hash,
+    public_key,
+    address,
+    active_certificate_hash,
+    created_at,
+    updated_at
+) VALUES (
+    sqlc.arg('account_id'),
+    sqlc.arg('vault_id'),
+    sqlc.arg('address_format'),
+    sqlc.arg('chain_family'),
+    sqlc.arg('suite'),
+    sqlc.arg('key_epoch'),
+    'active',
+    sqlc.arg('manifest_canonical'),
+    sqlc.arg('account_manifest_hash'),
+    sqlc.arg('public_key'),
+    sqlc.arg('address'),
+    sqlc.arg('active_certificate_hash'),
+    sqlc.arg('created_at'),
+    sqlc.arg('updated_at')
+)
+ON CONFLICT (account_id) DO NOTHING;
+
+-- The switch rewrites the row from the state and key epoch it judged under
+-- its lock to the state of a later certificate: the projection and the
+-- manifest half the signer process may update. The vault binding, address
+-- format, family and suite stay. None of the columns it writes is in a
+-- unique index but the partial one over provisioning rows, so the update
+-- takes no key lock and keeps the switch's FOR NO KEY UPDATE.
+-- name: AccountSwitch :execrows
+UPDATE accounts
+SET state = 'active',
+    key_epoch = sqlc.arg('key_epoch'),
+    manifest_canonical = sqlc.arg('manifest_canonical'),
+    account_manifest_hash = sqlc.arg('account_manifest_hash'),
+    public_key = sqlc.arg('public_key'),
+    address = sqlc.arg('address'),
+    active_certificate_hash = sqlc.arg('active_certificate_hash'),
+    failure_code = NULL,
+    updated_at = sqlc.arg('updated_at')
+WHERE account_id = sqlc.arg('account_id')
+  AND key_epoch = sqlc.arg('expected_key_epoch')
+  AND state = sqlc.arg('expected_state');
+
 -- name: AccountSelectAll :many
 SELECT *
 FROM accounts
@@ -122,11 +195,12 @@ FROM accounts
 WHERE vault_id = sqlc.arg('vault_id') AND state IN ('provisioning', 'active')
 ORDER BY account_id;
 
--- The projection update names exactly the columns the signer process holds
--- UPDATE privilege on (migration 000002): state, key_epoch, public_key,
--- address, active_certificate_hash, failure_code, updated_at. The manager's half of the
--- row -- the vault binding and the manifest -- is not writable through this
--- statement by design.
+-- The projection update names the projection columns the signer process
+-- holds UPDATE privilege on: state, key_epoch, public_key, address,
+-- active_certificate_hash, failure_code, updated_at. The manifest half of
+-- the row is written by AccountSwitch alone, the one statement that moves
+-- an account to a later certificate; the vault binding is not writable by
+-- the signer process at all.
 -- name: AccountUpdateProjection :execrows
 UPDATE accounts
 SET state = sqlc.arg('state'),

@@ -156,3 +156,60 @@ WHERE intent_id IN (
     LIMIT sqlc.arg('batch_limit')::bigint
     FOR UPDATE SKIP LOCKED
 );
+
+-- The switch of an account closes its transactions bound to another key
+-- epoch that no attempt signs yet: nothing signs them any more, since a
+-- signing attempt of another key epoch fails before any share is opened.
+-- An undecided row takes the failed shape without a decision, an approved
+-- one the failed shape with its approval and no attempt. The account prefix
+-- of transactions_epoch_fkey_idx serves the read.
+-- name: TransactionFailOfOtherEpochs :execrows
+UPDATE transactions
+SET state = 'failed',
+    failure_code = sqlc.arg('code'),
+    updated_at = sqlc.arg('now')
+WHERE account_id = sqlc.arg('account_id')
+  AND key_epoch <> sqlc.arg('key_epoch')
+  AND state IN ('pending_decision', 'approved');
+
+-- The switch of an account closes its signing transactions bound to another
+-- key epoch whose signing attempt ended without success: no replacement can
+-- sign them and no result comes. A signing row whose attempt is live is
+-- left to it, so that a result it produces is still stored. The row keeps
+-- its attempt. The join reads the attempt by the columns of
+-- transactions_signing_attempt_identity_fkey and locks no attempt row.
+-- name: TransactionFailSigningOfOtherEpochs :execrows
+UPDATE transactions AS t
+SET state = 'failed',
+    failure_code = sqlc.arg('code'),
+    updated_at = sqlc.arg('now')
+FROM ceremony_attempts AS a
+WHERE t.account_id = sqlc.arg('account_id')
+  AND t.key_epoch <> sqlc.arg('key_epoch')
+  AND t.state = 'signing'
+  AND a.attempt_id = t.signing_attempt_id
+  AND a.account_id = t.account_id
+  AND a.key_epoch = t.key_epoch
+  AND a.kind = t.signing_attempt_kind
+  AND a.state IN ('failed', 'expired', 'native_state_lost');
+
+-- The restart reconciliation closes, after it ended the attempts a stopped
+-- process left live, every signing transaction bound to a key epoch other
+-- than its account row's whose signing attempt ended without success: the
+-- same closure as the switch's, for the attempts that ended across a
+-- restart. It runs before the worker serves, so no unit runs beside it; it
+-- locks no attempt or account row.
+-- name: TransactionFailSigningLeftBehind :execrows
+UPDATE transactions AS t
+SET state = 'failed',
+    failure_code = sqlc.arg('code'),
+    updated_at = sqlc.arg('now')
+FROM ceremony_attempts AS a, accounts AS c
+WHERE t.state = 'signing'
+  AND c.account_id = t.account_id
+  AND t.key_epoch <> c.key_epoch
+  AND a.attempt_id = t.signing_attempt_id
+  AND a.account_id = t.account_id
+  AND a.key_epoch = t.key_epoch
+  AND a.kind = t.signing_attempt_kind
+  AND a.state IN ('failed', 'expired', 'native_state_lost');

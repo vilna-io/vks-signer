@@ -860,6 +860,32 @@ func TestTransferTablesHoldExactlyTheirGrants(t *testing.T) {
 	})
 }
 
+// The signer process writes the account row's projection and, for the
+// switch to a later certificate, its manifest; the vault binding, address
+// format, family and suite stay as the account was admitted. The API process
+// reads the row and writes none of it.
+//
+//nolint:tparallel // Subtests deliberately share one connection.
+func TestTheSignerRewritesTheManifestOfItsAccounts(t *testing.T) {
+	t.Parallel()
+
+	testDB := newTestDatabase(t)
+	owner := testDB.owner
+
+	requireExactGrants(t, owner, map[string]map[string]grantsOf{
+		"accounts": {
+			apiRole: {selects: true},
+			signerRole: {
+				selects: true, insert: allColumns(t, owner, "accounts"),
+				update: []string{
+					"state", "key_epoch", "manifest_canonical", "account_manifest_hash", "public_key", "address",
+					"active_certificate_hash", "failure_code", "updated_at",
+				},
+			},
+		},
+	})
+}
+
 // A recovery key is the node's own and is kept as it was issued: neither
 // runtime role may rewrite or delete one, and only the signer process stores
 // one.

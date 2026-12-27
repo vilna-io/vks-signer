@@ -67,6 +67,119 @@ func (q *Queries) TransactionExpireSweep(ctx context.Context, db DBTX, arg Trans
 	return result.RowsAffected(), nil
 }
 
+const transactionFailOfOtherEpochs = `-- name: TransactionFailOfOtherEpochs :execrows
+UPDATE transactions
+SET state = 'failed',
+    failure_code = $1,
+    updated_at = $2
+WHERE account_id = $3
+  AND key_epoch <> $4
+  AND state IN ('pending_decision', 'approved')
+`
+
+type TransactionFailOfOtherEpochsParams struct {
+	Code      pgtype.Text        `db:"code"`
+	Now       pgtype.Timestamptz `db:"now"`
+	AccountID uuid.UUID          `db:"account_id"`
+	KeyEpoch  int64              `db:"key_epoch"`
+}
+
+// The switch of an account closes its transactions bound to another key
+// epoch that no attempt signs yet: nothing signs them any more, since a
+// signing attempt of another key epoch fails before any share is opened.
+// An undecided row takes the failed shape without a decision, an approved
+// one the failed shape with its approval and no attempt. The account prefix
+// of transactions_epoch_fkey_idx serves the read.
+func (q *Queries) TransactionFailOfOtherEpochs(ctx context.Context, db DBTX, arg TransactionFailOfOtherEpochsParams) (int64, error) {
+	result, err := db.Exec(ctx, transactionFailOfOtherEpochs,
+		arg.Code,
+		arg.Now,
+		arg.AccountID,
+		arg.KeyEpoch,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const transactionFailSigningLeftBehind = `-- name: TransactionFailSigningLeftBehind :execrows
+UPDATE transactions AS t
+SET state = 'failed',
+    failure_code = $1,
+    updated_at = $2
+FROM ceremony_attempts AS a, accounts AS c
+WHERE t.state = 'signing'
+  AND c.account_id = t.account_id
+  AND t.key_epoch <> c.key_epoch
+  AND a.attempt_id = t.signing_attempt_id
+  AND a.account_id = t.account_id
+  AND a.key_epoch = t.key_epoch
+  AND a.kind = t.signing_attempt_kind
+  AND a.state IN ('failed', 'expired', 'native_state_lost')
+`
+
+type TransactionFailSigningLeftBehindParams struct {
+	Code pgtype.Text        `db:"code"`
+	Now  pgtype.Timestamptz `db:"now"`
+}
+
+// The restart reconciliation closes, after it ended the attempts a stopped
+// process left live, every signing transaction bound to a key epoch other
+// than its account row's whose signing attempt ended without success: the
+// same closure as the switch's, for the attempts that ended across a
+// restart. It runs before the worker serves, so no unit runs beside it; it
+// locks no attempt or account row.
+func (q *Queries) TransactionFailSigningLeftBehind(ctx context.Context, db DBTX, arg TransactionFailSigningLeftBehindParams) (int64, error) {
+	result, err := db.Exec(ctx, transactionFailSigningLeftBehind, arg.Code, arg.Now)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const transactionFailSigningOfOtherEpochs = `-- name: TransactionFailSigningOfOtherEpochs :execrows
+UPDATE transactions AS t
+SET state = 'failed',
+    failure_code = $1,
+    updated_at = $2
+FROM ceremony_attempts AS a
+WHERE t.account_id = $3
+  AND t.key_epoch <> $4
+  AND t.state = 'signing'
+  AND a.attempt_id = t.signing_attempt_id
+  AND a.account_id = t.account_id
+  AND a.key_epoch = t.key_epoch
+  AND a.kind = t.signing_attempt_kind
+  AND a.state IN ('failed', 'expired', 'native_state_lost')
+`
+
+type TransactionFailSigningOfOtherEpochsParams struct {
+	Code      pgtype.Text        `db:"code"`
+	Now       pgtype.Timestamptz `db:"now"`
+	AccountID uuid.UUID          `db:"account_id"`
+	KeyEpoch  int64              `db:"key_epoch"`
+}
+
+// The switch of an account closes its signing transactions bound to another
+// key epoch whose signing attempt ended without success: no replacement can
+// sign them and no result comes. A signing row whose attempt is live is
+// left to it, so that a result it produces is still stored. The row keeps
+// its attempt. The join reads the attempt by the columns of
+// transactions_signing_attempt_identity_fkey and locks no attempt row.
+func (q *Queries) TransactionFailSigningOfOtherEpochs(ctx context.Context, db DBTX, arg TransactionFailSigningOfOtherEpochsParams) (int64, error) {
+	result, err := db.Exec(ctx, transactionFailSigningOfOtherEpochs,
+		arg.Code,
+		arg.Now,
+		arg.AccountID,
+		arg.KeyEpoch,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const transactionFindByIntentID = `-- name: TransactionFindByIntentID :one
 SELECT intent_id, account_id, key_epoch, kind, chain_gid, state, intent_bytes, intent_hash, decision, decision_source, decision_artifact_bytes, decision_artifact_hash, decided_at, signing_attempt_id, signing_attempt_kind, raw_transaction, transaction_hash, result_payload_bytes, result_payload_hash, failure_code, failure_detail, received_at, expires_at, created_at, updated_at, view, result_form
 FROM transactions

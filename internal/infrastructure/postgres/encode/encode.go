@@ -113,6 +113,36 @@ func (*Encoder) AccountProjection(value *account.Account) sqlc.AccountUpdateProj
 	}
 }
 
+// AccountInsertActive carries a new holder's account row as the switch
+// inserts it: every column of the active row, the state named by the
+// statement.
+func (*Encoder) AccountInsertActive(value *account.Account) sqlc.AccountInsertActiveParams {
+	return sqlc.AccountInsertActiveParams{
+		AccountID: value.AccountID.UUID(), VaultID: value.VaultID.UUID(),
+		AddressFormat: string(value.AddressFormat), ChainFamily: string(value.Family),
+		Suite: string(value.Suite), KeyEpoch: value.KeyEpoch,
+		ManifestCanonical: value.Manifest.Canonical(), AccountManifestHash: value.AccountManifestHash,
+		PublicKey: value.PublicKey, Address: pgconv.TextNullable(value.Address),
+		ActiveCertificateHash: pgconv.TextNullable(value.ActiveCertificateHash),
+		CreatedAt:             pgconv.Timestamptz(value.CreatedAt), UpdatedAt: pgconv.Timestamptz(value.UpdatedAt),
+	}
+}
+
+// AccountSwitch carries the state the switch writes onto the account row
+// and the state and key epoch it expects the row to hold.
+func (*Encoder) AccountSwitch(
+	value *account.Account, expectedKeyEpoch int64, expectedState account.State,
+) sqlc.AccountSwitchParams {
+	return sqlc.AccountSwitchParams{
+		KeyEpoch: value.KeyEpoch, ManifestCanonical: value.Manifest.Canonical(),
+		AccountManifestHash: value.AccountManifestHash, PublicKey: value.PublicKey,
+		Address:               pgconv.TextNullable(value.Address),
+		ActiveCertificateHash: pgconv.TextNullable(value.ActiveCertificateHash),
+		UpdatedAt:             pgconv.Timestamptz(value.UpdatedAt), AccountID: value.AccountID.UUID(),
+		ExpectedKeyEpoch: expectedKeyEpoch, ExpectedState: string(expectedState),
+	}
+}
+
 func (*Encoder) EpochInsert(value *account.Epoch) sqlc.AccountEpochInsertParams {
 	return sqlc.AccountEpochInsertParams{
 		AccountID: value.AccountID.UUID(), KeyEpoch: value.KeyEpoch, State: string(value.State),

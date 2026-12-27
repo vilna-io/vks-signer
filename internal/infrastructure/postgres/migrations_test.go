@@ -26,6 +26,7 @@ import (
 	"github.com/vilna-io/vks-core/identity"
 	"github.com/vilna-io/vks-core/protocol"
 
+	accountdomain "github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/secret"
@@ -839,6 +840,9 @@ func assertAccountProjectionConstraints(
 	// never triggers the deferred check -- so this probe commits.
 	assertCommittedAccountWithoutEpoch(t, conn, now)
 
+	// The reference to the active certificate is deferred as well, so that a
+	// seat's new holder inserts its row before the certificate's. The probe
+	// checks it at once, as a commit would.
 	assertRollbackPostgresCode(
 		t, conn, "an active certificate pointer must name an existing certificate", "23503", func(tx pgx.Tx) error {
 			_, err := tx.Exec(t.Context(), `
@@ -850,6 +854,11 @@ func assertAccountProjectionConstraints(
 					updated_at = $4
 				WHERE account_id = $1`,
 				accountID, make([]byte, 65), hashValue('9'), now.Add(time.Minute))
+			if err != nil {
+				return err
+			}
+
+			_, err = tx.Exec(t.Context(), `SET CONSTRAINTS accounts_active_certificate_fkey IMMEDIATE`)
 
 			return err
 		},
@@ -4691,4 +4700,211 @@ func TestTheDownRefusesWhileAHeldShareKeyAttestationIsStored(t *testing.T) {
 
 	requireSuccessorDownRefuses(t, schema.owner, "key attestations of a held share prevent downgrade",
 		"DELETE FROM transfer_tries")
+}
+
+// The migration that lets an account switch to a later certificate goes down
+// on an empty database to exactly the schema before it, and comes back up to
+// exactly the schema it makes.
+func TestTheSwitchMigrationRoundTripsTheSchema(t *testing.T) {
+	t.Parallel()
+
+	requireMigrationsRoundTrip(t, 41, 42)
+}
+
+// lifecycleBranches reads transactions_lifecycle_shape_check and splits it
+// into its branches by state, each as PostgreSQL renders it.
+func lifecycleBranches(t *testing.T, conn *pgx.Conn) map[string]string {
+	t.Helper()
+
+	var definition string
+	require.NoError(t, conn.QueryRow(t.Context(), `
+		SELECT pg_get_constraintdef(oid) FROM pg_catalog.pg_constraint
+		WHERE conname = 'transactions_lifecycle_shape_check'`).Scan(&definition))
+
+	parts := strings.Split(definition, "WHEN '")
+	branches := make(map[string]string, len(parts)-1)
+
+	for _, part := range parts[1:] {
+		state, body, found := strings.Cut(part, "'::text THEN ")
+		require.True(t, found, "a branch without a state: %s", part)
+
+		branches[state] = strings.TrimSpace(strings.SplitN(body, "ELSE false", 2)[0])
+	}
+
+	return branches
+}
+
+// The lifecycle check differs from the earlier one in the failed branch
+// alone, by the one shape a closure leaves behind an approval: the manager's
+// approved decision with its artifact and time, and no signing attempt.
+func TestTheFailedShapeAddsOnlyTheClosureAfterApproval(t *testing.T) {
+	t.Parallel()
+
+	testDB := newTestDatabase(t)
+	runTestMigration(t, testDB.databaseDSN, "goto", "41")
+	earlier := lifecycleBranches(t, testDB.owner)
+	runTestMigration(t, testDB.databaseDSN, "up")
+	current := lifecycleBranches(t, testDB.owner)
+
+	require.Len(t, current, len(earlier))
+
+	for state, branch := range earlier {
+		if state == "failed" {
+			continue
+		}
+
+		require.Equal(t, branch, current[state], "the %s branch changed", state)
+	}
+
+	closure := "((decision = 'approved'::text) AND (decision_source = 'manager'::text) AND " +
+		"(octet_length(decision_artifact_bytes) > 0) AND (decision_artifact_hash IS NOT NULL) AND " +
+		"(decided_at IS NOT NULL) AND (signing_attempt_id IS NULL) AND (signing_attempt_kind IS NULL))"
+	head, found := strings.CutSuffix(earlier["failed"], "))")
+	require.True(t, found, "the earlier failed branch does not end its alternatives: %s", earlier["failed"])
+	require.Equal(t, head+" OR "+closure+"))", current["failed"])
+}
+
+// The down refuses while an account stands on a certificate above key epoch
+// zero, and while a transaction is closed after its approval: the earlier
+// schema holds neither. Without them it runs, and the account's reference
+// to its certificate is checked at once again.
+func TestTheSwitchDownRefusesAMovedAccount(t *testing.T) {
+	t.Parallel()
+
+	testDB := newTestDatabase(t)
+	owner := testDB.owner
+	handle := postgres.NewHandle(owner)
+	manager := postgres.NewManager(handle)
+	accounts := postgres.NewAccountRepo(handle)
+	certificates := postgres.NewCertificateRepo(handle)
+
+	parent, value := repositoryTestSeededAccount(t, handle)
+	first := certificateAt(value.AccountID, 0)
+	require.NoError(t, value.Activate(0, first.CertificateHash, "0xfirst", []byte{0x04, 0x01}, repositoryTestTime()))
+
+	moved := value.Clone()
+	manifest := moved.Manifest
+	manifest.KeyEpoch = 1
+	require.NoError(t, moved.Switch(accountdomain.Projection{
+		VaultID: parent.VaultID, Manifest: manifest, PublicKey: []byte{0x04, 0x02}, Address: "0xmoved",
+		CertificateHash: certificateAt(value.AccountID, 1).CertificateHash,
+	}, repositoryTestTime()))
+
+	approved := repositoryTestTransaction(uuid.Must(uuid.NewV7()), value.AccountID, []byte("approved intent"))
+	decided := approved.Clone()
+	decided.State = transactiondomain.StateApproved
+	decided.Decision = &transactiondomain.StoredDecision{
+		Decision: transactiondomain.DecisionApproved, Source: transactiondomain.DecisionSourceManager,
+		ArtifactBytes: []byte("approval"), ArtifactHash: hashOf("approval"), DecidedAt: repositoryTestTime(),
+	}
+
+	require.NoError(t, manager.Do(t.Context(), func(ctx context.Context) error {
+		_, err := certificates.Insert(ctx, first)
+		if err != nil {
+			return err
+		}
+
+		_, err = accounts.UpdateProjection(ctx, value)
+		if err != nil {
+			return err
+		}
+
+		now := repositoryTestTime()
+		_, err = postgres.NewEpochRepo(handle).Insert(ctx, &accountdomain.Epoch{
+			AccountID: value.AccountID,
+			KeyEpoch:  1,
+			State:     accountdomain.EpochStateActive,
+			CreatedAt: now,
+			UpdatedAt: now,
+		})
+		if err != nil {
+			return err
+		}
+
+		_, err = certificates.Insert(ctx, certificateAt(value.AccountID, 1))
+		if err != nil {
+			return err
+		}
+
+		affected, err := accounts.Switch(ctx, moved, 0, accountdomain.StateActive)
+		require.Equal(t, int64(1), affected)
+
+		if err != nil {
+			return err
+		}
+
+		transactions := postgres.NewTransactionRepo(handle)
+
+		_, err = transactions.Insert(ctx, approved)
+		if err != nil {
+			return err
+		}
+
+		_, err = transactions.UpdateDecision(ctx, decided)
+		if err != nil {
+			return err
+		}
+
+		closed, err := transactions.FailOfOtherEpochs(ctx, value.AccountID, 1,
+			transactiondomain.ReasonKeyEpochChanged, repositoryTestTime())
+		require.Equal(t, int64(1), closed)
+
+		return err
+	}))
+
+	down := func(tx pgx.Tx) error {
+		_, err := tx.Exec(t.Context(), downSQL(t, "000042_alter_accounts_account_switch"))
+
+		return err
+	}
+	// The account goes back to its certificate at key epoch zero. Its
+	// deferred references are checked at once, as at a commit, so that the
+	// down's ALTER TABLE meets no pending check.
+	moveBack := func(tx pgx.Tx) {
+		_, err := tx.Exec(t.Context(), `UPDATE accounts SET key_epoch = 0, active_certificate_hash = $2
+			WHERE account_id = $1`, value.AccountID.UUID(), first.CertificateHash)
+		require.NoError(t, err)
+
+		_, err = tx.Exec(t.Context(), `SET CONSTRAINTS ALL IMMEDIATE`)
+		require.NoError(t, err)
+	}
+	reopen := func(tx pgx.Tx) {
+		_, err := tx.Exec(t.Context(), `DELETE FROM transactions WHERE state = 'failed'`)
+		require.NoError(t, err)
+	}
+	deferrable := func(conn interface {
+		QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+	},
+	) bool {
+		var deferred bool
+		require.NoError(t, conn.QueryRow(t.Context(), `
+			SELECT condeferrable FROM pg_catalog.pg_constraint
+			WHERE conname = 'accounts_active_certificate_fkey'`).Scan(&deferred))
+
+		return deferred
+	}
+
+	err := inRollback(t, owner, down)
+	require.Equal(t, "P0001", postgresCode(t, err), "the down must refuse by its own check")
+	require.ErrorContains(t, err, "accounts moved to a later certificate prevent downgrade")
+
+	err = inRollback(t, owner, func(tx pgx.Tx) error {
+		moveBack(tx)
+
+		return down(tx)
+	})
+	require.Equal(t, "P0001", postgresCode(t, err), "the down must refuse by its own check")
+	require.ErrorContains(t, err, "transactions closed for a key epoch change prevent downgrade")
+	require.True(t, deferrable(owner), "a refused down changed the schema")
+
+	require.NoError(t, inRollback(t, owner, func(tx pgx.Tx) error {
+		moveBack(tx)
+		reopen(tx)
+
+		downErr := down(tx)
+		require.NoError(t, downErr, "the down without what it refuses on must run")
+		require.False(t, deferrable(tx), "the reference to the certificate is still deferred")
+
+		return downErr
+	}))
 }

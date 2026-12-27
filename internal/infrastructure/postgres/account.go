@@ -122,6 +122,56 @@ func (r *AccountRepo) GetLockByAccountID(
 	return stored, true, nil
 }
 
+// GetNoKeyLock reads the account row and locks it FOR NO KEY UPDATE for the
+// rest of the caller's unit: the switch's lock, which leaves free the key
+// share an insert referencing the account takes; false when there is no
+// row.
+func (r *AccountRepo) GetNoKeyLock(ctx context.Context, accountID ids.AccountID) (*account.Account, bool, error) {
+	row, found, err := lookup(r.sql.AccountGetNoKeyLockByAccountID(ctx, r.TxClient(ctx), accountID.UUID()))
+	if err != nil {
+		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "locking account")
+	}
+
+	if !found {
+		return nil, false, nil
+	}
+
+	stored, err := r.decoder.Account(row)
+	if err != nil {
+		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding account")
+	}
+
+	return stored, true, nil
+}
+
+// InsertActive inserts a seat's new holder's account row active, before its
+// epoch and certificate rows, which the caller's unit inserts after it: the
+// row's references to both are checked when the unit commits. It reports
+// whether a row was inserted; false means a row of the account exists.
+func (r *AccountRepo) InsertActive(ctx context.Context, value *account.Account) (bool, error) {
+	affected, err := r.sql.AccountInsertActive(ctx, r.TxClient(ctx), r.encoder.AccountInsertActive(value))
+	if err != nil {
+		return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "inserting an active account")
+	}
+
+	return affected == 1, nil
+}
+
+// Switch rewrites the account row to the state value holds, from the key
+// epoch and state the caller judged under its lock, and reports how many
+// rows it rewrote: zero when the row holds another key epoch or state.
+func (r *AccountRepo) Switch(
+	ctx context.Context, value *account.Account, expectedKeyEpoch int64, expectedState account.State,
+) (int64, error) {
+	affected, err := r.sql.AccountSwitch(ctx, r.TxClient(ctx),
+		r.encoder.AccountSwitch(value, expectedKeyEpoch, expectedState))
+	if err != nil {
+		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "switching the account")
+	}
+
+	return affected, nil
+}
+
 // UpdateProjection writes the active half the signer process owns. The zero-
 // rows result is the caller's to classify: this method reports how many rows
 // it touched and refuses nothing on its own, because the projection's

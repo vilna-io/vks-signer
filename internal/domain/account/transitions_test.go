@@ -8,6 +8,8 @@ import (
 	"github.com/gokern/transition"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"github.com/vilna-io/vks-core/artifacts"
+	"github.com/vilna-io/vks-core/protocol"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
@@ -641,4 +643,156 @@ func TestARefusedMoveCarriesBothStates(t *testing.T) {
 	require.ErrorAs(t, err, &refused)
 	require.Equal(t, account.StateFailed, refused.From)
 	require.Equal(t, account.StateFailed, refused.To)
+}
+
+// switchedAccount is an account of the vault in the state at the key epoch,
+// active under a certificate when it is active.
+func switchedAccount(
+	vaultID ids.VaultID,
+	manifest artifacts.AccountManifest,
+	state account.State,
+	keyEpoch int64,
+) *account.Account {
+	value := &account.Account{
+		AccountID: ids.AccountID(manifest.AccountID), VaultID: vaultID,
+		AddressFormat: manifest.AddressFormat, Family: protocol.FamilyEVM, Suite: manifest.Protocol.Suite,
+		KeyEpoch: keyEpoch, State: state, Manifest: manifest, AccountManifestHash: account.ManifestHash(manifest),
+	}
+
+	if state == account.StateActive {
+		value.PublicKey = []byte{0x04, 0x01}
+		value.Address = null.From("0xprevious")
+		value.ActiveCertificateHash = null.From("sha256:" + hex64(0x01))
+	}
+
+	if state == account.StateFailed {
+		value.FailureCode = null.From("account.closed")
+	}
+
+	return value
+}
+
+// projectionAt is the state of the account's certificate at the key epoch.
+func projectionAt(vaultID ids.VaultID, manifest artifacts.AccountManifest, keyEpoch uint64) account.Projection {
+	manifest.KeyEpoch = keyEpoch
+
+	return account.Projection{
+		VaultID: vaultID, Manifest: manifest, PublicKey: []byte{0x04, 0x02},
+		Address: "0xnext", CertificateHash: "sha256:" + hex64(0x02),
+	}
+}
+
+// The switch moves an account to a later certificate of its own vault, address
+// format and suite: an active row only to a greater key epoch, a failed or
+// provisioning row to any. Activate stays the command of a provisioning row.
+func TestTheSwitchMovesAnAccountForwardOnly(t *testing.T) {
+	t.Parallel()
+
+	vaultID := ids.VaultID(uuid.Must(uuid.NewV7()))
+	manifest := validManifest()
+	otherFormat := manifest
+	otherFormat.AddressFormat = protocol.AddressFormatTron
+
+	cases := []struct {
+		name     string
+		state    account.State
+		keyEpoch int64
+		to       account.Projection
+		refusal  error
+	}{
+		{"active 0 to 3", account.StateActive, 0, projectionAt(vaultID, manifest, 3), nil},
+		{"active 3 to 3", account.StateActive, 3, projectionAt(vaultID, manifest, 3), account.ErrSwitchRefused},
+		{"active 5 to 3", account.StateActive, 5, projectionAt(vaultID, manifest, 3), account.ErrSwitchRefused},
+		{"failed to active", account.StateFailed, 0, projectionAt(vaultID, manifest, 3), nil},
+		{"provisioning to active", account.StateProvisioning, 0, projectionAt(vaultID, manifest, 1), nil},
+		{
+			"another vault", account.StateActive, 0,
+			projectionAt(ids.VaultID(uuid.Must(uuid.NewV7())), manifest, 3), account.ErrSwitchRefused,
+		},
+		{
+			"another address format",
+			account.StateActive,
+			0,
+			projectionAt(vaultID, otherFormat, 3),
+			account.ErrSwitchRefused,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			value := switchedAccount(vaultID, manifest, tc.state, tc.keyEpoch)
+			before := value.Clone()
+
+			err := value.Switch(tc.to, transitionInstant())
+
+			if tc.refusal != nil {
+				require.ErrorIs(t, err, tc.refusal)
+				require.Equal(t, before, value, "a refused switch changed the row")
+
+				return
+			}
+
+			require.NoError(t, err)
+			require.Equal(t, account.StateActive, value.State)
+			require.Equal(t, int64(tc.to.Manifest.KeyEpoch), value.KeyEpoch)
+			require.Equal(t, tc.to.Manifest, value.Manifest)
+			require.Equal(t, account.ManifestHash(tc.to.Manifest), value.AccountManifestHash)
+			require.Equal(t, tc.to.PublicKey, value.PublicKey)
+			require.Equal(t, null.From(tc.to.Address), value.Address)
+			require.Equal(t, null.From(tc.to.CertificateHash), value.ActiveCertificateHash)
+			require.False(t, value.FailureCode.Valid, "the switch kept a failure code")
+			require.Equal(t, transitionInstant(), value.UpdatedAt)
+			require.Equal(t, vaultID, value.VaultID)
+		})
+	}
+
+	failed := switchedAccount(vaultID, manifest, account.StateFailed, 0)
+	err := failed.Activate(1, "sha256:"+hex64(0x03), "0xaddr", []byte{0x04}, transitionInstant())
+	require.ErrorIs(t, err, transition.ErrForbidden, "Activate took a failed row")
+	require.Equal(t, account.StateFailed, failed.State)
+}
+
+// Retire writes the one end the switch gives an epoch and its material: only
+// an active one retires, and the ceremony walk never reaches retired.
+func TestEpochAndMaterialRetireOnlyFromActive(t *testing.T) {
+	t.Parallel()
+
+	for _, from := range account.EpochStateValues() {
+		value := &account.Epoch{State: from}
+
+		err := value.Retire(transitionInstant())
+
+		if from == account.EpochStateActive {
+			require.NoError(t, err)
+			require.Equal(t, account.EpochStateRetired, value.State)
+			require.Equal(t, transitionInstant(), value.UpdatedAt)
+		} else {
+			require.ErrorIs(t, err, transition.ErrForbidden, "epoch %s", from)
+			require.Equal(t, from, value.State)
+		}
+	}
+
+	moved, err := (&account.Epoch{State: account.EpochStateActive}).Advance(
+		account.EpochStateRetired,
+		transitionInstant(),
+	)
+	require.ErrorIs(t, err, transition.ErrForbidden, "the ceremony walk retired an epoch")
+	require.False(t, moved)
+
+	for _, from := range account.MaterialStateValues() {
+		value := &account.Material{State: from}
+
+		err := value.Retire(transitionInstant())
+
+		if from == account.MaterialStateActive {
+			require.NoError(t, err)
+			require.Equal(t, account.MaterialStateRetired, value.State)
+			require.Equal(t, transitionInstant(), value.UpdatedAt)
+		} else {
+			require.ErrorIs(t, err, transition.ErrForbidden, "material %s", from)
+			require.Equal(t, from, value.State)
+		}
+	}
 }
