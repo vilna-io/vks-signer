@@ -129,9 +129,10 @@ func TestASigningAttemptEndingAfterTheSwitchClosesItsTransaction(t *testing.T) {
 }
 
 // The unit that ends a signing attempt takes the account row before the
-// transaction row: while another transaction holds the account row FOR
-// UPDATE, FailSigning waits without the transaction or the attempt row, and
-// it finishes once the account row is free.
+// transaction row, in a mode that waits for the switch: while another
+// transaction holds the account row FOR NO KEY UPDATE, the switch's own
+// mode, FailSigning waits without the transaction or the attempt row, and it
+// finishes once the account row is free.
 func TestFailSigningTakesTheAccountBeforeTheTransaction(t *testing.T) {
 	t.Parallel()
 
@@ -144,7 +145,7 @@ func TestFailSigningTakesTheAccountBeforeTheTransaction(t *testing.T) {
 
 	defer func() { _ = holder.Rollback(context.WithoutCancel(t.Context())) }()
 
-	_, err = holder.Exec(t.Context(), "SELECT 1 FROM accounts WHERE account_id = $1 FOR UPDATE",
+	_, err = holder.Exec(t.Context(), "SELECT 1 FROM accounts WHERE account_id = $1 FOR NO KEY UPDATE",
 		testAccountID().UUID())
 	require.NoError(t, err)
 
@@ -179,6 +180,37 @@ func TestFailSigningTakesTheAccountBeforeTheTransaction(t *testing.T) {
 
 	require.NoError(t, holder.Rollback(t.Context()))
 	require.NoError(t, <-failing)
+	require.Equal(t, account.AttemptStateFailed, live.attempt(t, signing.SigningAttemptID).State)
+}
+
+// The unit that ends a signing attempt takes the account row in a mode that
+// leaves free the key share a row referencing the account takes through its
+// foreign key, an audit event's among them: while another transaction holds
+// the account row FOR KEY SHARE, FailSigning does not wait and ends the
+// attempt.
+func TestFailSigningDoesNotWaitForAKeyShareOfTheAccount(t *testing.T) {
+	t.Parallel()
+
+	live := newLiveTransactions(t, nil, testNow)
+	announcements := live.announcements(t)
+	signing := live.signing(t, announcements)
+
+	holder, err := live.pool.Begin(t.Context())
+	require.NoError(t, err)
+
+	defer func() { _ = holder.Rollback(context.WithoutCancel(t.Context())) }()
+
+	_, err = holder.Exec(t.Context(), "SELECT 1 FROM accounts WHERE account_id = $1 FOR KEY SHARE",
+		testAccountID().UUID())
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+
+	recorded, err := announcements.FailSigning(ctx, signing.SigningAttemptID, account.AttemptStateFailed,
+		"SIGNING_FAILED")
+	require.NoError(t, err, "FailSigning waited for a key share of the account row")
+	require.True(t, recorded)
 	require.Equal(t, account.AttemptStateFailed, live.attempt(t, signing.SigningAttemptID).State)
 }
 

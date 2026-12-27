@@ -3,6 +3,7 @@ package transferservice_test
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -43,6 +44,9 @@ type unitsRound struct {
 	racing  map[string]func(ctx context.Context) error
 	held    map[string]func(ctx context.Context) error
 	waiting int
+	// failing is the transaction whose attempt the end of a signing attempt
+	// fails.
+	failing ids.IntentID
 }
 
 // The units of the round, by the form they take part in.
@@ -223,14 +227,17 @@ func (f *unitsFixture) prepare(t *testing.T, round int) {
 func (f *unitsFixture) unitsOf(t *testing.T) unitsRound {
 	t.Helper()
 
-	return unitsRound{racing: f.racingOf(t), held: f.heldOf(t), waiting: heldWaiting}
+	racing, failing := f.racingOf(t)
+
+	return unitsRound{racing: racing, held: f.heldOf(t), waiting: heldWaiting, failing: failing}
 }
 
 // racingOf are the racing units of a round, each over rows of its own: a
 // fresh intent, an undecided transaction to approve, an approved one to
 // adopt a signing attempt of, and three signing ones under running
-// attempts, to store a result of, to complete and to fail.
-func (f *unitsFixture) racingOf(t *testing.T) map[string]func(ctx context.Context) error {
+// attempts, to store a result of, to complete and to fail, and the one to
+// fail.
+func (f *unitsFixture) racingOf(t *testing.T) (map[string]func(ctx context.Context) error, ids.IntentID) {
 	t.Helper()
 
 	party := f.party
@@ -280,7 +287,7 @@ func (f *unitsFixture) racingOf(t *testing.T) map[string]func(ctx context.Contex
 
 			return err
 		},
-	}
+	}, failing.IntentID
 }
 
 // heldOf are the units of the vault and of another account in it started
@@ -617,4 +624,27 @@ func (f *unitsFixture) round(t *testing.T, round int, racing []string) {
 		require.False(t, isDeadlock(unitErr), "round %d: %s ended in a deadlock: %v", round, name, unitErr)
 		require.NoError(t, unitErr, "round %d: %s did not finish", round, name)
 	}
+
+	if slices.Contains(racing, unitFailSigning) {
+		f.requireClosedAfterTheSwitch(t, round, units.failing)
+	}
+}
+
+// requireClosedAfterTheSwitch checks how the transaction whose attempt the
+// end of a signing attempt failed ends. The unit starts while the switch
+// holds the account row and waits for it there, so it ends the attempt after
+// the switch committed and closes the transaction, bound to key epoch 0,
+// with account.key_epoch_changed. An attempt that failed before the switch
+// ends the same: the switch closes a signing transaction of another key
+// epoch whose attempt ended without success, under the same code.
+func (f *unitsFixture) requireClosedAfterTheSwitch(t *testing.T, round int, failing ids.IntentID) {
+	t.Helper()
+
+	var state, code string
+	require.NoError(t, f.party.Database.Owner.QueryRow(t.Context(),
+		"SELECT state, coalesce(failure_code, '') FROM transactions WHERE intent_id = $1", failing.UUID()).
+		Scan(&state, &code))
+	require.Equal(t, string(transactiondomain.StateFailed), state,
+		"round %d: the transaction of the failed attempt stayed %s", round, state)
+	require.Equal(t, transactiondomain.ReasonKeyEpochChanged, code, "round %d", round)
 }

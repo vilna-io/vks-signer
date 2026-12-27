@@ -338,11 +338,15 @@ func (a *Announcements) BeginSigning(ctx context.Context, attemptID ids.AttemptI
 // the attempt row. The account row first serialises it with the switch,
 // which holds the row FOR NO KEY UPDATE: either the switch commits first and
 // this unit reads the key epoch it wrote, or this unit ends the attempt first
-// and the switch finds it ended. FOR SHARE leaves free the key share a
-// transaction unit's audit event takes on the account row while it holds its
-// transaction row, so the order closes no cycle with those units. The
-// transaction is found by an unlocked read of the attempt it names; an
-// attempt its transaction was repointed from is ended alone.
+// and the switch finds it ended. FOR SHARE is neither weaker nor stronger
+// than that needs: FOR KEY SHARE does not conflict with the switch's lock,
+// so a switch could commit after the read and leave the transaction
+// signing; FOR NO KEY UPDATE and FOR UPDATE conflict with the key share a
+// transaction unit's audit event takes on the account row while that unit
+// holds its transaction row, which this unit locks next, and so close a
+// cycle with it. The transaction is found by an unlocked read of the
+// attempt it names; an attempt its transaction was repointed from is ended
+// alone.
 //
 // Each terminal state carries its own reason, and the mapping is the domain's
 // own (Attempt.Terminate): Expire pins attempt_expired -- the SAME command

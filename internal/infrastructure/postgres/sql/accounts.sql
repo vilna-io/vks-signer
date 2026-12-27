@@ -58,11 +58,15 @@ WHERE account_id = sqlc.arg('account_id')
 FOR NO KEY UPDATE;
 
 -- The lock of the unit that ends a signing attempt, taken before the
--- attempt's transaction row: FOR SHARE conflicts with the switch's FOR NO
--- KEY UPDATE, so the unit reads the key epoch the account stands on either
--- before the switch or after it commits, never in between; it leaves free
--- the FOR KEY SHARE a transaction unit's audit event takes while that unit
--- holds its transaction row.
+-- attempt's transaction row. FOR SHARE is the one mode that fits. It
+-- conflicts with the switch's FOR NO KEY UPDATE, so the unit reads the key
+-- epoch the account stands on either before the switch or after it commits,
+-- never in between; FOR KEY SHARE does not conflict with it, and would let a
+-- switch commit after the read and leave the transaction signing. It does
+-- not conflict with the FOR KEY SHARE that a row referencing the account
+-- takes through its foreign key, which a transaction unit's audit event
+-- takes while that unit holds its transaction row; FOR NO KEY UPDATE or FOR
+-- UPDATE would conflict with it and close a cycle with such a unit.
 -- name: AccountGetShareLockByAccountID :one
 SELECT *
 FROM accounts
