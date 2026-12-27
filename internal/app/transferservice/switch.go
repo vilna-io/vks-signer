@@ -1258,7 +1258,10 @@ func (s *Switches) insertEpoch(ctx context.Context, accountID ids.AccountID, key
 	}
 
 	if !inserted {
-		return werr.Wrapf(errorz.StorageFailure, "the account holds an epoch at the certificate's key epoch")
+		// The insert stores nothing on any conflict: an epoch at the key
+		// epoch, or another active epoch of the account, is stored.
+		return werr.Wrapf(errorz.StorageFailure,
+			"the account holds an epoch at the certificate's key epoch or another active one")
 	}
 
 	return nil
@@ -1290,7 +1293,10 @@ func (s *Switches) insertMaterial(ctx context.Context, look switchLook, resealed
 	}
 
 	if !inserted {
-		return werr.Wrapf(errorz.StorageFailure, "the account holds a share at the certificate's key epoch")
+		// The insert stores nothing on any conflict: a share at the key
+		// epoch, or another active share of the account, is stored.
+		return werr.Wrapf(errorz.StorageFailure,
+			"the account holds a share at the certificate's key epoch or another active one")
 	}
 
 	return nil
