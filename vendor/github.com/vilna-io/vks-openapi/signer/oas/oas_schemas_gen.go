@@ -177,7 +177,8 @@ type Account struct {
 	ChainFamily   ChainFamily   `json:"chain_family"`
 	// The MPC suite this account runs.
 	Suite string `json:"suite"`
-	// The account's key epoch — 0 until its first DKG completes.
+	// The key epoch of the certificate the account is current on: 0 from its key generation, greater after
+	// each completed transfer of the account to a later version of its vault.
 	KeyEpoch int64        `json:"key_epoch"`
 	State    AccountState `json:"state"`
 	// The account's converged public key, encoded per the suite's key profile. Absent until provisioning
