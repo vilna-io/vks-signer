@@ -191,6 +191,24 @@ func TestFailSigningTakesTheAccountBeforeTheTransaction(t *testing.T) {
 func TestFailSigningDoesNotWaitForAKeyShareOfTheAccount(t *testing.T) {
 	t.Parallel()
 
+	requireFailSigningDoesNotWaitFor(t, "FOR KEY SHARE")
+}
+
+// Two units that end signing attempts of one account do not wait for each
+// other: while another transaction holds the account row FOR SHARE, the
+// lock such a unit takes, FailSigning does not wait and ends the attempt.
+func TestFailSigningDoesNotWaitForAnotherEndOfAnAttemptOfTheAccount(t *testing.T) {
+	t.Parallel()
+
+	requireFailSigningDoesNotWaitFor(t, "FOR SHARE")
+}
+
+// requireFailSigningDoesNotWaitFor checks that FailSigning ends a signing
+// attempt without waiting while another transaction holds the attempt's
+// account row in mode.
+func requireFailSigningDoesNotWaitFor(t *testing.T, mode string) {
+	t.Helper()
+
 	live := newLiveTransactions(t, nil, testNow)
 	announcements := live.announcements(t)
 	signing := live.signing(t, announcements)
@@ -200,7 +218,7 @@ func TestFailSigningDoesNotWaitForAKeyShareOfTheAccount(t *testing.T) {
 
 	defer func() { _ = holder.Rollback(context.WithoutCancel(t.Context())) }()
 
-	_, err = holder.Exec(t.Context(), "SELECT 1 FROM accounts WHERE account_id = $1 FOR KEY SHARE",
+	_, err = holder.Exec(t.Context(), "SELECT 1 FROM accounts WHERE account_id = $1 "+mode,
 		testAccountID().UUID())
 	require.NoError(t, err)
 
@@ -209,7 +227,7 @@ func TestFailSigningDoesNotWaitForAKeyShareOfTheAccount(t *testing.T) {
 
 	recorded, err := announcements.FailSigning(ctx, signing.SigningAttemptID, account.AttemptStateFailed,
 		"SIGNING_FAILED")
-	require.NoError(t, err, "FailSigning waited for a key share of the account row")
+	require.NoError(t, err, "FailSigning waited while the account row was held %s", mode)
 	require.True(t, recorded)
 	require.Equal(t, account.AttemptStateFailed, live.attempt(t, signing.SigningAttemptID).State)
 }
