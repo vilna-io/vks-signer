@@ -22,9 +22,10 @@
 // repeat byte for byte; a refusal stores none, and nothing clears an
 // attestation from a stored try. A share an acceptance attests is never
 // replaced: a later try of its seat is answered with a key attestation of
-// origin restored signed from it, its self-test signs with it, and a
-// bundle of that try stores the restore attestation alone when it rebuilds
-// the same share and is share_attested otherwise. Switches takes a final
+// origin restored signed from it when the try's base records that share for
+// the seat, and is share_attested otherwise; its self-test signs with it,
+// and a bundle of that try stores the restore attestation alone when it
+// rebuilds the same share and is share_attested otherwise. Switches takes a final
 // certificate of a successor as the account's state: it verifies that the
 // certificate continues one the history holds and carries the node's own
 // acceptance, seals the node's share again under the certificate's key

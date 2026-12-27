@@ -452,6 +452,51 @@ func ProvideTransfers(transfers *transferservice.Transfers) workersannouncementr
 	return transfersAdapter{transfers: transfers}
 }
 
+// ProvideSwitchesParams composes the switch of an account to a final
+// certificate that continues it: the vault and the history it judges the
+// certificate under, the rows of the account's state it retires and writes,
+// the acceptances whose mark it judges, the try, the attested share and the
+// own public share cache it reads and clears, the transactions of the
+// previous state it closes, the settings it locks before it inserts an
+// account row, the library and the custodian that read, open and seal the
+// share it carries, the audit chain the switch is recorded on, and the
+// identity and chain families the certificate is verified with.
+func ProvideSwitchesParams(
+	manager *postgres.Manager,
+	vaults *postgres.VaultRepo,
+	versions *postgres.VaultVersionRepo,
+	accounts *postgres.AccountRepo,
+	epochs *postgres.EpochRepo,
+	materials *postgres.MaterialRepo,
+	certificates *postgres.CertificateRepo,
+	acceptances *postgres.AcceptanceRepo,
+	histories *postgres.HistoryRepo,
+	recorder *transferservice.Histories,
+	tries *postgres.TransferRepo,
+	shares *postgres.OwnShareRepo,
+	transactions *postgres.TransactionRepo,
+	settings *postgres.SettingsRepo,
+	library transferservice.Library,
+	custody transferservice.Custody,
+	auditChain *auditservice.Chain,
+	custodian *keyprotector.SignerCustodian,
+	chains chain.Set,
+	now func() time.Time,
+) transferservice.SwitchesParams {
+	return transferservice.SwitchesParams{
+		Manager: manager, Vaults: vaults, Versions: versions, Accounts: accounts, Epochs: epochs,
+		Materials: materials, Certificates: certificates, Acceptances: acceptances, Histories: histories,
+		Recorder: recorder, Tries: tries, Restores: tries, OwnShares: shares, Transactions: transactions,
+		Settings: settings, Library: library, Custody: custody, Auditor: auditChain, Signer: custodian,
+		Chains: chains, Now: now,
+	}
+}
+
+// ProvideSwitches binds the switch to the announcement responder's port.
+func ProvideSwitches(switches *transferservice.Switches) workersannouncementresponder.Switches {
+	return switches
+}
+
 // ProvideRestores binds the issuer and the restorer to the backup plane's
 // port, through the same adapter as the admission.
 func ProvideRestores(transfers *transferservice.Transfers) workersannouncementresponder.Restores {

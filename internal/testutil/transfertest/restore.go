@@ -21,8 +21,9 @@ import (
 const restoreDeadline = 10 * time.Minute
 
 // Restoration is a seat of the world's account that a newcomer restored as
-// its new holder, in a try at key epoch 1: the newcomer, the holders that
-// keep their seats, the seat, the try's manifest and its attempt.
+// its new holder, in a try at key epoch 1 unless RestoreSeatAt names
+// another: the newcomer, the holders that keep their seats, the seat, the
+// try's manifest and its attempt.
 type Restoration struct {
 	New       *Party
 	Kept      []*Party
@@ -37,6 +38,13 @@ type Restoration struct {
 // issues its part from its own store, and the newcomer restores the share
 // from the copy the first kept holder holds. The kept holders admit no try.
 func (w *World) RestoreSeat(t *testing.T, lost *Party) Restoration {
+	t.Helper()
+
+	return w.RestoreSeatAt(t, lost, 1)
+}
+
+// RestoreSeatAt is RestoreSeat in a try at keyEpoch.
+func (w *World) RestoreSeatAt(t *testing.T, lost *Party, keyEpoch uint64) Restoration {
 	t.Helper()
 
 	holders := w.Holders()
@@ -56,7 +64,7 @@ func (w *World) RestoreSeat(t *testing.T, lost *Party) Restoration {
 	require.NoError(t, err)
 	require.Equal(t, transfer.RecordedStored, recorded)
 
-	manifest := w.Manifest(1)
+	manifest := w.Manifest(keyEpoch)
 	attemptID := ids.AttemptID(uuid.Must(uuid.NewV7()))
 
 	admitted, err := w.Transfers(t, newcomer).AdmitManifest(t.Context(), w.Admission(manifest, attemptID))

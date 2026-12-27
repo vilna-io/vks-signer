@@ -92,8 +92,12 @@ func (*Transfers) attestedShare(
 // public share and the key and address of the try's base. The node never
 // replaces an attested share, so a rebuild could only give the same one;
 // the manifest is answered at once, whether or not the hub runs the restore
-// again. Nothing is opened: the share's own public share was compared with
-// the base when it was restored.
+// again. Nothing is opened. The try's base can be a later certificate than
+// the one the share was restored under, so before anything is signed the
+// share's own public share is compared with the one a second-layout base
+// records for the seat (recordedShare): another one, or none, is
+// share_attested and nothing is signed. A first-layout base records none
+// and is not compared.
 func (t *Transfers) attestHeld(
 	ctx context.Context, stored transfer.Try, share transfer.RestoredShare,
 ) (*transfer.Signed, transfer.Reason, error) {
@@ -105,6 +109,11 @@ func (t *Transfers) attestHeld(
 	base, reason, err := t.lookHeld(ctx, stored, self)
 	if err != nil || reason != "" {
 		return nil, reason, err
+	}
+
+	if expected, recorded := recordedShare(base, stored.OwnSeat); !recorded ||
+		(expected != nil && !bytes.Equal(expected, share.OwnPublicShare)) {
+		return nil, transfer.ReasonShareAttested, nil
 	}
 
 	now := t.now()

@@ -767,3 +767,93 @@ func TestAKeptHolderAcceptsInTheHubsOrder(t *testing.T) {
 	require.NoError(t, err)
 	requireAccepted(t, outcome, draft, kept)
 }
+
+// After the switch, the draft of the certificate the node stands on,
+// delivered again, is answered from its certificate row with the acceptance
+// that row holds, and nothing is signed.
+func TestADraftAfterTheSwitchIsAnsweredFromTheCertificateRow(t *testing.T) {
+	t.Parallel()
+
+	made := newSwitching(t)
+	party := made.kept
+	requireSwitched(t, made.take(t, party), made.ownIn(t, party))
+
+	signer := newCountingSigner()
+	outcome, err := made.signing(t, party, signer).
+		AcceptDraft(t.Context(), made.world.Account.ID, draftFrame(made.draft))
+	require.NoError(t, err)
+	requireAccepted(t, outcome, made.draft, party)
+	require.Equal(t, made.ownIn(t, party), outcome.Acceptance, "the answer is not the certificate row's acceptance")
+	require.Empty(t, signer.signed(), "a draft of the switched state was signed")
+}
+
+// After the switch, a draft of another certificate at the key epoch the node
+// switched to is certificate_conflict, and nothing is signed.
+func TestAnotherDraftAtTheSwitchedKeyEpochIsAConflict(t *testing.T) {
+	t.Parallel()
+
+	made := newSwitching(t)
+	party := made.kept
+	requireSwitched(t, made.take(t, party), made.ownIn(t, party))
+
+	signer := newCountingSigner()
+	outcome, err := made.signing(t, party, signer).
+		AcceptDraft(t.Context(), made.world.Account.ID, draftFrame(made.otherDraft()))
+	require.NoError(t, err)
+	requireRefused(t, outcome, transfer.ReasonCertificateConflict)
+	require.Empty(t, signer.signed(), "a conflicting draft was signed")
+}
+
+// A node that switched to the greater of two siblings of one version files
+// the lesser as history. The lesser's draft, delivered again, is answered
+// with the node's own acceptance in that history file, and nothing is
+// signed.
+func TestADraftOfAStateKeptAsHistoryIsAnsweredFromTheHistoryRow(t *testing.T) {
+	t.Parallel()
+
+	made := newSwitching(t)
+	party := made.kept
+	world := made.world
+
+	greater := made
+	greater.final = world.Complete(t, world.Draft(t, world.Test(t, world.Later(made.restoration, 2))))
+
+	requireSwitched(t, greater.take(t, party), greater.ownIn(t, party))
+	requireSwitchSilent(t, made.take(t, party), transfer.SwitchOutcomeHistory)
+
+	signer := newCountingSigner()
+	outcome, err := made.signing(t, party, signer).AcceptDraft(t.Context(), world.Account.ID, draftFrame(made.draft))
+	require.NoError(t, err)
+	requireAccepted(t, outcome, made.draft, party)
+	require.Equal(t, made.ownIn(t, party), outcome.Acceptance, "the answer is not the acceptance in the history file")
+	require.Empty(t, signer.signed(), "a draft of a state kept as history was signed")
+}
+
+// A node that joined in a later version keeps a final certificate of the
+// account as history, with no acceptance of its own in it. A draft of
+// another certificate at that key epoch, and the draft of the certificate
+// itself, which the node never accepted, are each certificate_conflict, and
+// nothing is signed.
+func TestADraftAtAHistoryKeyEpochIsAConflictUnlessItIsTheNodesOwn(t *testing.T) {
+	t.Parallel()
+
+	made := newSwitching(t)
+	joiner := made.world.Replace(t, made.restoration.Kept[1])
+	requireSwitchSilent(t, made.take(t, joiner), transfer.SwitchOutcomeHistory)
+
+	for name, draft := range map[string]*artifacts.AccountCertificate{
+		"another certificate":               made.otherDraft(),
+		"the history row's own certificate": made.draft,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			signer := newCountingSigner()
+			outcome, err := made.signing(t, joiner, signer).
+				AcceptDraft(t.Context(), made.world.Account.ID, draftFrame(draft))
+			require.NoError(t, err)
+			requireRefused(t, outcome, transfer.ReasonCertificateConflict)
+			require.Empty(t, signer.signed(), "a draft at a history key epoch was signed")
+		})
+	}
+}

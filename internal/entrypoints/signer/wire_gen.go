@@ -223,6 +223,12 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 		return nil, err
 	}
 	announcementresponderTransfers := ProvideTransfers(transfers)
+	switchesParams := ProvideSwitchesParams(manager, vaultRepo, vaultVersionRepo, accountRepo, epochRepo, materialRepo, certificateRepo, acceptanceRepo, historyRepo, histories, transferRepo, ownShareRepo, transactionRepo, settingsRepo, library, custody, auditserviceChain, custodian, chains, v)
+	switches, err := transferservice.NewSwitches(switchesParams)
+	if err != nil {
+		return nil, err
+	}
+	announcementresponderSwitches := ProvideSwitches(switches)
 	liveAttempts := ProvideSelfTestLive(relay)
 	selfTestsParams := ProvideSelfTestsParams(manager, vaultRepo, vaultVersionRepo, accountRepo, materialRepo, certificateRepo, historyRepo, transferRepo, selfTestRepo, ceremonyAttemptRepo, liveAttempts, custodian, v)
 	selfTests, err := transferservice.NewSelfTests(selfTestsParams)
@@ -244,6 +250,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 		Closer:           closer,
 		Histories:        announcementresponderHistories,
 		Transfers:        announcementresponderTransfers,
+		Switches:         announcementresponderSwitches,
 		TrySelfTests:     announcementresponderTrySelfTests,
 		Relay:            relay,
 		Chains:           chains,

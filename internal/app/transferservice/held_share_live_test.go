@@ -39,7 +39,14 @@ type attestedSeat struct {
 func newAttestedSeat(t *testing.T) attestedSeat {
 	t.Helper()
 
-	made := newAccepting(t, transfertest.LayoutTwo)
+	return newAttestedSeatIn(t, transfertest.LayoutTwo)
+}
+
+// newAttestedSeatIn is newAttestedSeat over a base of layout.
+func newAttestedSeatIn(t *testing.T, layout transfertest.Layout) attestedSeat {
+	t.Helper()
+
+	made := newAccepting(t, layout)
 	newcomer := made.restoration.New
 	transfers := made.world.Transfers(t, newcomer)
 
@@ -247,7 +254,12 @@ func TestABundleWithAnotherShareIsRefused(t *testing.T) {
 	require.True(t, found)
 	require.NotEqual(t, held.attested.OwnPublicShare, planted.OwnPublicShare)
 
-	held.admitLater(t)
+	// The base records another share for the seat than the planted one, so
+	// the manifest is refused as well; the try stays stored for its bundle.
+	admitted, err := world.Transfers(t, held.newcomer).
+		AdmitManifest(t.Context(), world.Admission(held.later.Manifest, held.later.AttemptID))
+	require.NoError(t, err)
+	requireRefused(t, admitted, transfer.ReasonShareAttested)
 
 	shares, keys := shareEvents(t, held.newcomer), keyAttestedEvents(t, held.newcomer)
 
@@ -336,4 +348,67 @@ func TestARefusedBundleFailsItsTryAndLeavesTheAttestedShare(t *testing.T) {
 	require.Equal(t, held.attested.OwnPublicShare, key.OwnPublicShare)
 	require.Equal(t, next.AttemptID.UUID(), key.AttemptID)
 	held.requireShareKept(t, held.attested)
+}
+
+// A later try of the attested seat is attested only when its base records
+// the attested share for the seat. Here the owner changed the attested
+// share's own public share to another seat's, so a second-layout base
+// records another one: the manifest is share_attested, nothing is opened or
+// signed, the try holds no key attestation and no event is appended. A
+// first-layout base records no share of any seat and is not compared: the
+// manifest is answered with a key attestation of the share as it stands.
+func TestAnAttestedShareTheBaseDoesNotRecordIsNotAttestedAgain(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		layout   transfertest.Layout
+		refused  bool
+		expected custodyCalls
+	}{
+		"a second-layout base": {layout: transfertest.LayoutTwo, refused: true, expected: custodyCalls{}},
+		"a first-layout base":  {layout: transfertest.LayoutOne, expected: custodyCalls{signed: 1}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			held := newAttestedSeatIn(t, tc.layout)
+			world := held.made.world
+
+			other := recordedShareOf(t, held.made.draft, world.SeatOf(t, held.made.kept))
+			require.NotEqual(t, held.attested.OwnPublicShare, other)
+
+			tag, err := held.newcomer.Database.Owner.Exec(
+				t.Context(),
+				"UPDATE restored_shares SET own_public_share = $1 WHERE account_id = $2",
+				other,
+				world.Account.ID.UUID(),
+			)
+			require.NoError(t, err)
+			require.EqualValues(t, 1, tag.RowsAffected())
+
+			events := keyAttestedEvents(t, held.newcomer)
+			transfers, custody := keyWatched(t, world, held.newcomer)
+
+			outcome, err := transfers.AdmitManifest(
+				t.Context(),
+				world.Admission(held.later.Manifest, held.later.AttemptID),
+			)
+			require.NoError(t, err)
+			require.Equal(t, tc.expected, custody.counts())
+
+			try := storedTry(t, held.newcomer, world.Account.ID, 2)
+
+			if !tc.refused {
+				require.NotNil(t, keyAttestationOf(t, world, held.newcomer, outcome))
+				require.Equal(t, outcome.KeyAttestation, try.KeyAttestation)
+
+				return
+			}
+
+			requireRefused(t, outcome, transfer.ReasonShareAttested)
+			require.Nil(t, outcome.KeyAttestation)
+			require.Nil(t, try.KeyAttestation, "a key attestation was stored for a share the base does not record")
+			require.Equal(t, events, keyAttestedEvents(t, held.newcomer))
+		})
+	}
 }

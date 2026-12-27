@@ -483,10 +483,10 @@ type fullNode struct {
 
 // composedFullNodeOf composes party's node as the signer process does, over
 // its database under the signer process's role, with its own backend and
-// custodian: the transfers and the backup plane of composedNodeOf, and
-// beside them the ceremonies, the self-tests of transfer tries, the native
-// execution with the library backend, and the relay registry with real
-// envelopes. Key generation, signing announcements and vault frames are
+// custodian: the transfers, the switch and the backup plane of
+// composedNodeOf, and beside them the ceremonies, the self-tests of transfer
+// tries, the native execution with the library backend, and the relay
+// registry with real envelopes. Key generation, signing announcements and vault frames are
 // not this composition's to answer.
 func composedFullNodeOf(t *testing.T, party *transfertest.Party, announcement pairing.Announcement) fullNode {
 	t.Helper()
@@ -543,6 +543,7 @@ func composedFullNodeOf(t *testing.T, party *transfertest.Party, announcement pa
 		Evidence:         workersannouncementresponder.ProvideEvidence(records),
 		Execution:        execution,
 		Transfers:        entrypoint.ProvideTransfers(transfers),
+		Switches:         composedSwitches(t, handle, party.Party, parts.auditChain, parts.now),
 		TrySelfTests:     entrypoint.ProvideTrySelfTests(selfTests),
 		Relay:            relay,
 		Chains:           entrypoint.ProvideChainSet(),

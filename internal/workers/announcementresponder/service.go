@@ -159,6 +159,17 @@ type Transfers interface {
 	AcceptDraft(ctx context.Context, accountID ids.AccountID, frame pairing.CertificateFrame) (transfer.Outcome, error)
 }
 
+// Switches takes a complete certificate of an account above key epoch zero,
+// or of an account the signer holds above it, whether or not the signer
+// holds a row of the account: it switches the account to the certificate,
+// answers from the certificate row it holds, keeps the certificate as
+// history, leaves it for a later delivery or refuses it, and says which
+// (transfer.Switched). Whatever it decides is stored before it returns. An
+// error is the signer's own failure.
+type Switches interface {
+	Take(ctx context.Context, accountID ids.AccountID, frame pairing.CertificateFrame) (transfer.Switched, error)
+}
+
 // RestoreAnnouncement says whether this build announces share restore. It is
 // a type of its own so that the composition root provides it by name.
 type RestoreAnnouncement bool
@@ -238,6 +249,7 @@ type Worker struct {
 	closer         Closer
 	histories      Histories
 	transfers      Transfers
+	switches       Switches
 	trySelfTests   TrySelfTests
 	relay          *Relay
 	chains         chain.Set
@@ -282,6 +294,7 @@ type Dependencies struct {
 	Closer         Closer
 	Histories      Histories
 	Transfers      Transfers
+	Switches       Switches
 	TrySelfTests   TrySelfTests
 	Relay          *Relay
 	Chains         chain.Set
@@ -304,6 +317,7 @@ func New(deps Dependencies) *Worker {
 		closer:         deps.Closer,
 		histories:      deps.Histories,
 		transfers:      deps.Transfers,
+		switches:       deps.Switches,
 		trySelfTests:   deps.TrySelfTests,
 		relay:          deps.Relay,
 		chains:         deps.Chains,
