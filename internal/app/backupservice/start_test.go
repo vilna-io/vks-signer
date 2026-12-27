@@ -19,14 +19,15 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/domain/transfer"
-	"github.com/vilna-io/vks-signer/internal/errorz"
 )
 
 // The step of a round start that hands the frame's certificate to the
 // switch, over doubles of what Start reads before it judges the round: the
 // node's identity, its account row, the switch, and a store of rounds whose
-// first read fails with errJudged, so a start that went on to judge the
-// round returns errJudged and one that stopped before it never does.
+// first read, the judgement's first, fails with errJudged, so a start that
+// went on to judge the round returns errJudged and one that stopped before
+// it never does. A switch expected once and judged before it would be left
+// uncalled.
 
 var errJudged = errors.New("the round was judged")
 
@@ -111,8 +112,9 @@ func rowOn(
 }
 
 // A round start that carries a certificate above key epoch 0 other than the
-// active one of an active row is handed to the switch first, and the round
-// is judged after it whatever the switch made of it but a refusal.
+// active one of an active row is handed to the switch once, before the
+// round is judged, and the round is judged after it whatever the switch
+// answered, an outcome this build does not know included.
 func TestARoundStartHandsALaterCertificateToTheSwitchFirst(t *testing.T) {
 	t.Parallel()
 
@@ -127,10 +129,7 @@ func TestARoundStartHandsALaterCertificateToTheSwitchFirst(t *testing.T) {
 	}
 
 	for name, held := range rows {
-		for _, outcome := range []transfer.SwitchOutcome{
-			transfer.SwitchOutcomeSwitched, transfer.SwitchOutcomeStored,
-			transfer.SwitchOutcomeHistory, transfer.SwitchOutcomeNotYet,
-		} {
+		for _, outcome := range append(transfer.SwitchOutcomeValues(), "moved") {
 			t.Run(name+", "+outcome.String(), func(t *testing.T) {
 				t.Parallel()
 
@@ -144,51 +143,21 @@ func TestARoundStartHandsALaterCertificateToTheSwitchFirst(t *testing.T) {
 	}
 }
 
-// A round start whose certificate the switch refused is refused as not
-// current, and the round is not judged.
-func TestARoundStartWhoseCertificateTheSwitchRefusedIsRefused(t *testing.T) {
-	t.Parallel()
-
-	accountID := ids.AccountID(uuid.Must(uuid.NewV7()))
-	later := certificateAt(accountID, 1)
-	step := newSwitchStep(t, accountID, rowOn(t, accountID, account.StateActive, certificateAt(accountID, 0)))
-	step.expectTake(later, transfer.Switched{
-		Outcome: transfer.SwitchOutcomeRefused, Refusal: &transfer.Refusal{Reason: transfer.ReasonCertificateConflict},
-	}, nil)
-
-	outcome, err := step.start(t, later)
-	require.NoError(t, err)
-	requireRefused(t, outcome, backup.RefusalCertificateNotCurrent)
-}
-
-// An outcome of the switch this build does not know, and a failure of the
-// switch, are the node's own failure: the round is not judged.
-func TestARoundStartIsNotJudgedPastASwitchItCannotRead(t *testing.T) {
+// A failure of the switch is the node's own: it ends the start, and the
+// round is neither judged nor stored.
+func TestARoundStartEndsOnAFailureOfTheSwitch(t *testing.T) {
 	t.Parallel()
 
 	accountID := ids.AccountID(uuid.Must(uuid.NewV7()))
 	later := certificateAt(accountID, 1)
 	failed := errors.New("the switch failed")
 
-	for name, answer := range map[string]struct {
-		switched transfer.Switched
-		err      error
-		want     error
-	}{
-		"an unknown outcome": {transfer.Switched{Outcome: "moved"}, nil, errorz.BackendFailure},
-		"a failure":          {transfer.Switched{}, failed, failed},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
+	step := newSwitchStep(t, accountID, nil)
+	step.expectTake(later, transfer.Switched{}, failed)
 
-			step := newSwitchStep(t, accountID, nil)
-			step.expectTake(later, answer.switched, answer.err)
-
-			_, err := step.start(t, later)
-			require.ErrorIs(t, err, answer.want)
-			require.NotErrorIs(t, err, errJudged, "the round was judged past the switch")
-		})
-	}
+	_, err := step.start(t, later)
+	require.ErrorIs(t, err, failed)
+	require.NotErrorIs(t, err, errJudged, "the round was judged past the switch's failure")
 }
 
 // A round start with no certificate, with one at key epoch 0, with one that

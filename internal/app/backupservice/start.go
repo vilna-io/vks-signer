@@ -14,7 +14,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
-	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 )
@@ -92,9 +91,9 @@ func refusalOf(err error) (backup.Refusal, error) {
 // switch of the account, in a unit of the switch's own, committed before
 // the round is judged: the node may stand on that certificate afterwards,
 // keep it as history, or stay where it was. The round is then judged from
-// the start, whatever came of it, except that a certificate the switch
-// refused refuses the round as not current. A node that holds the account
-// takes part only under its own active certificate.
+// the start against the account row the switch's unit left, whatever the
+// switch answered; only its failure ends the start. A node that holds the
+// account takes part only under its own active certificate.
 //
 // A round the node stored already is answered with its stored copy and
 // nothing is recomputed. Otherwise:
@@ -123,13 +122,9 @@ func (r *Rounds) Start(ctx context.Context, frame pairing.BackupFrame) (backup.O
 		return none, err
 	}
 
-	reason, err := r.switchFirst(ctx, frame)
+	err = r.switchFirst(ctx, frame)
 	if err != nil {
 		return none, err
-	}
-
-	if reason != "" {
-		return refused(reason), nil
 	}
 
 	now := r.now().UTC().Truncate(time.Millisecond)
@@ -139,7 +134,7 @@ func (r *Rounds) Start(ctx context.Context, frame pairing.BackupFrame) (backup.O
 		return backup.Outcome{Answer: stored.OwnCopy, Refused: false, Reason: ""}, nil
 	}
 
-	reason, err = refusalOf(err)
+	reason, err := refusalOf(err)
 	if err != nil {
 		return none, err
 	}
@@ -154,39 +149,37 @@ func (r *Rounds) Start(ctx context.Context, frame pairing.BackupFrame) (backup.O
 // switchFirst hands the frame's certificate to the switch of the account
 // when it may be a later state of the account for the node: a certificate
 // above key epoch 0, which never reaches the switch at key epoch 0, that is
-// not the active certificate of an active account row the node holds. It
-// returns the refusal of the round when the switch refused the certificate.
-// A certificate that does not decode is left to the judgement, which refuses
+// not the active certificate of an active account row the node holds. A
+// certificate that does not decode is left to the judgement, which refuses
 // it.
-func (r *Rounds) switchFirst(ctx context.Context, frame pairing.BackupFrame) (backup.Refusal, error) {
+//
+// The switch's outcome is not read. The round is judged against the
+// account row as the switch's unit left it: a node the certificate moved
+// takes part under it, and a node it left where it stood is refused or
+// judged as a holder without the account, as it would be without the call.
+// So an outcome the node cannot place changes nothing it attests. Only a
+// failure of the switch, the node's own, ends the start.
+func (r *Rounds) switchFirst(ctx context.Context, frame pairing.BackupFrame) error {
 	if frame.Certificate == nil {
-		return "", nil
+		return nil
 	}
 
 	certificate, err := artifacts.DecodeAccountCertificate(frame.Certificate.Canonical)
 	if err != nil || certificate.KeyEpoch == 0 {
-		return "", nil //nolint:nilerr // a frame's bytes are judged with the round, never an error of the node's.
+		return nil //nolint:nilerr // a frame's bytes are judged with the round, never an error of the node's.
 	}
 
 	current, err := r.standsOn(ctx, frame.AccountID, certificate.Hash())
 	if err != nil || current {
-		return "", err
+		return err
 	}
 
-	switched, err := r.switches.Take(ctx, frame.AccountID, *frame.Certificate)
+	_, err = r.switches.Take(ctx, frame.AccountID, *frame.Certificate)
 	if err != nil {
-		return "", werr.Wrapf(err, "taking the round's certificate through the switch")
+		return werr.Wrapf(err, "taking the round's certificate through the switch")
 	}
 
-	switch switched.Outcome {
-	case transfer.SwitchOutcomeSwitched, transfer.SwitchOutcomeStored,
-		transfer.SwitchOutcomeHistory, transfer.SwitchOutcomeNotYet:
-		return "", nil
-	case transfer.SwitchOutcomeRefused:
-		return backup.RefusalCertificateNotCurrent, nil
-	}
-
-	return "", werr.Wrapf(errorz.BackendFailure, "the switch answered a round's certificate with %q", switched.Outcome)
+	return nil
 }
 
 // standsOn reports whether the node holds the account active on the

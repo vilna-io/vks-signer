@@ -26,8 +26,7 @@ package backup
 //   - certificate_moved: the active certificate of the node's own account is
 //     no longer the one the round started under;
 //   - certificate_not_current: the frame carries an account certificate
-//     other than the active one of the node's own account, or one the
-//     node's switch of the account refused;
+//     other than the active one of the node's own account;
 //   - key_set_refused: the recovery keys do not build a key set of the
 //     version;
 //   - replayed_key: a recovery key is older than, or conflicts with, the

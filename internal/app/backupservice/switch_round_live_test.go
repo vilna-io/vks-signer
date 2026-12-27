@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/gokern/null"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/artifacts"
 
@@ -264,6 +265,63 @@ func TestARoundUnderTheActiveCertificateIsUnchanged(t *testing.T) {
 		require.Equal(t, live.next.Certificate.Hash(), round.CertificateHash, name)
 		require.Nil(t, round.CertificateFile, name)
 	}
+}
+
+// Whatever the switch answers, a round start is judged against the account
+// row as the switch left it, exactly as without the call. Here the switch
+// leaves every row alone: a node that holds the account on its first
+// certificate refuses a round under a later one as not current and stores
+// nothing, and a holder without the account takes part under a continuing
+// certificate it verifies itself, storing the round with its file. The
+// parent holds no database, so its subtests run in parallel.
+func TestARoundIsJudgedAsWithoutTheSwitchWhateverItAnswers(t *testing.T) {
+	t.Parallel()
+
+	outcomes := append(transfer.SwitchOutcomeValues(), "moved")
+
+	t.Run("a node that holds the account", func(t *testing.T) {
+		t.Parallel()
+
+		live := newSwitching(t)
+		before := live.backupRows(t)
+
+		for _, outcome := range outcomes {
+			frame := live.frame(t)
+			frame.Certificate = certificateFrame(live.next.Certificate)
+
+			switcher := backupservice.NewMockSwitcher(t)
+			switcher.EXPECT().Take(mock.Anything, live.account.ID, *frame.Certificate).
+				Return(transfer.Switched{Outcome: outcome}, nil).Once()
+
+			requireRefused(t, live.start(t, frame, func(p *backupservice.RoundsParams) { p.Switches = switcher }),
+				backup.RefusalCertificateNotCurrent)
+			require.Equal(t, before, live.backupRows(t), "a round was stored after %s", outcome)
+		}
+	})
+
+	t.Run("a holder without the account", func(t *testing.T) {
+		t.Parallel()
+
+		live := newNewcomerWorld(t)
+		continuing := backuptest.ContinuingAccount(
+			t, live.others[:3], live.first, chains(), 1, live.account.Certificate.Hash())
+
+		for _, outcome := range outcomes {
+			frame := live.frame(t)
+			frame.Certificate, frame.AccountID = certificateFrame(continuing.Certificate), continuing.ID
+
+			switcher := backupservice.NewMockSwitcher(t)
+			switcher.EXPECT().Take(mock.Anything, continuing.ID, *frame.Certificate).
+				Return(transfer.Switched{Outcome: outcome}, nil).Once()
+
+			requireNoCopy(t, live.start(t, frame, func(p *backupservice.RoundsParams) { p.Switches = switcher }))
+
+			round, found := live.storedRound(t, continuing.ID, frame.RoundID)
+			require.True(t, found, "no round was stored after %s", outcome)
+			require.Equal(t, continuing.Certificate.Hash(), round.CertificateHash)
+			require.Equal(t, continuing.Certificate.EncodeFile(), round.CertificateFile)
+		}
+	})
 }
 
 // A holder seated in the round's version that joined at it and holds no
