@@ -499,9 +499,12 @@ type AccountSwitchParams struct {
 // The switch rewrites the row from the state and key epoch it judged under
 // its lock to the state of a later certificate: the projection and the
 // manifest half the signer process may update. The vault binding, address
-// format, family and suite stay. None of the columns it writes is in a
-// unique index but the partial one over provisioning rows, so the update
-// takes no key lock and keeps the switch's FOR NO KEY UPDATE.
+// format, family and suite stay. It writes no column of a non-partial
+// unique index, the only kind a foreign key can reference (accounts_pkey
+// covers account_id alone; accounts_one_provisioning_per_vault_key is
+// partial). That is the condition under which PostgreSQL takes the
+// update's row lock below a key update, so the update keeps the switch's
+// FOR NO KEY UPDATE and leaves the key share of referencing inserts free.
 func (q *Queries) AccountSwitch(ctx context.Context, db DBTX, arg AccountSwitchParams) (int64, error) {
 	result, err := db.Exec(ctx, accountSwitch,
 		arg.KeyEpoch,

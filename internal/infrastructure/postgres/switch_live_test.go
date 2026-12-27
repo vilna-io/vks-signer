@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -156,11 +159,13 @@ func (s *switchStore) stateAt(ctx context.Context, t *testing.T, accountID ids.A
 	return err
 }
 
-// switchTo moves the account to its state at the key epoch from the state
-// and key epoch it holds, with the rows of that state, in one unit, and
-// reports the rows the switch rewrote.
-func (s *switchStore) switchTo(t *testing.T, value *account.Account, keyEpoch uint64) int64 {
+// switchTo moves the account to its state at the next key epoch from the
+// state and key epoch it holds, with the rows of that state, in one unit,
+// and reports the rows the switch rewrote.
+func (s *switchStore) switchTo(t *testing.T, value *account.Account) int64 {
 	t.Helper()
+
+	keyEpoch := uint64(value.KeyEpoch) + 1
 
 	expectedEpoch, expectedState := value.KeyEpoch, value.State
 	require.NoError(t, value.Switch(projection(value, keyEpoch), repositoryTestTime().Add(time.Hour)))
@@ -276,7 +281,7 @@ func TestTheSwitchRewritesOnlyTheRowItExpects(t *testing.T) {
 
 	held := store.active(t)
 	stale := held.Clone()
-	require.Equal(t, int64(1), store.switchTo(t, held, 1))
+	require.Equal(t, int64(1), store.switchTo(t, held))
 	require.Equal(t, held, store.storedAccount(t, held.AccountID))
 	require.Equal(t, int64(1), held.KeyEpoch)
 
@@ -300,7 +305,7 @@ func TestTheSwitchRewritesOnlyTheRowItExpects(t *testing.T) {
 		return err
 	})
 
-	require.Equal(t, int64(1), store.switchTo(t, failed, 1))
+	require.Equal(t, int64(1), store.switchTo(t, failed))
 
 	stored := store.storedAccount(t, failed.AccountID)
 	require.Equal(t, failed, stored)
@@ -480,6 +485,7 @@ func TestTransactionsOfOtherEpochsAreClosed(t *testing.T) {
 			account.AttemptStateRunning),
 		store.transaction(t, value.AccountID, 0, transactiondomain.StateSigned, account.AttemptStateSucceeded),
 		store.transaction(t, value.AccountID, 1, transactiondomain.StatePendingDecision, ""),
+		store.transaction(t, store.active(t).AccountID, 0, transactiondomain.StatePendingDecision, ""),
 	}
 
 	var closed int64
@@ -527,7 +533,7 @@ func TestSigningRowsOfOtherEpochsWithAnEndedAttemptAreClosed(t *testing.T) {
 		signing(moved.AccountID, account.AttemptStateSucceeded),
 		signing(other.AccountID, account.AttemptStateFailed),
 	}
-	require.Equal(t, int64(1), store.switchTo(t, moved, 1))
+	require.Equal(t, int64(1), store.switchTo(t, moved))
 
 	errRollBack := errors.New("the closure is rolled back")
 	now := repositoryTestTime().Add(time.Hour)
@@ -565,7 +571,27 @@ func TestSigningRowsOfOtherEpochsWithAnEndedAttemptAreClosed(t *testing.T) {
 		require.Equal(t, row, store.stateOf(t, row), "intent %s changed", row.IntentID)
 	}
 
-	again := signing(moved.AccountID, account.AttemptStateExpired)
+	// The restart's closure runs before the attempts left live are ended:
+	// it takes the signing rows of another key epoch whose attempt is still
+	// pending or running, across accounts.
+	second := store.active(t)
+	require.Equal(t, int64(1), store.switchTo(t, second))
+
+	live := []*transactiondomain.Transaction{
+		kept[0],
+		signing(moved.AccountID, account.AttemptStatePending),
+		signing(second.AccountID, account.AttemptStateRunning),
+		signing(second.AccountID, account.AttemptStatePending),
+	}
+	stays := []*transactiondomain.Transaction{
+		kept[1], kept[2],
+		signing(second.AccountID, account.AttemptStateFailed),
+		signing(second.AccountID, account.AttemptStateExpired),
+		signing(second.AccountID, account.AttemptStateNativeStateLost),
+		signing(second.AccountID, account.AttemptStateSucceeded),
+		signing(other.AccountID, account.AttemptStateRunning),
+		store.transaction(t, moved.AccountID, 1, transactiondomain.StateSigning, account.AttemptStateRunning),
+	}
 
 	store.unit(t, func(ctx context.Context) error {
 		var closeErr error
@@ -573,11 +599,109 @@ func TestSigningRowsOfOtherEpochsWithAnEndedAttemptAreClosed(t *testing.T) {
 
 		return closeErr
 	})
-	require.Equal(t, int64(1), closed, "the restart's closure took more than the row left behind")
-	store.requireClosed(t, again)
+	for _, row := range live {
+		store.requireClosed(t, row)
+	}
 
-	for _, row := range kept {
+	require.Equal(t, int64(len(live)), closed)
+
+	for _, row := range ended {
+		store.requireClosed(t, row)
+	}
+
+	for _, row := range stays {
 		require.Equal(t, row, store.stateOf(t, row), "intent %s changed", row.IntentID)
+	}
+}
+
+// statementOf reads one named statement of a file under sql/, up to its
+// terminating semicolon.
+func statementOf(t *testing.T, file, name string) string {
+	t.Helper()
+
+	source, err := os.ReadFile(filepath.Join("sql", file))
+	require.NoError(t, err)
+
+	_, statement, found := strings.Cut(string(source), "-- name: "+name+" ")
+	require.True(t, found, "%s is not in sql/%s", name, file)
+
+	_, statement, _ = strings.Cut(statement, "\n")
+	statement, _, _ = strings.Cut(statement, ";")
+
+	return statement
+}
+
+// The restart's closure is driven from the attempts still live, which
+// ceremony_attempts_due_idx holds: on a node with a long history of ended
+// signing attempts it reads neither transactions nor ceremony_attempts
+// sequentially.
+func TestTheRestartClosureReadsTheLiveAttempts(t *testing.T) {
+	t.Parallel()
+
+	store := newSwitchStore(t)
+	moved := store.active(t)
+	ended := store.transaction(t, moved.AccountID, 0, transactiondomain.StateSigning, account.AttemptStateFailed)
+	live := store.transaction(t, moved.AccountID, 0, transactiondomain.StateSigning, account.AttemptStateRunning)
+	require.Equal(t, int64(1), store.switchTo(t, moved))
+
+	// Copies of the two signing rows, each under an attempt of its own: a
+	// history of 20000 ended signings beside 20 live ones.
+	for _, seed := range []struct {
+		row    *transactiondomain.Transaction
+		copies int
+	}{{ended, 20000}, {live, 20}} {
+		_, err := store.owner.Exec(t.Context(), `
+			WITH copies AS (
+				SELECT gen_random_uuid() AS attempt_id, gen_random_uuid() AS intent_id
+				FROM generate_series(1, $2)
+			), attempts AS (
+				INSERT INTO ceremony_attempts
+				SELECT (jsonb_populate_record(a, jsonb_build_object('attempt_id', c.attempt_id))).*
+				FROM ceremony_attempts AS a, copies AS c
+				WHERE a.attempt_id = $1
+			)
+			INSERT INTO transactions
+			SELECT (jsonb_populate_record(t, jsonb_build_object(
+				'intent_id', c.intent_id, 'signing_attempt_id', c.attempt_id))).*
+			FROM transactions AS t, copies AS c
+			WHERE t.signing_attempt_id = $1`, seed.row.SigningAttemptID.UUID(), seed.copies)
+		require.NoError(t, err)
+	}
+
+	_, err := store.owner.Exec(t.Context(), `ANALYZE transactions, ceremony_attempts, accounts`)
+	require.NoError(t, err)
+
+	query := strings.NewReplacer("sqlc.arg('code')", "'code'", "sqlc.arg('now')", "now()").
+		Replace(statementOf(t, "transactions.sql", "TransactionFailSigningLeftBehind"))
+
+	var plan strings.Builder
+
+	require.NoError(t, inRollback(t, store.owner, func(tx pgx.Tx) error {
+		rows, queryErr := tx.Query(t.Context(), "EXPLAIN "+query)
+		require.NoError(t, queryErr)
+
+		defer rows.Close()
+
+		for rows.Next() {
+			var line string
+			require.NoError(t, rows.Scan(&line))
+			plan.WriteString(line + "\n")
+		}
+
+		return rows.Err()
+	}))
+
+	require.Contains(
+		t,
+		plan.String(),
+		"ceremony_attempts_due_idx",
+		"the closure does not start from the live attempts:\n%s",
+		plan.String(),
+	)
+
+	for _, table := range []string{"transactions", "ceremony_attempts"} {
+		require.NotContains(t, plan.String(), "Seq Scan on "+table, "the closure reads all of %s:\n%s",
+			table, plan.String())
 	}
 }
 

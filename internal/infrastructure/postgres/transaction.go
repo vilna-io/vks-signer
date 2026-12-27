@@ -242,8 +242,9 @@ func (r *TransactionRepo) FailSigningOfOtherEpochs(
 
 // FailSigningLeftBehind fails, across every account, the signing
 // transactions bound to a key epoch other than their account row's whose
-// signing attempt ended without success, under the code, and reports how
-// many it failed. It runs inside the restart reconciliation's unit.
+// signing attempt is still pending or running, under the code, and reports
+// how many it failed. It runs inside the restart reconciliation's unit,
+// before the attempts a stopped process left live are ended there.
 func (r *TransactionRepo) FailSigningLeftBehind(ctx context.Context, code string, now time.Time) (int64, error) {
 	affected, err := r.sql.TransactionFailSigningLeftBehind(ctx, r.TxClient(ctx),
 		sqlc.TransactionFailSigningLeftBehindParams{Code: pgconv.Text(code), Now: pgconv.Timestamptz(now)})

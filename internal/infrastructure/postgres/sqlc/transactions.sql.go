@@ -109,14 +109,14 @@ SET state = 'failed',
     failure_code = $1,
     updated_at = $2
 FROM ceremony_attempts AS a, accounts AS c
-WHERE t.state = 'signing'
+WHERE a.state IN ('pending', 'running')
+  AND t.signing_attempt_id = a.attempt_id
+  AND t.account_id = a.account_id
+  AND t.key_epoch = a.key_epoch
+  AND t.signing_attempt_kind = a.kind
+  AND t.state = 'signing'
   AND c.account_id = t.account_id
   AND t.key_epoch <> c.key_epoch
-  AND a.attempt_id = t.signing_attempt_id
-  AND a.account_id = t.account_id
-  AND a.key_epoch = t.key_epoch
-  AND a.kind = t.signing_attempt_kind
-  AND a.state IN ('failed', 'expired', 'native_state_lost')
 `
 
 type TransactionFailSigningLeftBehindParams struct {
@@ -124,12 +124,19 @@ type TransactionFailSigningLeftBehindParams struct {
 	Now  pgtype.Timestamptz `db:"now"`
 }
 
-// The restart reconciliation closes, after it ended the attempts a stopped
+// The restart reconciliation closes, before it ends the attempts a stopped
 // process left live, every signing transaction bound to a key epoch other
-// than its account row's whose signing attempt ended without success: the
-// same closure as the switch's, for the attempts that ended across a
-// restart. It runs before the worker serves, so no unit runs beside it; it
-// locks no attempt or account row.
+// than its account row's whose signing attempt is still pending or running:
+// such an attempt fails at once, since its key epoch is not the account's,
+// and the bulk mark that follows in the same unit ends it without success,
+// so no result can come for the transaction. A transaction whose attempt
+// ended already was closed by the switch or by the unit that ended the
+// attempt, and one of the account's current key epoch is left to its
+// attempt. The statement is driven from the live attempts, which
+// ceremony_attempts_due_idx holds, so it reads no ended history: it reaches
+// the transaction by transactions_signing_attempt_key and the account by
+// its primary key. It runs before the worker serves, so no unit runs beside
+// it; it locks no attempt or account row.
 func (q *Queries) TransactionFailSigningLeftBehind(ctx context.Context, db DBTX, arg TransactionFailSigningLeftBehindParams) (int64, error) {
 	result, err := db.Exec(ctx, transactionFailSigningLeftBehind, arg.Code, arg.Now)
 	if err != nil {
