@@ -454,6 +454,10 @@ ALTER ROLE customer_manager IN DATABASE customer_signer SET statement_timeout = 
 ALTER ROLE customer_signing IN DATABASE customer_signer SET statement_timeout = '30s';
 ```
 
+The node names its isolation level itself: each read-write unit begins at READ
+COMMITTED and each consistent read at REPEATABLE READ, whatever a LOGIN's
+`default_transaction_isolation`.
+
 Neither signer runtime profile needs BYPASSRLS. Request SQL may use a transaction
 pooler; no PostgreSQL listener endpoint is required by this service.
 

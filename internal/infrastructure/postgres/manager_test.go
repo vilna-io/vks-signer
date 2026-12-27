@@ -266,6 +266,30 @@ func TestDoOutermost_RunsAReadWriteUnit(t *testing.T) {
 	require.True(t, ran)
 }
 
+// The read-write units name READ COMMITTED themselves: on a connection whose
+// default is REPEATABLE READ, as an operator could set it for a LOGIN, Do and
+// DoOutermost still open read committed units.
+func TestDo_NamesReadCommittedWhateverTheDefault(t *testing.T) {
+	t.Parallel()
+
+	testDB := newTestDatabase(t)
+	manager := postgres.NewManager(postgres.NewHandle(testDB.owner))
+
+	_, err := testDB.owner.Exec(t.Context(), "SET default_transaction_isolation = 'repeatable read'")
+	require.NoError(t, err)
+
+	for name, unit := range map[string]func(context.Context, func(context.Context) error) error{
+		"Do": manager.Do, "DoOutermost": manager.DoOutermost,
+	} {
+		require.NoError(t, unit(t.Context(), func(ctx context.Context) error {
+			isolation, _ := transactionMode(ctx, t, testDB.owner)
+			require.Equal(t, "read committed", isolation, "%s took the connection's default", name)
+
+			return nil
+		}))
+	}
+}
+
 func TestDoConsistentRead_RefusesOpenConsistentRead(t *testing.T) {
 	t.Parallel()
 
