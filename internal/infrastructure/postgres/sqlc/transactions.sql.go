@@ -88,8 +88,9 @@ type TransactionFailOfOtherEpochsParams struct {
 // epoch that no attempt signs yet: nothing signs them any more, since a
 // signing attempt of another key epoch fails before any share is opened.
 // An undecided row takes the failed shape without a decision, an approved
-// one the failed shape with its approval and no attempt. The account prefix
-// of transactions_epoch_fkey_idx serves the read.
+// one the failed shape with its approval and no attempt. The read is served
+// by transactions_switch_closure_idx, whose predicate the state list implies,
+// so it reads the account's open rows and none of its ended history.
 func (q *Queries) TransactionFailOfOtherEpochs(ctx context.Context, db DBTX, arg TransactionFailOfOtherEpochsParams) (int64, error) {
 	result, err := db.Exec(ctx, transactionFailOfOtherEpochs,
 		arg.Code,
@@ -172,7 +173,9 @@ type TransactionFailSigningOfOtherEpochsParams struct {
 // key epoch whose signing attempt ended without success: no replacement can
 // sign them and no result comes. A signing row whose attempt is live is
 // left to it, so that a result it produces is still stored. The row keeps
-// its attempt. The join reads the attempt by the columns of
+// its attempt. The read is served by transactions_switch_closure_idx, whose
+// predicate the signing state implies, so it reads the account's open rows
+// and none of its ended history; the join reads the attempt by the columns of
 // transactions_signing_attempt_identity_fkey and locks no attempt row.
 func (q *Queries) TransactionFailSigningOfOtherEpochs(ctx context.Context, db DBTX, arg TransactionFailSigningOfOtherEpochsParams) (int64, error) {
 	result, err := db.Exec(ctx, transactionFailSigningOfOtherEpochs,

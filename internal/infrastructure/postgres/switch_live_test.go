@@ -2,6 +2,7 @@ package postgres_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -702,6 +703,148 @@ func TestTheRestartClosureReadsTheLiveAttempts(t *testing.T) {
 	for _, table := range []string{"transactions", "ceremony_attempts"} {
 		require.NotContains(t, plan.String(), "Seq Scan on "+table, "the closure reads all of %s:\n%s",
 			table, plan.String())
+	}
+}
+
+// planNode is one node of a plan EXPLAIN prints as JSON, with the buffers it
+// and the nodes under it read.
+//
+//nolint:tagliatelle // PostgreSQL names the fields of EXPLAIN's JSON.
+type planNode struct {
+	NodeType     string     `json:"Node Type"`
+	RelationName string     `json:"Relation Name"`
+	IndexName    string     `json:"Index Name"`
+	SharedHit    int64      `json:"Shared Hit Blocks"`
+	SharedRead   int64      `json:"Shared Read Blocks"`
+	Plans        []planNode `json:"Plans"`
+}
+
+// explained is one statement EXPLAIN prints as JSON.
+//
+//nolint:tagliatelle // PostgreSQL names the fields of EXPLAIN's JSON.
+type explained struct {
+	Plan planNode `json:"Plan"`
+}
+
+// walk calls fn on the node and on every node under it.
+func (n planNode) walk(fn func(planNode)) {
+	fn(n)
+
+	for _, child := range n.Plans {
+		child.walk(fn)
+	}
+}
+
+// The switch's two closures read the account's open transactions through
+// transactions_switch_closure_idx: on an account with thousands of ended
+// transactions at the key epoch it leaves, beside a handful still open and a
+// second account's rows, neither reads transactions sequentially, and the
+// buffers each reads stay the same when the ended history grows tenfold.
+func TestTheSwitchClosuresReadOnlyTheOpenTransactions(t *testing.T) {
+	t.Parallel()
+
+	store := newSwitchStore(t)
+	moved := store.active(t)
+	other := store.active(t)
+
+	signed := store.transaction(t, moved.AccountID, 0, transactiondomain.StateSigned, account.AttemptStateSucceeded)
+	signing := store.transaction(t, moved.AccountID, 0, transactiondomain.StateSigning, account.AttemptStateFailed)
+	pending := store.transaction(t, moved.AccountID, 0, transactiondomain.StatePendingDecision, "")
+	approved := store.transaction(t, moved.AccountID, 0, transactiondomain.StateApproved, "")
+	store.transaction(t, moved.AccountID, 0, transactiondomain.StateSigning, account.AttemptStateRunning)
+	store.transaction(t, other.AccountID, 0, transactiondomain.StatePendingDecision, "")
+	store.transaction(t, other.AccountID, 0, transactiondomain.StateSigning, account.AttemptStateFailed)
+	require.Equal(t, int64(1), store.switchTo(t, moved))
+
+	// Each ended state is copied from a row of the account, each copy under
+	// an attempt of its own where the row has one.
+	ended := []struct {
+		row   *transactiondomain.Transaction
+		shape string
+	}{
+		{signed, `{}`},
+		{signing, `{"state": "failed", "failure_code": "signing.failed"}`},
+		{pending, `{"state": "expired", "failure_code": "transaction.expired"}`},
+		{approved, `{"state": "rejected", "decision": "rejected"}`},
+	}
+	seed := func(t *testing.T, copies int) {
+		t.Helper()
+
+		for _, kind := range ended {
+			_, err := store.owner.Exec(t.Context(), `
+				WITH copies AS (
+					SELECT gen_random_uuid() AS attempt_id, gen_random_uuid() AS intent_id
+					FROM generate_series(1, $2)
+				), attempts AS (
+					INSERT INTO ceremony_attempts
+					SELECT (jsonb_populate_record(a, jsonb_build_object('attempt_id', c.attempt_id))).*
+					FROM transactions AS t, ceremony_attempts AS a, copies AS c
+					WHERE t.intent_id = $1 AND a.attempt_id = t.signing_attempt_id
+				)
+				INSERT INTO transactions
+				SELECT (jsonb_populate_record(t, $3::jsonb || jsonb_build_object(
+					'intent_id', c.intent_id,
+					'signing_attempt_id', CASE WHEN t.signing_attempt_id IS NOT NULL THEN c.attempt_id END))).*
+				FROM transactions AS t, copies AS c
+				WHERE t.intent_id = $1`, kind.row.IntentID.UUID(), copies, kind.shape)
+			require.NoError(t, err)
+		}
+
+		_, err := store.owner.Exec(t.Context(), `ANALYZE transactions, ceremony_attempts, accounts`)
+		require.NoError(t, err)
+	}
+
+	statements := []string{"TransactionFailOfOtherEpochs", "TransactionFailSigningOfOtherEpochs"}
+	arguments := strings.NewReplacer(
+		"sqlc.arg('account_id')", "'"+moved.AccountID.String()+"'::uuid", "sqlc.arg('key_epoch')", "1",
+		"sqlc.arg('code')", "'code'", "sqlc.arg('now')", "now()")
+	// buffers runs each closure under EXPLAIN ANALYZE in a unit it rolls
+	// back and reports the buffers its read of the rows took.
+	buffers := func(t *testing.T) map[string]int64 {
+		t.Helper()
+
+		read := make(map[string]int64, len(statements))
+
+		for _, name := range statements {
+			var output []byte
+
+			require.NoError(t, inRollback(t, store.owner, func(tx pgx.Tx) error {
+				return tx.QueryRow(t.Context(), "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "+
+					arguments.Replace(statementOf(t, "transactions.sql", name))).Scan(&output)
+			}))
+
+			var plans []explained
+			require.NoError(t, json.Unmarshal(output, &plans))
+			require.Len(t, plans, 1)
+
+			var closureIndex bool
+
+			plans[0].Plan.walk(func(node planNode) {
+				closureIndex = closureIndex || node.IndexName == "transactions_switch_closure_idx"
+				require.False(t, node.NodeType == "Seq Scan" && node.RelationName == "transactions",
+					"%s reads all of transactions:\n%s", name, output)
+			})
+			require.True(t, closureIndex, "%s does not read the open rows by account:\n%s", name, output)
+
+			// The read is the plan under the update, which writes the
+			// closed rows' new versions into every index of the table.
+			update := plans[0].Plan
+			require.Equal(t, "ModifyTable", update.NodeType)
+			require.Len(t, update.Plans, 1)
+			read[name] = update.Plans[0].SharedHit + update.Plans[0].SharedRead
+		}
+
+		return read
+	}
+
+	seed(t, 1000)
+	smaller := buffers(t)
+	seed(t, 9000)
+	larger := buffers(t)
+
+	for _, name := range statements {
+		t.Logf("%s reads %d buffers over 4000 ended rows and %d over 40000", name, smaller[name], larger[name])
+		require.LessOrEqual(t, larger[name], smaller[name], "%s reads more as the ended history grows", name)
 	}
 }
 

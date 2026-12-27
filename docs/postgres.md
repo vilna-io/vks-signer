@@ -375,10 +375,14 @@ capability gains nothing. `transactions_lifecycle_shape_check` admits one more
 with its artifact and time and no signing attempt, for a transaction closed
 because its account moved to another key epoch. The comments of
 `accounts.key_epoch` and `accounts.active_certificate_hash` name the switch as
-their writer. Its down refuses while an account is above key epoch 0 or a
+their writer. The partial index `transactions_switch_closure_idx` holds the
+undecided, approved and signing transactions by account: the switch's closures
+of an account's open transactions read through it while the switch holds the
+vault and account locks, so they read none of the account's ended history.
+Its down refuses while an account is above key epoch 0 or a
 `failed` transaction carries a decision and no signing attempt, before it
-changes anything; otherwise it restores the earlier check, grants, comments
-and constraint. A refused down leaves the ledger dirty one version below the
+changes anything; otherwise it drops the index and restores the earlier check, grants,
+comments and constraint. A refused down leaves the ledger dirty one version below the
 schema; [the release notes](release.md#upgrading-to-completed-transfers) give
 the recovery.
 

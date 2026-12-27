@@ -20,6 +20,8 @@ BEGIN
 END;
 $$;
 
+DROP INDEX public.transactions_switch_closure_idx;
+
 ALTER TABLE public.transactions DROP CONSTRAINT transactions_lifecycle_shape_check,
     ADD CONSTRAINT transactions_lifecycle_shape_check CHECK ((
 CASE state

@@ -34,3 +34,11 @@ CASE state
     WHEN 'expired'::text THEN ((raw_transaction IS NULL) AND (transaction_hash IS NULL) AND (result_payload_bytes IS NULL) AND (result_payload_hash IS NULL) AND (char_length(failure_code) > 0) AND (((decision IS NULL) AND (decision_source IS NULL) AND (decision_artifact_bytes IS NULL) AND (decision_artifact_hash IS NULL) AND (decided_at IS NULL) AND (signing_attempt_id IS NULL) AND (signing_attempt_kind IS NULL)) OR ((decision = 'approved'::text) AND (decision_source = 'manager'::text) AND (octet_length(decision_artifact_bytes) > 0) AND (decision_artifact_hash IS NOT NULL) AND (decided_at IS NOT NULL) AND (signing_attempt_id IS NULL) AND (signing_attempt_kind IS NULL)) OR ((decision = 'approved'::text) AND (decision_source = 'manager'::text) AND (octet_length(decision_artifact_bytes) > 0) AND (decision_artifact_hash IS NOT NULL) AND (decided_at IS NOT NULL) AND (signing_attempt_id IS NOT NULL) AND (signing_attempt_kind = 'signing'::text))))
     ELSE false
 END IS TRUE));
+
+-- The switch closes the account's transactions that are still open and
+-- bound to another key epoch. The closures read the open rows of the
+-- account alone, so that an account's ended history, which grows without
+-- bound, is not read under the vault and account locks the switch holds.
+CREATE INDEX transactions_switch_closure_idx ON public.transactions USING btree (account_id) WHERE (state = ANY (ARRAY['pending_decision'::text, 'approved'::text, 'signing'::text]));
+
+COMMENT ON INDEX public.transactions_switch_closure_idx IS 'Serves the switch''s closures of an account''s open transactions, TransactionFailOfOtherEpochs and TransactionFailSigningOfOtherEpochs: they read the account''s undecided, approved and signing rows and no ended history while the switch holds the vault and account locks.';

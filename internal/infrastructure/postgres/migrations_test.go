@@ -4896,6 +4896,7 @@ func TestTheSwitchDownRefusesAMovedAccount(t *testing.T) {
 	require.Equal(t, "P0001", postgresCode(t, err), "the down must refuse by its own check")
 	require.ErrorContains(t, err, "transactions closed for a key epoch change prevent downgrade")
 	require.True(t, deferrable(owner), "a refused down changed the schema")
+	assertIndexExists(t, owner, "transactions_switch_closure_idx")
 
 	require.NoError(t, inRollback(t, owner, func(tx pgx.Tx) error {
 		moveBack(tx)
