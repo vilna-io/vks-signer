@@ -227,16 +227,34 @@ func (f *successorFixture) successorLocal() artifact.SuccessorLocal {
 		}
 	}
 
-	chain := make([]string, 0, len(f.lineage))
-	for _, entry := range f.lineage {
-		chain = append(chain, entry.Manifest.Hash())
-	}
-
 	return artifact.SuccessorLocal{
 		AccountID: ids.AccountID(f.next.account.AccountID), AccountManifestHash: f.next.account.Hash(),
 		KeyEpoch: f.next.account.KeyEpoch, TargetHash: f.next.vault.Hash(), Seat: own.Seat,
 		KeyAttestation: artifact.Signed{Canonical: own.Canonical(), IdentitySignature: own.IdentitySignature},
-		Chain:          chain, Shares: shares,
+		Chain:          f.successorChain(), Shares: shares,
+	}
+}
+
+// successorChain is the node's chain of the vault while the target is its
+// current final version: the hashes of the successor's lineage.
+func (f *successorFixture) successorChain() []string {
+	links := make([]string, 0, len(f.lineage))
+	for _, entry := range f.lineage {
+		links = append(links, entry.Manifest.Hash())
+	}
+
+	return links
+}
+
+// successorBinding is what this signer matches a final certificate of the
+// successor to: the account, its chain up to the target, its own signer id
+// and identity key.
+func (f *successorFixture) successorBinding() artifact.SuccessorBinding {
+	self := f.parties[0]
+
+	return artifact.SuccessorBinding{
+		AccountID: ids.AccountID(f.next.account.AccountID), Chain: f.successorChain(),
+		SelfID: ids.SignerID(self.signerID), SelfKey: self.public,
 	}
 }
 
@@ -393,7 +411,7 @@ func TestACoreFailureIsReportedByItsCheckName(t *testing.T) {
 
 // The doors that take an account's first certificate refuse a successor,
 // its draft and its final certificate alike, before any check runs.
-func TestTheCreationDoorsStillRefuseASuccessor(t *testing.T) {
+func TestTheCreationDoorsStillRefuseAContinuingCertificate(t *testing.T) {
 	t.Parallel()
 
 	fixture := newSuccessorFixture(t)
@@ -411,5 +429,237 @@ func TestTheCreationDoorsStillRefuseASuccessor(t *testing.T) {
 	} {
 		require.ErrorIs(t, err, artifact.ErrCertificateInvalid, name)
 		require.ErrorContains(t, err, "continues an earlier certificate", name)
+	}
+}
+
+// acceptanceOf is the acceptance of signer certificate carries; nil when it
+// carries none.
+func acceptanceOf(certificate *artifacts.AccountCertificate, signer uuid.UUID) *artifacts.CertificateAcceptance {
+	for _, acceptance := range certificate.Acceptances {
+		if acceptance.SignerID == signer {
+			return acceptance
+		}
+	}
+
+	return nil
+}
+
+// The honest final certificate of the successor is taken, and the answer is
+// this signer's own acceptance in it, byte for byte.
+func TestAnHonestFinalIsTakenWithTheNodesOwnAcceptance(t *testing.T) {
+	t.Parallel()
+
+	fixture := newSuccessorFixture(t)
+	final := fixture.final(t)
+	answered := acceptanceOf(final, fixture.parties[0].signerID)
+	require.NotNil(t, answered)
+
+	own, err := artifact.VerifySuccessorFinal(fixture.predecessor, final, fixture.successorBinding(), fixture.chains)
+	require.NoError(t, err)
+	require.Equal(t, answered.Canonical(), own.Canonical())
+	require.Equal(t, answered.IdentitySignature, own.IdentitySignature)
+}
+
+// A final certificate is taken only with the acceptance this signer signed
+// under its own identity key. Leaving it out, or putting in its place one
+// signed by another identity under this signer's id, fails the core's own
+// check; a binding with another identity key, or with a signer id that
+// holds no acceptance in the certificate, passes every core check and is
+// refused by this signer's own.
+func TestAFinalWithoutTheNodesOwnAcceptanceIsRefused(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name   string
+		change func(t *testing.T, fixture *successorFixture, final *artifacts.AccountCertificate,
+			bound *artifact.SuccessorBinding)
+		corePasses bool
+	}{
+		{
+			name: "the node's acceptance left out",
+			change: func(_ *testing.T, fixture *successorFixture, final *artifacts.AccountCertificate,
+				_ *artifact.SuccessorBinding,
+			) {
+				final.Acceptances = slices.DeleteFunc(final.Acceptances, func(acceptance *artifacts.CertificateAcceptance) bool {
+					return acceptance.SignerID == fixture.parties[0].signerID
+				})
+			},
+			corePasses: false,
+		},
+		{
+			name: "the node's acceptance signed by another identity",
+			change: func(t *testing.T, fixture *successorFixture, final *artifacts.AccountCertificate,
+				_ *artifact.SuccessorBinding,
+			) {
+				t.Helper()
+
+				impostor := newCertParty(t)
+				impostor.signerID = fixture.parties[0].signerID
+				index := slices.IndexFunc(final.Acceptances, func(acceptance *artifacts.CertificateAcceptance) bool {
+					return acceptance.SignerID == impostor.signerID
+				})
+				final.Acceptances[index] = fixture.next.acceptancesFor(t, final, []certParty{impostor})[0]
+			},
+			corePasses: false,
+		},
+		{
+			name: "another identity key in the binding",
+			change: func(t *testing.T, _ *successorFixture, _ *artifacts.AccountCertificate,
+				bound *artifact.SuccessorBinding,
+			) {
+				t.Helper()
+
+				bound.SelfKey = newCertParty(t).public
+			},
+			corePasses: true,
+		},
+		{
+			name: "a signer id that holds no acceptance in the certificate",
+			change: func(_ *testing.T, _ *successorFixture, _ *artifacts.AccountCertificate,
+				bound *artifact.SuccessorBinding,
+			) {
+				bound.SelfID = ids.SignerID(uuid.New())
+			},
+			corePasses: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			fixture := newSuccessorFixture(t)
+			final := fixture.final(t)
+			bound := fixture.successorBinding()
+			tc.change(t, fixture, final, &bound)
+
+			require.Equal(t, tc.corePasses, artifacts.VerifySuccessor(fixture.predecessor, final, fixture.chains).OK())
+
+			own, err := artifact.VerifySuccessorFinal(fixture.predecessor, final, bound, fixture.chains)
+			require.ErrorIs(t, err, artifact.ErrCertificateInvalid)
+			require.Nil(t, own)
+
+			if tc.corePasses {
+				require.ErrorContains(t, err, "this signer's own acceptance")
+			}
+		})
+	}
+}
+
+// Each binding of a final certificate to what this signer holds refuses a
+// certificate that differs from it, naming the check.
+func TestAFinalIsRefusedForEachBindingMismatch(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name   string
+		change func(t *testing.T, fixture *successorFixture, predecessor **artifacts.AccountCertificate,
+			bound *artifact.SuccessorBinding)
+		names string
+	}{
+		{
+			name: "another account",
+			change: func(_ *testing.T, _ *successorFixture, _ **artifacts.AccountCertificate,
+				bound *artifact.SuccessorBinding,
+			) {
+				bound.AccountID = ids.AccountID(uuid.New())
+			},
+			names: "another account",
+		},
+		{
+			name: "a version off the chain",
+			change: func(t *testing.T, _ *successorFixture, _ **artifacts.AccountCertificate,
+				bound *artifact.SuccessorBinding,
+			) {
+				t.Helper()
+
+				bound.Chain = newLayoutTwo(t).chain()
+			},
+			names: "did not verify",
+		},
+		{
+			name: "a lineage that is not a start of the chain",
+			change: func(t *testing.T, _ *successorFixture, _ **artifacts.AccountCertificate,
+				bound *artifact.SuccessorBinding,
+			) {
+				t.Helper()
+
+				bound.Chain = append(newLayoutTwo(t).chain(), bound.Chain...)
+			},
+			names: "lineage",
+		},
+		{
+			name: "a predecessor other than the one it names",
+			change: func(t *testing.T, fixture *successorFixture, predecessor **artifacts.AccountCertificate,
+				_ *artifact.SuccessorBinding,
+			) {
+				t.Helper()
+
+				*predecessor = fixture.final(t)
+			},
+			names: `"successor names its predecessor"`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			fixture := newSuccessorFixture(t)
+			predecessor := fixture.predecessor
+			bound := fixture.successorBinding()
+			tc.change(t, fixture, &predecessor, &bound)
+
+			own, err := artifact.VerifySuccessorFinal(predecessor, fixture.final(t), bound, fixture.chains)
+			require.ErrorIs(t, err, artifact.ErrCertificateInvalid)
+			require.ErrorContains(t, err, tc.names)
+			require.Nil(t, own)
+		})
+	}
+
+	fixture := newSuccessorFixture(t)
+	final := fixture.final(t)
+
+	for name, refused := range map[string]struct {
+		predecessor, final *artifacts.AccountCertificate
+		bound              artifact.SuccessorBinding
+	}{
+		"no predecessor":   {nil, final, fixture.successorBinding()},
+		"no final":         {fixture.predecessor, nil, fixture.successorBinding()},
+		"an empty binding": {fixture.predecessor, final, artifact.SuccessorBinding{}},
+	} {
+		own, err := artifact.VerifySuccessorFinal(refused.predecessor, refused.final, refused.bound, fixture.chains)
+		require.ErrorIsf(t, err, artifact.ErrCertificateInvalid, "%s was taken", name)
+		require.Nil(t, own, name)
+	}
+}
+
+// A certificate that continues another is verified on its own where the
+// node holds no file it continues: the history and a round of an account the
+// node does not hold. Above key epoch 0 it must be of the second layout and
+// name the certificate it continues; at key epoch 0 it names none. A shape
+// outside that rule is refused before any core check runs.
+func TestAContinuingCertificateIsVerifiedOnItsOwnForHistoryAndRounds(t *testing.T) {
+	t.Parallel()
+
+	fixture := newSuccessorFixture(t)
+	bound := artifact.FinalBinding{
+		AccountID: ids.AccountID(fixture.next.account.AccountID), Chain: fixture.successorChain(),
+	}
+
+	require.NoError(t, artifact.VerifyFinalCertificate(fixture.final(t), bound, fixture.chains))
+
+	for name, bend := range map[string]func(*artifacts.AccountCertificate){
+		"key epoch 2 without a predecessor": func(c *artifacts.AccountCertificate) {
+			c.KeyEpoch = 2
+			c.PreviousCertificateHash = ""
+		},
+		"key epoch 0 with a predecessor": func(c *artifacts.AccountCertificate) { c.KeyEpoch = 0 },
+		"the first layout above key epoch 0": func(c *artifacts.AccountCertificate) {
+			c.Version = artifacts.AccountCertificateVersion1
+		},
+	} {
+		final := fixture.final(t)
+		bend(final)
+
+		err := artifact.VerifyFinalCertificate(final, bound, fixture.chains)
+		require.ErrorIsf(t, err, artifact.ErrCertificateInvalid, "%s was taken", name)
+		require.NotContainsf(t, err.Error(), "failed at check", "%s ran the core checks", name)
 	}
 }

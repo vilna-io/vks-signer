@@ -28,7 +28,9 @@
 //
 // The hub is not trusted, and nothing it says makes the node keep a
 // certificate: the node keeps one only after it verified it against its own
-// chain of the certificate's vault, while it is a member of that vault,
+// chain of the certificate's vault, and against the certificate it
+// continues when the account's history holds that one, while it is a
+// member of that vault,
 // holds a seat in its own current final version and the vault is not marked
 // as restored from a backup. A judgement against a frame is a
 // transfer.Recorded answer, never an error; an error is the node's own

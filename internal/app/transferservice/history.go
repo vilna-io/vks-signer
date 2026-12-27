@@ -20,7 +20,7 @@ import (
 
 // Histories keeps the final certificates of accounts, held or not, that the
 // node verified on its chain. A later transfer to this node of an account it
-// holds no row of starts from the row of its greatest key epoch.
+// holds no row of starts from the row account.CurrentOf takes.
 //
 // Kind: worker-facing surface.
 type Histories struct {
@@ -84,11 +84,19 @@ func NewHistories(p HistoriesParams) (*Histories, error) {
 //     (vault.Memory.TargetState);
 //   - refused when the certificate does not assemble, does not verify as a
 //     final certificate of accountID against the node's own chain of its
-//     vault, names a version the node can no longer take, or the node holds
-//     no row of the vault, is not a member of it, holds no seat in its
-//     current final version or the vault is marked restored from a backup;
+//     vault, does not continue the certificate it names when the account's
+//     history holds that one (artifacts.VerifySuccessor), names a version
+//     the node can no longer take, or the node holds no row of the vault, is
+//     not a member of it, holds no seat in its current final version or the
+//     vault is marked restored from a backup;
 //   - stored otherwise: the account has a history row for the key epoch,
 //     which is the row stored first when it had one already.
+//
+// A certificate that continues another is verified on its own, and against
+// the certificate it names only when the account's history holds that one: a
+// node that joined the vault after the version it continues holds no file
+// to check it against, and every holder of a version on the node's chain
+// accepted it, each after checking it against its own predecessor.
 //
 // The certificate is verified in one consistent read; the unit that stores
 // it locks the vault row and judges the vault again under the lock. No
@@ -198,6 +206,15 @@ func (h *Histories) verified(
 		return decided(transfer.RecordedRefused), nil
 	}
 
+	continues, err := h.continuesHeld(ctx, accountID, certificate)
+	if err != nil {
+		return judged{}, err
+	}
+
+	if !continues {
+		return decided(transfer.RecordedRefused), nil
+	}
+
 	return judged{answer: "", history: &transfer.History{
 		AccountID: accountID, KeyEpoch: certificate.KeyEpoch, VaultID: vaultID, VaultHash: certificate.VaultHash,
 		CertificateHash: certificate.Hash(), File: certificate.EncodeFile(), StoredAt: h.now(),
@@ -221,6 +238,35 @@ func (h *Histories) verifyFinal(
 	}
 
 	return true, nil
+}
+
+// continuesHeld reports whether certificate continues the certificate it
+// names, when the account's history holds that one: vks-core's
+// VerifySuccessor must pass in full. A certificate that names none, or one
+// the history does not hold, is not judged here. A stored row that is not
+// the certificate it is found by is the node's own storage failure.
+func (h *Histories) continuesHeld(
+	ctx context.Context, accountID ids.AccountID, certificate *artifacts.AccountCertificate,
+) (bool, error) {
+	if certificate.PreviousCertificateHash == "" {
+		return true, nil
+	}
+
+	history, found, err := h.histories.ByHash(ctx, accountID, certificate.PreviousCertificateHash)
+	if err != nil {
+		return false, werr.Wrapf(err, "reading the certificate's predecessor from the account history")
+	}
+
+	if !found {
+		return true, nil
+	}
+
+	predecessor, err := artifacts.DecodeAccountCertificateFile(history.File)
+	if err != nil || predecessor.Hash() != certificate.PreviousCertificateHash {
+		return false, werr.Wrapf(errorz.StorageFailure, "the stored account history is not the certificate it names")
+	}
+
+	return artifacts.VerifySuccessor(predecessor, certificate, h.chains).OK(), nil
 }
 
 // repeats reports whether the account has a stored history row of this very

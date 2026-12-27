@@ -581,15 +581,18 @@ func TestANewerStartReplacesTheUnattestedOne(t *testing.T) {
 
 // A holder without the account takes part under the frame's certificate
 // only once it verified it: a frame without one, one relabelled as the
-// first layout, one that continues an earlier certificate, one
+// first layout, one whose shape does not say what it continues, one
 // without acceptances and one made under a vault version the node never
 // verified are refused; a valid one, of the second layout and made under the
 // vault's first version, which the newcomer's chain starts with, is stored
 // with its file and the node publishes no copy of a share it does not hold.
 //
-// The continuing certificate is signed whole by its holders, above key
-// epoch zero and naming the account's certificate as the one it continues,
-// and passes every core check: the refusal is the node's own.
+// A certificate that continues another is valid on its own: the node holds
+// no file of the account to check it against, and the certificate is
+// signed whole by the holders of a version on the node's chain. Above key
+// epoch zero it must be of the second layout and name the certificate it
+// continues, and at key epoch zero it names none; each shape outside that
+// rule is refused before any core check runs.
 func TestAHolderWithoutTheAccountVerifiesTheFramesCertificate(t *testing.T) {
 	t.Parallel()
 
@@ -608,6 +611,24 @@ func TestAHolderWithoutTheAccountVerifiesTheFramesCertificate(t *testing.T) {
 		t, live.others[:3], live.first, chains(), 1, live.account.Certificate.Hash())
 	require.True(t, continuing.Certificate.Verify(chains()).OK(), "vks-core refuses the continuing certificate")
 
+	unnamed := *continuing.Certificate
+	unnamed.PreviousCertificateHash = ""
+
+	namedAtZero := *continuing.Certificate
+	namedAtZero.KeyEpoch = 0
+
+	// The first layout embeds a first-layout vault manifest, so that shape is
+	// made in a vault of an earlier build.
+	earlier := newNewcomerWorldIn(t, earlierShape())
+	layoutOneAbove := *earlier.account.Certificate
+	layoutOneAbove.KeyEpoch = 1
+
+	for _, shape := range []*artifacts.AccountCertificate{&unnamed, &namedAtZero, &layoutOneAbove} {
+		shaped := certificateFrame(shape)
+		_, err = artifact.AssembleCertificate(shaped.Canonical, signedOf(shaped.Acceptances))
+		require.NoError(t, err, "a shape the continuation rule refuses does not assemble")
+	}
+
 	bare := *certificateFrame(live.account.Certificate)
 	bare.Acceptances = nil
 
@@ -625,8 +646,11 @@ func TestAHolderWithoutTheAccountVerifiesTheFramesCertificate(t *testing.T) {
 	}{
 		"no certificate":      {nil, live.account.ID, backup.RefusalCertificateMissing},
 		"a relabelled layout": {relabelledFrame, live.account.ID, backup.RefusalCertificateInvalid},
-		"a continuing certificate": {
-			certificateFrame(continuing.Certificate), continuing.ID, backup.RefusalCertificateInvalid,
+		"above key epoch 0 without a predecessor": {
+			certificateFrame(&unnamed), continuing.ID, backup.RefusalCertificateInvalid,
+		},
+		"at key epoch 0 with a predecessor": {
+			certificateFrame(&namedAtZero), continuing.ID, backup.RefusalCertificateInvalid,
 		},
 		"no acceptances":       {&bare, live.account.ID, backup.RefusalCertificateInvalid},
 		"off the node's chain": {certificateFrame(foreign.Certificate), foreign.ID, backup.RefusalCertificateInvalid},
@@ -638,6 +662,11 @@ func TestAHolderWithoutTheAccountVerifiesTheFramesCertificate(t *testing.T) {
 		require.Equal(t, [4]int{}, live.backupRows(t), name)
 	}
 
+	layoutOneFrame := earlier.frame(t)
+	layoutOneFrame.Certificate = certificateFrame(&layoutOneAbove)
+	requireRefused(t, earlier.start(t, layoutOneFrame), backup.RefusalCertificateInvalid)
+	require.Equal(t, [4]int{}, earlier.backupRows(t), "the first layout above key epoch 0")
+
 	frame := live.frame(t)
 	requireNoCopy(t, live.start(t, frame, withLibrary))
 	require.Zero(t, library.calls(), "a holder without the account called the library")
@@ -647,6 +676,17 @@ func TestAHolderWithoutTheAccountVerifiesTheFramesCertificate(t *testing.T) {
 	require.Nil(t, round.OwnCopy)
 	require.Equal(t, live.account.Certificate.Hash(), round.CertificateHash)
 	require.Equal(t, live.account.Certificate.EncodeFile(), round.CertificateFile)
+
+	continued := live.frame(t)
+	continued.Certificate, continued.AccountID = certificateFrame(continuing.Certificate), continuing.ID
+	requireNoCopy(t, live.start(t, continued, withLibrary))
+	require.Zero(t, library.calls(), "a holder without the account called the library")
+
+	round, found = live.storedRound(t, continuing.ID, continued.RoundID)
+	require.True(t, found)
+	require.Nil(t, round.OwnCopy)
+	require.Equal(t, continuing.Certificate.Hash(), round.CertificateHash)
+	require.Equal(t, continuing.Certificate.EncodeFile(), round.CertificateFile)
 }
 
 // A first-layout certificate relabelled as the second layout, as a holder

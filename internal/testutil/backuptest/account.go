@@ -159,8 +159,9 @@ func CertifiedAccount(
 // a later certificate of an account is: at keyEpoch, above zero, naming
 // previous as the certificate it continues, every party attesting its share
 // as carried for the key of that certificate. Every core check of the
-// certificate passes; this build refuses it wherever it arrives, since it
-// does not check a certificate against the one it continues.
+// certificate passes, and a node that holds no file of the account verifies
+// it on its own; it continues no certificate the node holds, so it is
+// refused wherever the node checks it against its predecessor.
 func ContinuingAccount(
 	t *testing.T, parties []Party, version artifacts.VaultManifest, chains chain.Set,
 	keyEpoch uint64, previous string,

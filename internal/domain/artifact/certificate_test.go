@@ -210,10 +210,10 @@ func TestALayoutTwoDraftIsVerifiedAgainstTheNodesOwnFacts(t *testing.T) {
 	}
 }
 
-// A certificate that names a previous certificate continues a key this
-// signer would have to check against that certificate, which it does not do.
-// It is refused in either round and on either side of holding the account,
-// before any core check runs over it.
+// A certificate whose shape does not say what it continues is refused in
+// either round of an account's creation and by a holder without the
+// account, before any core check runs over it: one at key epoch 0 that
+// names a previous certificate, and one at key epoch 1 that names none.
 func TestALayoutTwoCertificateThatContinuesAnotherIsRefused(t *testing.T) {
 	t.Parallel()
 
