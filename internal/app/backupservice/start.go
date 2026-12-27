@@ -159,6 +159,16 @@ func (r *Rounds) Start(ctx context.Context, frame pairing.BackupFrame) (backup.O
 // judged as a holder without the account, as it would be without the call.
 // So an outcome the node cannot place changes nothing it attests. Only a
 // failure of the switch, the node's own, ends the start.
+//
+// It runs before the stored round is read, so a repeated start reaches the
+// switch again: a repeated start is how a node that could not take the
+// certificate the first time takes it. A node that stands on the
+// certificate pays one consistent read; otherwise the switch verifies the
+// certificate at most three times (as a successor, it and its predecessor;
+// as history, once on its own and twice against a predecessor the history
+// holds), and a node without an account row verifies it once more for the
+// round. All of it runs on the backup strand, one frame of its queue at a
+// time.
 func (r *Rounds) switchFirst(ctx context.Context, frame pairing.BackupFrame) error {
 	if frame.Certificate == nil {
 		return nil

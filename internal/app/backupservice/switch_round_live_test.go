@@ -3,10 +3,12 @@ package backupservice_test
 import (
 	"context"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/gokern/null"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/artifacts"
@@ -238,6 +240,110 @@ func TestARoundStartCarriesTheNewHolderThroughTheSwitch(t *testing.T) {
 	require.True(t, stored)
 	require.Equal(t, made.final.Hash(), round.CertificateHash)
 	require.Nil(t, round.CertificateFile, "a node that holds the account keeps no certificate file")
+}
+
+// nodeRows is a digest of every row of the tables a round start or the
+// switch can write, by table: equal digests are equal rows, and no row's
+// bytes are rendered, so a failure prints no sealed share.
+func nodeRows(t *testing.T, party *transfertest.Party) map[string][]string {
+	t.Helper()
+
+	tables := []string{
+		"accounts", "account_epochs", "key_material", "account_certificates", "account_history",
+		"account_acceptances", "account_acceptance_counts", "restored_shares", "transfer_tries",
+		"transfer_self_tests", "own_public_shares", "transactions", "audit_events",
+		"backup_accounts", "backup_rounds", "backup_round_keys", "backup_copies", "backup_pins",
+		"recovery_keys", "recovery_keys_seen",
+	}
+	digests := make(map[string][]string, len(tables))
+
+	for _, table := range tables {
+		rows, err := party.Database.Owner.Query(t.Context(),
+			"SELECT md5(to_jsonb(row)::text) FROM "+table+" AS row ORDER BY 1")
+		require.NoError(t, err)
+
+		var digest []string
+
+		for rows.Next() {
+			var value string
+			require.NoError(t, rows.Scan(&value))
+
+			digest = append(digest, value)
+		}
+
+		require.NoError(t, rows.Err())
+		rows.Close()
+
+		digests[table] = digest
+	}
+
+	return digests
+}
+
+// A round start of an account the node holds that carries a certificate
+// the node cannot place -- one of another account, one whose acceptance by
+// the node is forged, one of a version off the node's chain -- goes through
+// the real switch, which takes none of them: the round is refused as not
+// current, nothing is answered, and no table the start or the switch writes
+// changes. The cases run in turn on one node.
+func TestARoundStartCarryingACertificateTheNodeCannotPlaceStoresNothing(t *testing.T) {
+	t.Parallel()
+
+	made := newFinalRound(t)
+	kept := made.restoration.Kept[0]
+
+	// altered is a copy of the final certificate changed by change.
+	altered := func(change func(*artifacts.AccountCertificate)) *artifacts.AccountCertificate {
+		copied, err := artifacts.DecodeAccountCertificateFile(made.final.EncodeFile())
+		require.NoError(t, err)
+
+		change(copied)
+
+		return copied
+	}
+
+	forged := transfertest.CertificateFrame(made.final)
+	forgedOwn := false
+
+	for i, signed := range forged.Acceptances {
+		acceptance, err := artifacts.DecodeCertificateAcceptance(signed.Canonical)
+		require.NoError(t, err)
+
+		if acceptance.SignerID == kept.ID.UUID() {
+			signature := slices.Clone(signed.IdentitySignature)
+			signature[0] ^= 0xff
+			forged.Acceptances[i].IdentitySignature = signature
+			forgedOwn = true
+		}
+	}
+
+	require.True(t, forgedOwn, "the final certificate carries no acceptance by the node")
+
+	cases := []struct {
+		name        string
+		certificate *pairing.CertificateFrame
+	}{
+		{"a certificate of another account", transfertest.CertificateFrame(altered(
+			func(c *artifacts.AccountCertificate) { c.AccountID = uuid.Must(uuid.NewV7()) }))},
+		{"a certificate with a forged acceptance by the node", forged},
+		{"a certificate of a version off the node's chain", transfertest.CertificateFrame(altered(
+			func(c *artifacts.AccountCertificate) { c.VaultHash = "sha256:" + strings.Repeat("e", 64) }))},
+	}
+
+	for _, tc := range cases {
+		before := nodeRows(t, kept)
+
+		frame := made.world.RoundStart(t)
+		frame.Certificate = tc.certificate
+		requireRefused(t, made.start(t, kept, frame), backup.RefusalCertificateNotCurrent)
+
+		after := nodeRows(t, kept)
+		for table, rows := range before {
+			require.Equal(t, rows, after[table], "%s: the round start changed %s", tc.name, table)
+		}
+
+		made.requireOn(t, kept, made.first)
+	}
 }
 
 // A round start without a certificate, and one that carries the node's
