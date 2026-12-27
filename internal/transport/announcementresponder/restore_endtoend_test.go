@@ -486,8 +486,8 @@ type fullNode struct {
 // custodian: the transfers, the switch and the backup plane of
 // composedNodeOf, and beside them the ceremonies, the self-tests of transfer
 // tries, the native execution with the library backend, and the relay
-// registry with real envelopes. Key generation, signing announcements and vault frames are
-// not this composition's to answer.
+// registry with real envelopes. Key generation, signing announcements and
+// vault frames are not this composition's to answer.
 func composedFullNodeOf(t *testing.T, party *transfertest.Party, announcement pairing.Announcement) fullNode {
 	t.Helper()
 

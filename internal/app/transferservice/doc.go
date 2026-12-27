@@ -25,14 +25,14 @@
 // origin restored signed from it when the try's base records that share for
 // the seat, and is share_attested otherwise; its self-test signs with it,
 // and a bundle of that try stores the restore attestation alone when it
-// rebuilds the same share and is share_attested otherwise. Switches takes a final
-// certificate of a successor as the account's state: it verifies that the
-// certificate continues one the history holds and carries the node's own
-// acceptance, seals the node's share again under the certificate's key
-// epoch, and in one unit retires the previous epoch and share, writes the
-// new ones, closes the node's own transactions of the previous state and
-// deletes the account's try and a new holder's attested share; a
-// certificate it does not take goes to the history.
+// rebuilds the same share and is share_attested otherwise. Switches takes a
+// final certificate of a successor as the account's state: it verifies that
+// the certificate continues one the history holds and carries the node's own
+// acceptance, seals the node's share again under the certificate's key epoch,
+// and in one unit retires the previous epoch and share, writes the new ones,
+// closes the node's own transactions of the previous state and deletes the
+// account's try and a new holder's attested share; a certificate it does not
+// take goes to the history.
 //
 // The hub is not trusted, and nothing it says makes the node keep a
 // certificate: the node keeps one only after it verified it against its own

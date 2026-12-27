@@ -172,10 +172,11 @@ func TestARecordedBaseIsNotRecordedAgain(t *testing.T) {
 // After every holder switched to the final certificate, a kept holder's
 // next try starts from it: after a backup round under the certificate, a
 // later version gives the new holder's seat to another newcomer, which
-// restores it in a try at a later key epoch based on the certificate. The kept holder's manifest of that try is answered
-// with a key attestation of origin carried, signed from the node's own
-// record of its seat in the certificate without opening the share, and the
-// try's draft is judged against the certificate as the history holds it.
+// restores it in a try at a later key epoch based on the certificate. The
+// kept holder's manifest of that try is answered with a key attestation of
+// origin carried, signed from the node's own record of its seat in the
+// certificate without opening the share, and the try's draft is judged
+// against the certificate as the history holds it.
 func TestANextTryStartsFromTheSwitchedCertificate(t *testing.T) {
 	t.Parallel()
 
@@ -209,9 +210,9 @@ func TestANextTryStartsFromTheSwitchedCertificate(t *testing.T) {
 }
 
 // A node without an account row takes as its base the current certificate
-// of its history, which bases above key epoch 0 now reach: holding the
-// account's certificate at key epoch 0 and two siblings of one later
-// version, a try names the sibling of the greater key epoch.
+// of its history above key epoch 0 as well: holding the account's
+// certificate at key epoch 0 and two siblings of one later version, a try
+// names the sibling of the greater key epoch.
 func TestANodeWithoutARowTakesTheCurrentHistoryAboveKeyEpochZeroAsItsBase(t *testing.T) {
 	t.Parallel()
 

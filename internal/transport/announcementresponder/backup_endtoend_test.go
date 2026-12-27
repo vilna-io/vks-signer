@@ -282,8 +282,8 @@ type composedNode struct {
 // and to the worker, as the signer process does. The worker is the
 // product's, composed with what a transfer's account manifest and its final
 // certificate reach: the transfers, the switch, an empty registry of live
-// attempts and whether announcement names share restore. A control of another class is not
-// this composition's to answer.
+// attempts and whether announcement names share restore. A control of another
+// class is not this composition's to answer.
 func composedNodeOf(
 	t *testing.T, database *pgtest.Database, self backuptest.Party, announcement pairing.Announcement,
 ) composedNode {

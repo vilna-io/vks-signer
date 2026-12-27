@@ -185,8 +185,9 @@ func stateDigest(t *testing.T, party *transfertest.Party) map[string][]string {
 	t.Helper()
 
 	tables := []string{
-		"accounts", "account_epochs", "key_material", "account_certificates", "account_history",
-		"account_acceptances", "restored_shares", "transfer_tries", "transactions", "audit_events",
+		"accounts", "account_epochs", "key_material", "own_public_shares", "account_certificates",
+		"account_history", "account_acceptances", "account_acceptance_counts", "restored_shares",
+		"transfer_tries", "transactions", "audit_events",
 	}
 	digests := make(map[string][]string, len(tables))
 
