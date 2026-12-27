@@ -34,8 +34,8 @@ import (
 // beside the switch and finish while it holds the account row, since the
 // key share their audit event takes is free under FOR NO KEY UPDATE. held
 // are the units of the vault, and of other accounts in it, started once the
-// switch holds its rows: waiting of them wait for the vault row the switch
-// holds, and every one finishes once it commits.
+// switch holds its rows: waiting is how many of them wait for the vault row
+// the switch holds, and every one finishes once the switch commits.
 type unitsRound struct {
 	racing  map[string]func(ctx context.Context) error
 	held    map[string]func(ctx context.Context) error
