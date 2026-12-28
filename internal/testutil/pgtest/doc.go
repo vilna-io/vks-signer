@@ -34,5 +34,8 @@
 // The bound holds while tests keep two rules, which a failing test is told
 // about: a test creates a database after t.Parallel(), or in a test that never
 // calls it; and a test that holds a database runs its subtests in sequence.
-// Inside a synctest bubble no database is given.
+// Inside a synctest bubble no database is given, and a bubble passes nothing
+// to this package: the check reads the chain of the test that asks, so a
+// bubble body calling Clone with the enclosing test's t is not refused. A
+// test sets up its database before the bubble starts.
 package pgtest

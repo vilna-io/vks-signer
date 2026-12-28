@@ -185,10 +185,16 @@ func (d *Database) Fixtures(t *testing.T) *pgxpool.Pool {
 	pool, err := pgxpool.NewWithConfig(context.WithoutCancel(t.Context()), config)
 	require.NoError(t, err)
 
+	// A refused charge returns nil, and a failed limit change ends the test
+	// inside hold; either way the pool is closed on the way out.
+	defer func() {
+		if d.fixtures != pool {
+			pool.Close()
+		}
+	}()
+
 	charge := d.hold(t, d.creator, fixtureConnections)
 	if charge == nil {
-		pool.Close()
-
 		return nil
 	}
 
