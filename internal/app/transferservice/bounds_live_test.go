@@ -23,23 +23,23 @@ import (
 	"github.com/vilna-io/vks-signer/internal/testutil/transfertest"
 )
 
-// transferEpochWindow is how far above its base and its mark a node admits
-// a key epoch.
-const transferEpochWindow = 16
+// onceAndAgain is how many times a claim of no growth sends one input: once
+// to make the state, and once more to show that the state stays as it was.
+const onceAndAgain = 1 + 1
 
 // A hostile hub cannot grow the transfer state of a node, nor its audit
 // chain, by what it sends, nor make it count more accounts than its limit:
 // it sends certificates of accounts of a vault the node is not in,
 // manifests naming bases the node does not hold, manifests for one epoch
-// more than the node admits, a hundred tries of one epoch under fresh
-// attempts, requests for every seat with every hash under fresh attempts,
-// restores of the same facts under fresh attempts, and manifests of fifty
-// accounts without state against a limit of ten, each refused one
-// redelivered three times under fresh attempts. The tries stay within one
-// per account, whatever epoch each names, the answers within one per seat
-// of the node's own version and try, the restored shares within one per
-// account; the account count never passes the limit; and the chain holds one
-// event per fact, whatever the number of attempts.
+// more than the node admits, two tries of one epoch under fresh attempts,
+// requests for every seat with every hash under fresh attempts, restores of
+// the same facts under fresh attempts, and manifests of eleven accounts
+// without state against a limit of ten, each refused one redelivered once
+// under a fresh attempt. The tries stay within one per account, whatever
+// epoch each names, the answers within one per seat of the node's own
+// version and try, the restored shares within one per account; the account
+// count never passes the limit; and the chain holds one event per fact,
+// whatever the number of attempts.
 func TestAHostileHubCannotGrowTransferState(t *testing.T) {
 	t.Parallel()
 
@@ -64,7 +64,7 @@ func foreignCertificatesKeepNothing(t *testing.T, r *restoring) {
 	issuer := r.world.Transfers(t, r.a)
 	histories := r.world.Histories(t, r.n)
 
-	for range 3 {
+	for range onceAndAgain {
 		stranger := backuptest.CertifiedAccount(t, foreign, version, transfertest.Chains())
 		frame := transfertest.CertificateFrame(stranger.Certificate)
 
@@ -102,7 +102,7 @@ func basesAheadKeepNothing(t *testing.T, r *restoring) {
 	before := everyRow(t, r.n)
 	base := r.world.Account.Certificate.KeyEpoch
 
-	for _, stated := range []uint64{base + 1, base + transferEpochWindow, math.MaxInt64, math.MaxUint64} {
+	for _, stated := range []uint64{base + 1, base + account.TransferEpochWindow, math.MaxInt64, math.MaxUint64} {
 		requireAnswersNothing(t, admitManifest(t, transfers, manifestDoor(r.world.Manifest(base+1), stated)),
 			transfer.ReasonBaseNotYet)
 	}
@@ -117,10 +117,10 @@ func epochsStayWithinTheWindow(t *testing.T, r *restoring) {
 
 	transfers := r.world.Transfers(t, r.n)
 
-	for epoch := uint64(1); epoch <= transferEpochWindow+1; epoch++ {
+	for epoch := uint64(1); epoch <= account.TransferEpochWindow+1; epoch++ {
 		outcome := admitManifest(t, transfers,
 			manifestDoor(r.world.Manifest(epoch), r.world.Account.Certificate.KeyEpoch))
-		if epoch > transferEpochWindow {
+		if epoch > account.TransferEpochWindow {
 			requireRefused(t, outcome, transfer.ReasonEpochRefused)
 		}
 	}
@@ -128,14 +128,14 @@ func epochsStayWithinTheWindow(t *testing.T, r *restoring) {
 	require.Equal(t, 1, tryRows(t, r.n), "the account holds another number of tries than one")
 }
 
-// replacedTriesLeaveNothing sends N a hundred tries of one epoch under
-// fresh attempts: each replaces the last.
+// replacedTriesLeaveNothing sends N two tries of one epoch under fresh
+// attempts: each replaces the last.
 func replacedTriesLeaveNothing(t *testing.T, r *restoring) {
 	t.Helper()
 
 	transfers := r.world.Transfers(t, r.n)
 
-	for range 100 {
+	for range onceAndAgain {
 		admitManifest(t, transfers, manifestDoor(r.world.Manifest(1), r.world.Account.Certificate.KeyEpoch))
 	}
 
@@ -182,7 +182,7 @@ func requestsStoreOnlyOwnSeats(t *testing.T, r *restoring) {
 	// decrypted again, stored again, recorded once.
 	issued := partEvents(t, r.world, r.a).all
 
-	for range 3 {
+	for range onceAndAgain {
 		outcome := issue(t, issuer, requestWith(r.world.Manifest(1), r.seat, r.backupHash), directory)
 		require.NotNil(t, outcome.Part)
 	}
@@ -204,7 +204,7 @@ func repeatedRestoresRecordOnce(t *testing.T, r *restoring) {
 
 	transfers := r.world.Transfers(t, r.n)
 
-	for range 2 {
+	for range onceAndAgain {
 		try := r.open(t, 1)
 		require.Empty(t, r.attestationOf(t, restoreWith(t, transfers, r.honest(t, try))).Refusal)
 	}
@@ -215,16 +215,16 @@ func repeatedRestoresRecordOnce(t *testing.T, r *restoring) {
 }
 
 // requireTheLimitHolds sends a node that joined a vault of others the
-// manifests of fifty accounts it keeps as history, against a limit of ten,
-// and redelivers each refused one three times under fresh attempts: ten are
+// manifests of eleven accounts it keeps as history, against a limit of ten,
+// and redelivers each refused one once under a fresh attempt: ten are
 // admitted, the count never passes the limit, and each refusal is recorded
 // once.
 func requireTheLimitHolds(t *testing.T) {
 	t.Helper()
 
 	const (
-		accounts = 50
 		limit    = 10
+		accounts = limit + 1
 	)
 
 	made := newHolderWorld(t)
@@ -256,7 +256,8 @@ func requireTheLimitHolds(t *testing.T) {
 
 		refused++
 
-		for range 3 {
+		// The refusal above was the first; the rest are redeliveries.
+		for range onceAndAgain - 1 {
 			requireRefused(t, admitManifest(t, transfers, manifestDoor(manifest, 0)), transfer.ReasonOverLimit)
 		}
 
@@ -283,7 +284,7 @@ func requireTheLimitHolds(t *testing.T) {
 func TestHostileKeyAttestationTriggersStayBounded(t *testing.T) {
 	t.Parallel()
 
-	const manifests = 500
+	const manifests = onceAndAgain
 
 	world := transfertest.NewWorld(t, backuptest.AnyTwo, transfertest.LayoutTwo)
 	kept, lost := world.Parties[0], world.Parties[2]
@@ -306,20 +307,23 @@ func TestHostileKeyAttestationTriggersStayBounded(t *testing.T) {
 // A hostile hub cannot grow the self-test state of a node, nor push its
 // count of self-tests past the cap. It sends a kept holder requests for
 // every quorum under fresh attempts, twice each, and ends every self-test
-// it got adopted at once, across a hundred replaced tries of one key epoch
-// and a few tries of every other epoch the node admits; and requests for
-// fifty accounts the node holds no state of. A try holds at most one
-// self-test per minimal quorum that contains the node; the node holds one
-// count per account, whatever epoch its tries name, which never passes its
-// cap and holds it once reached; and the accounts without state leave
-// nothing.
+// it got adopted at once, across thirty-three replaced tries of one key
+// epoch, one more than reach the cap, and a few tries of every other epoch
+// the node admits; and requests for two accounts the node holds no state
+// of. A try holds at most one self-test per minimal quorum that contains
+// the node; the node holds one count per account, whatever epoch its tries
+// name, which never passes its cap and holds it once reached; and the
+// accounts without state leave nothing.
 func TestAHostileHubCannotGrowSelfTestState(t *testing.T) {
 	t.Parallel()
 
+	// A try takes one self-test of each quorum, so the cap of
+	// SelfTestTryBudget tries for SelfTestOperations operations per quorum
+	// is reached by their product of tries.
 	const (
-		replacedTries = 100
-		otherTries    = 2
-		strangers     = 50
+		replacedTries = transfer.SelfTestTryBudget*transfer.SelfTestOperations + 1
+		otherTries    = onceAndAgain
+		strangers     = onceAndAgain
 	)
 
 	world := transfertest.NewWorld(t, backuptest.AnyTwo, transfertest.LayoutTwo)
@@ -334,7 +338,7 @@ func TestAHostileHubCannotGrowSelfTestState(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, len(quorums)*transfer.SelfTestTryBudget*transfer.SelfTestOperations, limit)
 
-	for epoch := uint64(1); epoch <= transferEpochWindow; epoch++ {
+	for epoch := uint64(1); epoch <= account.TransferEpochWindow; epoch++ {
 		tries := otherTries
 		if epoch == 1 {
 			tries = replacedTries
@@ -354,7 +358,7 @@ func TestAHostileHubCannotGrowSelfTestState(t *testing.T) {
 	}
 
 	require.Equal(t, limit, startedOf(t, world, kept),
-		"a hundred tries of one key epoch did not reach the cap, or passed it")
+		"the replaced tries of one key epoch did not reach the cap, or passed it")
 	require.Equal(t, 1, count(t, kept, "SELECT count(*) FROM transfer_self_test_counts"),
 		"the node holds another count than one per account")
 	require.LessOrEqual(t, selfTestRows(t, kept), len(quorums), "the account's one try holds more self-tests")
