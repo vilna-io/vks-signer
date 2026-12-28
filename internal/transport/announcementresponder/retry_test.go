@@ -5,6 +5,7 @@ import (
 	"context"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gokern/taskgroup"
@@ -67,26 +68,36 @@ func TestAPanicInARetryPassEndsTheSessionGroupThroughItsResult(t *testing.T) {
 func TestTheRetryStrandPassesWhenDueAndStopsWithItsContext(t *testing.T) {
 	t.Parallel()
 
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
 
-	sess := &session{attached: make(chan workersannouncementresponder.Attachment, 1)}
-	attachment := &countingAttachment{}
-	finished := make(chan error, 1)
+		sess := &session{attached: make(chan workersannouncementresponder.Attachment, 1)}
+		attachment := &countingAttachment{}
+		finished := make(chan error, 1)
 
-	go func() { finished <- sess.retryStrand(ctx) }()
+		go func() { finished <- sess.retryStrand(ctx) }()
 
-	select {
-	case err := <-finished:
-		t.Fatalf("the strand returned before an attachment was published: %v", err)
-	case <-time.After(20 * time.Millisecond):
-	}
+		// An hour of the bubble's clock with nothing attached: the strand
+		// only waits.
+		time.Sleep(time.Hour)
+		synctest.Wait()
 
-	sess.attached <- attachment
+		select {
+		case err := <-finished:
+			t.Fatalf("the strand returned before an attachment was published: %v", err)
+		default:
+		}
 
-	require.Eventually(t, func() bool { return attachment.passes.Load() >= 2 }, 5*time.Second, time.Millisecond,
-		"an attachment that is always due was not passed repeatedly")
+		sess.attached <- attachment
 
-	cancel()
-	require.NoError(t, <-finished)
+		// One pass per Due interval.
+		time.Sleep(2 * attachment.Due())
+		synctest.Wait()
+		require.Equal(t, int64(2), attachment.passes.Load(),
+			"an attachment that is always due was not passed once per interval")
+
+		cancel()
+		require.NoError(t, <-finished)
+	})
 }
