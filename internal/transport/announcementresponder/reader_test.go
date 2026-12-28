@@ -34,39 +34,46 @@ func TestAFrameThisSignerDoesNotKnowIsAnsweredAndTheSessionGoesOn(t *testing.T) 
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			dialer := alwaysOpens()
-			self := newHarness(t, dialer, nil)
-			self.pairings.appear()
-			self.expectSession(t)
+			synctest.Test(t, func(t *testing.T) {
+				dialer := alwaysOpens()
+				self := newHarness(t, dialer, nil)
+				self.pairings.appear()
+				self.expectSession(t)
 
-			self.start(t)
+				self.start(t)
 
-			stream := dialer.stream(t, 0)
-			hello := self.handshake(t, stream)
-			self.awaitStatus(t, announcementresponder.StatusConnected)
+				stream := dialer.stream(t, 0)
+				hello := self.handshake(t, stream)
+				self.awaitStatus(t, announcementresponder.StatusConnected)
 
-			stream.push(t, pairing.HubFrame{Kind: kind})
+				stream.push(t, pairing.HubFrame{Kind: kind})
 
-			answer := awaitFrame(t, stream, isUnsupportedMessage, "the unknown frame was not answered")
-			require.Equal(t, self.identity.meta.SignerID, answer.Error.SignerID)
-			require.Equal(t, hello.SessionGeneration, answer.Error.SessionGeneration)
+				answer := awaitFrame(t, stream, isUnsupportedMessage, "the unknown frame was not answered")
+				require.Equal(t, self.identity.meta.SignerID, answer.Error.SignerID)
+				require.Equal(t, hello.SessionGeneration, answer.Error.SessionGeneration)
 
-			stream.push(t, pairing.HubFrame{
-				Kind: pairing.HubFrameHeartbeat,
-				Heartbeat: &pairing.Heartbeat{
-					SignerID: self.identity.meta.SignerID, SessionGeneration: hello.SessionGeneration,
-					SentAtUnixMs: time.Now().UnixMilli(),
-				},
+				stream.push(t, pairing.HubFrame{
+					Kind: pairing.HubFrameHeartbeat,
+					Heartbeat: &pairing.Heartbeat{
+						SignerID: self.identity.meta.SignerID, SessionGeneration: hello.SessionGeneration,
+						SentAtUnixMs: time.Now().UnixMilli(),
+					},
+				})
+
+				synctest.Wait()
+
+				beats := countFrames(stream, pairing.SignerFrameHeartbeat)
+
+				time.Sleep(self.config.HeartbeatInterval)
+				synctest.Wait()
+				require.Greater(t, countFrames(stream, pairing.SignerFrameHeartbeat), beats,
+					"the session stopped beating after an unknown frame")
+
+				require.Equal(t, 1, countUnsupported(stream), "one unknown frame was answered more than once")
+				require.Equal(t, 1, dialer.callCount(), "an unknown frame ended the session")
+				require.Equal(t, announcementresponder.StatusConnected, self.supervisor.Status())
+				requireStillRunning(t, self)
 			})
-
-			beats := countFrames(stream, pairing.SignerFrameHeartbeat)
-			require.Eventually(t, func() bool { return countFrames(stream, pairing.SignerFrameHeartbeat) > beats },
-				patience, tick/2, "the session stopped beating after an unknown frame")
-
-			require.Equal(t, 1, countUnsupported(stream), "one unknown frame was answered more than once")
-			require.Equal(t, 1, dialer.callCount(), "an unknown frame ended the session")
-			require.Equal(t, announcementresponder.StatusConnected, self.supervisor.Status())
-			requireStillRunning(t, self)
 		})
 	}
 }
@@ -76,24 +83,26 @@ func TestAFrameThisSignerDoesNotKnowIsAnsweredAndTheSessionGoesOn(t *testing.T) 
 func TestEveryUnknownFrameIsAnsweredOnItsOwn(t *testing.T) {
 	t.Parallel()
 
-	dialer := alwaysOpens()
-	self := newHarness(t, dialer, nil)
-	self.pairings.appear()
-	self.expectSession(t)
+	synctest.Test(t, func(t *testing.T) {
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
+		self.pairings.appear()
+		self.expectSession(t)
 
-	self.start(t)
+		self.start(t)
 
-	stream := dialer.stream(t, 0)
-	self.handshake(t, stream)
-	self.awaitStatus(t, announcementresponder.StatusConnected)
+		stream := dialer.stream(t, 0)
+		self.handshake(t, stream)
+		self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	for range 3 {
-		stream.push(t, pairing.HubFrame{Kind: pairing.HubFrameUnknown})
-	}
+		for range 3 {
+			stream.push(t, pairing.HubFrame{Kind: pairing.HubFrameUnknown})
+		}
 
-	require.Eventually(t, func() bool { return countUnsupported(stream) == 3 },
-		patience, tick/2, "the unknown frames were answered %d times", countUnsupported(stream))
-	requireStillRunning(t, self)
+		synctest.Wait()
+		require.Equal(t, 3, countUnsupported(stream), "the unknown frames were not each answered once")
+		requireStillRunning(t, self)
+	})
 }
 
 // A protocol error this signer does not act on -- an UNSUPPORTED_MESSAGE, a
@@ -132,24 +141,27 @@ func TestAProtocolErrorThisSignerDoesNotActOnLeavesTheSessionRunning(t *testing.
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			dialer := alwaysOpens()
-			self := newHarness(t, dialer, nil)
-			self.pairings.appear()
-			self.expectMaybeSessions(t)
+			synctest.Test(t, func(t *testing.T) {
+				dialer := alwaysOpens()
+				self := newHarness(t, dialer, nil)
+				self.pairings.appear()
+				self.expectMaybeSessions(t)
 
-			self.start(t)
+				self.start(t)
 
-			stream := dialer.stream(t, 0)
-			self.handshake(t, stream)
-			self.awaitStatus(t, announcementresponder.StatusConnected)
+				stream := dialer.stream(t, 0)
+				self.handshake(t, stream)
+				self.awaitStatus(t, announcementresponder.StatusConnected)
 
-			send(t, stream)
+				send(t, stream)
 
-			require.Never(t, func() bool { return countFrames(stream, pairing.SignerFrameError) > 0 },
-				20*tick, tick, "a protocol error was answered with a protocol error")
-			require.Equal(t, 1, dialer.callCount(), "a protocol error this signer does not act on ended the session")
-			require.Equal(t, announcementresponder.StatusConnected, self.supervisor.Status())
-			requireStillRunning(t, self)
+				require.Never(t, func() bool { return countFrames(stream, pairing.SignerFrameError) > 0 },
+					20*tick, tick, "a protocol error was answered with a protocol error")
+				require.Equal(t, 1, dialer.callCount(),
+					"a protocol error this signer does not act on ended the session")
+				require.Equal(t, announcementresponder.StatusConnected, self.supervisor.Status())
+				requireStillRunning(t, self)
+			})
 		})
 	}
 }
@@ -159,32 +171,34 @@ func TestAProtocolErrorThisSignerDoesNotActOnLeavesTheSessionRunning(t *testing.
 //
 //nolint:paralleltest // swaps the global zerolog writer.
 func TestAnUnknownCodeIsLoggedByItsNumber(t *testing.T) {
-	var logs syncBuffer
+	synctest.Test(t, func(t *testing.T) {
+		var logs syncBuffer
 
-	previous := log.Logger
-	log.Logger = zerolog.New(&logs)
+		previous := log.Logger
+		log.Logger = zerolog.New(&logs)
 
-	t.Cleanup(func() { log.Logger = previous })
+		t.Cleanup(func() { log.Logger = previous })
 
-	dialer := alwaysOpens()
-	self := newHarness(t, dialer, nil)
-	self.pairings.appear()
-	self.expectSession(t)
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
+		self.pairings.appear()
+		self.expectSession(t)
 
-	self.start(t)
+		self.start(t)
 
-	stream := dialer.stream(t, 0)
-	self.handshake(t, stream)
-	self.awaitStatus(t, announcementresponder.StatusConnected)
+		stream := dialer.stream(t, 0)
+		self.handshake(t, stream)
+		self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	stream.push(t, pairing.HubFrame{
-		Kind:  pairing.HubFrameError,
-		Error: &pairing.ProtocolError{Code: pairing.ErrorCode(99), Message: "peer-chosen text"},
+		stream.push(t, pairing.HubFrame{
+			Kind:  pairing.HubFrameError,
+			Error: &pairing.ProtocolError{Code: pairing.ErrorCode(99), Message: "peer-chosen text"},
+		})
+
+		synctest.Wait()
+		require.Contains(t, logs.String(), `"code":99`, "the unknown code was not logged by its number")
+		require.NotContains(t, logs.String(), "peer-chosen text")
 	})
-
-	require.Eventually(t, func() bool { return strings.Contains(logs.String(), `"code":99`) },
-		patience, tick/2, "the unknown code was not logged by its number")
-	require.NotContains(t, logs.String(), "peer-chosen text")
 }
 
 // Before the handshake completes, only the Hub's hello or its refusal of
@@ -225,24 +239,27 @@ func TestAnyOtherFrameBeforeTheHandshakeEndsOnlyTheAttempt(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			dialer := alwaysOpens()
-			self := newHarness(t, dialer, nil)
-			self.pairings.appear()
-			self.expectMaybeSessions(t)
+			synctest.Test(t, func(t *testing.T) {
+				dialer := alwaysOpens()
+				self := newHarness(t, dialer, nil)
+				self.pairings.appear()
+				self.expectMaybeSessions(t)
 
-			self.start(t)
+				self.start(t)
 
-			stream := dialer.stream(t, 0)
-			self.awaitHello(t, stream)
+				stream := dialer.stream(t, 0)
+				self.awaitHello(t, stream)
 
-			send(t, stream)
+				send(t, stream)
 
-			require.Eventually(t, func() bool { return dialer.callCount() >= 2 },
-				patience, tick/2, "the attempt was not given up and retried")
-			require.Zero(t, countFrames(stream, pairing.SignerFrameError),
-				"a frame before the handshake was answered")
-			require.Empty(t, self.support.recorded(), "an attempt that never shook hands recorded an answer")
-			requireStillRunning(t, self)
+				time.Sleep(self.config.BackoffMax)
+				synctest.Wait()
+				require.GreaterOrEqual(t, dialer.callCount(), 2, "the attempt was not given up and retried")
+				require.Zero(t, countFrames(stream, pairing.SignerFrameError),
+					"a frame before the handshake was answered")
+				require.Empty(t, self.support.recorded(), "an attempt that never shook hands recorded an answer")
+				requireStillRunning(t, self)
+			})
 		})
 	}
 }
@@ -268,32 +285,48 @@ func TestASessionThatEndsAtOnceDoesNotResetTheBackoff(t *testing.T) {
 
 		const quick = 5
 
+		// The delay before dial n is drawn from the top half of the step
+		// tick * 2^(n-1), so each dial has happened once its step passed.
+		// Reset after every session, each delay would be at most one tick.
+		redial := func(index int) *fakeStream {
+			if index > 0 {
+				time.Sleep(min(self.config.BackoffInitial<<(index-1), self.config.BackoffMax))
+			}
+
+			return dialer.stream(t, index)
+		}
+
+		var closed time.Time
+
 		for index := range quick {
-			stream := dialer.stream(t, index)
+			stream := redial(index)
 			self.handshake(t, stream)
 			synctest.Wait()
+
+			closed = time.Now()
 			require.NoError(t, stream.Close())
 		}
 
-		// The delay before dial n is drawn from the top half of the step
-		// tick * 2^(n-1). Reset after every session, each delay would be at
-		// most one tick.
-		stream := dialer.stream(t, quick)
+		stream := redial(quick)
 
-		gap := dialer.gap(quick-1, quick)
-		require.GreaterOrEqual(t, gap, 8*tick,
-			"a session that ended at once reset the backoff (the last delay was %s)", gap)
+		// The delay is from the end of the last quick session to the next
+		// dial: on the bubble's clock the test's own wait for each dial sits
+		// between that dial and the close of its session.
+		delay := dialer.dialedAt(quick).Sub(closed)
+		require.GreaterOrEqual(t, delay, 8*tick,
+			"a session that ended at once reset the backoff (the last delay was %s)", delay)
 
 		// A session that lasted the heartbeat interval does reset it.
 		self.handshake(t, stream)
 		time.Sleep(10 * tick)
 
-		closed := time.Now()
+		closed = time.Now()
 		require.NoError(t, stream.Close())
 
+		time.Sleep(self.config.BackoffInitial)
 		dialer.stream(t, quick+1)
 
-		delay := dialer.dialedAt(quick + 1).Sub(closed)
+		delay = dialer.dialedAt(quick + 1).Sub(closed)
 		require.LessOrEqual(t, delay, tick,
 			"a session that lasted a heartbeat interval did not reset the backoff (the delay was %s)", delay)
 	})
@@ -357,20 +390,22 @@ func TestARefusingCodeBeforeTheHandshakeIsLoggedWithAHint(t *testing.T) {
 		t.Run(code.String(), func(t *testing.T) {
 			logs := captureLogs(t)
 
-			dialer := alwaysOpens()
-			self := newHarness(t, dialer, nil)
-			self.pairings.appear()
-			self.expectMaybeSessions(t)
+			synctest.Test(t, func(t *testing.T) {
+				dialer := alwaysOpens()
+				self := newHarness(t, dialer, nil)
+				self.pairings.appear()
+				self.expectMaybeSessions(t)
 
-			self.start(t)
+				self.start(t)
 
-			stream := dialer.stream(t, 0)
-			self.awaitHello(t, stream)
-			stream.push(t, pairing.HubFrame{Kind: pairing.HubFrameError, Error: &pairing.ProtocolError{Code: code}})
+				stream := dialer.stream(t, 0)
+				self.awaitHello(t, stream)
+				stream.push(t, pairing.HubFrame{Kind: pairing.HubFrameError, Error: &pairing.ProtocolError{Code: code}})
 
-			dialer.stream(t, 1)
-			requireStillRunning(t, self)
-			requireErrorLine(t, logs, hint)
+				self.redialed(t, 1)
+				requireStillRunning(t, self)
+				requireErrorLine(t, logs, hint)
+			})
 		})
 	}
 }
@@ -386,54 +421,57 @@ func TestProtocolErrorsThisSignerDoesNotActOnAreLoggedWithinABudget(t *testing.T
 		t.Run(code.String(), func(t *testing.T) {
 			logs := captureLogs(t)
 
-			dialer := alwaysOpens()
-			self := newHarness(t, dialer, nil)
-			self.pairings.appear()
-			self.expectSession(t)
+			synctest.Test(t, func(t *testing.T) {
+				dialer := alwaysOpens()
+				self := newHarness(t, dialer, nil)
+				self.pairings.appear()
+				self.expectSession(t)
 
-			self.start(t)
+				self.start(t)
 
-			stream := dialer.stream(t, 0)
-			self.handshake(t, stream)
-			self.awaitStatus(t, announcementresponder.StatusConnected)
+				stream := dialer.stream(t, 0)
+				self.handshake(t, stream)
+				self.awaitStatus(t, announcementresponder.StatusConnected)
 
-			attempt := ids.AttemptID(uuid.New())
-			account := ids.AccountID(uuid.New())
+				attempt := ids.AttemptID(uuid.New())
+				account := ids.AccountID(uuid.New())
 
-			const sent = 40
-			for range sent {
-				stream.push(t, pairing.HubFrame{
-					Kind:  pairing.HubFrameError,
-					Error: &pairing.ProtocolError{Code: code, AttemptID: attempt, AccountID: account},
-				})
-			}
-
-			// A heartbeat after them: once it is read, every error before it
-			// was handled.
-			stream.push(t, pairing.HubFrame{Kind: pairing.HubFrameHeartbeat, Heartbeat: &pairing.Heartbeat{
-				SignerID: self.identity.meta.SignerID, SessionGeneration: 8,
-			}})
-			require.Eventually(t, func() bool { return len(stream.inbound) == 0 }, patience, tick/2)
-			time.Sleep(5 * tick)
-
-			wantCode := fmt.Sprintf(`"code":%d`, uint32(code))
-			lines := 0
-
-			for line := range strings.SplitSeq(logs.String(), "\n") {
-				if !strings.Contains(line, wantCode) {
-					continue
+				const sent = 40
+				for range sent {
+					stream.push(t, pairing.HubFrame{
+						Kind:  pairing.HubFrameError,
+						Error: &pairing.ProtocolError{Code: code, AttemptID: attempt, AccountID: account},
+					})
 				}
 
-				lines++
+				// A heartbeat after them: once it is read, every error before it
+				// was handled.
+				stream.push(t, pairing.HubFrame{Kind: pairing.HubFrameHeartbeat, Heartbeat: &pairing.Heartbeat{
+					SignerID: self.identity.meta.SignerID, SessionGeneration: 8,
+				}})
+				synctest.Wait()
+				require.Empty(t, stream.inbound)
+				time.Sleep(5 * tick)
 
-				require.Contains(t, line, `"frame":"error"`)
-				require.NotContains(t, line, attempt.String(), "a peer identifier reached the log")
-				require.NotContains(t, line, account.String(), "a peer identifier reached the log")
-			}
+				wantCode := fmt.Sprintf(`"code":%d`, uint32(code))
+				lines := 0
 
-			require.Positive(t, lines, "the code was not logged at all")
-			require.Less(t, lines, sent, "every protocol error earned its own log line")
-			requireStillRunning(t, self)
+				for line := range strings.SplitSeq(logs.String(), "\n") {
+					if !strings.Contains(line, wantCode) {
+						continue
+					}
+
+					lines++
+
+					require.Contains(t, line, `"frame":"error"`)
+					require.NotContains(t, line, attempt.String(), "a peer identifier reached the log")
+					require.NotContains(t, line, account.String(), "a peer identifier reached the log")
+				}
+
+				require.Positive(t, lines, "the code was not logged at all")
+				require.Less(t, lines, sent, "every protocol error earned its own log line")
+				requireStillRunning(t, self)
+			})
 		})
 	}
 }

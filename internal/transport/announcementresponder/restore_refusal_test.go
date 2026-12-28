@@ -157,6 +157,7 @@ func connectedWithReactions(
 		Announcement: announcement,
 	}, nil)
 
+	session.outsideTheBubble()
 	session.start(t)
 	relay.AwaitConnection(t)
 

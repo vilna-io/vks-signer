@@ -2,7 +2,7 @@ package announcementresponder_test
 
 import (
 	"testing"
-	"time"
+	"testing/synctest"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/mock"
@@ -11,7 +11,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/testutil/sessiontest"
-	"github.com/vilna-io/vks-signer/internal/testutil/waittest"
 	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
 	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
 )
@@ -27,38 +26,40 @@ import (
 func TestAnAdmittedEnvelopeIsAcknowledgedOnTheWire(t *testing.T) {
 	t.Parallel()
 
-	dialer := alwaysOpens()
-	self := newHarness(t, dialer, nil)
-	self.pairings.appear()
+	synctest.Test(t, func(t *testing.T) {
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
+		self.pairings.appear()
 
-	message := ids.MessageID(uuid.New())
-	attempt := ids.AttemptID(uuid.New())
+		message := ids.MessageID(uuid.New())
+		attempt := ids.AttemptID(uuid.New())
 
-	answer := &pairing.SignerFrame{
-		Kind:          pairing.SignerFrameRelayAccepted,
-		RelayAccepted: &pairing.RelayReceipt{MessageID: message, AttemptID: attempt},
-	}
-	envelope := pairing.Envelope{MessageID: ids.MessageID(uuid.New()), Sequence: 1}
-	delivered := self.relayDeliveries(t, envelope, answer)
-	self.expectSession(t)
+		answer := &pairing.SignerFrame{
+			Kind:          pairing.SignerFrameRelayAccepted,
+			RelayAccepted: &pairing.RelayReceipt{MessageID: message, AttemptID: attempt},
+		}
+		envelope := pairing.Envelope{MessageID: ids.MessageID(uuid.New()), Sequence: 1}
+		delivered := self.relayDeliveries(t, envelope, answer)
+		self.expectSession(t)
 
-	self.start(t)
+		self.start(t)
 
-	stream := dialer.stream(t, 0)
-	self.handshake(t, stream)
-	self.awaitStatus(t, announcementresponder.StatusConnected)
+		stream := dialer.stream(t, 0)
+		self.handshake(t, stream)
+		self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	stream.push(t, pairing.HubFrame{Kind: pairing.HubFrameEnvelope, Envelope: &envelope})
+		stream.push(t, pairing.HubFrame{Kind: pairing.HubFrameEnvelope, Envelope: &envelope})
 
-	waittest.Within(t, delivered, patience, "the envelope was never delivered")
+		takeSettled(t, delivered, "the envelope was never delivered")
 
-	accepted := awaitFrame(t, stream, func(frame pairing.SignerFrame) bool {
-		return frame.Kind == pairing.SignerFrameRelayAccepted
-	}, "an admitted envelope was never acknowledged")
+		accepted := awaitFrame(t, stream, func(frame pairing.SignerFrame) bool {
+			return frame.Kind == pairing.SignerFrameRelayAccepted
+		}, "an admitted envelope was never acknowledged")
 
-	require.Equal(t, message, accepted.RelayAccepted.MessageID)
-	require.Equal(t, attempt, accepted.RelayAccepted.AttemptID,
-		"an acknowledgement naming the wrong attempt completes nothing on the Hub")
+		require.Equal(t, message, accepted.RelayAccepted.MessageID)
+		require.Equal(t, attempt, accepted.RelayAccepted.AttemptID,
+			"an acknowledgement naming the wrong attempt completes nothing on the Hub")
+	})
 }
 
 // A relay refusal carries this session's own identity, exactly as a control
@@ -67,40 +68,42 @@ func TestAnAdmittedEnvelopeIsAcknowledgedOnTheWire(t *testing.T) {
 func TestARelayRefusalCarriesThisSessionsIdentity(t *testing.T) {
 	t.Parallel()
 
-	dialer := alwaysOpens()
-	self := newHarness(t, dialer, nil)
-	self.pairings.appear()
+	synctest.Test(t, func(t *testing.T) {
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
+		self.pairings.appear()
 
-	attempt := ids.AttemptID(uuid.New())
+		attempt := ids.AttemptID(uuid.New())
 
-	answer := &pairing.SignerFrame{
-		Kind: pairing.SignerFrameError,
-		Error: &pairing.ProtocolError{
-			Code: pairing.ErrorEnvelopeReplay, Message: "this message id already arrived",
-			AttemptID: attempt,
-		},
-	}
-	envelope := pairing.Envelope{MessageID: ids.MessageID(uuid.New()), Sequence: 1}
-	delivered := self.relayDeliveries(t, envelope, answer)
-	self.expectSession(t)
+		answer := &pairing.SignerFrame{
+			Kind: pairing.SignerFrameError,
+			Error: &pairing.ProtocolError{
+				Code: pairing.ErrorEnvelopeReplay, Message: "this message id already arrived",
+				AttemptID: attempt,
+			},
+		}
+		envelope := pairing.Envelope{MessageID: ids.MessageID(uuid.New()), Sequence: 1}
+		delivered := self.relayDeliveries(t, envelope, answer)
+		self.expectSession(t)
 
-	self.start(t)
+		self.start(t)
 
-	stream := dialer.stream(t, 0)
-	self.handshake(t, stream)
-	self.awaitStatus(t, announcementresponder.StatusConnected)
+		stream := dialer.stream(t, 0)
+		self.handshake(t, stream)
+		self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	stream.push(t, pairing.HubFrame{Kind: pairing.HubFrameEnvelope, Envelope: &envelope})
+		stream.push(t, pairing.HubFrame{Kind: pairing.HubFrameEnvelope, Envelope: &envelope})
 
-	waittest.Within(t, delivered, patience, "the envelope was never delivered")
+		takeSettled(t, delivered, "the envelope was never delivered")
 
-	refusal := awaitFrame(t, stream, func(frame pairing.SignerFrame) bool {
-		return frame.Kind == pairing.SignerFrameError && frame.Error.Code == pairing.ErrorEnvelopeReplay
-	}, "a relay refusal never reached the Hub")
+		refusal := awaitFrame(t, stream, func(frame pairing.SignerFrame) bool {
+			return frame.Kind == pairing.SignerFrameError && frame.Error.Code == pairing.ErrorEnvelopeReplay
+		}, "a relay refusal never reached the Hub")
 
-	require.Equal(t, attempt, refusal.Error.AttemptID)
-	require.Equal(t, self.identity.meta.SignerID, refusal.Error.SignerID, "the refusal names no signer")
-	require.NotZero(t, refusal.Error.SessionGeneration, "the refusal names no session generation")
+		require.Equal(t, attempt, refusal.Error.AttemptID)
+		require.Equal(t, self.identity.meta.SignerID, refusal.Error.SignerID, "the refusal names no signer")
+		require.NotZero(t, refusal.Error.SessionGeneration, "the refusal names no session generation")
+	})
 }
 
 // A relay reaction that answers nothing sends nothing. That silence is the
@@ -110,34 +113,36 @@ func TestARelayRefusalCarriesThisSessionsIdentity(t *testing.T) {
 func TestASilentRelayReactionAcknowledgesNothing(t *testing.T) {
 	t.Parallel()
 
-	dialer := alwaysOpens()
-	self := newHarness(t, dialer, nil)
-	self.pairings.appear()
+	synctest.Test(t, func(t *testing.T) {
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
+		self.pairings.appear()
 
-	envelope := pairing.Envelope{MessageID: ids.MessageID(uuid.New()), Sequence: 1}
-	delivered := self.relayDeliveries(t, envelope, nil)
-	self.expectSession(t)
+		envelope := pairing.Envelope{MessageID: ids.MessageID(uuid.New()), Sequence: 1}
+		delivered := self.relayDeliveries(t, envelope, nil)
+		self.expectSession(t)
 
-	self.start(t)
+		self.start(t)
 
-	stream := dialer.stream(t, 0)
-	self.handshake(t, stream)
-	self.awaitStatus(t, announcementresponder.StatusConnected)
+		stream := dialer.stream(t, 0)
+		self.handshake(t, stream)
+		self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	stream.push(t, pairing.HubFrame{Kind: pairing.HubFrameEnvelope, Envelope: &envelope})
+		stream.push(t, pairing.HubFrame{Kind: pairing.HubFrameEnvelope, Envelope: &envelope})
 
-	waittest.Within(t, delivered, patience, "the envelope was never delivered")
+		takeSettled(t, delivered, "the envelope was never delivered")
 
-	// Long enough for a frame to have been written if one were going to be.
-	require.Never(t, func() bool {
-		for _, frame := range stream.written() {
-			if frame.Kind == pairing.SignerFrameRelayAccepted || frame.Kind == pairing.SignerFrameError {
-				return true
+		// Long enough for a frame to have been written if one were going to be.
+		require.Never(t, func() bool {
+			for _, frame := range stream.written() {
+				if frame.Kind == pairing.SignerFrameRelayAccepted || frame.Kind == pairing.SignerFrameError {
+					return true
+				}
 			}
-		}
 
-		return false
-	}, tick*4, tick/2, "a silent relay reaction still answered the Hub")
+			return false
+		}, tick*4, tick/2, "a silent relay reaction still answered the Hub")
+	})
 }
 
 // The session is published to the relay plane for its own life and no longer.
@@ -149,37 +154,35 @@ func TestASilentRelayReactionAcknowledgesNothing(t *testing.T) {
 func TestTheSessionIsPublishedToTheRelayPlaneForItsOwnLifeOnly(t *testing.T) {
 	t.Parallel()
 
-	dialer := alwaysOpens()
-	self := newHarness(t, dialer, nil)
-	self.pairings.appear()
+	synctest.Test(t, func(t *testing.T) {
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
+		self.pairings.appear()
 
-	// This test pins the attach/withdraw pair itself, so it arms its own
-	// expectation rather than the harness's session count: one publication,
-	// whose withdrawal is an event the test can wait on.
-	attached := make(chan workersannouncementresponder.Link, 1)
-	withdrawn := make(chan struct{}, 1)
-	self.mpc.EXPECT().Attach(mock.Anything).
-		Run(func(link workersannouncementresponder.Link) { attached <- link }).
-		Return(sessiontest.IdleAttachment{Withdrawn: func() { withdrawn <- struct{}{} }}).Once()
+		// This test pins the attach/withdraw pair itself, so it arms its own
+		// expectation rather than the harness's session count: one publication,
+		// whose withdrawal is an event the test can wait on.
+		attached := make(chan workersannouncementresponder.Link, 1)
+		withdrawn := make(chan struct{}, 1)
+		self.mpc.EXPECT().Attach(mock.Anything).
+			Run(func(link workersannouncementresponder.Link) { attached <- link }).
+			Return(sessiontest.IdleAttachment{Withdrawn: func() { withdrawn <- struct{}{} }}).Once()
 
-	self.start(t)
+		self.start(t)
 
-	stream := dialer.stream(t, 0)
-	self.handshake(t, stream)
-	self.awaitStatus(t, announcementresponder.StatusConnected)
+		stream := dialer.stream(t, 0)
+		self.handshake(t, stream)
+		self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	published := <-attached
-	require.NotNil(t, published.Send, "the published session carries no outbound path")
-	require.NotNil(t, published.Directory, "the published session carries no directory")
-	require.Empty(t, withdrawn, "the session was withdrawn while it was still live")
+		published := <-attached
+		require.NotNil(t, published.Send, "the published session carries no outbound path")
+		require.NotNil(t, published.Directory, "the published session carries no directory")
+		require.Empty(t, withdrawn, "the session was withdrawn while it was still live")
 
-	_ = self.stop(t)
+		_ = self.stop(t)
 
-	select {
-	case <-withdrawn:
-	case <-time.After(patience):
-		t.Fatal("the ended session was never withdrawn from the relay plane")
-	}
+		takeSettled(t, withdrawn, "the ended session was never withdrawn from the relay plane")
+	})
 }
 
 // Directory lookup must use the session's existing gRPC channel rather than
@@ -187,26 +190,28 @@ func TestTheSessionIsPublishedToTheRelayPlaneForItsOwnLifeOnly(t *testing.T) {
 func TestThePublishedDirectoryIsThisSessionsOwnChannel(t *testing.T) {
 	t.Parallel()
 
-	dialer := alwaysOpens()
-	self := newHarness(t, dialer, nil)
-	self.pairings.appear()
+	synctest.Test(t, func(t *testing.T) {
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
+		self.pairings.appear()
 
-	attached := make(chan workersannouncementresponder.Link, 1)
-	self.mpc.EXPECT().Attach(mock.Anything).
-		Run(func(link workersannouncementresponder.Link) { attached <- link }).
-		Return(sessiontest.IdleAttachment{Withdrawn: nil}).Once()
+		attached := make(chan workersannouncementresponder.Link, 1)
+		self.mpc.EXPECT().Attach(mock.Anything).
+			Run(func(link workersannouncementresponder.Link) { attached <- link }).
+			Return(sessiontest.IdleAttachment{Withdrawn: nil}).Once()
 
-	self.start(t)
+		self.start(t)
 
-	stream := dialer.stream(t, 0)
-	self.handshake(t, stream)
-	self.awaitStatus(t, announcementresponder.StatusConnected)
+		stream := dialer.stream(t, 0)
+		self.handshake(t, stream)
+		self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	peer := ids.SignerID(uuid.New())
+		peer := ids.SignerID(uuid.New())
 
-	_, err := (<-attached).Directory.ResolveSigners(t.Context(), []ids.SignerID{peer})
-	require.NoError(t, err)
+		_, err := (<-attached).Directory.ResolveSigners(t.Context(), []ids.SignerID{peer})
+		require.NoError(t, err)
 
-	require.Equal(t, [][]ids.SignerID{{peer}}, stream.resolvedIdentities(),
-		"the lookup did not run on this session's own channel")
+		require.Equal(t, [][]ids.SignerID{{peer}}, stream.resolvedIdentities(),
+			"the lookup did not run on this session's own channel")
+	})
 }

@@ -21,7 +21,6 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
-	"github.com/vilna-io/vks-signer/internal/testutil/waittest"
 	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
 )
 
@@ -87,41 +86,43 @@ func (s refusalShape) frame(t *testing.T) pairing.HubFrame {
 func TestAnAcceptedHelloRecordsTheHubsAnswerBeforeServing(t *testing.T) {
 	t.Parallel()
 
-	dialer := alwaysOpens()
-	self := newHarness(t, dialer, nil)
-	self.pairings.appear()
-	attached := self.expectSession(t)
+	synctest.Test(t, func(t *testing.T) {
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
+		self.pairings.appear()
+		attached := self.expectSession(t)
 
-	self.start(t)
+		self.start(t)
 
-	stream := dialer.stream(t, 0)
-	hello := self.awaitHello(t, stream)
+		stream := dialer.stream(t, 0)
+		hello := self.awaitHello(t, stream)
 
-	shape := self.hub.hello(self.identity.meta.SignerID, hello.HubNonce)
-	shape.hubRelease = support.Release{Major: 1, Minor: 4, Patch: 0}
-	shape.status = support.Status{
-		State:                support.StateUpdateAvailable,
-		LatestRelease:        support.Release{Major: 0, Minor: 11, Patch: 3},
-		SupportedUntilUnixMs: 1_800_000_000_000,
-		UpdateRequired:       true,
-		Reason:               support.ReasonPatchRequired,
-		Detail:               "apply 0.10.3",
-	}
-	stream.push(t, helloFrame(shape.sign(t)))
+		shape := self.hub.hello(self.identity.meta.SignerID, hello.HubNonce)
+		shape.hubRelease = support.Release{Major: 1, Minor: 4, Patch: 0}
+		shape.status = support.Status{
+			State:                support.StateUpdateAvailable,
+			LatestRelease:        support.Release{Major: 0, Minor: 11, Patch: 3},
+			SupportedUntilUnixMs: 1_800_000_000_000,
+			UpdateRequired:       true,
+			Reason:               support.ReasonPatchRequired,
+			Detail:               "apply 0.10.3",
+		}
+		stream.push(t, helloFrame(shape.sign(t)))
 
-	self.awaitStatus(t, announcementresponder.StatusConnected)
+		self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	// Read without waiting: CONNECTED is published after the record.
-	records := self.support.recorded()
-	require.Len(t, records, 1)
-	require.Equal(t, self.hub.id, records[0].hubID)
-	require.Equal(t, testAnnouncement(), records[0].announcement)
-	require.Nil(t, records[0].answer.Refusal)
-	require.Equal(t, &pairing.SupportAdmission{HubRelease: shape.hubRelease, Status: shape.status},
-		records[0].answer.Admission)
-	require.False(t, records[0].answer.ObservedAt.IsZero())
+		// Read without waiting: CONNECTED is published after the record.
+		records := self.support.recorded()
+		require.Len(t, records, 1)
+		require.Equal(t, self.hub.id, records[0].hubID)
+		require.Equal(t, testAnnouncement(), records[0].announcement)
+		require.Nil(t, records[0].answer.Refusal)
+		require.Equal(t, &pairing.SupportAdmission{HubRelease: shape.hubRelease, Status: shape.status},
+			records[0].answer.Admission)
+		require.False(t, records[0].answer.ObservedAt.IsZero())
 
-	waittest.Within(t, attached, patience, "the connected session never started serving")
+		takeSettled(t, attached, "the connected session never started serving")
+	})
 }
 
 // The record is for the operator; the session is the signer's work. A record
@@ -129,24 +130,28 @@ func TestAnAcceptedHelloRecordsTheHubsAnswerBeforeServing(t *testing.T) {
 func TestASupportRecordThatFailsDoesNotEndTheSession(t *testing.T) {
 	t.Parallel()
 
-	dialer := alwaysOpens()
-	self := newHarness(t, dialer, nil)
-	self.pairings.appear()
-	self.expectSession(t)
-	self.support.fail(errors.New("the database is away"))
+	synctest.Test(t, func(t *testing.T) {
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
+		self.pairings.appear()
+		self.expectSession(t)
+		self.support.fail(errors.New("the database is away"))
 
-	self.start(t)
+		self.start(t)
 
-	stream := dialer.stream(t, 0)
-	self.handshake(t, stream)
-	self.awaitStatus(t, announcementresponder.StatusConnected)
+		stream := dialer.stream(t, 0)
+		self.handshake(t, stream)
+		self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	// Heartbeats are the session serving; a few of them is a session that
-	// outlived its failed record.
-	require.Eventually(t, func() bool { return heartbeatsOn(stream) >= 3 },
-		patience, tick/2, "the session stopped serving after its support record failed")
-	require.Equal(t, 1, dialer.callCount(), "a failed support record ended the session")
-	require.Empty(t, self.support.recorded())
+		// Heartbeats are the session serving; a few of them is a session that
+		// outlived its failed record.
+		time.Sleep(3 * self.config.HeartbeatInterval)
+		synctest.Wait()
+		require.GreaterOrEqual(t, heartbeatsOn(stream), 3,
+			"the session stopped serving after its support record failed")
+		require.Equal(t, 1, dialer.callCount(), "a failed support record ended the session")
+		require.Empty(t, self.support.recorded())
+	})
 }
 
 // A refusal that verifies is recorded, the process stays up, and the next
@@ -272,7 +277,7 @@ func TestAnAdmissionAfterARefusalIsWhatStaysRecorded(t *testing.T) {
 		synctest.Wait()
 		time.Sleep(self.config.HubRefusedRetry)
 
-		self.handshake(t, dialer.stream(t, 1))
+		self.handshake(t, self.redialed(t, 1))
 		self.awaitStatus(t, announcementresponder.StatusConnected)
 
 		records := self.support.recorded()
@@ -312,7 +317,7 @@ func refusalLines(t *testing.T, logs string) []map[string]any {
 // could not read -- is one failed attempt: nothing is recorded, the signer
 // reconnects at the ordinary backoff, and the process stays up. The refused
 // interval in this suite is an hour, so a forged refusal taken for a real one
-// would never reconnect inside the patience below.
+// would never reconnect inside the ordinary backoff below.
 func TestARefusalThatDoesNotVerifyIsAnOrdinaryFailedAttempt(t *testing.T) {
 	t.Parallel()
 
@@ -346,6 +351,29 @@ func TestARefusalThatDoesNotVerifyIsAnOrdinaryFailedAttempt(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
+			synctest.Test(t, func(t *testing.T) {
+				dialer := alwaysOpens()
+				self := newHarness(t, dialer, nil)
+				self.pairings.appear()
+
+				self.start(t)
+
+				stream := dialer.stream(t, 0)
+				hello := self.awaitHello(t, stream)
+
+				shape := self.hub.refusal(self.identity.meta.SignerID, hello.HubNonce)
+				tc.mutate(&shape)
+				stream.push(t, shape.frame(t))
+
+				requireOrdinaryFailure(t, self, dialer)
+			})
+		})
+	}
+
+	t.Run("that the adapter could not read", func(t *testing.T) {
+		t.Parallel()
+
+		synctest.Test(t, func(t *testing.T) {
 			dialer := alwaysOpens()
 			self := newHarness(t, dialer, nil)
 			self.pairings.appear()
@@ -353,32 +381,13 @@ func TestARefusalThatDoesNotVerifyIsAnOrdinaryFailedAttempt(t *testing.T) {
 			self.start(t)
 
 			stream := dialer.stream(t, 0)
-			hello := self.awaitHello(t, stream)
+			self.awaitHello(t, stream)
 
-			shape := self.hub.refusal(self.identity.meta.SignerID, hello.HubNonce)
-			tc.mutate(&shape)
-			stream.push(t, shape.frame(t))
+			stream.failNextRead(pairing.HubFrame{Kind: pairing.HubFrameUpdateRequired},
+				werr.Wrapf(pairing.ErrUndecodableFrame, "the Hub's refusal violates the protobuf contract"))
 
 			requireOrdinaryFailure(t, self, dialer)
 		})
-	}
-
-	t.Run("that the adapter could not read", func(t *testing.T) {
-		t.Parallel()
-
-		dialer := alwaysOpens()
-		self := newHarness(t, dialer, nil)
-		self.pairings.appear()
-
-		self.start(t)
-
-		stream := dialer.stream(t, 0)
-		self.awaitHello(t, stream)
-
-		stream.failNextRead(pairing.HubFrame{Kind: pairing.HubFrameUpdateRequired},
-			werr.Wrapf(pairing.ErrUndecodableFrame, "the Hub's refusal violates the protobuf contract"))
-
-		requireOrdinaryFailure(t, self, dialer)
 	})
 }
 
@@ -387,8 +396,11 @@ func TestARefusalThatDoesNotVerifyIsAnOrdinaryFailedAttempt(t *testing.T) {
 func requireOrdinaryFailure(t *testing.T, self *harness, dialer *fakeDialer) {
 	t.Helper()
 
-	require.Eventually(t, func() bool { return dialer.callCount() >= 2 },
-		patience, tick/2, "an unverified refusal was not retried at the ordinary backoff")
+	// The ordinary backoff is at most BackoffMax; the refused interval is an
+	// hour.
+	time.Sleep(self.config.BackoffMax)
+	synctest.Wait()
+	require.GreaterOrEqual(t, dialer.callCount(), 2, "an unverified refusal was not retried at the ordinary backoff")
 	require.Empty(t, self.support.recorded(), "an unverified refusal was recorded")
 
 	select {
@@ -413,28 +425,30 @@ func TestASupportStateThisBuildDoesNotNameIsReadAsUnknown(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			dialer := alwaysOpens()
-			self := newHarness(t, dialer, nil)
-			self.pairings.appear()
-			attached := self.expectSession(t)
+			synctest.Test(t, func(t *testing.T) {
+				dialer := alwaysOpens()
+				self := newHarness(t, dialer, nil)
+				self.pairings.appear()
+				attached := self.expectSession(t)
 
-			self.start(t)
+				self.start(t)
 
-			stream := dialer.stream(t, 0)
-			hello := self.awaitHello(t, stream)
+				stream := dialer.stream(t, 0)
+				hello := self.awaitHello(t, stream)
 
-			shape := self.hub.hello(self.identity.meta.SignerID, hello.HubNonce)
-			shape.status.State = state
-			stream.push(t, helloFrame(shape.sign(t)))
+				shape := self.hub.hello(self.identity.meta.SignerID, hello.HubNonce)
+				shape.status.State = state
+				stream.push(t, helloFrame(shape.sign(t)))
 
-			self.awaitStatus(t, announcementresponder.StatusConnected)
+				self.awaitStatus(t, announcementresponder.StatusConnected)
 
-			records := self.support.recorded()
-			require.Len(t, records, 1)
-			require.NotNil(t, records[0].answer.Admission)
-			require.Equal(t, state, records[0].answer.Admission.Status.State)
-			waittest.Within(t, attached, patience, "the connected session never started serving")
-			requireStillRunning(t, self)
+				records := self.support.recorded()
+				require.Len(t, records, 1)
+				require.NotNil(t, records[0].answer.Admission)
+				require.Equal(t, state, records[0].answer.Admission.Status.State)
+				takeSettled(t, attached, "the connected session never started serving")
+				requireStillRunning(t, self)
+			})
 		})
 	}
 }
@@ -473,28 +487,30 @@ func TestARefusalInsideAnEstablishedSessionIsNotActedOn(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			dialer := alwaysOpens()
-			self := newHarness(t, dialer, nil)
-			self.pairings.appear()
-			self.expectSession(t)
+			synctest.Test(t, func(t *testing.T) {
+				dialer := alwaysOpens()
+				self := newHarness(t, dialer, nil)
+				self.pairings.appear()
+				self.expectSession(t)
 
-			self.start(t)
+				self.start(t)
 
-			stream := dialer.stream(t, 0)
-			hello := self.handshake(t, stream)
-			self.awaitStatus(t, announcementresponder.StatusConnected)
+				stream := dialer.stream(t, 0)
+				hello := self.handshake(t, stream)
+				self.awaitStatus(t, announcementresponder.StatusConnected)
 
-			tc.send(t, self, stream, hello)
+				tc.send(t, self, stream, hello)
 
-			// The next attempt is the evidence the session ended; the
-			// refused interval in this suite is an hour, so a refusal taken
-			// for a real one would not reconnect inside the patience.
-			dialer.stream(t, 1)
-			requireStillRunning(t, self)
+				// The next attempt is the evidence the session ended; the
+				// refused interval in this suite is an hour, so a refusal taken
+				// for a real one would not reconnect inside the backoff.
+				self.redialed(t, 1)
+				requireStillRunning(t, self)
 
-			records := self.support.recorded()
-			require.Len(t, records, 1, "a refusal inside a session was recorded")
-			require.NotNil(t, records[0].answer.Admission)
+				records := self.support.recorded()
+				require.Len(t, records, 1, "a refusal inside a session was recorded")
+				require.NotNil(t, records[0].answer.Admission)
+			})
 		})
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
@@ -241,39 +242,41 @@ func (c *composed) sealed(t *testing.T, sequence uint64, bend func(*envelope.Hea
 func TestAComposedSessionAdmitsARealEnvelopeAndAcknowledgesItOnTheWire(t *testing.T) {
 	t.Parallel()
 
-	dialer := alwaysOpens()
-	self := newHarness(t, dialer, nil)
+	synctest.Test(t, func(t *testing.T) {
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
 
-	plane := newComposed(t, self)
-	self.useMPCReactions(plane.worker)
-	self.pairings.appear()
-	self.start(t)
+		plane := newComposed(t, self)
+		self.useMPCReactions(plane.worker)
+		self.pairings.appear()
+		self.start(t)
 
-	stream := dialer.stream(t, 0)
-	self.handshake(t, stream)
-	self.awaitStatus(t, announcementresponder.StatusConnected)
+		stream := dialer.stream(t, 0)
+		self.handshake(t, stream)
+		self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	env := plane.sealed(t, 1, nil)
+		env := plane.sealed(t, 1, nil)
 
-	stream.push(t, pairing.HubFrame{Kind: pairing.HubFrameEnvelope, Envelope: &env})
+		stream.push(t, pairing.HubFrame{Kind: pairing.HubFrameEnvelope, Envelope: &env})
 
-	require.Eventually(t, func() bool {
-		for _, frame := range stream.written() {
-			if frame.Kind == pairing.SignerFrameRelayAccepted &&
-				frame.RelayAccepted.MessageID == env.MessageID {
-				require.Equal(t, plane.binding.AttemptID, frame.RelayAccepted.AttemptID)
+		requireSettled(t, func() bool {
+			for _, frame := range stream.written() {
+				if frame.Kind == pairing.SignerFrameRelayAccepted &&
+					frame.RelayAccepted.MessageID == env.MessageID {
+					require.Equal(t, plane.binding.AttemptID, frame.RelayAccepted.AttemptID)
 
-				return true
+					return true
+				}
 			}
-		}
 
-		return false
-	}, patience, tick/2, "the acknowledgement never reached the wire")
+			return false
+		}, "the acknowledgement never reached the wire")
 
-	payload, err := plane.live.Receive(plane.peer.signerID)
-	require.NoError(t, err)
-	require.Equal(t, []byte("round one"), payload)
-	require.Empty(t, plane.ended.taken(), "an admitted envelope ended the attempt")
+		payload, err := plane.live.Receive(plane.peer.signerID)
+		require.NoError(t, err)
+		require.Equal(t, []byte("round one"), payload)
+		require.Empty(t, plane.ended.taken(), "an admitted envelope ended the attempt")
+	})
 }
 
 // The same path carries a refusal, and the refusal ends the attempt locally as
@@ -291,40 +294,42 @@ func TestAComposedSessionAdmitsARealEnvelopeAndAcknowledgesItOnTheWire(t *testin
 func TestAComposedSessionRefusesABentEnvelopeAndEndsTheAttempt(t *testing.T) {
 	t.Parallel()
 
-	dialer := alwaysOpens()
-	self := newHarness(t, dialer, nil)
+	synctest.Test(t, func(t *testing.T) {
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
 
-	plane := newComposed(t, self)
-	self.useMPCReactions(plane.worker)
-	self.pairings.appear()
-	self.start(t)
+		plane := newComposed(t, self)
+		self.useMPCReactions(plane.worker)
+		self.pairings.appear()
+		self.start(t)
 
-	stream := dialer.stream(t, 0)
-	self.handshake(t, stream)
-	self.awaitStatus(t, announcementresponder.StatusConnected)
+		stream := dialer.stream(t, 0)
+		self.handshake(t, stream)
+		self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	bent := plane.sealed(t, 1, func(header *envelope.Header) { header.KeyEpoch = 7 })
+		bent := plane.sealed(t, 1, func(header *envelope.Header) { header.KeyEpoch = 7 })
 
-	stream.push(t, pairing.HubFrame{Kind: pairing.HubFrameEnvelope, Envelope: &bent})
+		stream.push(t, pairing.HubFrame{Kind: pairing.HubFrameEnvelope, Envelope: &bent})
 
-	require.Eventually(t, func() bool {
-		for _, frame := range stream.written() {
-			if frame.Kind == pairing.SignerFrameError &&
-				frame.Error.Code == pairing.ErrorNativeStateLost {
-				require.Equal(t, plane.binding.AttemptID, frame.Error.AttemptID)
-				require.Equal(t, self.identity.meta.SignerID, frame.Error.SignerID,
-					"the session did not stamp its own identity on a worker-produced refusal")
+		requireSettled(t, func() bool {
+			for _, frame := range stream.written() {
+				if frame.Kind == pairing.SignerFrameError &&
+					frame.Error.Code == pairing.ErrorNativeStateLost {
+					require.Equal(t, plane.binding.AttemptID, frame.Error.AttemptID)
+					require.Equal(t, self.identity.meta.SignerID, frame.Error.SignerID,
+						"the session did not stamp its own identity on a worker-produced refusal")
 
-				return true
+					return true
+				}
 			}
-		}
 
-		return false
-	}, patience, tick/2, "the refusal never reached the wire")
+			return false
+		}, "the refusal never reached the wire")
 
-	require.Eventually(t, func() bool { return len(plane.ended.taken()) == 1 },
-		patience, tick/2, "the refusal was sent and recorded nowhere")
-	require.Equal(t, []account.AttemptState{account.AttemptStateNativeStateLost}, plane.ended.taken())
+		synctest.Wait()
+		require.Len(t, plane.ended.taken(), 1, "the refusal was sent and recorded nowhere")
+		require.Equal(t, []account.AttemptState{account.AttemptStateNativeStateLost}, plane.ended.taken())
+	})
 }
 
 // A CeremonyAbort arriving over the real wire ends a real live run: the seam
@@ -343,39 +348,41 @@ func TestAComposedSessionRefusesABentEnvelopeAndEndsTheAttempt(t *testing.T) {
 func TestAComposedSessionEndsALiveRunOnACeremonyAbort(t *testing.T) {
 	t.Parallel()
 
-	dialer := alwaysOpens()
-	self := newHarness(t, dialer, nil)
+	synctest.Test(t, func(t *testing.T) {
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
 
-	plane := newComposed(t, self)
-	self.useMPCReactions(plane.worker)
-	self.pairings.appear()
-	self.start(t)
+		plane := newComposed(t, self)
+		self.useMPCReactions(plane.worker)
+		self.pairings.appear()
+		self.start(t)
 
-	stream := dialer.stream(t, 0)
-	self.handshake(t, stream)
-	self.awaitStatus(t, announcementresponder.StatusConnected)
+		stream := dialer.stream(t, 0)
+		self.handshake(t, stream)
+		self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	before := len(stream.written())
+		before := len(stream.written())
 
-	abort := pairing.CeremonyAbort{
-		AttemptID:           plane.binding.AttemptID,
-		AccountID:           plane.binding.AccountID,
-		AccountManifestHash: plane.binding.AccountManifestHash,
-	}
-	stream.push(t, pairing.HubFrame{Kind: pairing.HubFrameCeremonyAbort, CeremonyAbort: &abort})
+		abort := pairing.CeremonyAbort{
+			AttemptID:           plane.binding.AttemptID,
+			AccountID:           plane.binding.AccountID,
+			AccountManifestHash: plane.binding.AccountManifestHash,
+		}
+		stream.push(t, pairing.HubFrame{Kind: pairing.HubFrameCeremonyAbort, CeremonyAbort: &abort})
 
-	require.Eventually(t, func() bool { return len(plane.ended.taken()) == 1 },
-		patience, tick/2, "the abort was sent and recorded nowhere")
-	require.Equal(t, []account.AttemptState{account.AttemptStateFailed}, plane.ended.taken())
+		synctest.Wait()
+		require.Len(t, plane.ended.taken(), 1, "the abort was sent and recorded nowhere")
+		require.Equal(t, []account.AttemptState{account.AttemptStateFailed}, plane.ended.taken())
 
-	_, err := plane.live.Receive(plane.peer.signerID)
-	require.Error(t, err, "the native run kept waiting after the Hub declared the attempt over")
+		_, err := plane.live.Receive(plane.peer.signerID)
+		require.Error(t, err, "the native run kept waiting after the Hub declared the attempt over")
 
-	// Nothing beyond the session's own ambient heartbeats reached the wire:
-	// a CeremonyAbort earns no answer, because the Hub's statement is a fact,
-	// not a question.
-	for _, frame := range stream.written()[before:] {
-		require.Equal(t, pairing.SignerFrameHeartbeat, frame.Kind,
-			"a CeremonyAbort earned an answer frame of kind %s", frame.Kind)
-	}
+		// Nothing beyond the session's own ambient heartbeats reached the wire:
+		// a CeremonyAbort earns no answer, because the Hub's statement is a fact,
+		// not a question.
+		for _, frame := range stream.written()[before:] {
+			require.Equal(t, pairing.SignerFrameHeartbeat, frame.Kind,
+				"a CeremonyAbort earned an answer frame of kind %s", frame.Kind)
+		}
+	})
 }

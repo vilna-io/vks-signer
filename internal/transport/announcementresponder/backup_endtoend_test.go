@@ -114,6 +114,7 @@ func backupRoundThroughASession(
 		Announcement: announcement,
 	}, nil)
 
+	session.outsideTheBubble()
 	session.start(t)
 	relay.AwaitConnection(t)
 
@@ -235,6 +236,9 @@ func backupRoundThroughASession(
 
 	owner := postgres.NewHandle(database.Pool(t, pgtest.Owner, 3))
 
+	// The result is stored by the product's backup service in PostgreSQL and
+	// answers nothing on the wire, so nothing signals the write: the round is
+	// read until it is confirmed, under the patience of a real database.
 	require.Eventually(t, func() bool {
 		round, found, readErr := storedRound(t.Context(), owner, certified.ID, start.RoundID)
 

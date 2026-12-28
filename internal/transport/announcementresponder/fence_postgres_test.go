@@ -46,6 +46,8 @@ func TestTheAdvancedGenerationIsCommittedBeforeTheDialBegins(t *testing.T) {
 	// for out of the server's connection budget.
 	observer := database.Owner
 
+	// The fence is committed in PostgreSQL, which a synctest bubble cannot
+	// reach: the waits below are real, on channels the doubles send on.
 	seen := make(chan int64, 4)
 	dialer := newFakeDialer(func() (announcementresponder.Stream, error) {
 		seen <- committedGeneration(t, observer)

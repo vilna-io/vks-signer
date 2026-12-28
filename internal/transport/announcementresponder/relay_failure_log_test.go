@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
@@ -16,7 +17,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/errorz"
-	"github.com/vilna-io/vks-signer/internal/testutil/waittest"
 	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
 )
 
@@ -53,49 +53,51 @@ func deliveryFailureLevels(t *testing.T, logs string) []string {
 //
 //nolint:paralleltest // swaps the global zerolog writer.
 func TestAHubClosingTheStreamDuringEnvelopeHandlingIsNotAnError(t *testing.T) {
-	var logs syncBuffer
+	synctest.Test(t, func(t *testing.T) {
+		var logs syncBuffer
 
-	previous := log.Logger
-	log.Logger = zerolog.New(&logs)
+		previous := log.Logger
+		log.Logger = zerolog.New(&logs)
 
-	t.Cleanup(func() { log.Logger = previous })
+		t.Cleanup(func() { log.Logger = previous })
 
-	dialer := alwaysOpens()
-	self := newHarness(t, dialer, nil)
-	self.pairings.appear()
-	self.expectMaybeSessions(t)
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
+		self.pairings.appear()
+		self.expectMaybeSessions(t)
 
-	envelope := pairing.Envelope{MessageID: ids.MessageID(uuid.New()), Sequence: 1}
-	delivered := make(chan struct{})
-	returned := make(chan struct{})
+		envelope := pairing.Envelope{MessageID: ids.MessageID(uuid.New()), Sequence: 1}
+		delivered := make(chan struct{})
+		returned := make(chan struct{})
 
-	self.mpc.EXPECT().Deliver(mock.Anything, envelope).
-		Run(func(ctx context.Context, _ pairing.Envelope) {
-			close(delivered)
-			<-ctx.Done()
-		}).
-		RunAndReturn(func(ctx context.Context, _ pairing.Envelope) (*pairing.SignerFrame, error) {
-			defer close(returned)
+		self.mpc.EXPECT().Deliver(mock.Anything, envelope).
+			Run(func(ctx context.Context, _ pairing.Envelope) {
+				close(delivered)
+				<-ctx.Done()
+			}).
+			RunAndReturn(func(ctx context.Context, _ pairing.Envelope) (*pairing.SignerFrame, error) {
+				defer close(returned)
 
-			return nil, errors.Join(errorz.StorageFailure, ctx.Err())
-		}).Once()
+				return nil, errors.Join(errorz.StorageFailure, ctx.Err())
+			}).Once()
 
-	self.start(t)
+		self.start(t)
 
-	stream := dialer.stream(t, 0)
-	self.handshake(t, stream)
-	self.awaitStatus(t, announcementresponder.StatusConnected)
+		stream := dialer.stream(t, 0)
+		self.handshake(t, stream)
+		self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	stream.push(t, pairing.HubFrame{Kind: pairing.HubFrameEnvelope, Envelope: &envelope})
-	waittest.Within(t, delivered, patience, "the envelope was never delivered")
+		stream.push(t, pairing.HubFrame{Kind: pairing.HubFrameEnvelope, Envelope: &envelope})
+		takeSettled(t, delivered, "the envelope was never delivered")
 
-	require.NoError(t, stream.Close())
-	waittest.Within(t, returned, patience, "the handler was never interrupted by the closing stream")
+		require.NoError(t, stream.Close())
+		takeSettled(t, returned, "the handler was never interrupted by the closing stream")
 
-	require.NoError(t, self.stop(t))
+		require.NoError(t, self.stop(t))
 
-	require.Equal(t, []string{"debug"}, deliveryFailureLevels(t, logs.String()),
-		"a stream closing under a handler was logged above debug")
+		require.Equal(t, []string{"debug"}, deliveryFailureLevels(t, logs.String()),
+			"a stream closing under a handler was logged above debug")
+	})
 }
 
 // A storage failure that is not the session ending is still an error: the
@@ -103,39 +105,41 @@ func TestAHubClosingTheStreamDuringEnvelopeHandlingIsNotAnError(t *testing.T) {
 //
 //nolint:paralleltest // swaps the global zerolog writer.
 func TestAStorageFailureDuringEnvelopeHandlingIsStillAnError(t *testing.T) {
-	var logs syncBuffer
+	synctest.Test(t, func(t *testing.T) {
+		var logs syncBuffer
 
-	previous := log.Logger
-	log.Logger = zerolog.New(&logs)
+		previous := log.Logger
+		log.Logger = zerolog.New(&logs)
 
-	t.Cleanup(func() { log.Logger = previous })
+		t.Cleanup(func() { log.Logger = previous })
 
-	dialer := alwaysOpens()
-	self := newHarness(t, dialer, nil)
-	self.pairings.appear()
-	self.expectMaybeSessions(t)
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
+		self.pairings.appear()
+		self.expectMaybeSessions(t)
 
-	envelope := pairing.Envelope{MessageID: ids.MessageID(uuid.New()), Sequence: 1}
-	delivered := make(chan struct{})
+		envelope := pairing.Envelope{MessageID: ids.MessageID(uuid.New()), Sequence: 1}
+		delivered := make(chan struct{})
 
-	self.mpc.EXPECT().Deliver(mock.Anything, envelope).
-		Run(func(context.Context, pairing.Envelope) { close(delivered) }).
-		Return(nil, errors.Join(errorz.StorageFailure, errors.New("connection refused"))).Once()
+		self.mpc.EXPECT().Deliver(mock.Anything, envelope).
+			Run(func(context.Context, pairing.Envelope) { close(delivered) }).
+			Return(nil, errors.Join(errorz.StorageFailure, errors.New("connection refused"))).Once()
 
-	self.start(t)
+		self.start(t)
 
-	stream := dialer.stream(t, 0)
-	self.handshake(t, stream)
-	self.awaitStatus(t, announcementresponder.StatusConnected)
+		stream := dialer.stream(t, 0)
+		self.handshake(t, stream)
+		self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	stream.push(t, pairing.HubFrame{Kind: pairing.HubFrameEnvelope, Envelope: &envelope})
-	waittest.Within(t, delivered, patience, "the envelope was never delivered")
+		stream.push(t, pairing.HubFrame{Kind: pairing.HubFrameEnvelope, Envelope: &envelope})
+		takeSettled(t, delivered, "the envelope was never delivered")
 
-	require.Eventually(t, func() bool {
-		return len(deliveryFailureLevels(t, logs.String())) > 0
-	}, patience, tick/2, "a failing database was not logged")
+		requireSettled(t, func() bool {
+			return len(deliveryFailureLevels(t, logs.String())) > 0
+		}, "a failing database was not logged")
 
-	require.NoError(t, self.stop(t))
+		require.NoError(t, self.stop(t))
 
-	require.Equal(t, []string{"error"}, deliveryFailureLevels(t, logs.String()))
+		require.Equal(t, []string{"error"}, deliveryFailureLevels(t, logs.String()))
+	})
 }

@@ -310,6 +310,9 @@ func awaitStoredTry(
 
 	var stored *transfer.Try
 
+	// The try is admitted by the product's transfer service in PostgreSQL,
+	// and nothing on the wire signals the write: the row is read until it is
+	// there, under the wait of a real socket and database.
 	require.Eventually(t, func() bool {
 		try, found, err := tries.AccountTry(t.Context(), accountID)
 		if err != nil || !found || try.ManifestHash != manifest.Hash() {

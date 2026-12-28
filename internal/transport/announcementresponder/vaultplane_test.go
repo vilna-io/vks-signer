@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gokern/panics"
@@ -59,62 +60,60 @@ type vaultAttach struct {
 func TestTheVaultStrandAttachesForTheSessionsLifetime(t *testing.T) {
 	t.Parallel()
 
-	dialer := alwaysOpens()
-	self := newHarness(t, dialer, nil)
-	self.pairings.appear()
-	self.expectMaybeSessions(t)
+	synctest.Test(t, func(t *testing.T) {
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
+		self.pairings.appear()
+		self.expectMaybeSessions(t)
 
-	attached := make(chan vaultAttach, 1)
-	withdrawn := make(chan struct{}, 1)
+		attached := make(chan vaultAttach, 1)
+		withdrawn := make(chan struct{}, 1)
 
-	sessions := announcementresponder.NewMockVaultSessions(t)
-	sessions.EXPECT().Attach(mock.Anything, mock.Anything).
-		Run(func(ctx context.Context, link workersannouncementresponder.Link) {
-			attached <- vaultAttach{ctx: ctx, link: link}
-		}).
-		Return(sessiontest.IdleAttachment{Withdrawn: func() { withdrawn <- struct{}{} }}).Once()
-	self.useVaultSessions(sessions)
+		sessions := announcementresponder.NewMockVaultSessions(t)
+		sessions.EXPECT().Attach(mock.Anything, mock.Anything).
+			Run(func(ctx context.Context, link workersannouncementresponder.Link) {
+				attached <- vaultAttach{ctx: ctx, link: link}
+			}).
+			Return(sessiontest.IdleAttachment{Withdrawn: func() { withdrawn <- struct{}{} }}).Once()
+		self.useVaultSessions(sessions)
 
-	self.start(t)
+		self.start(t)
 
-	stream := dialer.stream(t, 0)
-	self.handshake(t, stream)
-	self.awaitStatus(t, announcementresponder.StatusConnected)
+		stream := dialer.stream(t, 0)
+		self.handshake(t, stream)
+		self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	published := <-attached
-	require.NotNil(t, published.link.Send, "the published session carries no outbound path")
-	require.Empty(t, withdrawn, "the session was withdrawn while it was still live")
+		published := <-attached
+		require.NotNil(t, published.link.Send, "the published session carries no outbound path")
+		require.Empty(t, withdrawn, "the session was withdrawn while it was still live")
 
-	vaultID := ids.VaultID(uuid.New())
-	require.True(t, published.link.Send(lineageRequest(vaultID)))
+		vaultID := ids.VaultID(uuid.New())
+		require.True(t, published.link.Send(lineageRequest(vaultID)))
 
-	sent := awaitFrame(t, stream, func(frame pairing.SignerFrame) bool {
-		return frame.Kind == pairing.SignerFrameVaultLineageRequest
-	}, "the request never reached the Hub")
-	require.Equal(t, vaultID, sent.LineageRequest.VaultID)
+		sent := awaitFrame(t, stream, func(frame pairing.SignerFrame) bool {
+			return frame.Kind == pairing.SignerFrameVaultLineageRequest
+		}, "the request never reached the Hub")
+		require.Equal(t, vaultID, sent.LineageRequest.VaultID)
 
-	require.NotNil(t, published.link.Await, "the published session carries no waiting path")
+		require.NotNil(t, published.link.Await, "the published session carries no waiting path")
 
-	paced := ids.VaultID(uuid.New())
-	require.True(t, published.link.Await(t.Context(), lineageRequest(paced)))
+		paced := ids.VaultID(uuid.New())
+		require.True(t, published.link.Await(t.Context(), lineageRequest(paced)))
 
-	sent = awaitFrame(t, stream, func(frame pairing.SignerFrame) bool {
-		return frame.Kind == pairing.SignerFrameVaultLineageRequest && frame.LineageRequest.VaultID == paced
-	}, "the waiting path never reached the Hub")
-	require.Equal(t, paced, sent.LineageRequest.VaultID)
+		sent = awaitFrame(t, stream, func(frame pairing.SignerFrame) bool {
+			return frame.Kind == pairing.SignerFrameVaultLineageRequest && frame.LineageRequest.VaultID == paced
+		}, "the waiting path never reached the Hub")
+		require.Equal(t, paced, sent.LineageRequest.VaultID)
 
-	_ = self.stop(t)
+		_ = self.stop(t)
 
-	select {
-	case <-withdrawn:
-	case <-time.After(patience):
-		t.Fatal("the ended session was never withdrawn from the vault plane")
-	}
+		takeSettled(t, withdrawn, "the ended session was never withdrawn from the vault plane")
 
-	require.Error(t, published.ctx.Err(), "the plane was attached under a context that outlived the session")
-	require.False(t, published.link.Send(lineageRequest(vaultID)), "an ended session's link still takes frames")
-	require.False(t, published.link.Await(t.Context(), lineageRequest(vaultID)),
-		"an ended session's waiting path still takes frames")
+		require.Error(t, published.ctx.Err(), "the plane was attached under a context that outlived the session")
+		require.False(t, published.link.Send(lineageRequest(vaultID)), "an ended session's link still takes frames")
+		require.False(t, published.link.Await(t.Context(), lineageRequest(vaultID)),
+			"an ended session's waiting path still takes frames")
+	})
 }
 
 // The waiting path parks on the writer, not on the workers' lane: with a Hub
@@ -123,52 +122,50 @@ func TestTheVaultStrandAttachesForTheSessionsLifetime(t *testing.T) {
 func TestTheVaultWaitingPathParksOnTheWriterAlone(t *testing.T) {
 	t.Parallel()
 
-	dialer := alwaysOpens()
-	self := newHarness(t, dialer, nil)
-	self.pairings.appear()
-	self.expectMaybeSessions(t)
+	synctest.Test(t, func(t *testing.T) {
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
+		self.pairings.appear()
+		self.expectMaybeSessions(t)
 
-	attached := make(chan workersannouncementresponder.Link, 1)
+		attached := make(chan workersannouncementresponder.Link, 1)
 
-	sessions := announcementresponder.NewMockVaultSessions(t)
-	sessions.EXPECT().Attach(mock.Anything, mock.Anything).
-		Run(func(_ context.Context, link workersannouncementresponder.Link) { attached <- link }).
-		Return(sessiontest.IdleAttachment{Withdrawn: nil}).Once()
-	self.useVaultSessions(sessions)
+		sessions := announcementresponder.NewMockVaultSessions(t)
+		sessions.EXPECT().Attach(mock.Anything, mock.Anything).
+			Run(func(_ context.Context, link workersannouncementresponder.Link) { attached <- link }).
+			Return(sessiontest.IdleAttachment{Withdrawn: nil}).Once()
+		self.useVaultSessions(sessions)
 
-	self.start(t)
+		self.start(t)
 
-	stream := dialer.stream(t, 0)
-	self.handshake(t, stream)
-	self.awaitStatus(t, announcementresponder.StatusConnected)
+		stream := dialer.stream(t, 0)
+		self.handshake(t, stream)
+		self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	link := <-attached
+		link := <-attached
 
-	stream.blockSends()
+		stream.blockSends()
 
-	waitCtx, stopWaiting := context.WithCancel(t.Context())
-	parked := make(chan bool, 1)
+		waitCtx, stopWaiting := context.WithCancel(t.Context())
+		parked := make(chan bool, 1)
 
-	// The pump holds one frame in flight; the next waits on the writer.
-	go func() {
-		taken := true
-		for taken {
-			taken = link.Await(waitCtx, lineageRequest(ids.VaultID(uuid.New())))
-		}
+		// The pump holds one frame in flight; the next waits on the writer.
+		go func() {
+			taken := true
+			for taken {
+				taken = link.Await(waitCtx, lineageRequest(ids.VaultID(uuid.New())))
+			}
 
-		parked <- true
-	}()
+			parked <- true
+		}()
 
-	require.True(t, link.Send(lineageRequest(ids.VaultID(uuid.New()))),
-		"a parked waiting path took the room of the workers' lane")
+		require.True(t, link.Send(lineageRequest(ids.VaultID(uuid.New()))),
+			"a parked waiting path took the room of the workers' lane")
 
-	stopWaiting()
+		stopWaiting()
 
-	select {
-	case <-parked:
-	case <-time.After(patience):
-		t.Fatal("the waiting path did not end with its context")
-	}
+		takeSettled(t, parked, "the waiting path did not end with its context")
+	})
 }
 
 // A worker that asks through the vault link never waits for a Hub that has
@@ -176,50 +173,48 @@ func TestTheVaultWaitingPathParksOnTheWriterAlone(t *testing.T) {
 func TestTheVaultLinkNeverWaitsOnASlowHub(t *testing.T) {
 	t.Parallel()
 
-	dialer := alwaysOpens()
-	self := newHarness(t, dialer, nil)
-	self.pairings.appear()
-	self.expectMaybeSessions(t)
+	synctest.Test(t, func(t *testing.T) {
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
+		self.pairings.appear()
+		self.expectMaybeSessions(t)
 
-	attached := make(chan workersannouncementresponder.Link, 1)
+		attached := make(chan workersannouncementresponder.Link, 1)
 
-	sessions := announcementresponder.NewMockVaultSessions(t)
-	sessions.EXPECT().Attach(mock.Anything, mock.Anything).
-		Run(func(_ context.Context, link workersannouncementresponder.Link) { attached <- link }).
-		Return(sessiontest.IdleAttachment{Withdrawn: nil}).Once()
-	self.useVaultSessions(sessions)
+		sessions := announcementresponder.NewMockVaultSessions(t)
+		sessions.EXPECT().Attach(mock.Anything, mock.Anything).
+			Run(func(_ context.Context, link workersannouncementresponder.Link) { attached <- link }).
+			Return(sessiontest.IdleAttachment{Withdrawn: nil}).Once()
+		self.useVaultSessions(sessions)
 
-	self.start(t)
+		self.start(t)
 
-	stream := dialer.stream(t, 0)
-	self.handshake(t, stream)
-	self.awaitStatus(t, announcementresponder.StatusConnected)
+		stream := dialer.stream(t, 0)
+		self.handshake(t, stream)
+		self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	link := <-attached
+		link := <-attached
 
-	stream.blockSends()
+		stream.blockSends()
 
-	refused := make(chan struct{})
+		refused := make(chan struct{})
 
-	go func() {
-		defer close(refused)
+		go func() {
+			defer close(refused)
 
-		// The lane holds the configured capacity and the pump one more in
-		// flight; well past both, the link must have said no.
-		for range 4 * (self.config.ControlQueueCapacity + 2) {
-			if !link.Send(lineageRequest(ids.VaultID(uuid.New()))) {
-				return
+			// The lane holds the configured capacity and the pump one more in
+			// flight; well past both, the link must have said no.
+			for range 4 * (self.config.ControlQueueCapacity + 2) {
+				if !link.Send(lineageRequest(ids.VaultID(uuid.New()))) {
+					return
+				}
 			}
-		}
-	}()
+		}()
 
-	select {
-	case <-refused:
-	case <-time.After(patience):
-		t.Fatal("the vault link waited on a Hub that stopped reading")
-	}
+		takeSettled(t, refused, "the vault link waited on a Hub that stopped reading")
 
-	require.False(t, link.Send(lineageRequest(ids.VaultID(uuid.New()))))
+		require.False(t, link.Send(lineageRequest(ids.VaultID(uuid.New()))))
+	})
 }
 
 // A session composed with no vault plane runs as before: nothing attaches
@@ -227,19 +222,21 @@ func TestTheVaultLinkNeverWaitsOnASlowHub(t *testing.T) {
 func TestASessionWithoutAVaultPlaneRuns(t *testing.T) {
 	t.Parallel()
 
-	dialer := alwaysOpens()
-	self := newHarness(t, dialer, nil)
-	self.pairings.appear()
-	self.expectMaybeSessions(t)
-	self.useVaultSessions(nil)
+	synctest.Test(t, func(t *testing.T) {
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
+		self.pairings.appear()
+		self.expectMaybeSessions(t)
+		self.useVaultSessions(nil)
 
-	self.start(t)
+		self.start(t)
 
-	stream := dialer.stream(t, 0)
-	self.handshake(t, stream)
-	self.awaitStatus(t, announcementresponder.StatusConnected)
+		stream := dialer.stream(t, 0)
+		self.handshake(t, stream)
+		self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	require.NoError(t, self.stop(t))
+		require.NoError(t, self.stop(t))
+	})
 }
 
 // panickingVaultStore is a vault plane store whose conflict read panics.
@@ -259,20 +256,22 @@ func (panickingVaultStore) Conflicts(context.Context) ([]vault.VaultConflict, er
 func TestAPanicInTheVaultAttachPassEndsTheProcessRatherThanCrashingIt(t *testing.T) {
 	t.Parallel()
 
-	dialer := alwaysOpens()
-	self := newHarness(t, dialer, nil)
-	self.pairings.appear()
-	self.expectSession(t)
-	self.useVaultSessions(workersannouncementresponder.NewVaultPlane(panickingVaultStore{}, time.Now))
+	synctest.Test(t, func(t *testing.T) {
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
+		self.pairings.appear()
+		self.expectSession(t)
+		self.useVaultSessions(workersannouncementresponder.NewVaultPlane(panickingVaultStore{}, time.Now))
 
-	self.start(t)
+		self.start(t)
 
-	stream := dialer.stream(t, 0)
-	self.handshake(t, stream)
+		stream := dialer.stream(t, 0)
+		self.handshake(t, stream)
 
-	err := self.failure(t)
+		err := self.failure(t)
 
-	require.True(t, panics.Is(err), "the attach pass's panic did not end the process as a contained panic")
-	require.ErrorContains(t, err, "a vault attach pass panicked")
-	require.Equal(t, 1, dialer.callCount(), "the panic was retried as if it were a network failure")
+		require.True(t, panics.Is(err), "the attach pass's panic did not end the process as a contained panic")
+		require.ErrorContains(t, err, "a vault attach pass panicked")
+		require.Equal(t, 1, dialer.callCount(), "the panic was retried as if it were a network failure")
+	})
 }

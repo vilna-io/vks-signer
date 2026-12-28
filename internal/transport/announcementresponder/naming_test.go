@@ -34,22 +34,24 @@ import (
 func TestTheHelloAnnouncesTheManagersNameOutsideItsSignedBody(t *testing.T) {
 	t.Parallel()
 
-	dialer := alwaysOpens()
-	self := newHarness(t, dialer, nil)
-	self.settings.rename("owner-node")
-	self.pairings.appear()
-	self.expectMaybeSessions(t)
+	synctest.Test(t, func(t *testing.T) {
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
+		self.settings.rename("owner-node")
+		self.pairings.appear()
+		self.expectMaybeSessions(t)
 
-	self.start(t)
+		self.start(t)
 
-	hello := self.handshake(t, dialer.stream(t, 0))
+		hello := self.handshake(t, dialer.stream(t, 0))
 
-	require.Equal(t, "owner-node", hello.Name, "the hello did not announce the name its manager set")
+		require.Equal(t, "owner-node", hello.Name, "the hello did not announce the name its manager set")
 
-	body := signedHelloBody(hello)
+		body := signedHelloBody(hello)
 
-	require.NoError(t, body.Verify(self.identity.meta.IdentityPublicKey),
-		"the announced name reached the signed hello body")
+		require.NoError(t, body.Verify(self.identity.meta.IdentityPublicKey),
+			"the announced name reached the signed hello body")
+	})
 }
 
 // The Hub's answer lands on the settings row. ACCEPTED means the catalogue now
@@ -58,23 +60,25 @@ func TestTheHelloAnnouncesTheManagersNameOutsideItsSignedBody(t *testing.T) {
 func TestAnAcceptedNameIsRecordedAgainstTheSettingsRow(t *testing.T) {
 	t.Parallel()
 
-	dialer := alwaysOpens()
-	self := newHarness(t, dialer, nil)
-	self.settings.rename("owner")
-	self.pairings.appear()
-	self.expectMaybeSessions(t)
+	synctest.Test(t, func(t *testing.T) {
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
+		self.settings.rename("owner")
+		self.pairings.appear()
+		self.expectMaybeSessions(t)
 
-	self.start(t)
+		self.start(t)
 
-	self.handshakeAnswering(t, dialer.stream(t, 0), "owner", pairing.SignerNameAccepted)
-	self.awaitStatus(t, announcementresponder.StatusConnected)
+		self.handshakeAnswering(t, dialer.stream(t, 0), "owner", pairing.SignerNameAccepted)
+		self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	require.Eventually(t, func() bool { return len(self.settings.recorded()) > 0 },
-		patience, tick/2, "the Hub's answer about the name was never recorded")
+		synctest.Wait()
+		require.NotEmpty(t, self.settings.recorded(), "the Hub's answer about the name was never recorded")
 
-	require.Equal(t,
-		hubNameAnswer{name: "owner", status: domainsettings.HubNameStatusAccepted},
-		self.settings.recorded()[0])
+		require.Equal(t,
+			hubNameAnswer{name: "owner", status: domainsettings.HubNameStatusAccepted},
+			self.settings.recorded()[0])
+	})
 }
 
 // A conflict is recorded and NOTHING else happens: the session is established
@@ -84,28 +88,30 @@ func TestAnAcceptedNameIsRecordedAgainstTheSettingsRow(t *testing.T) {
 func TestAConflictingNameIsRecordedAndTheSessionContinues(t *testing.T) {
 	t.Parallel()
 
-	dialer := alwaysOpens()
-	self := newHarness(t, dialer, nil)
-	self.settings.rename("owner")
-	self.pairings.appear()
-	self.expectMaybeSessions(t)
+	synctest.Test(t, func(t *testing.T) {
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
+		self.settings.rename("owner")
+		self.pairings.appear()
+		self.expectMaybeSessions(t)
 
-	self.start(t)
+		self.start(t)
 
-	self.handshakeAnswering(t, dialer.stream(t, 0), "owner-elsewhere", pairing.SignerNameConflict)
-	self.awaitStatus(t, announcementresponder.StatusConnected)
+		self.handshakeAnswering(t, dialer.stream(t, 0), "owner-elsewhere", pairing.SignerNameConflict)
+		self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	require.Eventually(t, func() bool { return len(self.settings.recorded()) > 0 },
-		patience, tick/2, "the Hub's conflict answer was never recorded")
+		synctest.Wait()
+		require.NotEmpty(t, self.settings.recorded(), "the Hub's conflict answer was never recorded")
 
-	require.Equal(t,
-		hubNameAnswer{name: "owner-elsewhere", status: domainsettings.HubNameStatusConflict},
-		self.settings.recorded()[0])
+		require.Equal(t,
+			hubNameAnswer{name: "owner-elsewhere", status: domainsettings.HubNameStatusConflict},
+			self.settings.recorded()[0])
 
-	require.Equal(t, announcementresponder.StatusConnected, self.supervisor.Status(),
-		"a name conflict ended the session")
-	require.Equal(t, 1, dialer.callCount(), "a name conflict caused a reconnect")
-	require.Zero(t, self.withdrawn.Load(), "a name conflict withdrew readiness")
+		require.Equal(t, announcementresponder.StatusConnected, self.supervisor.Status(),
+			"a name conflict ended the session")
+		require.Equal(t, 1, dialer.callCount(), "a name conflict caused a reconnect")
+		require.Zero(t, self.withdrawn.Load(), "a name conflict withdrew readiness")
+	})
 }
 
 // A Hub that answers nothing about the name — an older one, or one that had
@@ -113,22 +119,24 @@ func TestAConflictingNameIsRecordedAndTheSessionContinues(t *testing.T) {
 func TestAHubThatAnswersNothingAboutTheNameIsRecordedAsUnknown(t *testing.T) {
 	t.Parallel()
 
-	dialer := alwaysOpens()
-	self := newHarness(t, dialer, nil)
-	self.pairings.appear()
-	self.expectMaybeSessions(t)
+	synctest.Test(t, func(t *testing.T) {
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
+		self.pairings.appear()
+		self.expectMaybeSessions(t)
 
-	self.start(t)
+		self.start(t)
 
-	self.handshake(t, dialer.stream(t, 0))
-	self.awaitStatus(t, announcementresponder.StatusConnected)
+		self.handshake(t, dialer.stream(t, 0))
+		self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	require.Eventually(t, func() bool { return len(self.settings.recorded()) > 0 },
-		patience, tick/2, "the Hub's silence about the name was never recorded")
+		synctest.Wait()
+		require.NotEmpty(t, self.settings.recorded(), "the Hub's silence about the name was never recorded")
 
-	require.Equal(t,
-		hubNameAnswer{name: "", status: domainsettings.HubNameStatusUnknown},
-		self.settings.recorded()[0])
+		require.Equal(t,
+			hubNameAnswer{name: "", status: domainsettings.HubNameStatusUnknown},
+			self.settings.recorded()[0])
+	})
 }
 
 // The answer is read only AFTER the signed body verifies. A hostile Hub that
@@ -137,27 +145,29 @@ func TestAHubThatAnswersNothingAboutTheNameIsRecordedAsUnknown(t *testing.T) {
 func TestAHubHelloThatDoesNotVerifyRecordsNothingAboutTheName(t *testing.T) {
 	t.Parallel()
 
-	dialer := alwaysOpens()
-	self := newHarness(t, dialer, nil)
-	self.pairings.appear()
-	self.expectMaybeSessions(t)
+	synctest.Test(t, func(t *testing.T) {
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
+		self.pairings.appear()
+		self.expectMaybeSessions(t)
 
-	self.start(t)
+		self.start(t)
 
-	stream := dialer.stream(t, 0)
-	hello := self.awaitHello(t, stream)
+		stream := dialer.stream(t, 0)
+		hello := self.awaitHello(t, stream)
 
-	// Everything conforming except the key it signs with: the frame still
-	// carries a name and a verdict, and neither may reach storage.
-	hostile := self.hub.hello(self.identity.meta.SignerID, hello.HubNonce).
-		answering("attacker-chosen", pairing.SignerNameAccepted)
-	hostile.signing = newHubKeys(t).private
+		// Everything conforming except the key it signs with: the frame still
+		// carries a name and a verdict, and neither may reach storage.
+		hostile := self.hub.hello(self.identity.meta.SignerID, hello.HubNonce).
+			answering("attacker-chosen", pairing.SignerNameAccepted)
+		hostile.signing = newHubKeys(t).private
 
-	stream.push(t, helloFrame(hostile.sign(t)))
+		stream.push(t, helloFrame(hostile.sign(t)))
 
-	dialer.stream(t, 1)
-	require.Empty(t, self.settings.recorded(),
-		"a hub hello that did not verify wrote a name to the settings row")
+		self.redialed(t, 1)
+		require.Empty(t, self.settings.recorded(),
+			"a hub hello that did not verify wrote a name to the settings row")
+	})
 }
 
 // A signer that has never been named announces nothing and connects anyway.
@@ -168,18 +178,20 @@ func TestAHubHelloThatDoesNotVerifyRecordsNothingAboutTheName(t *testing.T) {
 func TestANeverNamedSignerAnnouncesNoNameAndStillConnects(t *testing.T) {
 	t.Parallel()
 
-	dialer := alwaysOpens()
-	self := newHarness(t, dialer, nil)
-	self.settings.vanish()
-	self.pairings.appear()
-	self.expectMaybeSessions(t)
+	synctest.Test(t, func(t *testing.T) {
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
+		self.settings.vanish()
+		self.pairings.appear()
+		self.expectMaybeSessions(t)
 
-	self.start(t)
+		self.start(t)
 
-	hello := self.handshake(t, dialer.stream(t, 0))
-	self.awaitStatus(t, announcementresponder.StatusConnected)
+		hello := self.handshake(t, dialer.stream(t, 0))
+		self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	require.Empty(t, hello.Name, "a never-named signer announced a name")
+		require.Empty(t, hello.Name, "a never-named signer announced a name")
+	})
 }
 
 var errSettingsUnavailable = errors.New("the settings row could not be read")
@@ -191,23 +203,27 @@ var errSettingsUnavailable = errors.New("the settings row could not be read")
 func TestASettingsReadFailureReconnectsWithoutEndingTheProcess(t *testing.T) {
 	t.Parallel()
 
-	dialer := alwaysOpens()
-	self := newHarness(t, dialer, nil)
-	self.settings.failGet(errSettingsUnavailable)
-	self.pairings.appear()
-	self.expectMaybeSessions(t)
+	synctest.Test(t, func(t *testing.T) {
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
+		self.settings.failGet(errSettingsUnavailable)
+		self.pairings.appear()
+		self.expectMaybeSessions(t)
 
-	self.start(t)
+		self.start(t)
 
-	self.settings.awaitReads(t, 3)
+		// Each attempt reads once and fails; the next comes one backoff step
+		// later, none longer than BackoffMax.
+		self.settings.awaitReads(t, self.config.BackoffMax, 3)
 
-	require.Zero(t, self.withdrawn.Load(), "an unreadable settings row withdrew readiness")
+		require.Zero(t, self.withdrawn.Load(), "an unreadable settings row withdrew readiness")
 
-	select {
-	case err := <-self.outcome:
-		t.Fatalf("the process ended on an unreadable settings row: %v", err)
-	default:
-	}
+		select {
+		case err := <-self.outcome:
+			t.Fatalf("the process ended on an unreadable settings row: %v", err)
+		default:
+		}
+	})
 }
 
 // A write that fails leaves the session alone. The answer is not lost: the Hub
@@ -216,19 +232,21 @@ func TestASettingsReadFailureReconnectsWithoutEndingTheProcess(t *testing.T) {
 func TestAFailedHubNameWriteKeepsTheSession(t *testing.T) {
 	t.Parallel()
 
-	dialer := alwaysOpens()
-	self := newHarness(t, dialer, nil)
-	self.settings.failSet(errSettingsUnavailable)
-	self.pairings.appear()
-	self.expectMaybeSessions(t)
+	synctest.Test(t, func(t *testing.T) {
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
+		self.settings.failSet(errSettingsUnavailable)
+		self.pairings.appear()
+		self.expectMaybeSessions(t)
 
-	self.start(t)
+		self.start(t)
 
-	self.handshakeAnswering(t, dialer.stream(t, 0), "owner", pairing.SignerNameAccepted)
-	self.awaitStatus(t, announcementresponder.StatusConnected)
+		self.handshakeAnswering(t, dialer.stream(t, 0), "owner", pairing.SignerNameAccepted)
+		self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	require.Equal(t, 1, dialer.callCount(), "a failed name write caused a reconnect")
-	require.Zero(t, self.withdrawn.Load(), "a failed name write withdrew readiness")
+		require.Equal(t, 1, dialer.callCount(), "a failed name write caused a reconnect")
+		require.Zero(t, self.withdrawn.Load(), "a failed name write withdrew readiness")
+	})
 }
 
 // The rename path, which is the whole reason the settings row is read on a
@@ -240,34 +258,36 @@ func TestAFailedHubNameWriteKeepsTheSession(t *testing.T) {
 func TestARenameEndsTheSessionAndTheNextHelloCarriesTheNewName(t *testing.T) {
 	t.Parallel()
 
-	dialer := alwaysOpens()
-	self := newHarness(t, dialer, nil)
-	self.settings.rename("before")
-	self.pairings.appear()
-	self.expectMaybeSessions(t)
+	synctest.Test(t, func(t *testing.T) {
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
+		self.settings.rename("before")
+		self.pairings.appear()
+		self.expectMaybeSessions(t)
 
-	self.start(t)
+		self.start(t)
 
-	first := self.handshake(t, dialer.stream(t, 0))
-	self.awaitStatus(t, announcementresponder.StatusConnected)
-	require.Equal(t, "before", first.Name)
+		first := self.handshake(t, dialer.stream(t, 0))
+		self.awaitStatus(t, announcementresponder.StatusConnected)
+		require.Equal(t, "before", first.Name)
 
-	// The other half of the comparison, and the half a test that only renames
-	// cannot see: several ticks' worth of reads while the name is exactly what
-	// this session announced end nothing at all. Without it, a comparison that
-	// trips on every tick would pass this test on timing alone.
-	self.settings.awaitReads(t, 3)
-	require.Equal(t, 1, dialer.callCount(), "a session ended although its name had not changed")
+		// The other half of the comparison, and the half a test that only renames
+		// cannot see: several ticks' worth of reads while the name is exactly what
+		// this session announced end nothing at all. Without it, a comparison that
+		// trips on every tick would pass this test on timing alone.
+		self.settings.awaitReads(t, self.config.HeartbeatInterval, 3)
+		require.Equal(t, 1, dialer.callCount(), "a session ended although its name had not changed")
 
-	self.settings.rename("after")
+		self.settings.rename("after")
 
-	second := self.handshake(t, dialer.stream(t, 1))
+		second := self.handshake(t, self.redialed(t, 1))
 
-	require.Equal(t, "after", second.Name, "the session that replaced the renamed one announced the old name")
-	require.Greater(t, second.SessionGeneration, first.SessionGeneration,
-		"the replacement session did not fence the one the rename ended")
-	require.Zero(t, self.withdrawn.Load(), "a rename withdrew readiness")
-	require.Empty(t, self.steps.recorded(), "a rename ran shutdown work")
+		require.Equal(t, "after", second.Name, "the session that replaced the renamed one announced the old name")
+		require.Greater(t, second.SessionGeneration, first.SessionGeneration,
+			"the replacement session did not fence the one the rename ended")
+		require.Zero(t, self.withdrawn.Load(), "a rename withdrew readiness")
+		require.Empty(t, self.steps.recorded(), "a rename ran shutdown work")
+	})
 }
 
 // The rename ends a session that WAS established, so the reconnect counter is
@@ -283,34 +303,44 @@ func TestARenameEndsTheSessionAndTheNextHelloCarriesTheNewName(t *testing.T) {
 func TestARenamedSignerReconnectsOnTheFirstBackoffStep(t *testing.T) {
 	t.Parallel()
 
-	const refusals = 5
+	synctest.Test(t, func(t *testing.T) {
+		const refusals = 5
 
-	dialer := refusesThenOpens(refusals)
-	self := newHarness(t, dialer, func(c *announcementresponder.Config) {
-		c.BackoffInitial = tick
-		c.BackoffMax = 32 * tick
-		// The rename has to be NOTICED promptly for the window below to be
-		// about the backoff rather than about the tick that found it.
-		c.HeartbeatInterval = tick / 10
+		dialer := refusesThenOpens(refusals)
+		self := newHarness(t, dialer, func(c *announcementresponder.Config) {
+			c.BackoffInitial = tick
+			c.BackoffMax = 32 * tick
+			// The rename has to be NOTICED promptly for the window below to be
+			// about the backoff rather than about the tick that found it.
+			c.HeartbeatInterval = tick / 10
+		})
+		self.settings.rename("before")
+		self.pairings.appear()
+		self.expectMaybeSessions(t)
+
+		self.start(t)
+
+		// The refused dials wait out the doubling steps, each no longer than
+		// its ceiling.
+		for step := range refusals {
+			time.Sleep(min(self.config.BackoffInitial<<step, self.config.BackoffMax))
+		}
+
+		self.handshake(t, dialer.stream(t, 0))
+		self.awaitStatus(t, announcementresponder.StatusConnected)
+
+		renamed := time.Now()
+		self.settings.rename("after")
+
+		// The floor of the widened step: nothing that came from it can be here
+		// by then, and the first step's reconnect is.
+		time.Sleep(self.config.BackoffMax / jitterHalf)
+		synctest.Wait()
+		require.Greater(t, dialer.callCount(), refusals+1,
+			"the reconnect after a rename waited out a widened backoff")
+		require.Less(t, dialer.dialedAt(refusals+1).Sub(renamed), self.config.BackoffMax/jitterHalf,
+			"the reconnect after a rename waited out a widened backoff")
 	})
-	self.settings.rename("before")
-	self.pairings.appear()
-	self.expectMaybeSessions(t)
-
-	self.start(t)
-
-	self.handshake(t, dialer.stream(t, 0))
-	self.awaitStatus(t, announcementresponder.StatusConnected)
-
-	renamed := time.Now()
-	self.settings.rename("after")
-
-	require.Eventually(t, func() bool { return dialer.callCount() > refusals+1 },
-		patience, tick/4, "the rename never reconnected at all")
-
-	// The floor of the widened step: nothing that came from it can be here yet.
-	require.Less(t, time.Since(renamed), self.config.BackoffMax/jitterHalf,
-		"the reconnect after a rename waited out a widened backoff")
 }
 
 // jitterHalf is the divisor the supervisor's own jitter uses: every delay is
@@ -325,25 +355,27 @@ const jitterHalf = 2
 func TestASettingsReadFailureOnATickKeepsTheSession(t *testing.T) {
 	t.Parallel()
 
-	dialer := alwaysOpens()
-	self := newHarness(t, dialer, nil)
-	self.pairings.appear()
-	self.expectMaybeSessions(t)
+	synctest.Test(t, func(t *testing.T) {
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
+		self.pairings.appear()
+		self.expectMaybeSessions(t)
 
-	self.start(t)
+		self.start(t)
 
-	self.handshake(t, dialer.stream(t, 0))
-	self.awaitStatus(t, announcementresponder.StatusConnected)
+		self.handshake(t, dialer.stream(t, 0))
+		self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	self.settings.failGet(errSettingsUnavailable)
+		self.settings.failGet(errSettingsUnavailable)
 
-	// Several ticks' worth of failing reads, and the session is still the one
-	// that was established.
-	self.settings.awaitReads(t, 3)
+		// Several ticks' worth of failing reads, and the session is still the one
+		// that was established.
+		self.settings.awaitReads(t, self.config.HeartbeatInterval, 3)
 
-	require.Equal(t, announcementresponder.StatusConnected, self.supervisor.Status(),
-		"an unreadable settings row ended a live session")
-	require.Equal(t, 1, dialer.callCount(), "an unreadable settings row caused a reconnect")
+		require.Equal(t, announcementresponder.StatusConnected, self.supervisor.Status(),
+			"an unreadable settings row ended a live session")
+		require.Equal(t, 1, dialer.callCount(), "an unreadable settings row caused a reconnect")
+	})
 }
 
 // A settings row that DISAPPEARS underneath a live session is not a rename.
@@ -352,23 +384,25 @@ func TestASettingsReadFailureOnATickKeepsTheSession(t *testing.T) {
 func TestAVanishedSettingsRowDoesNotEndTheSession(t *testing.T) {
 	t.Parallel()
 
-	dialer := alwaysOpens()
-	self := newHarness(t, dialer, nil)
-	self.pairings.appear()
-	self.expectMaybeSessions(t)
+	synctest.Test(t, func(t *testing.T) {
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
+		self.pairings.appear()
+		self.expectMaybeSessions(t)
 
-	self.start(t)
+		self.start(t)
 
-	self.handshake(t, dialer.stream(t, 0))
-	self.awaitStatus(t, announcementresponder.StatusConnected)
+		self.handshake(t, dialer.stream(t, 0))
+		self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	self.settings.vanish()
+		self.settings.vanish()
 
-	self.settings.awaitReads(t, 3)
+		self.settings.awaitReads(t, self.config.HeartbeatInterval, 3)
 
-	require.Equal(t, announcementresponder.StatusConnected, self.supervisor.Status(),
-		"an absent settings row ended a live session")
-	require.Equal(t, 1, dialer.callCount(), "an absent settings row caused a reconnect")
+		require.Equal(t, announcementresponder.StatusConnected, self.supervisor.Status(),
+			"an absent settings row ended a live session")
+		require.Equal(t, 1, dialer.callCount(), "an absent settings row caused a reconnect")
+	})
 }
 
 // The sentinel is what the supervisor classifies on, and it must classify as
@@ -377,25 +411,33 @@ func TestAVanishedSettingsRowDoesNotEndTheSession(t *testing.T) {
 func TestTheRenameSentinelIsNotProcessTerminal(t *testing.T) {
 	t.Parallel()
 
-	dialer := alwaysOpens()
-	self := newHarness(t, dialer, nil)
-	self.pairings.appear()
-	self.expectMaybeSessions(t)
+	synctest.Test(t, func(t *testing.T) {
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
+		self.pairings.appear()
+		self.expectMaybeSessions(t)
 
-	self.start(t)
-	self.handshake(t, dialer.stream(t, 0))
-	self.awaitStatus(t, announcementresponder.StatusConnected)
+		self.start(t)
+		self.handshake(t, dialer.stream(t, 0))
+		self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	self.settings.rename("renamed")
+		self.settings.rename("renamed")
 
-	require.Eventually(t, func() bool { return dialer.callCount() >= 2 },
-		patience, tick/2, "the rename never ended the session")
+		// The tick that reads the name ends the session; the reconnect is one
+		// backoff step later.
+		time.Sleep(self.config.HeartbeatInterval + self.config.BackoffMax)
+		synctest.Wait()
+		require.GreaterOrEqual(t, dialer.callCount(), 2, "the rename never ended the session")
 
-	select {
-	case err := <-self.outcome:
-		t.Fatalf("a rename ended the process: %v", err)
-	case <-time.After(10 * tick):
-	}
+		time.Sleep(10 * tick)
+		synctest.Wait()
+
+		select {
+		case err := <-self.outcome:
+			t.Fatalf("a rename ended the process: %v", err)
+		default:
+		}
+	})
 }
 
 // The Hub's answer is written under a bound of its own, not under the
@@ -472,25 +514,27 @@ func TestASlowHubNameWriteGetsABoundOfItsOwn(t *testing.T) {
 func TestTheHeartbeatDoesNotWaitBehindTheSettingsRead(t *testing.T) {
 	t.Parallel()
 
-	dialer := alwaysOpens()
-	self := newHarness(t, dialer, nil)
-	self.pairings.appear()
-	self.expectMaybeSessions(t)
+	synctest.Test(t, func(t *testing.T) {
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
+		self.pairings.appear()
+		self.expectMaybeSessions(t)
 
-	self.start(t)
+		self.start(t)
 
-	stream := dialer.stream(t, 0)
-	self.handshake(t, stream)
-	self.awaitStatus(t, announcementresponder.StatusConnected)
+		stream := dialer.stream(t, 0)
+		self.handshake(t, stream)
+		self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	// Held from here on, so the session's own start-of-session read is past.
-	release := self.settings.gateReads()
-	t.Cleanup(release)
+		// Held from here on, so the session's own start-of-session read is past.
+		release := self.settings.gateReads()
+		t.Cleanup(release)
 
-	self.settings.awaitReads(t, 1)
+		self.settings.awaitReads(t, self.config.HeartbeatInterval, 1)
 
-	require.Eventually(t, func() bool { return heartbeatsOn(stream) > 0 },
-		patience, tick/2, "no heartbeat reached the Hub while a settings read was stuck")
+		synctest.Wait()
+		require.Positive(t, heartbeatsOn(stream), "no heartbeat reached the Hub while a settings read was stuck")
+	})
 }
 
 // And a read that is merely SLOW does not throttle the beat either, which is
@@ -581,26 +625,28 @@ func TestAnUnusableHubNameIsNotRecorded(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			dialer := alwaysOpens()
-			self := newHarness(t, dialer, nil)
-			self.pairings.appear()
-			self.expectMaybeSessions(t)
+			synctest.Test(t, func(t *testing.T) {
+				dialer := alwaysOpens()
+				self := newHarness(t, dialer, nil)
+				self.pairings.appear()
+				self.expectMaybeSessions(t)
 
-			self.start(t)
+				self.start(t)
 
-			self.handshakeAnswering(t, dialer.stream(t, 0), tc.answered, pairing.SignerNameAccepted)
-			self.awaitStatus(t, announcementresponder.StatusConnected)
+				self.handshakeAnswering(t, dialer.stream(t, 0), tc.answered, pairing.SignerNameAccepted)
+				self.awaitStatus(t, announcementresponder.StatusConnected)
 
-			require.Eventually(t, func() bool { return len(self.settings.recorded()) > 0 },
-				patience, tick/2, "the Hub's answer was never recorded at all")
+				synctest.Wait()
+				require.NotEmpty(t, self.settings.recorded(), "the Hub's answer was never recorded at all")
 
-			require.Equal(t,
-				hubNameAnswer{name: "", status: domainsettings.HubNameStatusUnknown},
-				self.settings.recorded()[0],
-				"a name this signer will not store reached the settings row")
+				require.Equal(t,
+					hubNameAnswer{name: "", status: domainsettings.HubNameStatusUnknown},
+					self.settings.recorded()[0],
+					"a name this signer will not store reached the settings row")
 
-			require.Equal(t, announcementresponder.StatusConnected, self.supervisor.Status(),
-				"an unusable name ended the session")
+				require.Equal(t, announcementresponder.StatusConnected, self.supervisor.Status(),
+					"an unusable name ended the session")
+			})
 		})
 	}
 }
@@ -640,27 +686,29 @@ func TestAPaddedHubNameIsRecordedAsParsed(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			dialer := alwaysOpens()
-			self := newHarness(t, dialer, nil)
-			self.pairings.appear()
-			self.expectMaybeSessions(t)
+			synctest.Test(t, func(t *testing.T) {
+				dialer := alwaysOpens()
+				self := newHarness(t, dialer, nil)
+				self.pairings.appear()
+				self.expectMaybeSessions(t)
 
-			self.start(t)
+				self.start(t)
 
-			self.handshakeAnswering(t, dialer.stream(t, 0), tc.answered, pairing.SignerNameAccepted)
-			self.awaitStatus(t, announcementresponder.StatusConnected)
+				self.handshakeAnswering(t, dialer.stream(t, 0), tc.answered, pairing.SignerNameAccepted)
+				self.awaitStatus(t, announcementresponder.StatusConnected)
 
-			require.Eventually(t, func() bool { return len(self.settings.recorded()) > 0 },
-				patience, tick/2, "the Hub's answer was never recorded at all")
+				synctest.Wait()
+				require.NotEmpty(t, self.settings.recorded(), "the Hub's answer was never recorded at all")
 
-			recorded := self.settings.recorded()[0]
+				recorded := self.settings.recorded()[0]
 
-			require.Equal(t,
-				hubNameAnswer{name: tc.stored, status: domainsettings.HubNameStatusAccepted},
-				recorded)
-			require.Len(t, recorded.name, len(tc.stored),
-				"the answer reached the row with %d bytes of padding still on it",
-				len(recorded.name)-len(tc.stored))
+				require.Equal(t,
+					hubNameAnswer{name: tc.stored, status: domainsettings.HubNameStatusAccepted},
+					recorded)
+				require.Len(t, recorded.name, len(tc.stored),
+					"the answer reached the row with %d bytes of padding still on it",
+					len(recorded.name)-len(tc.stored))
+			})
 		})
 	}
 }
@@ -669,22 +717,24 @@ func TestAPaddedHubNameIsRecordedAsParsed(t *testing.T) {
 func TestAnEmptyNameWithConflictIsRecordedAsConflict(t *testing.T) {
 	t.Parallel()
 
-	dialer := alwaysOpens()
-	self := newHarness(t, dialer, nil)
-	self.pairings.appear()
-	self.expectMaybeSessions(t)
+	synctest.Test(t, func(t *testing.T) {
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
+		self.pairings.appear()
+		self.expectMaybeSessions(t)
 
-	self.start(t)
+		self.start(t)
 
-	self.handshakeAnswering(t, dialer.stream(t, 0), "", pairing.SignerNameConflict)
-	self.awaitStatus(t, announcementresponder.StatusConnected)
+		self.handshakeAnswering(t, dialer.stream(t, 0), "", pairing.SignerNameConflict)
+		self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	require.Eventually(t, func() bool { return len(self.settings.recorded()) > 0 },
-		patience, tick/2, "the Hub's answer was never recorded at all")
+		synctest.Wait()
+		require.NotEmpty(t, self.settings.recorded(), "the Hub's answer was never recorded at all")
 
-	require.Equal(t,
-		hubNameAnswer{name: "", status: domainsettings.HubNameStatusConflict},
-		self.settings.recorded()[0])
+		require.Equal(t,
+			hubNameAnswer{name: "", status: domainsettings.HubNameStatusConflict},
+			self.settings.recorded()[0])
+	})
 }
 
 // TestAnEmptyNameWithAcceptedIsRecordedAsUnknown pins the other half: ACCEPTED
@@ -693,20 +743,22 @@ func TestAnEmptyNameWithConflictIsRecordedAsConflict(t *testing.T) {
 func TestAnEmptyNameWithAcceptedIsRecordedAsUnknown(t *testing.T) {
 	t.Parallel()
 
-	dialer := alwaysOpens()
-	self := newHarness(t, dialer, nil)
-	self.pairings.appear()
-	self.expectMaybeSessions(t)
+	synctest.Test(t, func(t *testing.T) {
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
+		self.pairings.appear()
+		self.expectMaybeSessions(t)
 
-	self.start(t)
+		self.start(t)
 
-	self.handshakeAnswering(t, dialer.stream(t, 0), "", pairing.SignerNameAccepted)
-	self.awaitStatus(t, announcementresponder.StatusConnected)
+		self.handshakeAnswering(t, dialer.stream(t, 0), "", pairing.SignerNameAccepted)
+		self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	require.Eventually(t, func() bool { return len(self.settings.recorded()) > 0 },
-		patience, tick/2, "the Hub's answer was never recorded at all")
+		synctest.Wait()
+		require.NotEmpty(t, self.settings.recorded(), "the Hub's answer was never recorded at all")
 
-	require.Equal(t,
-		hubNameAnswer{name: "", status: domainsettings.HubNameStatusUnknown},
-		self.settings.recorded()[0])
+		require.Equal(t,
+			hubNameAnswer{name: "", status: domainsettings.HubNameStatusUnknown},
+			self.settings.recorded()[0])
+	})
 }
