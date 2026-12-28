@@ -51,9 +51,9 @@ import (
 //
 // The vault and the account are the shape the product makes them in: a
 // first version that names seats, a certificate of the second layout.
-//
-//nolint:paralleltest // shares the process environment with the other database tests here.
 func TestABackupRoundRunsThroughASession(t *testing.T) {
+	t.Parallel()
+
 	parties := backuptest.NewParties(t, 3)
 	version := backuptest.FirstVersionV2(t, parties, backuptest.AnyTwo(parties))
 
@@ -63,9 +63,9 @@ func TestABackupRoundRunsThroughASession(t *testing.T) {
 
 // The same round for an account an earlier build made: a first-layout
 // first version and a first-layout certificate, as such a node stored them.
-//
-//nolint:paralleltest // shares the process environment with the other database tests here.
 func TestABackupRoundOfAnEarlierBuildsAccountRunsThroughASession(t *testing.T) {
+	t.Parallel()
+
 	parties := backuptest.NewParties(t, 3)
 	version := backuptest.FirstVersion(t, parties, backuptest.AnyTwo(parties))
 

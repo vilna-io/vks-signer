@@ -833,9 +833,9 @@ func TestProofsOnAKeyGenerationManifestAreRefused(t *testing.T) {
 // refuses, beside a valid proof that raises nothing, which is told after the
 // node's stored acceptance; and a request whose proof is of another
 // account. The session stays up, and no try or audit event is stored.
-//
-//nolint:paralleltest // shares the process environment with the other database tests here.
 func TestHostileProofsCostTheirFrameAnErrorFrame(t *testing.T) {
+	t.Parallel()
+
 	world := transfertest.NewWorld(t, backuptest.AnyTwo, transfertest.LayoutTwo)
 	a, b, lost := world.Parties[0], world.Parties[1], world.Parties[2]
 	seat := world.SeatOf(t, lost)

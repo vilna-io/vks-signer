@@ -166,12 +166,9 @@ func TestTheLayoutTwoFixtureCertificatePassesFullVerification(t *testing.T) {
 // accepts it, and once stored it is the current final version of the two
 // kept holders, of the leaving holder, which gives up its seat, and of the
 // newcomer, each in a database of its own.
-//
-// The nodes are stored one after another, each in its own subtest, so the
-// test holds one database at a time.
-//
-//nolint:paralleltest // the subtests run in turn to hold one database at a time.
 func TestTheFixtureSuccessorIsFinalForEveryParty(t *testing.T) {
+	t.Parallel()
+
 	parties := backuptest.NewParties(t, 4)
 	holders, newcomer := parties[:3], parties[3]
 	live := newWorld(t, holders)
@@ -186,6 +183,8 @@ func TestTheFixtureSuccessorIsFinalForEveryParty(t *testing.T) {
 
 	for index, party := range kept {
 		t.Run(fmt.Sprintf("kept holder %d", index), func(t *testing.T) {
+			t.Parallel()
+
 			db := pgtest.Clone(t)
 
 			backuptest.StoreNode(t, db, party, live.version, &live.account)
@@ -199,6 +198,8 @@ func TestTheFixtureSuccessorIsFinalForEveryParty(t *testing.T) {
 	}
 
 	t.Run("leaving holder", func(t *testing.T) {
+		t.Parallel()
+
 		db := pgtest.Clone(t)
 
 		backuptest.StoreNode(t, db, leaving, live.version, &live.account)
@@ -210,6 +211,8 @@ func TestTheFixtureSuccessorIsFinalForEveryParty(t *testing.T) {
 	})
 
 	t.Run("newcomer", func(t *testing.T) {
+		t.Parallel()
+
 		db := pgtest.Clone(t)
 
 		backuptest.StoreFinalSuccessor(t, db, newcomer, entry)
@@ -226,9 +229,9 @@ func TestTheFixtureSuccessorIsFinalForEveryParty(t *testing.T) {
 // One seat is replaced twice in a row: the first newcomer joins and then
 // gives the seat up to the second, which joins on the whole lineage from the
 // vault's first version, and the kept holders follow both versions.
-//
-//nolint:paralleltest // the subtests run in turn to hold one database at a time.
 func TestASeatReplacedTwiceIsFinalForEveryParty(t *testing.T) {
+	t.Parallel()
+
 	parties := backuptest.NewParties(t, 5)
 	holders, first, second := parties[:3], parties[3], parties[4]
 	live := newWorld(t, holders)
@@ -246,6 +249,8 @@ func TestASeatReplacedTwiceIsFinalForEveryParty(t *testing.T) {
 	}
 
 	t.Run("kept holder", func(t *testing.T) {
+		t.Parallel()
+
 		database := pgtest.Clone(t)
 
 		backuptest.StoreNode(t, database, kept[0], live.version, &live.account)
@@ -259,6 +264,8 @@ func TestASeatReplacedTwiceIsFinalForEveryParty(t *testing.T) {
 	})
 
 	t.Run("first newcomer", func(t *testing.T) {
+		t.Parallel()
+
 		db := pgtest.Clone(t)
 
 		backuptest.StoreFinalSuccessor(t, db, first, middle)
@@ -270,6 +277,8 @@ func TestASeatReplacedTwiceIsFinalForEveryParty(t *testing.T) {
 	})
 
 	t.Run("second newcomer", func(t *testing.T) {
+		t.Parallel()
+
 		db := pgtest.Clone(t)
 
 		backuptest.StoreFinalSuccessor(t, db, second, last)

@@ -22,10 +22,7 @@ const onceAndAgain = 1 + 1
 // or with one holder's genuine artifacts, makes the node's stored state grow
 // without bound. Each subtest drives one bound with genuine artifacts signed
 // by the fixture's parties and forged ones, and reads the node's tables after
-// every frame. The subtests run one after another, each on a node of its
-// own, so the test holds one database at a time.
-//
-//nolint:tparallel // each subtest takes a database of its own; they run in turn so the test holds one at a time.
+// every frame. Each subtest runs on a node of its own.
 func TestAHostileHubCannotGrowBackupState(t *testing.T) {
 	t.Parallel()
 
@@ -34,8 +31,9 @@ func TestAHostileHubCannotGrowBackupState(t *testing.T) {
 	// exactly one copy per seat, all in the confirmed round, one round row
 	// (two at most before the result), one pin per seat and one
 	// confirmation event, and writes no other audit row.
-	//nolint:paralleltest // the subtests run in turn; see above.
 	t.Run("endless genuine rounds for one target", func(t *testing.T) {
+		t.Parallel()
+
 		const rounds = backup.MaxUnconfirmedRounds + 1
 
 		live := newWorld(t)
@@ -79,8 +77,9 @@ func TestAHostileHubCannotGrowBackupState(t *testing.T) {
 	// relays and whose result it never sends: the node attests eight rounds
 	// of the version, refuses the start of the ninth for the round limit,
 	// stores no copy of a round it refused and keeps no unattested round.
-	//nolint:paralleltest // the subtests run in turn; see above.
 	t.Run("rounds never confirmed", func(t *testing.T) {
+		t.Parallel()
+
 		const rounds = backup.MaxUnconfirmedRounds + 1
 
 		live := newWorld(t)
@@ -141,8 +140,9 @@ func TestAHostileHubCannotGrowBackupState(t *testing.T) {
 	//   - round 9 attested, with every seat's copy (3);
 	// 18 copies in 9 round rows, 8 attested rounds holding copies. Every
 	// later start is refused, so the second time changes nothing.
-	//nolint:paralleltest // the subtests run in turn; see above.
 	t.Run("partial confirmations", func(t *testing.T) {
+		t.Parallel()
+
 		const (
 			cycles     = onceAndAgain
 			fullBefore = backup.MaxUnconfirmedRounds - 1
@@ -220,8 +220,9 @@ func TestAHostileHubCannotGrowBackupState(t *testing.T) {
 	// deletes the older copies of its seat, and the round it empties goes.
 	// From the third round on the node holds the three newest confirmed
 	// rounds, one copy each, one per seat.
-	//nolint:paralleltest // the subtests run in turn; see above.
 	t.Run("confirmations of one seat in turn", func(t *testing.T) {
+		t.Parallel()
+
 		const rounds = backup.MaxUnconfirmedRounds + 1
 
 		live := newWorld(t)
@@ -248,8 +249,9 @@ func TestAHostileHubCannotGrowBackupState(t *testing.T) {
 	// every issue a second key of the same issue: the node keeps one
 	// announcement row per other holder and records the conflict once for
 	// the holder, whatever the number of issues.
-	//nolint:paralleltest // the subtests run in turn; see above.
 	t.Run("unlimited issues with two keys each", func(t *testing.T) {
+		t.Parallel()
+
 		const issues = artifacts.MaxHeldRecoveryIssues + 1
 
 		live := newWorld(t)
@@ -302,8 +304,9 @@ func TestAHostileHubCannotGrowBackupState(t *testing.T) {
 	// accepted. The raise interval makes a replay come after the time a
 	// raise would be admitted; the round limit makes the starts pass it, so
 	// a limit that counted starts would refuse one.
-	//nolint:paralleltest // the subtests run in turn; see above.
 	t.Run("replays", func(t *testing.T) {
+		t.Parallel()
+
 		const (
 			apart  = time.Hour
 			starts = max(int(backup.IssueRaiseInterval/apart), backup.MaxUnconfirmedRounds) + 1
@@ -330,8 +333,9 @@ func TestAHostileHubCannotGrowBackupState(t *testing.T) {
 	// refused, before and after the node saw an honest round, and moves
 	// nothing: the greatest round id stays, and a later honest start is
 	// taken part in.
-	//nolint:paralleltest // the subtests run in turn; see above.
 	t.Run("far-future id", func(t *testing.T) {
+		t.Parallel()
+
 		live := newWorld(t)
 
 		farFuture := func() pairing.BackupFrame {
@@ -372,8 +376,9 @@ func TestAHostileHubCannotGrowBackupState(t *testing.T) {
 	// stripped of its acceptances, and copies and a result
 	// for an unknown account. The node records no account, round, key,
 	// announcement, copy, pin or audit row.
-	//nolint:paralleltest // the subtests run in turn; see above.
 	t.Run("unknown accounts", func(t *testing.T) {
+		t.Parallel()
+
 		const starts = onceAndAgain
 
 		live := newNewcomerWorld(t)
@@ -427,7 +432,6 @@ func TestAHostileHubCannotGrowBackupState(t *testing.T) {
 	// the copy before any pin is read, so nothing is recorded. Either way the
 	// forged copy is never attested. The rounds come in pairs of an honest
 	// and a forged one, until past the round limit.
-	//nolint:paralleltest // the subtests run in turn; see above.
 	for name, made := range map[string]struct {
 		shape      shape
 		mismatches int
@@ -436,6 +440,8 @@ func TestAHostileHubCannotGrowBackupState(t *testing.T) {
 		"pins and certificates, a first-layout account": {earlierShape(), 1},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
 			const rounds = 2 * (backup.MaxUnconfirmedRounds/2 + 1)
 
 			live := newNewcomerWorldIn(t, made.shape)
@@ -492,8 +498,9 @@ func TestAHostileHubCannotGrowBackupState(t *testing.T) {
 	// One start of a new round more than the round limit, none of them
 	// attested: each replaces the one before, so the node holds one started
 	// round and its copy.
-	//nolint:paralleltest // the subtests run in turn; see above.
 	t.Run("own copies", func(t *testing.T) {
+		t.Parallel()
+
 		const starts = backup.MaxUnconfirmedRounds + 1
 
 		live := newWorld(t)

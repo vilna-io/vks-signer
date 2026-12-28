@@ -21,9 +21,9 @@ import (
 // -- a first policy, an older one, one issued at the same time, a failed
 // fetch, a newer one -- leaves the newest policy in the table after each
 // step, and the API process reads it back verified.
-//
-//nolint:paralleltest // shares the process environment with the other database tests here.
 func TestTheStoredPolicyIsTheNewestTheSessionFetched(t *testing.T) {
+	t.Parallel()
+
 	database := pgtest.Clone(t)
 	pool := database.Pool(t, pgtest.Owner, 3)
 

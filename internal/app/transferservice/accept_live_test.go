@@ -269,7 +269,7 @@ func (a accepting) otherDraft() *artifacts.AccountCertificate {
 // one event exist, the other is refused, and its signature is answered to
 // no one.
 //
-//nolint:tparallel // the subtests run in turn on this test's databases: a test that holds a throwaway database runs its subtests in sequence (pgtest).
+//nolint:tparallel // the subtests share this test's world.
 func TestTwoDraftsOfOneEpochGetOneAcceptance(t *testing.T) {
 	t.Parallel()
 
@@ -277,7 +277,7 @@ func TestTwoDraftsOfOneEpochGetOneAcceptance(t *testing.T) {
 	other := made.otherDraft()
 	require.NotEqual(t, made.draft.Hash(), other.Hash())
 
-	//nolint:paralleltest // the subtests run in turn; see above.
+	//nolint:paralleltest // the subtests share this test's world; see above.
 	t.Run("one after the other", func(t *testing.T) {
 		party := made.kept
 		made.recordBase(t, party)
@@ -296,7 +296,7 @@ func TestTwoDraftsOfOneEpochGetOneAcceptance(t *testing.T) {
 		require.Equal(t, made.draft.Hash(), made.storedAcceptanceOf(t, party).CertificateHash)
 	})
 
-	//nolint:paralleltest // the subtests run in turn; see above.
+	//nolint:paralleltest // the subtests share this test's world; see above.
 	t.Run("at once", func(t *testing.T) {
 		party := made.restoration.Kept[1]
 		made.recordBase(t, party)
@@ -835,7 +835,7 @@ func TestADraftOfAStateKeptAsHistoryIsAnsweredFromTheHistoryRow(t *testing.T) {
 // itself, which the node never accepted, are each certificate_conflict, and
 // nothing is signed.
 //
-//nolint:tparallel // the subtests run in turn on this test's databases: a test that holds a throwaway database runs its subtests in sequence (pgtest).
+//nolint:tparallel // the subtests share this test's world.
 func TestADraftAtAHistoryKeyEpochIsAConflictUnlessItIsTheNodesOwn(t *testing.T) {
 	t.Parallel()
 
@@ -843,7 +843,7 @@ func TestADraftAtAHistoryKeyEpochIsAConflictUnlessItIsTheNodesOwn(t *testing.T) 
 	joiner := made.world.Replace(t, made.restoration.Kept[1])
 	requireSwitchSilent(t, made.take(t, joiner), transfer.SwitchOutcomeHistory)
 
-	//nolint:paralleltest // the subtests run in turn; see above.
+	//nolint:paralleltest // the subtests share this test's world; see above.
 	for name, draft := range map[string]*artifacts.AccountCertificate{
 		"another certificate":               made.otherDraft(),
 		"the history row's own certificate": made.draft,

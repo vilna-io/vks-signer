@@ -197,38 +197,80 @@ func TestAChangeOnAStaleMemoryChangesNothing(t *testing.T) {
 
 // A version that is not the next one after the node's current final version,
 // or that does not carry one verified acceptance per participant, is refused
-// and changes nothing.
-//
-//nolint:tparallel // subtests share the parent's throwaway database, and a parallel subtest would wait for the slot its parent holds.
+// and changes nothing. Each subtest builds its own vault, whose version after
+// the first, in which c gave its seat, is final.
 func TestMakeFinalRefusesAnInvalidSuccessor(t *testing.T) {
 	t.Parallel()
 
-	live := newChainLive(t)
-	vlt := live.memberVault(t)
+	type finalNext struct {
+		live          *chainLive
+		vlt           memberVault
+		next, sibling artifacts.VaultManifest
+		deeper        artifacts.VaultManifest
+	}
 
-	next := successor(t, vlt.first, live.now, map[uuid.UUID]chainHolder{vlt.c.id: live.holder(t)})
-	sibling := successor(t, vlt.first, live.now, map[uuid.UUID]chainHolder{vlt.b.id: live.holder(t)})
-	deeper := successor(t, next, live.now, map[uuid.UUID]chainHolder{vlt.b.id: live.holder(t)})
-	require.NoError(t, live.makeFinal(t, live.entry(t, next)))
+	build := func(t *testing.T) finalNext {
+		t.Helper()
 
-	forged := live.entry(t, successor(t, next, live.now, map[uuid.UUID]chainHolder{vlt.b.id: live.holder(t)}))
-	forged.Acceptances[0].Acceptance.IdentitySignature[0] ^= 0xff
+		live := newChainLive(t)
+		vlt := live.memberVault(t)
 
-	short := live.entry(t, successor(t, next, live.now, map[uuid.UUID]chainHolder{vlt.b.id: live.holder(t)}))
-	short.Acceptances = short.Acceptances[1:]
+		next := successor(t, vlt.first, live.now, map[uuid.UUID]chainHolder{vlt.c.id: live.holder(t)})
+		sibling := successor(t, vlt.first, live.now, map[uuid.UUID]chainHolder{vlt.b.id: live.holder(t)})
+		deeper := successor(t, next, live.now, map[uuid.UUID]chainHolder{vlt.b.id: live.holder(t)})
+		require.NoError(t, live.makeFinal(t, live.entry(t, next)))
 
-	skipped := live.entry(t, successor(t, deeper, live.now, map[uuid.UUID]chainHolder{vlt.a.id: live.holder(t)}))
+		return finalNext{live: live, vlt: vlt, next: next, sibling: sibling, deeper: deeper}
+	}
 
-	//nolint:paralleltest // the subtests share this test's database; see above.
-	for name, entry := range map[string]artifacts.LineageEntry{
-		"a second version of a depth already final": live.entry(t, sibling),
-		"a version two deeper":                      skipped,
-		"a forged acceptance":                       forged,
-		"a missing acceptance":                      short,
-		"a first version":                           rootEntry(vlt.first),
+	// after is the entry of a version after previous in which leaving gives
+	// its seat to a new holder.
+	after := func(
+		t *testing.T, f finalNext, previous artifacts.VaultManifest, leaving uuid.UUID,
+	) artifacts.LineageEntry {
+		t.Helper()
+
+		return f.live.entry(t, successor(t, previous, f.live.now, map[uuid.UUID]chainHolder{leaving: f.live.holder(t)}))
+	}
+
+	for name, entryOf := range map[string]func(*testing.T, finalNext) artifacts.LineageEntry{
+		"a second version of a depth already final": func(t *testing.T, f finalNext) artifacts.LineageEntry {
+			t.Helper()
+
+			return f.live.entry(t, f.sibling)
+		},
+		"a version two deeper": func(t *testing.T, f finalNext) artifacts.LineageEntry {
+			t.Helper()
+
+			return after(t, f, f.deeper, f.vlt.a.id)
+		},
+		"a forged acceptance": func(t *testing.T, f finalNext) artifacts.LineageEntry {
+			t.Helper()
+
+			forged := after(t, f, f.next, f.vlt.b.id)
+			forged.Acceptances[0].Acceptance.IdentitySignature[0] ^= 0xff
+
+			return forged
+		},
+		"a missing acceptance": func(t *testing.T, f finalNext) artifacts.LineageEntry {
+			t.Helper()
+
+			short := after(t, f, f.next, f.vlt.b.id)
+			short.Acceptances = short.Acceptances[1:]
+
+			return short
+		},
+		"a first version": func(_ *testing.T, f finalNext) artifacts.LineageEntry {
+			return rootEntry(f.vlt.first)
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			live.refused(t, vlt.vaultID, func(ctx context.Context, unit vaultservice.VaultUnit, m vault.Memory) (
+			t.Parallel()
+
+			f := build(t)
+			entry := entryOf(t, f)
+
+			f.live.refused(t, f.vlt.vaultID, func(ctx context.Context, unit vaultservice.VaultUnit, m vault.Memory) (
 				vaultservice.ChainOutcome, error,
 			) {
 				return vaultservice.MakeFinal(ctx, unit, m, entry)
@@ -627,33 +669,51 @@ func TestAWithdrawnVersionIsRecordedOnceAndOnlyWhenDecided(t *testing.T) {
 
 // Only a stored version that can still be decided is withdrawn, and only for
 // a participant's rejection or a sibling's finality: the node's own rejection
-// withdraws its version itself.
-//
-//nolint:tparallel // subtests share the parent's throwaway database, and a parallel subtest would wait for the slot its parent holds.
+// withdraws its version itself. Each subtest builds its own vault, with a
+// version waiting to be withdrawn and a final sibling of it.
 func TestWithdrawRefusesWhatCannotBeWithdrawn(t *testing.T) {
 	t.Parallel()
 
-	live := newChainLive(t)
-	vlt, version := live.withdrawal(t)
+	type (
+		withdrawing struct {
+			vlt            memberVault
+			version, final artifacts.VaultManifest
+		}
+		attempt struct {
+			hash  string
+			cause vault.WithdrawalCause
+		}
+	)
 
-	final := successor(t, vlt.first, live.now, map[uuid.UUID]chainHolder{vlt.b.id: live.holder(t)})
-	require.NoError(t, live.makeFinal(t, live.entry(t, final)))
-
-	//nolint:paralleltest // the subtests share this test's database; see above.
-	for name, attempt := range map[string]struct {
-		hash  string
-		cause vault.WithdrawalCause
-	}{
-		"a final version":          {final.Hash(), vault.WithdrawalCauseRejected},
-		"a version never stored":   {hashOf("never stored"), vault.WithdrawalCauseRejected},
-		"the first version":        {vlt.first.Hash(), vault.WithdrawalCauseRejected},
-		"for the node's rejection": {version.Hash(), vault.WithdrawalCauseOwnRejection},
+	for name, attemptOf := range map[string]func(withdrawing) attempt{
+		"a final version": func(w withdrawing) attempt {
+			return attempt{w.final.Hash(), vault.WithdrawalCauseRejected}
+		},
+		"a version never stored": func(withdrawing) attempt {
+			return attempt{hashOf("never stored"), vault.WithdrawalCauseRejected}
+		},
+		"the first version": func(w withdrawing) attempt {
+			return attempt{w.vlt.first.Hash(), vault.WithdrawalCauseRejected}
+		},
+		"for the node's rejection": func(w withdrawing) attempt {
+			return attempt{w.version.Hash(), vault.WithdrawalCauseOwnRejection}
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			live := newChainLive(t)
+			vlt, version := live.withdrawal(t)
+
+			final := successor(t, vlt.first, live.now, map[uuid.UUID]chainHolder{vlt.b.id: live.holder(t)})
+			require.NoError(t, live.makeFinal(t, live.entry(t, final)))
+
+			tried := attemptOf(withdrawing{vlt: vlt, version: version, final: final})
+
 			live.refused(t, vlt.vaultID, func(ctx context.Context, unit vaultservice.VaultUnit, m vault.Memory) (
 				vaultservice.ChainOutcome, error,
 			) {
-				return vaultservice.Withdraw(ctx, unit, m, attempt.hash, attempt.cause)
+				return vaultservice.Withdraw(ctx, unit, m, tried.hash, tried.cause)
 			})
 		})
 	}
@@ -1381,37 +1441,46 @@ func TestAnUnanchoredLineageIsDropped(t *testing.T) {
 
 // A lineage for a vault in which the node has no final version of its own --
 // an invitation not accepted, or a vault it is still joining -- changes
-// nothing.
-//
-//nolint:tparallel // subtests share the parent's throwaway database, and a parallel subtest would wait for the slot its parent holds.
+// nothing. Each subtest builds its own node holding both vaults.
 func TestALineageOnAVaultWithoutAFinalVersionIsDropped(t *testing.T) {
 	t.Parallel()
 
-	live := newChainLive(t)
-	second, third := live.holder(t), live.holder(t)
+	withoutAFinal := func(t *testing.T) (*chainLive, map[string][]artifacts.LineageEntry) {
+		t.Helper()
 
-	invited := live.firstVersion(t, live.self, second, third)
-	stored, err := vault.NewVault(vault.Params{
-		VaultID: ids.VaultID(invited.VaultID), Manifest: invited,
-		ExpiresAt: time.UnixMilli(invited.ExpiresAtUnixMs).UTC(),
-	}, live.now.Add(-time.Minute))
-	require.NoError(t, err)
+		live := newChainLive(t)
+		second, third := live.holder(t), live.holder(t)
 
-	inserted, err := postgres.NewVaultRepo(live.owner).Insert(t.Context(), stored)
-	require.NoError(t, err)
-	require.True(t, inserted)
+		invited := live.firstVersion(t, live.self, second, third)
+		stored, err := vault.NewVault(vault.Params{
+			VaultID: ids.VaultID(invited.VaultID), Manifest: invited,
+			ExpiresAt: time.UnixMilli(invited.ExpiresAtUnixMs).UTC(),
+		}, live.now.Add(-time.Minute))
+		require.NoError(t, err)
 
-	joining := live.newcomerVault(t)
+		inserted, err := postgres.NewVaultRepo(live.owner).Insert(t.Context(), stored)
+		require.NoError(t, err)
+		require.True(t, inserted)
 
-	//nolint:paralleltest // the subtests share this test's database; see above.
-	for name, lineage := range map[string][]artifacts.LineageEntry{
-		"an invitation not accepted": {
-			rootEntry(invited),
-			live.entry(t, successor(t, invited, live.now, map[uuid.UUID]chainHolder{third.id: live.holder(t)})),
-		},
-		"a vault being joined": {rootEntry(joining.v0), live.entry(t, joining.v1), live.entry(t, joining.v2b)},
-	} {
+		joining := live.newcomerVault(t)
+
+		return live, map[string][]artifacts.LineageEntry{
+			"an invitation not accepted": {
+				rootEntry(invited),
+				live.entry(t, successor(t, invited, live.now, map[uuid.UUID]chainHolder{third.id: live.holder(t)})),
+			},
+			"a vault being joined": {rootEntry(joining.v0), live.entry(t, joining.v1), live.entry(t, joining.v2b)},
+		}
+	}
+
+	for _, name := range []string{"an invitation not accepted", "a vault being joined"} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			live, lineages := withoutAFinal(t)
+			lineage, named := lineages[name]
+			require.True(t, named)
+
 			before := live.snapshot(t)
 
 			require.NoError(t, live.applyLineage(t, lineage...))

@@ -25,9 +25,9 @@ import (
 // Nothing in the fake repository can show that. This test reads the row from a
 // SEPARATE connection, at the moment the dialer is called — so what it
 // observes is a committed transaction, not this session's own uncommitted view.
-//
-//nolint:paralleltest // shares the process environment with the other database tests here.
 func TestTheAdvancedGenerationIsCommittedBeforeTheDialBegins(t *testing.T) {
+	t.Parallel()
+
 	database := pgtest.Clone(t)
 	pool := database.Pool(t, pgtest.Owner, 3)
 
