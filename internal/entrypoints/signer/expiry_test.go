@@ -21,7 +21,7 @@ import (
 // and no repository call from the test -- to move it to expired, to leave the
 // work still inside its window alone, and to keep sweeping afterwards.
 func TestTheRunningSignerExpiresUndecidedWorkWhoseWindowClosed(t *testing.T) {
-	database := pgtest.New(t, migrationsPath)
+	database := pgtest.Clone(t)
 	now := time.Now().UTC()
 
 	dueVault := seedVault(t, database, now.Add(-2*time.Hour), now.Add(-time.Hour))

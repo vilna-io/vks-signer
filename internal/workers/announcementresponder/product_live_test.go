@@ -300,7 +300,7 @@ func newLiveSigner(t *testing.T, hub *relayhubtest.Hub, name string) *liveSigner
 	encPublic, encPrivate, err := envelope.GenerateEncryptionKey(rand.Reader)
 	require.NoError(t, err)
 
-	database := pgtest.New(t, filepath.Join("..", "..", "..", "database", "postgres", "migrations"))
+	database := pgtest.Clone(t)
 	handle := postgres.NewHandle(database.Pool(t))
 
 	self := &liveSigner{

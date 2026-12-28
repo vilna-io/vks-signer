@@ -39,7 +39,7 @@ func recoveryPHC(password string) string {
 }
 func TestOwnerSQLBootstrapRecovery(t *testing.T) {
 	t.Parallel()
-	db := pgtest.New(t, "../../database/postgres/migrations")
+	db := pgtest.Clone(t)
 	pool := db.Pool(t)
 	seedPreservedOwnerState(t, pool)
 	parsed, err := url.Parse(db.DSN)

@@ -514,7 +514,7 @@ func connectedWithInventories(t *testing.T) (*relaytest.Relay, *harness, ids.Vau
 	first := backuptest.FirstVersionV2(t, parties[:3], backuptest.AnyTwo(parties[:3]))
 	entry := backuptest.Successor(t, first, parties[:2], self, parties[2].ID)
 
-	database := pgtest.New(t, migrationsFromHere)
+	database := pgtest.Clone(t)
 	backuptest.StoreFinalSuccessor(t, database, self, entry)
 
 	announcement, err := entrypoint.ProvideAnnouncement("v1.2.3", entrypoint.ProvideChainSet())

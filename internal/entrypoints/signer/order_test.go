@@ -21,7 +21,7 @@ import (
 //
 //nolint:paralleltest // t.Setenv mutates the process environment; these tests stay serial.
 func TestTheSignerAnnouncesStartedAndArmsOnlyAfterTheGraphIsBuilt(t *testing.T) {
-	database := pgtest.New(t, migrationsPath)
+	database := pgtest.Clone(t)
 	entered, release := holdGraph(t)
 
 	running := launchSigner(t, freshDataDir(t), roleDSN(t, database.DSN))
@@ -64,7 +64,7 @@ func TestTheSignerAnnouncesStartedAndArmsOnlyAfterTheGraphIsBuilt(t *testing.T) 
 //
 //nolint:paralleltest // t.Setenv mutates the process environment; these tests stay serial.
 func TestShutdownOrder(t *testing.T) {
-	database := pgtest.New(t, migrationsPath)
+	database := pgtest.Clone(t)
 	withdrawn, release := holdWithdrawal(t)
 	running := startSigner(t, freshDataDir(t), roleDSN(t, database.DSN))
 
@@ -100,7 +100,7 @@ func TestShutdownOrder(t *testing.T) {
 //
 //nolint:paralleltest // delivers a real signal to the test process
 func TestSignalDuringTheBootIsAFailedBoot(t *testing.T) {
-	database := pgtest.New(t, migrationsPath)
+	database := pgtest.Clone(t)
 	configureSigner(t, freshDataDir(t), roleDSN(t, database.DSN))
 
 	derived := watchSignalContext(t)

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"net/url"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -41,10 +40,6 @@ import (
 // the backup fixture's builders; the two versions a node never reaches final
 // (one withdrawn, one left pending at a depth its chain passed) are stored
 // through the product's own version repository.
-
-func migrations() string {
-	return filepath.Join("..", "..", "..", "database", "postgres", "migrations")
-}
 
 // countingFamily is the EVM family, counting the addresses it derives: a
 // certificate's verification derives its address, so a count of zero says
@@ -111,7 +106,7 @@ func newNodeOf(t *testing.T, made shape, parties int) *node {
 	all := backuptest.NewParties(t, parties)
 	self := all[1]
 
-	database := pgtest.New(t, migrations())
+	database := pgtest.Clone(t)
 
 	dsn, err := url.Parse(database.DSN)
 	require.NoError(t, err)

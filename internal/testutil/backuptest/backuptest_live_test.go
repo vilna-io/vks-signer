@@ -3,7 +3,6 @@ package backuptest_test
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -31,10 +30,6 @@ import (
 //
 //nolint:exhaustive // the fixture's account names one format, so the set carries exactly its family.
 func chains() chain.Set { return chain.Set{protocol.FamilyEVM: evm.Family{}} }
-
-func migrations() string {
-	return filepath.Join("..", "..", "..", "database", "postgres", "migrations")
-}
 
 // world is three holders of a two-of-three vault and one account of it, in
 // the shape the product makes them: a first version that names seats and a
@@ -191,7 +186,7 @@ func TestTheFixtureSuccessorIsFinalForEveryParty(t *testing.T) {
 
 	for index, party := range kept {
 		t.Run(fmt.Sprintf("kept holder %d", index), func(t *testing.T) {
-			db := pgtest.New(t, migrations())
+			db := pgtest.Clone(t)
 
 			backuptest.StoreNode(t, db, party, live.version, &live.account)
 			backuptest.StoreFinalSuccessor(t, db, party, entry)
@@ -204,7 +199,7 @@ func TestTheFixtureSuccessorIsFinalForEveryParty(t *testing.T) {
 	}
 
 	t.Run("leaving holder", func(t *testing.T) {
-		db := pgtest.New(t, migrations())
+		db := pgtest.Clone(t)
 
 		backuptest.StoreNode(t, db, leaving, live.version, &live.account)
 		backuptest.StoreFinalSuccessor(t, db, leaving, entry)
@@ -215,7 +210,7 @@ func TestTheFixtureSuccessorIsFinalForEveryParty(t *testing.T) {
 	})
 
 	t.Run("newcomer", func(t *testing.T) {
-		db := pgtest.New(t, migrations())
+		db := pgtest.Clone(t)
 
 		backuptest.StoreFinalSuccessor(t, db, newcomer, entry)
 
@@ -251,7 +246,7 @@ func TestASeatReplacedTwiceIsFinalForEveryParty(t *testing.T) {
 	}
 
 	t.Run("kept holder", func(t *testing.T) {
-		database := pgtest.New(t, migrations())
+		database := pgtest.Clone(t)
 
 		backuptest.StoreNode(t, database, kept[0], live.version, &live.account)
 		backuptest.StoreFinalSuccessor(t, database, kept[0], middle)
@@ -264,7 +259,7 @@ func TestASeatReplacedTwiceIsFinalForEveryParty(t *testing.T) {
 	})
 
 	t.Run("first newcomer", func(t *testing.T) {
-		db := pgtest.New(t, migrations())
+		db := pgtest.Clone(t)
 
 		backuptest.StoreFinalSuccessor(t, db, first, middle)
 		backuptest.StoreFinalSuccessor(t, db, first, last)
@@ -275,7 +270,7 @@ func TestASeatReplacedTwiceIsFinalForEveryParty(t *testing.T) {
 	})
 
 	t.Run("second newcomer", func(t *testing.T) {
-		db := pgtest.New(t, migrations())
+		db := pgtest.Clone(t)
 
 		backuptest.StoreFinalSuccessor(t, db, second, last)
 
@@ -438,7 +433,7 @@ func TestAStoredNodeOpensItsShare(t *testing.T) {
 
 	live := newWorld(t, backuptest.NewParties(t, 3))
 	self := live.parties[1]
-	db := pgtest.New(t, migrations())
+	db := pgtest.Clone(t)
 
 	backuptest.StoreNode(t, db, self, live.version, &live.account)
 

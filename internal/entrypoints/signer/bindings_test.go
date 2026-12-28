@@ -88,7 +88,7 @@ type guardVault struct {
 func newGuardVault(t *testing.T, removed ...int) *guardVault {
 	t.Helper()
 
-	database := pgtest.New(t, migrationsPath)
+	database := pgtest.Clone(t)
 	owner := postgres.NewHandle(database.Pool(t))
 	manager := postgres.NewManager(owner)
 	now := time.Now().UTC().Truncate(time.Millisecond)

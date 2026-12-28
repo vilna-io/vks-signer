@@ -5,7 +5,6 @@ import (
 	"crypto/ecdh"
 	"crypto/ed25519"
 	"crypto/rand"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -234,7 +233,7 @@ func newLiveVaults(
 ) *liveVaults {
 	t.Helper()
 
-	database := pgtest.New(t, filepath.Join("..", "..", "..", "database", "postgres", "migrations"))
+	database := pgtest.Clone(t)
 	handle := postgres.NewHandle(database.Pool(t))
 
 	identity := seedLiveIdentity(t, handle)

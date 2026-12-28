@@ -3,7 +3,6 @@ package pairingservice_test
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -184,7 +183,7 @@ type liveFixture struct {
 func newLiveFixture(t *testing.T) *liveFixture {
 	t.Helper()
 
-	database := pgtest.New(t, filepath.Join("..", "..", "..", "database", "postgres", "migrations"))
+	database := pgtest.Clone(t)
 	handle := postgres.NewHandle(database.Pool(t))
 	identity := newLiveIdentity(t, handle)
 

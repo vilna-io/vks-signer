@@ -86,7 +86,7 @@ func backupRoundThroughASession(
 	self := parties[1]
 	vaultID := ids.VaultID(version.VaultID)
 
-	database := pgtest.New(t, migrationsFromHere)
+	database := pgtest.Clone(t)
 	backuptest.StoreNode(t, database, self, version, &certified)
 
 	announcement, err := entrypoint.ProvideAnnouncement("v1.2.3", entrypoint.ProvideChainSet())

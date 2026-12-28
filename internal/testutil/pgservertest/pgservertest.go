@@ -34,11 +34,18 @@ type Server struct {
 // drop the databases, and headroom for a test that opens one pool more.
 const MaxConnections = 256
 
-// Start runs a PostgreSQL container and waits until it accepts connections.
+// clientCheckInterval is how often a backend running a statement checks that
+// its client is still there. A test that ends while a statement of its own is
+// running leaves a backend whose client is gone; with the check it ends within
+// this interval even if the cancel request pgx sends is lost.
+const clientCheckInterval = "100ms"
+
+// Start runs a PostgreSQL container that admits maxConnections clients and
+// waits until it accepts connections.
 //
 // Durability is switched off: the database dies with the process, so an fsync
 // buys nothing and the suite is measurably faster without it.
-func Start(ctx context.Context) (*Server, error) {
+func Start(ctx context.Context, maxConnections int) (*Server, error) {
 	container, err := postgres.Run(ctx, image,
 		postgres.WithDatabase(database),
 		postgres.WithUsername(superuser),
@@ -47,7 +54,8 @@ func Start(ctx context.Context) (*Server, error) {
 			"-c", "fsync=off",
 			"-c", "synchronous_commit=off",
 			"-c", "full_page_writes=off",
-			"-c", "max_connections="+strconv.Itoa(MaxConnections),
+			"-c", "max_connections="+strconv.Itoa(maxConnections),
+			"-c", "client_connection_check_interval="+clientCheckInterval,
 		),
 		postgres.BasicWaitStrategies(),
 	)

@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -162,7 +161,7 @@ func meet(gate chan struct{}, deadline time.Duration) {
 func newAdmitLive(t *testing.T, ceiling int) *admitLive {
 	t.Helper()
 
-	database := pgtest.New(t, filepath.Join("..", "..", "..", "database", "postgres", "migrations"))
+	database := pgtest.Clone(t)
 	handle := postgres.NewHandle(database.Pool(t))
 
 	identity := seedLiveIdentity(t, handle)

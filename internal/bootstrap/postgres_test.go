@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"net"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -41,7 +40,7 @@ func testRegistry(t *testing.T) *prometheus.Registry {
 //
 //nolint:paralleltest // swaps the global zerolog writer; see the restore below.
 func TestNewPoolLogsItsEffectiveConfiguration(t *testing.T) {
-	database := pgtest.New(t, filepath.Join("..", "..", "database", "postgres", "migrations"))
+	database := pgtest.Clone(t)
 
 	previous := log.Logger
 
@@ -76,7 +75,7 @@ func TestNewPoolLogsItsEffectiveConfiguration(t *testing.T) {
 //
 //nolint:paralleltest // swaps the global zerolog writer; see the restore below.
 func TestClosePoolAbandonsAWedgedCloseWithinItsBudget(t *testing.T) {
-	database := pgtest.New(t, filepath.Join("..", "..", "database", "postgres", "migrations"))
+	database := pgtest.Clone(t)
 
 	pool, err := NewPool(
 		t.Context(),
@@ -121,7 +120,7 @@ func TestClosePoolAbandonsAWedgedCloseWithinItsBudget(t *testing.T) {
 func TestNewPoolRegistersItsPoolCollector(t *testing.T) {
 	t.Parallel()
 
-	database := pgtest.New(t, filepath.Join("..", "..", "database", "postgres", "migrations"))
+	database := pgtest.Clone(t)
 
 	registry := testRegistry(t)
 
@@ -150,7 +149,7 @@ func TestNewPoolRegistersItsPoolCollector(t *testing.T) {
 
 func TestNewPoolBoundsAcquisitionQueryAndCallerDeadline(t *testing.T) {
 	t.Parallel()
-	database := pgtest.New(t, "../../database/postgres/migrations")
+	database := pgtest.Clone(t)
 	cfg := testPostgresConfig()
 	// The test waits out the acquisition budget once and the query budget once, so
 	// it pays for the values it sets here, not for the deployed 5 s and 35 s (which

@@ -3,15 +3,10 @@ package pgtest
 import (
 	"context"
 	"net/url"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
-	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -20,85 +15,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/testutil/pgservertest"
 )
 
-// serverStartTimeout bounds starting the package's PostgreSQL container: an
-// image pull on a slow link is the longest legitimate wait, and a Docker
-// daemon that never answers must become a failure rather than a hang.
-const serverStartTimeout = 3 * time.Minute
-
-// serverStopTimeout bounds removing the container at the end of the run.
-const serverStopTimeout = 30 * time.Second
-
-// sessionVariable is the variable testcontainers-go reads its session identity
-// from. It is named here as a string so this package reads no configuration of
-// its own: it only writes.
-const sessionVariable = "TESTCONTAINERS_SESSION_ID"
-
-// shared is the one PostgreSQL server a test binary uses. It starts on the
-// first test that needs a database, so a package whose selected tests need none
-// starts no container, and Stop removes it when the binary ends.
-//
-//nolint:gochecknoglobals // one server per test binary is the unit of isolation; there is no narrower owner.
-var shared struct {
-	once   sync.Once
-	server *pgservertest.Server
-	err    error
-}
-
-// startShared starts this binary's server. It takes no *testing.T: the server
-// outlives the test that happens to ask for it first.
-func startShared() {
-	// Each test binary is its own testcontainers session and owns its reaper.
-	// Binaries of one `go test ./...` run otherwise share one session derived
-	// from the parent process, and racing to create or find that reaper fails
-	// packages for reasons that look like flakes.
-	shared.err = os.Setenv(sessionVariable, "pgtest-"+uuid.NewString())
-	if shared.err != nil {
-		return
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), serverStartTimeout)
-	defer cancel()
-
-	shared.server, shared.err = pgservertest.Start(ctx)
-}
-
-// serverDSN returns the administrator connection of this binary's server,
-// starting the server on first use. A server that cannot start fails the test:
-// a package that needs a database and cannot have one is red, never skipped.
-func serverDSN(t *testing.T) string {
-	t.Helper()
-
-	shared.once.Do(startShared)
-
-	require.NoError(t, shared.err, "starting the PostgreSQL container for this package's tests")
-
-	return shared.server.AdminURL()
-}
-
-// Stop removes the server this binary started, if any. It is the cleanup a
-// test package passes to testinfra.Main in its TestMain:
-//
-//	testinfra.Main(m, testinfra.Teardown(pgtest.Stop))
-//
-// testinfra.Main runs it after the tests and before its leak inspection, which is when
-// the container's client connections have to be closed. A stop that fails is
-// returned, and testinfra.Main turns it into a failed run.
-func Stop() error {
-	if shared.server == nil {
-		return nil
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), serverStopTimeout)
-	defer cancel()
-
-	err := shared.server.Stop(ctx)
-	if err != nil {
-		return werr.Wrapf(err, "stopping the PostgreSQL container")
-	}
-
-	return nil
-}
-
 // Database is one throwaway database and an open connection to it as its
 // owner.
 type Database struct {
@@ -106,67 +22,81 @@ type Database struct {
 	DSN      string
 	Name     string
 	Owner    *pgx.Conn
+
+	migrations string
 }
 
-// New creates a migrated throwaway database for t and drops it at cleanup.
-//
-// migrationsFromHere is the relative path from the CALLING package's directory
-// to database/postgres/migrations; a test package cannot learn its own
-// location any other way, and hard-coding one path would break the first
-// caller at a different depth.
-func New(t *testing.T, migrationsFromHere string) *Database {
+// Clone creates a copy of the migrated template for t and drops it at cleanup.
+func Clone(t *testing.T) *Database {
 	t.Helper()
 
-	// Resolve the connection before acquiring a database slot; failed tests
-	// must not consume concurrency capacity.
-	adminDSN := serverDSN(t)
+	return copyTemplate(t, templateName)
+}
+
+// Empty creates a copy of the template without migrations for t and drops it
+// at cleanup: the database a deployment migrates, for a test of the migration
+// chain itself.
+func Empty(t *testing.T) *Database {
+	t.Helper()
+
+	return copyTemplate(t, emptyTemplateName)
+}
+
+// copyTemplate copies template under a fresh name, gives the copy the template's
+// access list, which CREATE DATABASE does not copy, and opens its owner's
+// connection.
+func copyTemplate(t *testing.T, template string) *Database {
+	t.Helper()
+
+	provider := active.Load()
+	if provider == nil {
+		t.Fatal("pgtest: no PostgreSQL provider is started in this test binary; " +
+			"declare one with pgtest.Postgres and start it in TestMain with testinfra.Start")
+	}
 
 	acquire(t)
 
 	name := "test_sgn_state_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	admin, err := pgx.Connect(t.Context(), adminDSN)
-	require.NoError(t, err)
-
+	quoted := pgx.Identifier{name}.Sanitize()
 	cleanupContext := context.WithoutCancel(t.Context())
-	t.Cleanup(func() { require.NoError(t, admin.Close(cleanupContext)) })
 
-	artifactPath, err := filepath.Abs(filepath.Join(migrationsFromHere, ".."))
+	_, err := provider.admin.Exec(t.Context(), "CREATE DATABASE "+quoted+
+		" TEMPLATE "+pgx.Identifier{template}.Sanitize()+" OWNER "+pgx.Identifier{ownerLogin}.Sanitize())
 	require.NoError(t, err)
-	//nolint:gosec // public developer credentials in a repository-owned fixture.
-	logins, err := os.ReadFile(filepath.Join(artifactPath, "..", "..", "build", "development-logins.sql"))
+	t.Cleanup(func() {
+		_, dropErr := provider.admin.Exec(cleanupContext, "DROP DATABASE "+quoted+" WITH (FORCE)")
+		require.NoError(t, dropErr)
+	})
+
+	_, err = provider.admin.Exec(t.Context(), grantsSQL(name, provider.grants[template]))
 	require.NoError(t, err)
-	_, err = admin.Exec(t.Context(), string(logins))
-	require.NoError(t, err)
-	_, err = admin.Exec(t.Context(), "CREATE DATABASE "+pgx.Identifier{name}.Sanitize()+" OWNER signer_dev_ddl")
-	require.NoError(t, err)
-	t.Cleanup(func() { drop(t, cleanupContext, adminDSN, name) })
-	databaseAdminDSN := DSNFor(t, adminDSN, name)
-	setup, err := pgx.Connect(t.Context(), databaseAdminDSN)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, setup.Close(cleanupContext)) })
-	//nolint:gosec // operator policy in this same trusted repository.
-	policy, err := os.ReadFile(filepath.Join(artifactPath, "..", "..", "build", "provision-postgres.sql"))
-	require.NoError(t, err)
-	_, err = setup.Exec(t.Context(), string(policy))
-	require.NoError(t, err)
-	require.NoError(t, setup.Close(cleanupContext))
-	require.NoError(t, admin.Close(cleanupContext))
-	direct, err := url.Parse(databaseAdminDSN)
-	require.NoError(t, err)
-	direct.User = url.UserPassword("signer_dev_ddl", "signer_dev_ddl")
-	databaseDSN := direct.String()
-	Migrate(t, migrationsFromHere, databaseDSN, "up")
+
+	adminDSN := provider.serverURL.String()
+	databaseDSN := DSNFor(t, provider.ownerURL(name), name)
 	owner, err := pgx.Connect(t.Context(), databaseDSN)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, owner.Close(cleanupContext)) })
 
-	return &Database{AdminDSN: adminDSN, DSN: databaseDSN, Name: name, Owner: owner}
+	return &Database{
+		AdminDSN: adminDSN, DSN: databaseDSN, Name: name, Owner: owner,
+		migrations: provider.migrations,
+	}
+}
+
+// Migrate runs one migrate command against the database as its owner. A test
+// ABOUT a migration uses it to step back and forward again, which is the only
+// way to observe a migration's effect on rows that were there before it ran.
+func (d *Database) Migrate(t *testing.T, args ...string) {
+	t.Helper()
+
+	output, err := runMigrate(t.Context(), d.migrations, d.DSN, args...)
+	require.NoError(t, err, "running signer migrations %v:\n%s", args, output)
 }
 
 // The bounds that keep a fully parallel package inside its PostgreSQL
 // server's client limit.
 //
-// Each test binary runs its own server (startShared), so the ceiling is that
+// Each test binary runs its own server (Provider), so the ceiling is that
 // server's max_connections, which pgservertest.MaxConnections sets, and the
 // tests of one package run at once inside it. Without a bound the suite does
 // not fail on any test's own logic — it fails on "sorry, too many clients
@@ -194,9 +124,9 @@ var _ = [pgservertest.MaxConnections - concurrentTests*maxTestDatabases*database
 // slots bounds how many tests of one package hold throwaway databases at a
 // time.
 //
-// A slot is taken by the first New of a test and given back when that test
-// ends, which for a test with subtests is after its last subtest ends. A
-// test that holds a database therefore runs its subtests in sequence: a
+// A slot is taken by the first Clone or Empty of a test and given back when
+// that test ends, which for a test with subtests is after its last subtest
+// ends. A test that holds a database therefore runs its subtests in sequence: a
 // parallel subtest waits for the testing package's parallel limit, which
 // tests waiting here for a slot can fill, while its parent keeps its slot,
 // and once every slot is held by such a parent no test moves again. A
@@ -299,45 +229,4 @@ func DSNFor(t *testing.T, adminDSN, database string) string {
 	dsn.RawQuery = query.Encode()
 
 	return dsn.String()
-}
-
-// Migrate runs one migrate command against an existing database. New uses it
-// to bring a fresh throwaway database up; a test ABOUT a migration uses it to
-// step back and forward again, which is the only way to observe a migration's
-// effect on rows that were there before it ran.
-func Migrate(t *testing.T, migrationsFromHere, databaseDSN string, args ...string) {
-	t.Helper()
-
-	migrationsPath, err := filepath.Abs(migrationsFromHere)
-	require.NoError(t, err)
-
-	// The migration tool uses lib/pq, not pgx's runtime configuration dialect.
-	direct, err := url.Parse(databaseDSN)
-	require.NoError(t, err)
-	query := direct.Query()
-	query.Del("default_query_exec_mode")
-	direct.RawQuery = query.Encode()
-
-	//nolint:gosec // the path is this repository's own, the DSN is one this package built, and the arguments are literals its callers write.
-	cmd := exec.CommandContext(t.Context(), "migrate",
-		append([]string{"-path", migrationsPath, "-database", direct.String()}, args...)...)
-
-	output, err := cmd.CombinedOutput()
-	require.NoError(t, err, "running signer migrations %v:\n%s", args, output)
-}
-
-// drop removes the throwaway database. The context comes second because it is
-// a cleanup context: t.Context is already cancelled by the time this runs.
-//
-//nolint:revive // context-as-argument, for the reason above.
-func drop(t *testing.T, ctx context.Context, adminDSN, name string) {
-	t.Helper()
-
-	cleanup, err := pgx.Connect(ctx, adminDSN)
-	require.NoError(t, err)
-
-	defer func() { require.NoError(t, cleanup.Close(ctx)) }()
-
-	_, err = cleanup.Exec(ctx, "DROP DATABASE "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)")
-	require.NoError(t, err)
 }

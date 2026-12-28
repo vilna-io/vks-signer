@@ -51,7 +51,7 @@ type authHTTPReply struct {
 
 func newAuthHTTPFixture(t *testing.T) *authHTTPFixture {
 	t.Helper()
-	db := pgtest.New(t, "../../../database/postgres/migrations")
+	db := pgtest.Clone(t)
 	pool := db.Pool(t)
 	database := postgres.NewHandle(pool)
 	repo := postgres.NewIdentityRepo(database)

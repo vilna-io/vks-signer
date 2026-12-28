@@ -24,7 +24,7 @@ import (
 //
 //nolint:paralleltest // shares the process environment with the other database tests here.
 func TestTheStoredPolicyIsTheNewestTheSessionFetched(t *testing.T) {
-	database := pgtest.New(t, migrationsFromHere)
+	database := pgtest.Clone(t)
 	pool := database.Pool(t)
 
 	source := newFakePolicySource()

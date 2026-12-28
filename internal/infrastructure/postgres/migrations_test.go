@@ -132,11 +132,6 @@ type testDatabase struct {
 	owner       *pgx.Conn
 }
 
-func runTestMigration(t *testing.T, databaseDSN string, arguments ...string) {
-	t.Helper()
-	pgtest.Migrate(t, "../../../database/postgres/migrations", databaseDSN, arguments...)
-}
-
 // TestSchemaRoundTrips verifies that rolling back all migrations removes the
 // product tables and reapplying them restores the current table set.
 func TestSchemaRoundTrips(t *testing.T) {
@@ -145,10 +140,10 @@ func TestSchemaRoundTrips(t *testing.T) {
 	testDB := newTestDatabase(t)
 	require.Equal(t, currentProductTables(), publicTables(t, testDB.owner))
 
-	runTestMigration(t, testDB.databaseDSN, "down", "-all")
+	testDB.shared.Migrate(t, "down", "-all")
 	require.Empty(t, publicTables(t, testDB.owner), "the down migration left product objects behind")
 
-	runTestMigration(t, testDB.databaseDSN, "up")
+	testDB.shared.Migrate(t, "up")
 	require.Equal(t, currentProductTables(), publicTables(t, testDB.owner))
 }
 
@@ -445,7 +440,8 @@ func nullReasonIntentInvalid() null.Null[string] {
 func TestFreshSchema(t *testing.T) {
 	t.Parallel()
 
-	testDB := newTestDatabase(t)
+	testDB := newEmptyTestDatabase(t)
+	testDB.shared.Migrate(t, "up")
 
 	tables := publicTables(t, testDB.owner)
 	require.Equal(t, currentProductTables(), tables)
@@ -2342,8 +2338,18 @@ func newTestDatabase(t *testing.T) *testDatabase {
 	// The provisioning itself lives in internal/testutil/pgtest: this package
 	// is not the only one that needs a throwaway migrated database, and two
 	// copies of "create, migrate, drop" is two things to keep in step.
-	database := pgtest.New(t, filepath.Join("..", "..", "..", "database", "postgres", "migrations"))
+	return wrapTestDatabase(pgtest.Clone(t))
+}
 
+// newEmptyTestDatabase is a database with the provisioning and no migration,
+// which a test of the migration chain itself brings up.
+func newEmptyTestDatabase(t *testing.T) *testDatabase {
+	t.Helper()
+
+	return wrapTestDatabase(pgtest.Empty(t))
+}
+
+func wrapTestDatabase(database *pgtest.Database) *testDatabase {
 	return &testDatabase{
 		adminDSN:    database.AdminDSN,
 		shared:      database,
@@ -2515,7 +2521,7 @@ func inRollback(t *testing.T, conn *pgx.Conn, probe func(pgx.Tx) error) error {
 func TestParticipationMigrationPreservesRowsAndRepairsOnlyCurrentSuccess(t *testing.T) {
 	t.Parallel()
 	testDB := newTestDatabase(t)
-	runTestMigration(t, testDB.databaseDSN, "goto", "14")
+	testDB.shared.Migrate(t, "goto", "14")
 	now := time.Date(2026, time.October, 25, 10, 0, 0, 0, time.UTC)
 	accountID, err := insertAccount(t, testDB.owner, freshVault(t, testDB.owner, now), now)
 	require.NoError(t, err)
@@ -2643,7 +2649,7 @@ func TestParticipationMigrationPreservesRowsAndRepairsOnlyCurrentSuccess(t *test
 			Scan(&attemptsBefore),
 	)
 	for _, version := range []string{"15", "16", "17"} {
-		runTestMigration(t, testDB.databaseDSN, "goto", version)
+		testDB.shared.Migrate(t, "goto", version)
 	}
 	assertSamples := func(completed string) {
 		t.Helper()
@@ -2677,9 +2683,9 @@ func TestParticipationMigrationPreservesRowsAndRepairsOnlyCurrentSuccess(t *test
 	require.Zero(t, audits)
 	require.True(t, hasTablePrivilege(t, testDB.owner, signerRole, "transactions", "SELECT"))
 	require.True(t, hasTablePrivilege(t, testDB.owner, apiRole, "transactions", "SELECT"))
-	runTestMigration(t, testDB.databaseDSN, "down", "1")
+	testDB.shared.Migrate(t, "down", "1")
 	assertSamples("signing")
-	runTestMigration(t, testDB.databaseDSN, "goto", "17")
+	testDB.shared.Migrate(t, "goto", "17")
 	assertSamples("participation_completed")
 }
 
@@ -2688,7 +2694,7 @@ const oldTronBody = `{"family":"tron","to":"TYNYPqVYqj7Fv8CqV3AJZ4mmhNuAx7CxHe",
 func tronMigrationFixture(t *testing.T) (*testDatabase, uuid.UUID, time.Time) {
 	t.Helper()
 	testDB := newTestDatabase(t)
-	runTestMigration(t, testDB.databaseDSN, "goto", "17")
+	testDB.shared.Migrate(t, "goto", "17")
 	now := time.Date(2026, time.October, 31, 12, 0, 0, 0, time.UTC)
 	accountID, err := insertAccount(t, testDB.owner, freshVault(t, testDB.owner, now), now)
 	require.NoError(t, err)
@@ -2850,7 +2856,7 @@ func TestTronActionViewMigrationPreservesHistory(t *testing.T) {
 			Scan(&unrelatedBefore),
 	)
 	before := tronHistorySnapshot(t, testDB, "to_jsonb(t) #- '{view,body}'")
-	runTestMigration(t, testDB.databaseDSN, "goto", "18")
+	testDB.shared.Migrate(t, "goto", "18")
 	require.Equal(t, before, tronHistorySnapshot(t, testDB, "to_jsonb(t) #- '{view,body}'"))
 	var unrelatedAfter string
 	require.NoError(
@@ -3011,10 +3017,10 @@ func TestTronActionViewMigrationDownIsLosslessOrRefuses(t *testing.T) {
 	testDB, accountID, now := tronMigrationFixture(t)
 	id := insertTronHistory(t, testDB, accountID, now, "tron:3448148188", oldTronBody)
 	before := tronHistorySnapshot(t, testDB, "to_jsonb(t)")
-	runTestMigration(t, testDB.databaseDSN, "goto", "18")
-	runTestMigration(t, testDB.databaseDSN, "down", "1")
+	testDB.shared.Migrate(t, "goto", "18")
+	testDB.shared.Migrate(t, "down", "1")
 	require.Equal(t, before, tronHistorySnapshot(t, testDB, "to_jsonb(t)"), "native downgrade changed history")
-	runTestMigration(t, testDB.databaseDSN, "goto", "18")
+	testDB.shared.Migrate(t, "goto", "18")
 	_, err := testDB.owner.Exec(
 		t.Context(),
 		`UPDATE transactions SET kind='withdraw_unstaked',view=jsonb_set(jsonb_set(view,'{kind}','"withdraw_unstaked"'),'{body,action}','{"kind":"withdraw_unstaked"}') WHERE intent_id=$1`,
@@ -3031,7 +3037,7 @@ const oldSponsorBody = `{"family":"evm","action":{"kind":"sponsor_envelope","cha
 func sponsorMigrationFixture(t *testing.T) (*testDatabase, uuid.UUID, time.Time) {
 	t.Helper()
 	testDB := newTestDatabase(t)
-	runTestMigration(t, testDB.databaseDSN, "goto", "18")
+	testDB.shared.Migrate(t, "goto", "18")
 	now := time.Date(2026, time.November, 14, 12, 0, 0, 0, time.UTC)
 	accountID, err := insertAccount(t, testDB.owner, freshVault(t, testDB.owner, now), now)
 	require.NoError(t, err)
@@ -3176,7 +3182,7 @@ func TestSponsorProjectionMigrationPreservesHistory(t *testing.T) {
 	require.NoError(t, err)
 	// Compare the complete history, excluding precisely the removed member.
 	before := tronHistorySnapshot(t, testDB, "to_jsonb(t) #- '{view,body,action,event,inner}'")
-	runTestMigration(t, testDB.databaseDSN, "goto", "19")
+	testDB.shared.Migrate(t, "goto", "19")
 	require.Equal(t, before, tronHistorySnapshot(t, testDB, "to_jsonb(t) #- '{view,body,action,event,inner}'"))
 	var hasInner bool
 	require.NoError(
@@ -3314,7 +3320,7 @@ func TestSponsorProjectionMigrationRefusesActiveSigning(t *testing.T) {
 func TestCheckNamesAndDefaultsMigrationKeepsRowsAndRestoresTheOldShape(t *testing.T) {
 	t.Parallel()
 	testDB := newTestDatabase(t)
-	runTestMigration(t, testDB.databaseDSN, "goto", "21")
+	testDB.shared.Migrate(t, "goto", "21")
 	now := time.Date(2026, time.December, 7, 9, 0, 0, 0, time.UTC)
 	_, err := insertAccount(t, testDB.owner, freshVault(t, testDB.owner, now), now)
 	require.NoError(t, err)
@@ -3387,7 +3393,7 @@ func TestCheckNamesAndDefaultsMigrationKeepsRowsAndRestoresTheOldShape(t *testin
 		require.True(t, present)
 	}
 
-	runTestMigration(t, testDB.databaseDSN, "goto", "22")
+	testDB.shared.Migrate(t, "goto", "22")
 	require.Equal(t, before, snapshot())
 	newNames := constraintNames()
 	require.NotContains(t, newNames, "auth_users_check1")
@@ -3406,7 +3412,7 @@ func TestCheckNamesAndDefaultsMigrationKeepsRowsAndRestoresTheOldShape(t *testin
 		uuid.Must(uuid.NewV7()), signerID, hashValue('2'), hashValue('3'), now)
 	require.Equal(t, "23502", postgresCode(t, err))
 
-	runTestMigration(t, testDB.databaseDSN, "down", "1")
+	testDB.shared.Migrate(t, "down", "1")
 	require.Equal(t, before, snapshot())
 	require.Equal(t, oldNames, constraintNames())
 	for key, present := range defaults() {
@@ -3420,7 +3426,7 @@ func TestCheckNamesAndDefaultsMigrationKeepsRowsAndRestoresTheOldShape(t *testin
 func TestAuditActorDownRefusesRecordedActorsAndKeepsHistoricalRows(t *testing.T) {
 	t.Parallel()
 	testDB := newTestDatabase(t)
-	runTestMigration(t, testDB.databaseDSN, "goto", "16")
+	testDB.shared.Migrate(t, "goto", "16")
 	now := time.Date(2026, time.December, 8, 9, 0, 0, 0, time.UTC)
 	assertSignerIdentityPartyName(t, testDB.owner, now)
 	var signerID uuid.UUID
@@ -3464,7 +3470,7 @@ func TestAuditActorDownRefusesRecordedActorsAndKeepsHistoricalRows(t *testing.T)
 
 	_, err = testDB.owner.Exec(t.Context(), `UPDATE audit_events SET actor_kind = 'historical_unknown'`)
 	require.NoError(t, err)
-	runTestMigration(t, testDB.databaseDSN, "down", "1")
+	testDB.shared.Migrate(t, "down", "1")
 }
 
 // schemaSnapshot renders what the migrations define in the public schema:
@@ -3543,10 +3549,10 @@ func TestPreviousReleaseVaultRowsGoDownAndKeepTheirData(t *testing.T) {
 	}
 	before := rows()
 
-	runTestMigration(t, testDB.databaseDSN, "goto", "24")
+	testDB.shared.Migrate(t, "goto", "24")
 	require.Equal(t, before, rows())
 
-	runTestMigration(t, testDB.databaseDSN, "up")
+	testDB.shared.Migrate(t, "up")
 	require.Equal(t, before, rows())
 	require.Contains(t, before, invited.String())
 	require.Contains(t, before, accepted.String())
@@ -3580,22 +3586,22 @@ func requireMigrationsRoundTrip(t *testing.T, first, last int) {
 	testDB := newTestDatabase(t)
 
 	// The earlier schema as its own ups build it, not as these downs leave it.
-	runTestMigration(t, testDB.databaseDSN, "down", "-all")
-	runTestMigration(t, testDB.databaseDSN, "up", strconv.Itoa(first))
+	testDB.shared.Migrate(t, "down", "-all")
+	testDB.shared.Migrate(t, "up", strconv.Itoa(first))
 	previous := schemaSnapshot(t, testDB.owner)
 
-	runTestMigration(t, testDB.databaseDSN, "goto", strconv.Itoa(last))
+	testDB.shared.Migrate(t, "goto", strconv.Itoa(last))
 	current := schemaSnapshot(t, testDB.owner)
 	require.NotEqual(t, previous, current)
 
 	for step := range last - first {
-		runTestMigration(t, testDB.databaseDSN, "down", "1")
+		testDB.shared.Migrate(t, "down", "1")
 		require.NotEqual(t, current, schemaSnapshot(t, testDB.owner), "down step %d changed nothing", step+1)
 	}
 
 	require.Equal(t, previous, schemaSnapshot(t, testDB.owner), "the downs did not restore the earlier schema")
 
-	runTestMigration(t, testDB.databaseDSN, "goto", strconv.Itoa(last))
+	testDB.shared.Migrate(t, "goto", strconv.Itoa(last))
 	require.Equal(t, current, schemaSnapshot(t, testDB.owner), "the ups did not rebuild the same schema")
 }
 
@@ -4279,7 +4285,7 @@ func TestTheAcceptanceRowsAreFilledFromTheNodesCertificates(t *testing.T) {
 
 	testDB := newTestDatabase(t)
 	owner := testDB.owner
-	runTestMigration(t, testDB.databaseDSN, "goto", "39")
+	testDB.shared.Migrate(t, "goto", "39")
 
 	schema := &acceptanceSchema{owner: owner, now: time.Date(2026, time.December, 26, 9, 0, 0, 0, time.UTC)}
 	vaultID := freshVault(t, owner, schema.now)
@@ -4294,7 +4300,7 @@ func TestTheAcceptanceRowsAreFilledFromTheNodesCertificates(t *testing.T) {
 	provisioning := schema.account(t, freshVault(t, owner, schema.now))
 	vaultOf := map[uuid.UUID]uuid.UUID{first: vaultID, second: otherVaultID, failed: vaultID, accepting: vaultID}
 
-	runTestMigration(t, testDB.databaseDSN, "up")
+	testDB.shared.Migrate(t, "up")
 
 	require.Equal(t, 4, count(t, owner, "account_acceptances"))
 	for id, vault := range vaultOf {
@@ -4328,13 +4334,13 @@ func TestTheAcceptanceDownRefusesAnAcceptanceKeptNowhereElse(t *testing.T) {
 
 	testDB := newTestDatabase(t)
 	owner := testDB.owner
-	runTestMigration(t, testDB.databaseDSN, "goto", "39")
+	testDB.shared.Migrate(t, "goto", "39")
 
 	schema := &acceptanceSchema{owner: owner, now: time.Date(2026, time.December, 26, 9, 0, 0, 0, time.UTC)}
 	vaultID := freshVault(t, owner, schema.now)
 	schema.active(t, vaultID)
 
-	runTestMigration(t, testDB.databaseDSN, "up")
+	testDB.shared.Migrate(t, "up")
 	require.Equal(t, 1, count(t, owner, "account_acceptances"))
 
 	down := func(tx pgx.Tx) error {
@@ -4481,7 +4487,7 @@ func TestTheMigrationKeepsTheGreatestTryOfEachAccount(t *testing.T) {
 	t.Parallel()
 
 	testDB := newTestDatabase(t)
-	runTestMigration(t, testDB.databaseDSN, "goto", "40")
+	testDB.shared.Migrate(t, "goto", "40")
 
 	schema := newSuccessorSchema(t, testDB)
 	twice := ids.AccountID(uuid.Must(uuid.NewV7()))
@@ -4495,7 +4501,7 @@ func TestTheMigrationKeepsTheGreatestTryOfEachAccount(t *testing.T) {
 	schema.restoredShare(t, earlier)
 	require.Equal(t, 1, schema.rowsOf(t, "restored_shares", twice))
 
-	runTestMigration(t, testDB.databaseDSN, "up")
+	testDB.shared.Migrate(t, "up")
 
 	tries := postgres.NewTransferRepo(schema.handle)
 	stored, found, err := tries.AccountTry(t.Context(), twice)
@@ -4541,7 +4547,7 @@ func TestTheMigrationMergesSelfTestCountsPerAccount(t *testing.T) {
 	t.Parallel()
 
 	testDB := newTestDatabase(t)
-	runTestMigration(t, testDB.databaseDSN, "goto", "40")
+	testDB.shared.Migrate(t, "goto", "40")
 
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	first := uuid.Must(uuid.NewV7())
@@ -4565,7 +4571,7 @@ func TestTheMigrationMergesSelfTestCountsPerAccount(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	runTestMigration(t, testDB.databaseDSN, "up")
+	testDB.shared.Migrate(t, "up")
 
 	type merged struct {
 		keyEpoch  int64
@@ -4741,9 +4747,9 @@ func TestTheFailedShapeAddsOnlyTheClosureAfterApproval(t *testing.T) {
 	t.Parallel()
 
 	testDB := newTestDatabase(t)
-	runTestMigration(t, testDB.databaseDSN, "goto", "41")
+	testDB.shared.Migrate(t, "goto", "41")
 	earlier := lifecycleBranches(t, testDB.owner)
-	runTestMigration(t, testDB.databaseDSN, "up")
+	testDB.shared.Migrate(t, "up")
 	current := lifecycleBranches(t, testDB.owner)
 
 	require.Len(t, current, len(earlier))

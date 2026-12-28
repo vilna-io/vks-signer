@@ -18,8 +18,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
 )
 
-const migrationsFromHere = "../../../database/postgres/migrations"
-
 // The fence has to be DURABLE before the connection exists, not merely
 // assigned: the hello signs a generation the Hub will accept, and a signer
 // that lost power an instant later must come back knowing it already used it.
@@ -30,7 +28,7 @@ const migrationsFromHere = "../../../database/postgres/migrations"
 //
 //nolint:paralleltest // shares the process environment with the other database tests here.
 func TestTheAdvancedGenerationIsCommittedBeforeTheDialBegins(t *testing.T) {
-	database := pgtest.New(t, migrationsFromHere)
+	database := pgtest.Clone(t)
 	pool := database.Pool(t)
 
 	hub := newHubKeys(t)

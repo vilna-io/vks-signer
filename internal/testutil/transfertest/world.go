@@ -18,8 +18,6 @@ package transfertest
 import (
 	"context"
 	"net/url"
-	"path/filepath"
-	"runtime"
 	"slices"
 	"sync"
 	"testing"
@@ -168,21 +166,11 @@ func firstLineage(first artifacts.VaultManifest, certificate *artifacts.AccountC
 //nolint:exhaustive // the world's account names one format, so the set carries exactly its family.
 func Chains() chain.Set { return chain.Set{protocol.FamilyEVM: evm.Family{}} }
 
-// migrations is the path from this package to the committed migrations.
-func migrations() string {
-	_, file, _, found := runtime.Caller(0)
-	if !found {
-		return filepath.Join("..", "..", "..", "database", "postgres", "migrations")
-	}
-
-	return filepath.Join(filepath.Dir(file), "..", "..", "..", "database", "postgres", "migrations")
-}
-
 // newParty gives signer a database of its own and the handles over it.
 func newParty(t *testing.T, signer backuptest.Party) *Party {
 	t.Helper()
 
-	database := pgtest.New(t, migrations())
+	database := pgtest.Clone(t)
 
 	return &Party{
 		Party: signer, Database: database,

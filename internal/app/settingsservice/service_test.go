@@ -308,7 +308,7 @@ func resetBusinessUser(
 
 func TestAuthenticatedSettingsAuthorizeBeforeWriting(t *testing.T) {
 	t.Parallel()
-	db := pgtest.New(t, "../../../database/postgres/migrations")
+	db := pgtest.Clone(t)
 	handle := postgres.NewHandle(db.Pool(t))
 	manager := postgres.NewManager(handle)
 	authorizer, principal := businessPrincipal(t, handle, manager, "Owner")
@@ -356,7 +356,7 @@ func (failingMaxAccountsRepo) SetMaxAccounts(context.Context, int, time.Time) er
 func TestUpdateIsOneUnit(t *testing.T) {
 	t.Parallel()
 
-	db := pgtest.New(t, "../../../database/postgres/migrations")
+	db := pgtest.Clone(t)
 	handle := postgres.NewHandle(db.Pool(t))
 	manager := postgres.NewManager(handle)
 	authorizer, principal := businessPrincipal(t, handle, manager, "Owner")

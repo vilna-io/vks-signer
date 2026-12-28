@@ -410,7 +410,7 @@ func (d *testDatabase) countIdentities(t *testing.T) int {
 func newTestDatabase(t *testing.T) *testDatabase {
 	t.Helper()
 
-	database := pgtest.New(t, "../../../database/postgres/migrations")
+	database := pgtest.Clone(t)
 
 	return &testDatabase{adminDSN: database.AdminDSN, databaseDSN: pgtest.DSNFor(t, database.AdminDSN, database.Name)}
 }

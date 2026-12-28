@@ -7,7 +7,6 @@ import (
 	"fmt"
 	mathrand "math/rand/v2"
 	"net/url"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -175,7 +174,7 @@ type framesStore struct {
 func newFramesStore(t *testing.T) *framesStore {
 	t.Helper()
 
-	database := pgtest.New(t, filepath.Join("..", "..", "..", "database", "postgres", "migrations"))
+	database := pgtest.Clone(t)
 	owner := postgres.NewHandle(database.Pool(t))
 
 	dsn, err := url.Parse(database.DSN)

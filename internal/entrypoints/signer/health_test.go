@@ -23,7 +23,6 @@ import (
 
 const (
 	signerLogin     = "signer_dev_worker"
-	migrationsPath  = "../../../database/postgres/migrations"
 	processPatience = 30 * time.Second
 )
 
@@ -34,7 +33,7 @@ const (
 //
 //nolint:paralleltest // t.Setenv mutates the process environment; these tests stay serial.
 func TestSignerInitializesItsIdentityOnAFirstBoot(t *testing.T) {
-	database := pgtest.New(t, migrationsPath)
+	database := pgtest.Clone(t)
 	dataDir := freshDataDir(t)
 
 	require.Zero(t, countIdentities(t, database), "the throwaway database is not clean")
@@ -56,7 +55,7 @@ func TestSignerInitializesItsIdentityOnAFirstBoot(t *testing.T) {
 //
 //nolint:paralleltest // t.Setenv mutates the process environment; these tests stay serial.
 func TestAnUnpairedSignerIsReadyAndStaysReady(t *testing.T) {
-	database := pgtest.New(t, migrationsPath)
+	database := pgtest.Clone(t)
 	running := startSigner(t, freshDataDir(t), roleDSN(t, database.DSN))
 
 	require.Equal(t, announcementresponder.StatusUnpaired, running.supervisor.Status())
@@ -73,7 +72,7 @@ func TestAnUnpairedSignerIsReadyAndStaysReady(t *testing.T) {
 //
 //nolint:paralleltest // t.Setenv mutates the process environment; these tests stay serial.
 func TestShutdownWithdrawsReadinessAndZeroizesCustodyLast(t *testing.T) {
-	database := pgtest.New(t, migrationsPath)
+	database := pgtest.Clone(t)
 	running := startSigner(t, freshDataDir(t), roleDSN(t, database.DSN))
 
 	require.True(t, running.probeIsReady(t))
@@ -343,7 +342,7 @@ func TestTheNormativeRuntimeValuesComeFromTheRuntimeNotTheEnvironment(t *testing
 //
 //nolint:paralleltest // t.Setenv mutates the process environment; these tests stay serial.
 func TestIdentityCustodyIsZeroizedOnlyAfterTheWorkerStops(t *testing.T) {
-	database := pgtest.New(t, migrationsPath)
+	database := pgtest.Clone(t)
 	running := startSigner(t, freshDataDir(t), roleDSN(t, database.DSN))
 
 	require.NotNil(t, running.custodian, "the entrypoint did not expose its identity custodian")

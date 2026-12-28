@@ -6,7 +6,6 @@ import (
 	"crypto/ecdh"
 	"crypto/ed25519"
 	"crypto/rand"
-	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -57,7 +56,7 @@ type seededAccount struct {
 func newLiveCeremonies(t *testing.T) *liveCeremonies {
 	t.Helper()
 
-	database := pgtest.New(t, filepath.Join("..", "..", "..", "database", "postgres", "migrations"))
+	database := pgtest.Clone(t)
 	handle := postgres.NewHandle(database.Pool(t))
 
 	identity := seedLiveIdentity(t, handle)

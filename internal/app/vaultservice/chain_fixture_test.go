@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/rand"
 	"net/url"
-	"path/filepath"
 	"slices"
 	"sync"
 	"testing"
@@ -147,7 +146,7 @@ func withAuditor(wrap func(vaultservice.AuditAppender) vaultservice.AuditAppende
 func newChainLive(t *testing.T, options ...chainOption) *chainLive {
 	t.Helper()
 
-	database := pgtest.New(t, filepath.Join("..", "..", "..", "database", "postgres", "migrations"))
+	database := pgtest.Clone(t)
 	owner := postgres.NewHandle(database.Pool(t))
 
 	dsn, err := url.Parse(database.DSN)

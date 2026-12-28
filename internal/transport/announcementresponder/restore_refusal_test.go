@@ -67,7 +67,7 @@ func connectedWithRestores(t *testing.T) (*relaytest.Relay, *harness) {
 	t.Helper()
 
 	self := backuptest.NewParties(t, 1)[0]
-	database := pgtest.New(t, migrationsFromHere)
+	database := pgtest.Clone(t)
 	announcement := restoreAnnouncement()
 
 	relay, session := connectedWithPlane(t, self, composedBackupPlane(t, database, self, announcement), announcement)

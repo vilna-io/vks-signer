@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/url"
-	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -37,10 +36,6 @@ import (
 // role, with a real library backend and the node's real custodian. Every
 // vault comes from the backup fixture's builders, but for one row the
 // product never writes (unexpectedRow).
-
-func migrations() string {
-	return filepath.Join("..", "..", "..", "database", "postgres", "migrations")
-}
 
 // chains is the set the fixture's EVM account is certified under.
 //
@@ -101,7 +96,7 @@ func newNodeIn(t *testing.T, made shape) *node {
 	all := backuptest.NewParties(t, 5)
 	self := all[1]
 
-	database := pgtest.New(t, migrations())
+	database := pgtest.Clone(t)
 	owner := postgres.NewHandle(database.Pool(t))
 
 	dsn, err := url.Parse(database.DSN)

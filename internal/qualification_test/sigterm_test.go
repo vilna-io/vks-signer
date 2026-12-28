@@ -150,7 +150,7 @@ func buildBinary(t *testing.T, name string, tags ...string) string {
 func apiEnv(t *testing.T) []string {
 	t.Helper()
 
-	database := pgtest.New(t, "../../database/postgres/migrations")
+	database := pgtest.Clone(t)
 	dataDir := t.TempDir()
 	seedIdentity(t, pgtest.DSNFor(t, database.AdminDSN, database.Name), dataDir)
 

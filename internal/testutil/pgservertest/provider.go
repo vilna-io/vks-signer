@@ -33,7 +33,7 @@ func NewProvider(superuser, password string) *Provider {
 // Start runs the container and creates the roles. The stop it returns is
 // non-nil as soon as a container exists, including when a later step fails.
 func (p *Provider) Start(ctx context.Context) (func(context.Context) error, error) {
-	server, err := Start(ctx)
+	server, err := Start(ctx, MaxConnections)
 	if err != nil {
 		return nil, err
 	}

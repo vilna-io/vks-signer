@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"net/url"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -1365,7 +1364,7 @@ func newKnownFromRounds(
 	joined := backuptest.Successor(t, first, []backuptest.Party{a, b}, joiner, c.ID)
 	leaving := backuptest.Successor(t, joined.Manifest, []backuptest.Party{a, joiner}, taker, b.ID)
 
-	database := pgtest.New(t, filepath.Join("..", "..", "..", "database", "postgres", "migrations"))
+	database := pgtest.Clone(t)
 	owner := postgres.NewHandle(database.Pool(t))
 	backuptest.StoreFinalSuccessor(t, database, joiner, joined)
 
@@ -1608,7 +1607,7 @@ func TestTheAtRiskListOfASwitchedAccountIsJudgedFromItsNewVersion(t *testing.T) 
 	next := backuptest.Recertified(t, made, joined.Manifest, 1)
 	leaving := backuptest.Successor(t, joined.Manifest, []backuptest.Party{a, kept, joiner}, taker, b.ID)
 
-	database := pgtest.New(t, filepath.Join("..", "..", "..", "database", "postgres", "migrations"))
+	database := pgtest.Clone(t)
 	owner := postgres.NewHandle(database.Pool(t))
 	backuptest.StoreNode(t, database, a, first, &made)
 	backuptest.StoreFinalSuccessor(t, database, a, joined)

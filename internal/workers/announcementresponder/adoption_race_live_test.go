@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
-	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -225,7 +224,7 @@ type raceStage struct {
 func newRaceStage(t *testing.T) *raceStage {
 	t.Helper()
 
-	database := pgtest.New(t, filepath.Join("..", "..", "..", "database", "postgres", "migrations"))
+	database := pgtest.Clone(t)
 	handle := postgres.NewHandle(database.Pool(t))
 	self := newRaceSigner(t, handle)
 	seedSettingsRow(t, self, "race-stage")

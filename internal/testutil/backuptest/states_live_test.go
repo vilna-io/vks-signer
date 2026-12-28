@@ -31,7 +31,7 @@ func theFirstVersionBuildersStoreTheStatesTheyName(t *testing.T, firstVersion fi
 
 	parties := backuptest.NewParties(t, 3)
 	self := parties[0]
-	database := pgtest.New(t, migrations())
+	database := pgtest.Clone(t)
 
 	builders := []struct {
 		state    vault.State
@@ -84,7 +84,7 @@ func theJoiningBuilderStoresAnUndecidedProposal(t *testing.T, firstVersion first
 	holders, newcomer := parties[:3], parties[3]
 	first := firstVersion(t, holders, backuptest.AnyTwo(holders))
 	entry := backuptest.Successor(t, first, holders[:2], newcomer, holders[2].ID)
-	database := pgtest.New(t, migrations())
+	database := pgtest.Clone(t)
 
 	backuptest.StoreJoining(t, database, newcomer, entry)
 
@@ -137,7 +137,7 @@ func giveUpSeatKeepsTheChainAndRecordsTheSeatGivenUp(t *testing.T, firstVersion 
 	holders, self := parties[:3], parties[0]
 	version := firstVersion(t, holders, backuptest.AnyTwo(holders))
 	removing := backuptest.Successor(t, version, holders[1:], parties[3], self.ID)
-	database := pgtest.New(t, migrations())
+	database := pgtest.Clone(t)
 	vaultID := ids.VaultID(version.VaultID)
 
 	backuptest.StoreAccepted(t, database, self, version)
@@ -190,7 +190,7 @@ func storeConflictRecordsTheConflictAndKeepsTheChain(t *testing.T, firstVersion 
 	kept := []backuptest.Party{holders[0], holders[1]}
 	own := backuptest.Successor(t, first, kept, parties[3], holders[2].ID)
 	conflicting := backuptest.Successor(t, first, kept, parties[4], holders[2].ID)
-	database := pgtest.New(t, migrations())
+	database := pgtest.Clone(t)
 	vaultID := ids.VaultID(first.VaultID)
 
 	backuptest.StoreAccepted(t, database, self, first)
