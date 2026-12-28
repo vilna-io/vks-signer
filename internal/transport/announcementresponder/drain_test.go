@@ -68,18 +68,25 @@ func TestConcurrentInterruptsDrainExactlyOnce(t *testing.T) {
 	// and its process would carry on believing readiness was already down.
 	seen := make(chan []string, callers)
 
+	// Wide enough that a caller racing past the guard would be seen returning
+	// while the withdrawal is still running.
+	const pause = 100 * time.Millisecond
+
 	// Outside a bubble: every caller after the first waits inside drain's
 	// sync.Once, on a mutex, and a bubble whose goroutine waits on a mutex
-	// never counts as blocked, so its clock could not move past the sleep
-	// below. The wait on seen is real for that reason.
+	// never counts as blocked, so its clock could not move past the pause.
+	// The wait on seen is real for that reason, and its guard is the
+	// sequence's own ceiling: the pause, then five steps each bounded by
+	// DrainTimeout (the stream close, the admission withdrawal and the three
+	// hooks).
+	guard := time.After(pause + 5*live.config.DrainTimeout)
+
 	for range callers {
 		go func() {
 			<-start
 
 			supervisor.drain(func() {
-				// Wide enough that a caller racing past the guard would be
-				// seen returning while this is still running.
-				time.Sleep(100 * time.Millisecond)
+				time.Sleep(pause)
 				withdrawals.Add(1)
 				steps.record("withdraw-readiness")
 			})
@@ -104,8 +111,8 @@ func TestConcurrentInterruptsDrainExactlyOnce(t *testing.T) {
 		case snapshot := <-seen:
 			require.Equal(t, complete, snapshot,
 				"an interrupt returned before the sequence it shares had finished")
-		case <-time.After(10 * time.Second):
-			t.Fatal("a concurrent interrupt never returned")
+		case <-guard:
+			t.Fatal("a concurrent interrupt did not return within the drain sequence's ceiling")
 		}
 	}
 
@@ -143,7 +150,8 @@ func TestANonCooperativeShutdownStepIsAbandoned(t *testing.T) {
 		// stream close, the admission withdrawal, the ceremony runs and the
 		// quarantine each return at once, and the hung abort costs exactly
 		// one DrainTimeout. A sequence that waited on the hung step would
-		// never return; one that skipped a step's bound would spend less.
+		// never return; one under a longer bound would spend more, and one
+		// that skipped a step would not reach the quarantine.
 		require.Equal(t, live.config.DrainTimeout, time.Since(started),
 			"the hung step was not abandoned exactly when its budget ran out")
 		require.Contains(t, steps.recorded(), "quarantine-material",
@@ -331,7 +339,8 @@ func supervisorWithLiveSession(t *testing.T, steps *orderRecorder, budget time.D
 
 // Close the stream before acquiring the send lease for withdrawal. Otherwise a
 // peer that stops reading could prevent shutdown from acquiring that lease.
-// Use a drain budget longer than the test bound so the wrong order cannot pass.
+// The drain budget is 30 s, so a shutdown in the wrong order is still waiting
+// for the lease when the bubble settles without its clock having moved.
 func TestTheShutdownClosesTheStreamBeforeItWaitsForTheSendLease(t *testing.T) {
 	t.Parallel()
 

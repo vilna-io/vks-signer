@@ -6,6 +6,7 @@ import (
 	"context"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gokern/werr/v2"
@@ -190,24 +191,22 @@ func TestHeldKeysCountAgainstTheCapacity(t *testing.T) {
 func TestControlLaneReleasesItsStrandsWhenTheSessionEnds(t *testing.T) {
 	t.Parallel()
 
-	queue := newControlQueue(1)
-	ctx, cancel := context.WithCancel(t.Context())
+	synctest.Test(t, func(t *testing.T) {
+		queue := newControlQueue(1)
+		ctx, cancel := context.WithCancel(t.Context())
 
-	released := make(chan bool, 1)
+		released := make(chan bool, 1)
 
-	go func() {
-		_, ok := queue.take(ctx)
-		released <- ok
-	}()
+		go func() {
+			_, ok := queue.take(ctx)
+			released <- ok
+		}()
 
-	cancel()
+		cancel()
 
-	select {
-	case ok := <-released:
+		ok := takeSettled(t, released, "a control strand never returned after the session ended")
 		require.False(t, ok, "a released strand was handed a control that does not exist")
-	case <-time.After(5 * time.Second):
-		t.Fatal("a control strand never returned after the session ended")
-	}
+	})
 }
 
 // A saturated relay lane is not acknowledged and never blocks the reader. The
@@ -246,6 +245,26 @@ func (unnamedSettings) SetHubName(
 	context.Context, string, domainsettings.HubNameStatus, time.Time,
 ) error {
 	return nil
+}
+
+// takeSettled takes the value on ch once the bubble has settled, failing with
+// message when there is none: inside a bubble an event either happened by
+// then or needs time the test has not let pass.
+func takeSettled[T any](t *testing.T, ch <-chan T, message string) T {
+	t.Helper()
+
+	synctest.Wait()
+
+	select {
+	case value := <-ch:
+		return value
+	default:
+		t.Fatal(message)
+
+		var zero T
+
+		return zero
+	}
 }
 
 func newTestSession(control, mpc, outboundDepth int) *session {
@@ -330,41 +349,41 @@ func TestAFullControlLaneAnswersOverload(t *testing.T) {
 func TestTheOverloadAnswerWaitsForTheWriterAndOnlyTheSession(t *testing.T) {
 	t.Parallel()
 
-	// A lane nobody drains: the writer is not running in this test.
-	sess := newTestSession(0, 1, 0)
+	synctest.Test(t, func(t *testing.T) {
+		// A lane nobody drains: the writer is not running in this test.
+		sess := newTestSession(0, 1, 0)
 
-	ctx, cancel := context.WithCancel(t.Context())
-	returned := make(chan struct{})
+		ctx, cancel := context.WithCancel(t.Context())
+		returned := make(chan struct{})
 
-	go func() {
-		defer close(returned)
+		go func() {
+			defer close(returned)
 
-		sess.admitControl(ctx, ceremony(t))
-	}()
+			sess.admitControl(ctx, ceremony(t))
+		}()
 
-	// It is still waiting, because a refusal is not something to drop.
-	select {
-	case <-returned:
-		t.Fatal("the overload answer was dropped instead of handed to the writer")
-	case <-time.After(200 * time.Millisecond):
-	}
+		// It is still waiting, because a refusal is not something to drop.
+		// An hour of the bubble's clock passes first: past any bound this
+		// session could put on the wait (its configuration is zero, and the
+		// package's longest constant is the 30 s liveness margin), so an
+		// answer given up after any timeout would have returned by now.
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		select {
+		case <-returned:
+			t.Fatal("the overload answer was dropped instead of handed to the writer")
+		default:
+		}
 
-	// A writer that arrives takes it.
-	select {
-	case queued := <-sess.outbound:
+		// A writer that arrives takes it.
+		queued := takeSettled(t, sess.outbound, "the overload answer never reached the outbound lane")
 		require.Equal(t, pairing.SignerFrameError, queued.frame.Kind)
 		require.Equal(t, pairing.ErrorControlOverload, queued.frame.Error.Code)
-	case <-time.After(5 * time.Second):
-		t.Fatal("the overload answer never reached the outbound lane")
-	}
 
-	select {
-	case <-returned:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the reader never returned after the writer took the frame")
-	}
+		takeSettled(t, returned, "the reader never returned after the writer took the frame")
 
-	cancel()
+		cancel()
+	})
 }
 
 // And the session ending is the other way out, so a reader is never left
@@ -372,24 +391,22 @@ func TestTheOverloadAnswerWaitsForTheWriterAndOnlyTheSession(t *testing.T) {
 func TestTheOverloadAnswerIsReleasedWhenTheSessionEnds(t *testing.T) {
 	t.Parallel()
 
-	sess := newTestSession(0, 1, 0)
+	synctest.Test(t, func(t *testing.T) {
+		sess := newTestSession(0, 1, 0)
 
-	ctx, cancel := context.WithCancel(t.Context())
-	returned := make(chan struct{})
+		ctx, cancel := context.WithCancel(t.Context())
+		returned := make(chan struct{})
 
-	go func() {
-		defer close(returned)
+		go func() {
+			defer close(returned)
 
-		sess.admitControl(ctx, ceremony(t))
-	}()
+			sess.admitControl(ctx, ceremony(t))
+		}()
 
-	cancel()
+		cancel()
 
-	select {
-	case <-returned:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the reader was left holding a refusal after the session ended")
-	}
+		takeSettled(t, returned, "the reader was left holding a refusal after the session ended")
+	})
 }
 
 // The correlation that survived the decode failure has to reach the log line,
