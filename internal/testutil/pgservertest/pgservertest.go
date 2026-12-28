@@ -28,12 +28,6 @@ type Server struct {
 	adminURL  string
 }
 
-// MaxConnections is the client limit of the server: room for what pgtest
-// lets the tests of one binary hold at once (3 tests × 8 databases × 8
-// connections = 192, as pgtest states it), the connections that create and
-// drop the databases, and headroom for a test that opens one pool more.
-const MaxConnections = 256
-
 // clientCheckInterval is how often a backend running a statement checks that
 // its client is still there. A test that ends while a statement of its own is
 // running leaves a backend whose client is gone; with the check it ends within
@@ -41,7 +35,9 @@ const MaxConnections = 256
 const clientCheckInterval = "100ms"
 
 // Start runs a PostgreSQL container that admits maxConnections clients and
-// waits until it accepts connections.
+// waits until it accepts connections. The caller sizes maxConnections for what
+// it opens: the test harness from -test.parallel, a one-off task from its own
+// few connections.
 //
 // Durability is switched off: the database dies with the process, so an fsync
 // buys nothing and the suite is measurably faster without it.

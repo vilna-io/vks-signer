@@ -8,12 +8,11 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
-
-	"github.com/vilna-io/vks-signer/internal/testutil/pgservertest"
 )
 
 // Login is a development login a test connects as; each has its name as its
@@ -34,25 +33,30 @@ const (
 // owner.
 //
 // Every other connection a test opens to it comes from Fixtures, Pool, Conn,
-// DSN or AdminConn, each with the width it declares, and is charged to the
-// database for as long as the test that asked runs, Fixtures for as long as
-// the database lives; Migrate is charged while the CLI runs. The database's
-// CONNECTION LIMIT is twice the most it has had charged at once: PostgreSQL
-// refuses a login beyond it with "too many connections for database", and the
-// second half is room for backends that outlive their clients for a moment,
-// such as one whose statement was cancelled.
+// DSN or AdminConn, each with the width it declares, and is charged for as
+// long as the test that asked runs, Fixtures for as long as the database
+// lives; Migrate is charged while the CLI runs. A charge counts twice: on the
+// database, whose CONNECTION LIMIT is twice the most it has had charged at
+// once, and on the lane of the test, which the server's own limit is sized
+// for. PostgreSQL refuses a login beyond the database's limit with "too many
+// connections for database", and the second half is room for backends that
+// outlive their clients for a moment, such as one whose statement was
+// cancelled.
 type Database struct {
 	Name  string
 	Owner *pgx.Conn
 
 	provider *Provider
+	creator  *testing.T
 
 	mu      sync.Mutex
 	charged int32
 	limit   int32
 
-	fixturesMu sync.Mutex
-	fixtures   *pgxpool.Pool
+	fixturesMu     sync.Mutex
+	fixtures       *pgxpool.Pool
+	fixturesCharge *claim
+	dropped        bool
 }
 
 // Clone creates a copy of the migrated template for t and drops it at cleanup.
@@ -73,7 +77,8 @@ func Empty(t *testing.T) *Database {
 
 // copyTemplate copies template under a fresh name, gives the copy the template's
 // access list, which CREATE DATABASE does not copy, and opens its owner's
-// connection.
+// connection. The copy and its owner connection are charged to t's lane until
+// the copy is dropped; a copy that cannot be dropped keeps its charge.
 func copyTemplate(t *testing.T, template string) *Database {
 	t.Helper()
 
@@ -83,7 +88,10 @@ func copyTemplate(t *testing.T, template string) *Database {
 			"declare one with pgtest.Postgres and start it in TestMain with testinfra.Start")
 	}
 
-	acquire(t)
+	charge := provider.lanes.take(t, t, amounts{databases: 1, connections: ownerConnections})
+	if charge == nil {
+		return nil
+	}
 
 	name := "test_sgn_state_" + strings.ReplaceAll(uuid.NewString(), "-", "")
 	quoted := pgx.Identifier{name}.Sanitize()
@@ -92,19 +100,30 @@ func copyTemplate(t *testing.T, template string) *Database {
 	_, err := provider.admin.Exec(t.Context(), "CREATE DATABASE "+quoted+
 		" TEMPLATE "+pgx.Identifier{template}.Sanitize()+" OWNER "+pgx.Identifier{string(Owner)}.Sanitize()+
 		" CONNECTION LIMIT "+strconv.Itoa(headroom*ownerConnections))
-	require.NoError(t, err)
+	if err != nil {
+		charge.release()
+		t.Fatalf("pgtest: creating a copy of %s: %v", template, err)
+	}
+
 	t.Cleanup(func() {
 		_, dropErr := provider.admin.Exec(cleanupContext, "DROP DATABASE "+quoted+" WITH (FORCE)")
-		require.NoError(t, dropErr)
+		if dropErr != nil {
+			charge.keep()
+			t.Errorf("pgtest: dropping %s, whose charge it keeps: %v", name, dropErr)
+
+			return
+		}
+
+		charge.end()
 	})
 
 	_, err = provider.admin.Exec(t.Context(), grantsSQL(name, provider.grants[template]))
 	require.NoError(t, err)
 
 	database := &Database{
-		Name: name, Owner: nil, provider: provider,
+		Name: name, Owner: nil, provider: provider, creator: t,
 		mu: sync.Mutex{}, charged: ownerConnections, limit: headroom * ownerConnections,
-		fixturesMu: sync.Mutex{}, fixtures: nil,
+		fixturesMu: sync.Mutex{}, fixtures: nil, fixturesCharge: nil, dropped: false,
 	}
 	t.Cleanup(database.closeFixtures)
 
@@ -123,36 +142,58 @@ func copyTemplate(t *testing.T, template string) *Database {
 func (d *Database) Migrate(t *testing.T, args ...string) {
 	t.Helper()
 
-	d.reserve(t, 1)
-	defer d.release(1)
+	charge := d.hold(t, t, 1)
+	if charge == nil {
+		return
+	}
+
+	defer func() {
+		d.release(1)
+		charge.release()
+	}()
 
 	output, err := runMigrate(t.Context(), d.provider.migrations, d.url(Owner).String(), args...)
 	require.NoError(t, err, "running signer migrations %v:\n%s", args, output)
 }
 
 // Fixtures is the database's one pool for building a test's initial state:
-// fixtureConnections connections as the owner. The first call opens and
-// charges it; it stays open until the database is dropped, so a helper that
+// fixtureConnections connections as the owner. The first call opens it,
+// whichever test or subtest makes it, and charges it to the test that created
+// the database; it stays open until the database is dropped, so a helper that
 // gets it with a subtest's t leaves it open for the rest of the test, and
 // every call answers the same pool. Helpers may call it at once from several
-// goroutines.
+// goroutines. A call after the database was dropped fails.
 func (d *Database) Fixtures(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 
 	d.fixturesMu.Lock()
 	defer d.fixturesMu.Unlock()
 
+	if d.dropped {
+		d.provider.lanes.refuse(t, "pgtest: "+d.Name+" is dropped; its Fixtures pool was closed with it")
+
+		return nil
+	}
+
 	if d.fixtures != nil {
 		return d.fixtures
 	}
 
-	d.reserve(t, fixtureConnections)
-
 	config, err := pgxpool.ParseConfig(d.poolURL(Owner, fixtureConnections))
 	require.NoError(t, err)
 
-	d.fixtures, err = pgxpool.NewWithConfig(context.WithoutCancel(t.Context()), config)
+	pool, err := pgxpool.NewWithConfig(context.WithoutCancel(t.Context()), config)
 	require.NoError(t, err)
+
+	charge := d.hold(t, d.creator, fixtureConnections)
+	if charge == nil {
+		pool.Close()
+
+		return nil
+	}
+
+	d.fixtures = pool
+	d.fixturesCharge = charge
 
 	return d.fixtures
 }
@@ -178,7 +219,9 @@ func (d *Database) Pool(t *testing.T, login Login, conns int32) *pgxpool.Pool {
 func (d *Database) Conn(t *testing.T, login Login) *pgx.Conn {
 	t.Helper()
 
-	d.charge(t, 1)
+	if !d.charge(t, 1) {
+		return nil
+	}
 
 	return connect(t, d.url(login).String())
 }
@@ -195,7 +238,9 @@ func (d *Database) DSN(t *testing.T, login Login, conns int32) string {
 		t.Fatalf("pgtest: a DSN of %s declares %d connections; it needs at least one", d.Name, conns)
 	}
 
-	d.charge(t, conns)
+	if !d.charge(t, conns) {
+		return ""
+	}
 
 	return d.poolURL(login, conns)
 }
@@ -207,7 +252,9 @@ func (d *Database) DSN(t *testing.T, login Login, conns int32) string {
 func (d *Database) AdminConn(t *testing.T) *pgx.Conn {
 	t.Helper()
 
-	d.charge(t, 1)
+	if !d.charge(t, 1) {
+		return nil
+	}
 
 	dsn := d.url(Owner)
 	dsn.User = d.provider.serverURL.User
@@ -228,11 +275,13 @@ func connect(t *testing.T, dsn string) *pgx.Conn {
 	return conn
 }
 
-// closeFixtures closes the Fixtures pool, if a test opened it, and stops
-// counting it.
+// closeFixtures closes the Fixtures pool, if a test opened it, stops counting
+// it and makes every later call fail.
 func (d *Database) closeFixtures() {
 	d.fixturesMu.Lock()
 	defer d.fixturesMu.Unlock()
+
+	d.dropped = true
 
 	if d.fixtures == nil {
 		return
@@ -240,6 +289,7 @@ func (d *Database) closeFixtures() {
 
 	d.fixtures.Close()
 	d.release(fixtureConnections)
+	d.fixturesCharge.end()
 }
 
 // poolURL is the database's URL for login with pool_max_conns=conns.
@@ -265,145 +315,79 @@ func (d *Database) url(login Login) *url.URL {
 	return &dsn
 }
 
-// The charge a database starts with, the width of its Fixtures pool and the
-// factor its CONNECTION LIMIT keeps above the most it has had charged at once.
+// The charge a database starts with and the width of its Fixtures pool.
 const (
 	ownerConnections   = 1
 	fixtureConnections = 3
-	headroom           = 2
 )
 
-// charge counts conns more connections on the database until t ends.
-func (d *Database) charge(t *testing.T, conns int32) {
+// charge counts conns more connections on the database, and on t's lane,
+// until t ends. It reports false after it failed t.
+func (d *Database) charge(t *testing.T, conns int32) bool {
 	t.Helper()
 
-	d.reserve(t, conns)
-	t.Cleanup(func() { d.release(conns) })
+	charge := d.hold(t, t, conns)
+	if charge == nil {
+		return false
+	}
+
+	t.Cleanup(func() {
+		d.release(conns)
+		charge.end()
+	})
+
+	return true
 }
 
-// reserve counts conns more connections on the database and, before any of
-// them opens, raises its CONNECTION LIMIT to twice the new count if that is
-// above the limit it has.
-func (d *Database) reserve(t *testing.T, conns int32) {
+// hold counts conns more connections that t asks for on the lane of owner and
+// on the database, raising the database's CONNECTION LIMIT before any of them
+// opens. It returns nil after it failed t.
+func (d *Database) hold(t, owner *testing.T, conns int32) *claim {
 	t.Helper()
 
+	charge := d.provider.lanes.take(t, owner, amounts{databases: 0, connections: int(conns)})
+	if charge == nil {
+		return nil
+	}
+
+	err := d.reserve(t.Context(), conns)
+	if err != nil {
+		charge.release()
+		t.Fatalf("pgtest: %v", err)
+	}
+
+	return charge
+}
+
+// reserve counts conns more connections on the database and raises its
+// CONNECTION LIMIT to twice the new count if that is above the limit it has.
+func (d *Database) reserve(ctx context.Context, conns int32) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
-	d.charged += conns
-	if headroom*d.charged <= d.limit {
-		return
+	if headroom*(d.charged+conns) > d.limit {
+		limit := headroom * (d.charged + conns)
+
+		_, err := d.provider.admin.Exec(ctx,
+			"ALTER DATABASE "+pgx.Identifier{d.Name}.Sanitize()+" CONNECTION LIMIT "+strconv.Itoa(int(limit)))
+		if err != nil {
+			return werr.Wrapf(err, "raise the connection limit of %s", d.Name)
+		}
+
+		d.limit = limit
 	}
 
-	limit := headroom * d.charged
+	d.charged += conns
 
-	_, err := d.provider.admin.Exec(t.Context(),
-		"ALTER DATABASE "+pgx.Identifier{d.Name}.Sanitize()+" CONNECTION LIMIT "+strconv.Itoa(int(limit)))
-	require.NoError(t, err)
-
-	d.limit = limit
+	return nil
 }
 
-// release stops counting conns connections. The limit stays: lowering it
-// could refuse a test's next login while backends of connections just closed
-// are still exiting.
+// release stops counting conns connections on the database. The limit stays:
+// lowering it could refuse a test's next login while backends of connections
+// just closed are still exiting.
 func (d *Database) release(conns int32) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
 	d.charged -= conns
-}
-
-// The bounds that keep a fully parallel package inside its PostgreSQL
-// server's client limit.
-//
-// Each test binary runs its own server (Provider), so the ceiling is that
-// server's max_connections, which pgservertest.MaxConnections sets, and the
-// tests of one package run at once inside it. Without a bound the suite does
-// not fail on any test's own logic — it fails on "sorry, too many clients
-// already", which looks like a flake and is not one.
-//
-// A slot is held by a test, not by a database: a test of several nodes, each
-// with a database of its own, holds all of them under its one slot, since a
-// test needing more databases than there are slots would otherwise wait for
-// itself. The ceiling is therefore concurrentTests × maxTestDatabases ×
-// databaseConnections, where databaseConnections is what one database's
-// fixtures hold at once: the owner connection, one Pool of
-// maxTestConnections and one pool of a login role of at most four
-// connections. A test that opens more pools over one database spends the
-// headroom pgservertest.MaxConnections leaves above that product.
-const (
-	concurrentTests     = 3
-	maxTestDatabases    = 8
-	maxTestConnections  = 3
-	databaseConnections = 1 + maxTestConnections + 4
-)
-
-// The server's limit must hold the product above.
-var _ = [pgservertest.MaxConnections - concurrentTests*maxTestDatabases*databaseConnections]struct{}{}
-
-// slots bounds how many tests of one package hold throwaway databases at a
-// time.
-//
-// A slot is taken by the first Clone or Empty of a test and given back when
-// that test ends, which for a test with subtests is after its last subtest
-// ends. A test that holds a database therefore runs its subtests in sequence: a
-// parallel subtest waits for the testing package's parallel limit, which
-// tests waiting here for a slot can fill, while its parent keeps its slot,
-// and once every slot is held by such a parent no test moves again. A
-// subtest that creates a database takes a slot of its own, so it belongs to
-// a parent that holds none, or it is a test of its own.
-//
-//nolint:gochecknoglobals // a package-wide resource bound has no other home.
-var slots = make(chan struct{}, concurrentTests)
-
-// holders are the tests that hold a slot now, with how many databases each
-// holds under it.
-//
-//nolint:gochecknoglobals // the slots' owners live as long as the slots.
-var holders = struct {
-	sync.Mutex
-
-	tests map[*testing.T]int
-}{Mutex: sync.Mutex{}, tests: map[*testing.T]int{}}
-
-// acquire takes a slot for t, unless t holds one already, and releases it
-// when the test ends. A test that asks for more than maxTestDatabases
-// databases fails rather than take the server's clients from the others.
-func acquire(t *testing.T) {
-	t.Helper()
-
-	holders.Lock()
-	held, holding := holders.tests[t]
-
-	if holding {
-		holders.tests[t] = held + 1
-	}
-	holders.Unlock()
-
-	if holding {
-		if held+1 > maxTestDatabases {
-			t.Fatalf("a test holds at most %d throwaway databases; this one asked for more", maxTestDatabases)
-		}
-
-		return
-	}
-
-	select {
-	case slots <- struct{}{}:
-	case <-t.Context().Done():
-		t.Fatal("waiting for a throwaway database slot")
-	}
-
-	holders.Lock()
-	holders.tests[t] = 1
-	holders.Unlock()
-
-	t.Cleanup(func() {
-		holders.Lock()
-		delete(holders.tests, t)
-		holders.Unlock()
-
-		<-slots
-	})
 }

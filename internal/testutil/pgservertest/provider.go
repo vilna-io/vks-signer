@@ -18,22 +18,24 @@ import (
 // database; only their names matter to a migration, so they are created here
 // without login.
 type Provider struct {
-	superuser string
-	password  string
-	server    *Server
+	superuser      string
+	password       string
+	maxConnections int
+	server         *Server
 }
 
 // NewProvider returns a provider whose migration login is superuser with
-// password. The password goes into a SQL literal, so it must carry no quote;
-// callers pass a generated hex value.
-func NewProvider(superuser, password string) *Provider {
-	return &Provider{superuser: superuser, password: password, server: nil}
+// password and whose server admits maxConnections clients. The password goes
+// into a SQL literal, so it must carry no quote; callers pass a generated hex
+// value.
+func NewProvider(superuser, password string, maxConnections int) *Provider {
+	return &Provider{superuser: superuser, password: password, maxConnections: maxConnections, server: nil}
 }
 
 // Start runs the container and creates the roles. The stop it returns is
 // non-nil as soon as a container exists, including when a later step fails.
 func (p *Provider) Start(ctx context.Context) (func(context.Context) error, error) {
-	server, err := Start(ctx, MaxConnections)
+	server, err := Start(ctx, p.maxConnections)
 	if err != nil {
 		return nil, err
 	}

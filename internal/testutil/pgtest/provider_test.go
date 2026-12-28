@@ -296,14 +296,16 @@ func TestAnAdminConnIsASuperuserOnItsCloneOnly(t *testing.T) {
 }
 
 //nolint:tparallel // the subtest runs before the test's own checks: they read the pool after it ended.
-func TestFixturesIsOnePoolForTheWholeTestChargedOnce(t *testing.T) {
+func TestFixturesIsOnePoolForTheWholeTestChargedOnceToItsCreator(t *testing.T) {
 	t.Parallel()
 
 	clone := pgtest.Clone(t)
-	pool := clone.Fixtures(t)
 
 	// Ten calls from a subtest, at once from its goroutines as concurrent
-	// helpers make them, and nine more from the test: twenty in all.
+	// helpers make them, the first of them among the ten, and nine more from
+	// the test: twenty in all.
+	var pool *pgxpool.Pool
+
 	t.Run("a helper in a subtest", func(t *testing.T) {
 		pools := make([]*pgxpool.Pool, 10)
 
@@ -313,6 +315,9 @@ func TestFixturesIsOnePoolForTheWholeTestChargedOnce(t *testing.T) {
 		}
 
 		calls.Wait()
+
+		pool = pools[0]
+		require.NotNil(t, pool)
 
 		for _, got := range pools {
 			require.Same(t, pool, got)
@@ -332,8 +337,31 @@ func TestFixturesIsOnePoolForTheWholeTestChargedOnce(t *testing.T) {
 		"SELECT datconnlimit FROM pg_catalog.pg_database WHERE datname = $1", clone.Name).Scan(&limit))
 	require.Equal(t, 8, limit)
 
+	require.Equal(t, pgtest.Holding{Databases: 1, Connections: 4}, pgtest.ActiveLanes().Held(t),
+		"the fixtures stay charged to the clone's creator after the subtest ended")
+
 	var user string
 	require.NoError(t, pool.QueryRow(t.Context(), "SELECT current_user").Scan(&user),
 		"the pool stays open after the subtest that called it ended")
 	require.Equal(t, string(pgtest.Owner), user)
+}
+
+//nolint:tparallel // the subtest's database is dropped before the test asks for its pool.
+func TestFixturesOfADroppedDatabaseIsRefused(t *testing.T) {
+	t.Parallel()
+
+	recorder := pgtest.ActiveLanes().RecordFailures(t)
+
+	var dropped *pgtest.Database
+
+	t.Run("owner", func(t *testing.T) {
+		dropped = pgtest.Clone(t)
+	})
+
+	require.Nil(t, dropped.Fixtures(t))
+
+	refusals := recorder.Refusals()
+	require.Len(t, refusals, 1, "%+v", refusals)
+	require.True(t, refusals[0].Fatal)
+	require.Contains(t, refusals[0].Message, dropped.Name+" is dropped")
 }

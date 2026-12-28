@@ -269,7 +269,7 @@ func (a accepting) otherDraft() *artifacts.AccountCertificate {
 // one event exist, the other is refused, and its signature is answered to
 // no one.
 //
-//nolint:tparallel // the subtests run in turn on this test's databases: a test holding a throwaway database does not wait for parallel subtests (pgtest's slots).
+//nolint:tparallel // the subtests run in turn on this test's databases: a test that holds a throwaway database runs its subtests in sequence (pgtest).
 func TestTwoDraftsOfOneEpochGetOneAcceptance(t *testing.T) {
 	t.Parallel()
 
@@ -835,7 +835,7 @@ func TestADraftOfAStateKeptAsHistoryIsAnsweredFromTheHistoryRow(t *testing.T) {
 // itself, which the node never accepted, are each certificate_conflict, and
 // nothing is signed.
 //
-//nolint:tparallel // the subtests run in turn on this test's databases: a test holding a throwaway database does not wait for parallel subtests (pgtest's slots).
+//nolint:tparallel // the subtests run in turn on this test's databases: a test that holds a throwaway database runs its subtests in sequence (pgtest).
 func TestADraftAtAHistoryKeyEpochIsAConflictUnlessItIsTheNodesOwn(t *testing.T) {
 	t.Parallel()
 

@@ -22,4 +22,17 @@
 // its own pool, and AdminConn for a superuser on that copy. The copy's CONNECTION LIMIT is
 // twice the most it has had charged at once: PostgreSQL refuses a login beyond
 // it, so connections nothing counted cannot take the server from other tests.
+// A test that fails with "too many connections for database" opened a
+// connection to its copy outside these methods.
+//
+// Nothing here waits for another test. Every copy and connection is charged
+// to the lane of the test that opens it: the parallel unit of the testing
+// package it runs in, which is its nearest parallel ancestor or itself. A lane
+// holds at most laneDatabases copies and laneConnections connections, and the
+// server admits every lane -test.parallel allows at that budget twice over. A
+// charge past a budget fails the test that asked, naming what the lane holds.
+// The bound holds while tests keep two rules, which a failing test is told
+// about: a test creates a database after t.Parallel(), or in a test that never
+// calls it; and a test that holds a database runs its subtests in sequence.
+// Inside a synctest bubble no database is given.
 package pgtest

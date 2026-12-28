@@ -3,10 +3,12 @@ package pgtest
 import (
 	"context"
 	"errors"
+	"flag"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -27,10 +29,6 @@ const (
 	// migration, which Empty copies for the tests of the migration chain.
 	emptyTemplateName = "signer_template_empty"
 
-	// adminConnections is the size of the provider's administrator pool,
-	// which creates and drops the test databases.
-	adminConnections = 4
-
 	// sessionPollInterval is how often Start asks whether the sessions that
 	// built the templates have left.
 	sessionPollInterval = 10 * time.Millisecond
@@ -46,6 +44,9 @@ var active atomic.Pointer[Provider]
 var (
 	errStartedTwice = errors.New("pgtest: the provider is already started; a binary starts it once")
 	errSecondServer = errors.New("pgtest: another provider of this binary is started; a binary has one")
+	errNoParallel   = errors.New("pgtest: -test.parallel is not a flag of this binary; " +
+		"the provider starts from a test binary's TestMain")
+	errServerLimits = errors.New("pgtest: the server's connection limits are not the ones it was started with")
 )
 
 // Provider is the PostgreSQL server of one test binary and the two template
@@ -64,6 +65,7 @@ type Provider struct {
 	serverURL  *url.URL
 	admin      *pgxpool.Pool
 	grants     map[string][]grant
+	lanes      *lanes
 }
 
 // grant is one grantee's privileges on a database, as GRANT spells them.
@@ -94,12 +96,17 @@ func Postgres(migrationsFromHere string) *Provider {
 		serverURL:          nil,
 		admin:              nil,
 		grants:             nil,
+		lanes:              nil,
 	}
 }
 
 // Start runs the server and builds the two templates. A provider starts once,
 // and a binary has one started provider. The stop it returns is non-nil as
 // soon as a container exists, including when a later step fails.
+//
+// The server admits ceiling(-test.parallel) clients, which testinfra.Main has
+// parsed by now: every lane at its budget twice over, the administrator pool
+// and the superusers' reserve.
 func (p *Provider) Start(ctx context.Context) (func(context.Context) error, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -123,7 +130,16 @@ func (p *Provider) Start(ctx context.Context) (func(context.Context) error, erro
 
 	p.migrations = migrations
 
-	server, err := pgservertest.Start(ctx, pgservertest.MaxConnections)
+	parallel, err := testParallel()
+	if err != nil {
+		active.Store(nil)
+
+		return nil, err
+	}
+
+	p.lanes = newLanes(parallel)
+
+	server, err := pgservertest.Start(ctx, ceiling(parallel))
 	if err != nil {
 		active.Store(nil)
 
@@ -142,7 +158,55 @@ func (p *Provider) Start(ctx context.Context) (func(context.Context) error, erro
 		return p.stop, werr.Wrapf(err, "build the template databases")
 	}
 
+	err = p.checkLimits(ctx, ceiling(parallel))
+	if err != nil {
+		return p.stop, err
+	}
+
 	return p.stop, nil
+}
+
+// testParallel is the -test.parallel of this test binary.
+func testParallel() (int, error) {
+	parallel := flag.Lookup("test.parallel")
+	if parallel == nil {
+		return 0, werr.Wrap(errNoParallel)
+	}
+
+	getter, ok := parallel.Value.(flag.Getter)
+	if !ok {
+		return 0, werr.Wrap(errNoParallel)
+	}
+
+	value, ok := getter.Get().(int)
+	if !ok || value < 1 {
+		return 0, werr.Wrap(errNoParallel)
+	}
+
+	return value, nil
+}
+
+// checkLimits checks that the server admits maxConnections clients and keeps
+// no slots aside beyond the superusers' reserve, which ceiling counts.
+func (p *Provider) checkLimits(ctx context.Context, maxConnections int) error {
+	for setting, want := range map[string]string{
+		"max_connections":                strconv.Itoa(maxConnections),
+		"superuser_reserved_connections": strconv.Itoa(superuserReserve),
+		"reserved_connections":           "0",
+	} {
+		var got string
+
+		err := p.admin.QueryRow(ctx, "SHOW "+setting).Scan(&got)
+		if err != nil {
+			return werr.Wrapf(err, "read %s", setting)
+		}
+
+		if got != want {
+			return werr.Wrapf(errServerLimits, "%s is %s, not %s", setting, got, want)
+		}
+	}
+
+	return nil
 }
 
 // stop closes the administrator pool and removes the container.
