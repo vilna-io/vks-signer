@@ -33,7 +33,7 @@ const onceAndAgain = 1 + 1
 // manifests naming bases the node does not hold, manifests for one epoch
 // more than the node admits, two tries of one epoch under fresh attempts,
 // requests for every seat with every hash under fresh attempts, restores of
-// the same facts under fresh attempts, and manifests of eleven accounts
+// the same facts under fresh attempts, and manifests of twelve accounts
 // without state against a limit of ten, each refused one redelivered once
 // under a fresh attempt. The tries stay within one per account, whatever
 // epoch each names, the answers within one per seat of the node's own
@@ -215,16 +215,17 @@ func repeatedRestoresRecordOnce(t *testing.T, r *restoring) {
 }
 
 // requireTheLimitHolds sends a node that joined a vault of others the
-// manifests of eleven accounts it keeps as history, against a limit of ten,
+// manifests of twelve accounts it keeps as history, against a limit of ten,
 // and redelivers each refused one once under a fresh attempt: ten are
 // admitted, the count never passes the limit, and each refusal is recorded
-// once.
+// once. Two refused accounts show that the refusals of different accounts
+// are recorded apart.
 func requireTheLimitHolds(t *testing.T) {
 	t.Helper()
 
 	const (
 		limit    = 10
-		accounts = limit + 1
+		accounts = limit + onceAndAgain
 	)
 
 	made := newHolderWorld(t)

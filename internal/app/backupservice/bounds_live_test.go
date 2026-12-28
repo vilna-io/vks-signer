@@ -30,10 +30,10 @@ func TestAHostileHubCannotGrowBackupState(t *testing.T) {
 	t.Parallel()
 
 	// One round more than the round limit for one target, each started,
-	// copied, attested and confirmed: after each result the node holds exactly one copy per seat,
-	// all in the confirmed round, one round row (two at most before the
-	// result), one pin per seat and one confirmation event, and writes no
-	// other audit row.
+	// copied, attested and confirmed: after each result the node holds
+	// exactly one copy per seat, all in the confirmed round, one round row
+	// (two at most before the result), one pin per seat and one
+	// confirmation event, and writes no other audit row.
 	//nolint:paralleltest // the subtests run in turn; see above.
 	t.Run("endless genuine rounds for one target", func(t *testing.T) {
 		const rounds = backup.MaxUnconfirmedRounds + 1
@@ -215,11 +215,11 @@ func TestAHostileHubCannotGrowBackupState(t *testing.T) {
 	})
 
 	// Nine rounds, one past the round limit, each attested and confirmed
-	// with the copy of one seat, the
-	// seats taken in turn A, B, C: confirmed rounds are never counted against
-	// the limit, yet each confirmation deletes the older copies of its seat,
-	// and the round it empties goes. From the third round on the node holds
-	// the three newest confirmed rounds, one copy each, one per seat.
+	// with the copy of one seat, the seats taken in turn A, B, C: confirmed
+	// rounds are never counted against the limit, yet each confirmation
+	// deletes the older copies of its seat, and the round it empties goes.
+	// From the third round on the node holds the three newest confirmed
+	// rounds, one copy each, one per seat.
 	//nolint:paralleltest // the subtests run in turn; see above.
 	t.Run("confirmations of one seat in turn", func(t *testing.T) {
 		const rounds = backup.MaxUnconfirmedRounds + 1
@@ -245,9 +245,9 @@ func TestAHostileHubCannotGrowBackupState(t *testing.T) {
 
 	// One holder announces issue after issue, each thirteen hours after the
 	// last, up to one past the most issues an announcement lists, and under
-	// every issue a second key of the same issue: the node
-	// keeps one announcement row per other holder and records the conflict
-	// once for the holder, whatever the number of issues.
+	// every issue a second key of the same issue: the node keeps one
+	// announcement row per other holder and records the conflict once for
+	// the holder, whatever the number of issues.
 	//nolint:paralleltest // the subtests run in turn; see above.
 	t.Run("unlimited issues with two keys each", func(t *testing.T) {
 		const issues = artifacts.MaxHeldRecoveryIssues + 1
@@ -296,9 +296,12 @@ func TestAHostileHubCannotGrowBackupState(t *testing.T) {
 	})
 
 	// The announcements the node holds, replayed in starts of new rounds an
-	// hour apart, one more than the hours of the issue raise interval and
-	// than the round limit, are taken part in and write no audit row and
-	// change no recorded announcement, not even the time it was accepted.
+	// hour apart, one more than the greater of the issue raise interval's
+	// hours and the round limit, are taken part in and write no audit row
+	// and change no recorded announcement, not even the time it was
+	// accepted. The raise interval makes a replay come after the time a
+	// raise would be admitted; the round limit makes the starts pass it, so
+	// a limit that counted starts would refuse one.
 	//nolint:paralleltest // the subtests run in turn; see above.
 	t.Run("replays", func(t *testing.T) {
 		const (
