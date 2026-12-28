@@ -16,7 +16,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
-	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
 )
 
 // A try ends without completing when the hub aborts it by name, when its
@@ -60,7 +59,7 @@ func (nd *node) storeAnswer(
 ) {
 	t.Helper()
 
-	owner := postgres.NewHandle(nd.database.Pool(t, pgtest.Owner, 3))
+	owner := postgres.NewHandle(nd.database.Fixtures(t))
 	nd.inOwnerUnit(t, func(ctx context.Context) {
 		_, _, err := postgres.NewVaultRepo(owner).GetLockByVaultID(ctx, vaultID)
 		require.NoError(t, err)

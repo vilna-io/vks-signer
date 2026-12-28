@@ -36,10 +36,7 @@ func StoreSwitch(t *testing.T, database *pgtest.Database, self Party, previous, 
 	require.Greater(t, next.Manifest.KeyEpoch, previous.Manifest.KeyEpoch, "a switch moves to a higher key epoch")
 
 	instant := now()
-	pool := database.Pool(t, pgtest.Owner, storeConnections)
-	defer pool.Close()
-
-	handle := postgres.NewHandle(pool)
+	handle := postgres.NewHandle(database.Fixtures(t))
 	material := sealedMaterial(t, self, next, instant)
 	certificate := storedCertificate(t, self, next, instant)
 	nextEpoch, previousEpoch := int64(next.Manifest.KeyEpoch), int64(previous.Manifest.KeyEpoch)

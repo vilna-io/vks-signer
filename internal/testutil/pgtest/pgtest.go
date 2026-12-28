@@ -33,13 +33,14 @@ const (
 // Database is one throwaway database and an open connection to it as its
 // owner.
 //
-// Every other connection a test opens to it comes from Pool, Conn, DSN or
-// AdminConn, each with the width it declares, and is charged to the database
-// for as long as the test that asked runs; Migrate is charged while the CLI
-// runs. The database's CONNECTION LIMIT is twice the most it has had charged
-// at once: PostgreSQL refuses a login beyond it with "too many connections
-// for database", and the second half is room for backends that outlive their
-// clients for a moment, such as one whose statement was cancelled.
+// Every other connection a test opens to it comes from Fixtures, Pool, Conn,
+// DSN or AdminConn, each with the width it declares, and is charged to the
+// database for as long as the test that asked runs, Fixtures for as long as
+// the database lives; Migrate is charged while the CLI runs. The database's
+// CONNECTION LIMIT is twice the most it has had charged at once: PostgreSQL
+// refuses a login beyond it with "too many connections for database", and the
+// second half is room for backends that outlive their clients for a moment,
+// such as one whose statement was cancelled.
 type Database struct {
 	Name  string
 	Owner *pgx.Conn
@@ -49,6 +50,9 @@ type Database struct {
 	mu      sync.Mutex
 	charged int32
 	limit   int32
+
+	fixturesMu sync.Mutex
+	fixtures   *pgxpool.Pool
 }
 
 // Clone creates a copy of the migrated template for t and drops it at cleanup.
@@ -100,7 +104,9 @@ func copyTemplate(t *testing.T, template string) *Database {
 	database := &Database{
 		Name: name, Owner: nil, provider: provider,
 		mu: sync.Mutex{}, charged: ownerConnections, limit: headroom * ownerConnections,
+		fixturesMu: sync.Mutex{}, fixtures: nil,
 	}
+	t.Cleanup(database.closeFixtures)
 
 	database.Owner, err = pgx.Connect(t.Context(), database.url(Owner).String())
 	require.NoError(t, err)
@@ -122,6 +128,33 @@ func (d *Database) Migrate(t *testing.T, args ...string) {
 
 	output, err := runMigrate(t.Context(), d.provider.migrations, d.url(Owner).String(), args...)
 	require.NoError(t, err, "running signer migrations %v:\n%s", args, output)
+}
+
+// Fixtures is the database's one pool for building a test's initial state:
+// fixtureConnections connections as the owner. The first call opens and
+// charges it; it stays open until the database is dropped, so a helper that
+// gets it with a subtest's t leaves it open for the rest of the test, and
+// every call answers the same pool. Helpers may call it at once from several
+// goroutines.
+func (d *Database) Fixtures(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+
+	d.fixturesMu.Lock()
+	defer d.fixturesMu.Unlock()
+
+	if d.fixtures != nil {
+		return d.fixtures
+	}
+
+	d.reserve(t, fixtureConnections)
+
+	config, err := pgxpool.ParseConfig(d.poolURL(Owner, fixtureConnections))
+	require.NoError(t, err)
+
+	d.fixtures, err = pgxpool.NewWithConfig(context.WithoutCancel(t.Context()), config)
+	require.NoError(t, err)
+
+	return d.fixtures
 }
 
 // Pool opens a pool of at most conns connections as login and closes it at
@@ -164,12 +197,7 @@ func (d *Database) DSN(t *testing.T, login Login, conns int32) string {
 
 	d.charge(t, conns)
 
-	dsn := d.url(login)
-	query := dsn.Query()
-	query.Set("pool_max_conns", strconv.Itoa(int(conns)))
-	dsn.RawQuery = query.Encode()
-
-	return dsn.String()
+	return d.poolURL(login, conns)
 }
 
 // AdminConn opens one connection as the server's superuser to this database
@@ -200,6 +228,30 @@ func connect(t *testing.T, dsn string) *pgx.Conn {
 	return conn
 }
 
+// closeFixtures closes the Fixtures pool, if a test opened it, and stops
+// counting it.
+func (d *Database) closeFixtures() {
+	d.fixturesMu.Lock()
+	defer d.fixturesMu.Unlock()
+
+	if d.fixtures == nil {
+		return
+	}
+
+	d.fixtures.Close()
+	d.release(fixtureConnections)
+}
+
+// poolURL is the database's URL for login with pool_max_conns=conns.
+func (d *Database) poolURL(login Login, conns int32) string {
+	dsn := d.url(login)
+	query := dsn.Query()
+	query.Set("pool_max_conns", strconv.Itoa(int(conns)))
+	dsn.RawQuery = query.Encode()
+
+	return dsn.String()
+}
+
 // url is the database's URL for login, in pgx's exec query mode: the product
 // runs behind a transaction pooler, which prepared statements do not survive.
 func (d *Database) url(login Login) *url.URL {
@@ -213,11 +265,12 @@ func (d *Database) url(login Login) *url.URL {
 	return &dsn
 }
 
-// The charge a database starts with and the factor its CONNECTION LIMIT
-// keeps above the most it has had charged at once.
+// The charge a database starts with, the width of its Fixtures pool and the
+// factor its CONNECTION LIMIT keeps above the most it has had charged at once.
 const (
-	ownerConnections = 1
-	headroom         = 2
+	ownerConnections   = 1
+	fixtureConnections = 3
+	headroom           = 2
 )
 
 // charge counts conns more connections on the database until t ends.

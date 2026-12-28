@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -292,4 +293,47 @@ func TestAnAdminConnIsASuperuserOnItsCloneOnly(t *testing.T) {
 	require.True(t, superuser)
 	require.Equal(t, clone.Name, database)
 	require.Equal(t, clone.Name, admin.Config().Database)
+}
+
+//nolint:tparallel // the subtest runs before the test's own checks: they read the pool after it ended.
+func TestFixturesIsOnePoolForTheWholeTestChargedOnce(t *testing.T) {
+	t.Parallel()
+
+	clone := pgtest.Clone(t)
+	pool := clone.Fixtures(t)
+
+	// Ten calls from a subtest, at once from its goroutines as concurrent
+	// helpers make them, and nine more from the test: twenty in all.
+	t.Run("a helper in a subtest", func(t *testing.T) {
+		pools := make([]*pgxpool.Pool, 10)
+
+		var calls sync.WaitGroup
+		for i := range pools {
+			calls.Go(func() { pools[i] = clone.Fixtures(t) })
+		}
+
+		calls.Wait()
+
+		for _, got := range pools {
+			require.Same(t, pool, got)
+		}
+	})
+
+	for range 9 {
+		require.Same(t, pool, clone.Fixtures(t))
+	}
+
+	require.EqualValues(t, 3, pool.Stat().MaxConns())
+
+	// Charged: the owner connection and the fixtures' three, so the limit is
+	// eight; a charge per call would have raised it to 122.
+	var limit int
+	require.NoError(t, clone.Owner.QueryRow(t.Context(),
+		"SELECT datconnlimit FROM pg_catalog.pg_database WHERE datname = $1", clone.Name).Scan(&limit))
+	require.Equal(t, 8, limit)
+
+	var user string
+	require.NoError(t, pool.QueryRow(t.Context(), "SELECT current_user").Scan(&user),
+		"the pool stays open after the subtest that called it ended")
+	require.Equal(t, string(pgtest.Owner), user)
 }

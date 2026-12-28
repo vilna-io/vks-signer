@@ -17,8 +17,9 @@
 // ends. Nothing here touches the developer's vks_signer database.
 //
 // Every connection a test opens to its copy comes from the Database, with the
-// width the test declares: Pool, Conn, DSN for code that opens its own pool,
-// and AdminConn for a superuser on that copy. The copy's CONNECTION LIMIT is
+// width the test declares: Fixtures, the copy's one owner pool that helpers
+// build a test's initial state through, Pool, Conn, DSN for code that opens
+// its own pool, and AdminConn for a superuser on that copy. The copy's CONNECTION LIMIT is
 // twice the most it has had charged at once: PostgreSQL refuses a login beyond
 // it, so connections nothing counted cannot take the server from other tests.
 package pgtest

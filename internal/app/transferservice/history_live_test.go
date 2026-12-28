@@ -178,7 +178,7 @@ func (nd *node) markRestored(t *testing.T, vaultID ids.VaultID) {
 	t.Helper()
 
 	nd.inOwnerUnit(t, func(ctx context.Context) {
-		vaults := postgres.NewVaultRepo(postgres.NewHandle(nd.database.Pool(t, pgtest.Owner, 3)))
+		vaults := postgres.NewVaultRepo(postgres.NewHandle(nd.database.Fixtures(t)))
 
 		_, found, err := vaults.GetLockByVaultID(ctx, vaultID)
 		require.NoError(t, err)
@@ -201,7 +201,7 @@ func (nd *node) storeOffChain(t *testing.T, entry artifacts.LineageEntry, status
 	vaultID := ids.VaultID(manifest.VaultID)
 
 	nd.inOwnerUnit(t, func(ctx context.Context) {
-		handle := postgres.NewHandle(nd.database.Pool(t, pgtest.Owner, 3))
+		handle := postgres.NewHandle(nd.database.Fixtures(t))
 		versions := postgres.NewVaultVersionRepo(handle)
 
 		_, found, err := postgres.NewVaultRepo(handle).GetLockByVaultID(ctx, vaultID)
@@ -227,7 +227,7 @@ func (nd *node) storeOffChain(t *testing.T, entry artifacts.LineageEntry, status
 func (nd *node) inOwnerUnit(t *testing.T, fn func(ctx context.Context)) {
 	t.Helper()
 
-	owner := postgres.NewHandle(nd.database.Pool(t, pgtest.Owner, 3))
+	owner := postgres.NewHandle(nd.database.Fixtures(t))
 	require.NoError(t, postgres.NewManager(owner).Do(t.Context(), func(ctx context.Context) error {
 		fn(ctx)
 
@@ -738,7 +738,7 @@ func (nd *node) putHistory(t *testing.T, history transfer.History) {
 	t.Helper()
 
 	nd.inOwnerUnit(t, func(ctx context.Context) {
-		handle := postgres.NewHandle(nd.database.Pool(t, pgtest.Owner, 3))
+		handle := postgres.NewHandle(nd.database.Fixtures(t))
 
 		_, _, err := postgres.NewVaultRepo(handle).GetLockByVaultID(ctx, history.VaultID)
 		require.NoError(t, err)

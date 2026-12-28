@@ -66,10 +66,7 @@ func StoreExpired(t *testing.T, database *pgtest.Database, self Party, version a
 	storeAnnounced(t, database, self, version)
 
 	closes := time.UnixMilli(version.ExpiresAtUnixMs).UTC()
-	pool := database.Pool(t, pgtest.Owner, storeConnections)
-	defer pool.Close()
-
-	handle := postgres.NewHandle(pool)
+	handle := postgres.NewHandle(database.Fixtures(t))
 
 	require.NoError(t, postgres.NewManager(handle).Do(t.Context(), func(ctx context.Context) error {
 		retired, err := postgres.NewVaultRepo(handle).ExpireSweep(ctx, closes, expirySweepBatch)
@@ -94,10 +91,7 @@ func StoreJoining(t *testing.T, database *pgtest.Database, self Party, entry art
 	require.NoError(t, err)
 
 	instant := now()
-	pool := database.Pool(t, pgtest.Owner, storeConnections)
-	defer pool.Close()
-
-	handle := postgres.NewHandle(pool)
+	handle := postgres.NewHandle(database.Fixtures(t))
 
 	require.NoError(t, postgres.NewManager(handle).Do(t.Context(), func(ctx context.Context) error {
 		storeIdentity(ctx, t, handle, self)
@@ -114,10 +108,7 @@ func storeAnnounced(t *testing.T, database *pgtest.Database, self Party, version
 	require.True(t, seated(version, self.ID), "party %s is no participant of the version", self.ID)
 
 	instant := now()
-	pool := database.Pool(t, pgtest.Owner, storeConnections)
-	defer pool.Close()
-
-	handle := postgres.NewHandle(pool)
+	handle := postgres.NewHandle(database.Fixtures(t))
 
 	row, err := vault.NewVault(vault.Params{
 		VaultID: ids.VaultID(version.VaultID), Manifest: version,
@@ -145,10 +136,7 @@ func storeManagersDecision(
 	t.Helper()
 
 	instant := now()
-	pool := database.Pool(t, pgtest.Owner, storeConnections)
-	defer pool.Close()
-
-	handle := postgres.NewHandle(pool)
+	handle := postgres.NewHandle(database.Fixtures(t))
 	vaults := postgres.NewVaultRepo(handle)
 
 	signedDecision := vaultDecision(t, self, version.Hash(), decision, instant.UnixMilli()).Acceptance
@@ -197,10 +185,7 @@ func GiveUpSeat(t *testing.T, database *pgtest.Database, self Party, removing ar
 	require.NoError(t, removing.VerifyAcceptances())
 
 	instant := now()
-	pool := database.Pool(t, pgtest.Owner, storeConnections)
-	defer pool.Close()
-
-	handle := postgres.NewHandle(pool)
+	handle := postgres.NewHandle(database.Fixtures(t))
 	vaultID := ids.VaultID(removing.Manifest.VaultID)
 
 	require.NoError(t, postgres.NewManager(handle).Do(t.Context(), func(ctx context.Context) error {
