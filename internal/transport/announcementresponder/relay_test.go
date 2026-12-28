@@ -174,7 +174,7 @@ func TestTheSessionIsPublishedToTheRelayPlaneForItsOwnLifeOnly(t *testing.T) {
 		self.handshake(t, stream)
 		self.awaitStatus(t, announcementresponder.StatusConnected)
 
-		published := <-attached
+		published := takeSettled(t, attached, "the connected session never attached its MPC strand")
 		require.NotNil(t, published.Send, "the published session carries no outbound path")
 		require.NotNil(t, published.Directory, "the published session carries no directory")
 		require.Empty(t, withdrawn, "the session was withdrawn while it was still live")
@@ -208,7 +208,9 @@ func TestThePublishedDirectoryIsThisSessionsOwnChannel(t *testing.T) {
 
 		peer := ids.SignerID(uuid.New())
 
-		_, err := (<-attached).Directory.ResolveSigners(t.Context(), []ids.SignerID{peer})
+		link := takeSettled(t, attached, "the connected session never attached its MPC strand")
+
+		_, err := link.Directory.ResolveSigners(t.Context(), []ids.SignerID{peer})
 		require.NoError(t, err)
 
 		require.Equal(t, [][]ids.SignerID{{peer}}, stream.resolvedIdentities(),

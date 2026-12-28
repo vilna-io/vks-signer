@@ -107,6 +107,10 @@ func TestAConflictingNameIsRecordedAndTheSessionContinues(t *testing.T) {
 			hubNameAnswer{name: "owner-elsewhere", status: domainsettings.HubNameStatusConflict},
 			self.settings.recorded()[0])
 
+		// A reconnect would wait one backoff step; let it pass.
+		time.Sleep(self.config.BackoffMax)
+		synctest.Wait()
+
 		require.Equal(t, announcementresponder.StatusConnected, self.supervisor.Status(),
 			"a name conflict ended the session")
 		require.Equal(t, 1, dialer.callCount(), "a name conflict caused a reconnect")
@@ -243,6 +247,10 @@ func TestAFailedHubNameWriteKeepsTheSession(t *testing.T) {
 
 		self.handshakeAnswering(t, dialer.stream(t, 0), "owner", pairing.SignerNameAccepted)
 		self.awaitStatus(t, announcementresponder.StatusConnected)
+
+		// A reconnect would wait one backoff step; let it pass.
+		time.Sleep(self.config.BackoffMax)
+		synctest.Wait()
 
 		require.Equal(t, 1, dialer.callCount(), "a failed name write caused a reconnect")
 		require.Zero(t, self.withdrawn.Load(), "a failed name write withdrew readiness")

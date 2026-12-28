@@ -982,15 +982,16 @@ type fakeDialer struct {
 	calls     int
 	endpoints []string
 	opened    []*fakeStream
-	// hang, when set, makes every dial block until the context it was handed
-	// is cancelled -- a channel that is still connecting.
-	hang chan struct{}
+	// hang, when positive, makes every dial block until the context it was
+	// handed is cancelled or hang has passed, whichever is first -- a channel
+	// that is still connecting, under a dial bound of its own as the
+	// adapter's is.
+	hang time.Duration
 	// at is when each dial happened, which is how a test reads the delays
 	// the supervisor put between them.
 	at []time.Time
 	// changed, when set, announces every dial and is handed to every stream
-	// the dialer opens before a test can see it: the dialer of a harness
-	// outside a bubble.
+	// a dial opens: the dialer of a harness outside a bubble.
 	changed *signal
 }
 
@@ -1003,7 +1004,7 @@ func (f *fakeStream) resolvedIdentities() [][]ids.SignerID {
 }
 
 func newFakeDialer(outcomes ...func() (announcementresponder.Stream, error)) *fakeDialer {
-	return &fakeDialer{mu: sync.Mutex{}, outcomes: outcomes, calls: 0, endpoints: nil, opened: nil, hang: nil, at: nil}
+	return &fakeDialer{mu: sync.Mutex{}, outcomes: outcomes, calls: 0, endpoints: nil, opened: nil, hang: 0, at: nil}
 }
 
 // alwaysOpens is the ordinary case: every dial gets a fresh stream, recorded
@@ -1013,12 +1014,11 @@ func newFakeDialer(outcomes ...func() (announcementresponder.Stream, error)) *fa
 // the supervisor's goroutine while the test waits for the stream on its own —
 // which `go test -race` reports and an ordinary run does not.
 func alwaysOpens() *fakeDialer {
-	dialer := &fakeDialer{mu: sync.Mutex{}, outcomes: nil, calls: 0, endpoints: nil, opened: nil, hang: nil, at: nil}
+	dialer := &fakeDialer{mu: sync.Mutex{}, outcomes: nil, calls: 0, endpoints: nil, opened: nil, hang: 0, at: nil}
 	dialer.outcomes = []func() (announcementresponder.Stream, error){func() (announcementresponder.Stream, error) {
 		stream := newFakeStream()
 
 		dialer.mu.Lock()
-		stream.changed = dialer.changed
 		dialer.opened = append(dialer.opened, stream)
 		dialer.mu.Unlock()
 
@@ -1032,7 +1032,7 @@ func alwaysOpens() *fakeDialer {
 // and then answers every one after them. It is how a test widens the reconnect
 // ceiling before the property it is actually about.
 func refusesThenOpens(refusals int) *fakeDialer {
-	dialer := &fakeDialer{mu: sync.Mutex{}, outcomes: nil, calls: 0, endpoints: nil, opened: nil, hang: nil, at: nil}
+	dialer := &fakeDialer{mu: sync.Mutex{}, outcomes: nil, calls: 0, endpoints: nil, opened: nil, hang: 0, at: nil}
 
 	outcomes := make([]func() (announcementresponder.Stream, error), 0, refusals+1)
 	for range refusals {
@@ -1044,7 +1044,6 @@ func refusesThenOpens(refusals int) *fakeDialer {
 		stream := newFakeStream()
 
 		dialer.mu.Lock()
-		stream.changed = dialer.changed
 		dialer.opened = append(dialer.opened, stream)
 		dialer.mu.Unlock()
 
@@ -1063,13 +1062,12 @@ func refusesThenOpens(refusals int) *fakeDialer {
 // go. It is the same hold blockSends models mid-session, applied from the
 // stream's first moment so the HANDSHAKE's own send meets it.
 func alwaysOpensUnread() *fakeDialer {
-	dialer := &fakeDialer{mu: sync.Mutex{}, outcomes: nil, calls: 0, endpoints: nil, opened: nil, hang: nil, at: nil}
+	dialer := &fakeDialer{mu: sync.Mutex{}, outcomes: nil, calls: 0, endpoints: nil, opened: nil, hang: 0, at: nil}
 	dialer.outcomes = []func() (announcementresponder.Stream, error){func() (announcementresponder.Stream, error) {
 		stream := newFakeStream()
 		stream.blockSends()
 
 		dialer.mu.Lock()
-		stream.changed = dialer.changed
 		dialer.opened = append(dialer.opened, stream)
 		dialer.mu.Unlock()
 
@@ -1093,14 +1091,29 @@ func (d *fakeDialer) Connect(ctx context.Context, endpoint string) (announcement
 
 	stream, err := outcome()
 
+	// Every stream a dial opens outside a bubble carries the harness's
+	// signal, whichever outcome built it.
+	if opened, ok := stream.(*fakeStream); ok && changed != nil {
+		opened.mu.Lock()
+		opened.changed = changed
+		opened.mu.Unlock()
+	}
+
 	changed.fire()
 
-	if hang != nil {
+	if hang > 0 {
 		// A channel that is still connecting: it ends when the session
-		// context this dial was handed is cancelled, and not before.
-		<-ctx.Done()
+		// context this dial was handed is cancelled, or when its own bound
+		// runs out, as the adapter's dial does.
+		bound := time.NewTimer(hang)
+		defer bound.Stop()
 
-		return nil, ctx.Err()
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-bound.C:
+			return nil, errDialRefused
+		}
 	}
 
 	return stream, err
@@ -1145,7 +1158,9 @@ func (d *fakeDialer) stream(t *testing.T, index int) *fakeStream {
 	message := fmt.Sprintf("the supervisor never opened stream %d", index)
 
 	if changed != nil {
-		awaitOutside(t, changed, func() bool { return opened() != nil }, message)
+		// A stream is recorded inside its outcome and handed the signal
+		// right after it, so it is taken once it carries the signal.
+		awaitOutside(t, changed, func() bool { return opened() != nil && opened().signal() != nil }, message)
 
 		return opened()
 	}
@@ -1771,16 +1786,16 @@ func (h *harness) redialed(t *testing.T, index int) *fakeStream {
 	return h.dialer.stream(t, index)
 }
 
-// blockDial replaces the dialer's outcome with one that hangs until the
-// session context it was handed is cancelled, which is the shape a channel
-// still connecting has.
-func (h *harness) blockDial(t *testing.T, entered chan struct{}) {
+// blockDial makes every later dial hang until the session context it was
+// handed is cancelled or bound has passed, which is the shape a channel still
+// connecting has under the adapter's own dial bound.
+func (h *harness) blockDial(t *testing.T, bound time.Duration) {
 	t.Helper()
 
 	h.dialer.mu.Lock()
 	defer h.dialer.mu.Unlock()
 
-	h.dialer.hang = entered
+	h.dialer.hang = bound
 }
 
 // openingDial hands back a stream nobody drives: it is enough for a test that

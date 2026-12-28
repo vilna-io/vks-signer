@@ -735,14 +735,9 @@ func TestAPanickingControlReactionEndsTheProcessRatherThanCrashingIt(t *testing.
 //
 //nolint:paralleltest // swaps the global zerolog writer.
 func TestAContainedPanicIsLoggedWithoutItsValue(t *testing.T) {
+	logs := captureLogs(t)
+
 	synctest.Test(t, func(t *testing.T) {
-		var logs syncBuffer
-
-		previous := log.Logger
-		log.Logger = zerolog.New(&logs)
-
-		t.Cleanup(func() { log.Logger = previous })
-
 		const sentinel = "PANIC_VALUE_SENTINEL_password-hunter2"
 
 		dialer := alwaysOpens()
@@ -1122,8 +1117,11 @@ func TestAStopDuringTheHandshakeIsPrompt(t *testing.T) {
 		elapsed, err := self.stopTimed()
 		require.NoError(t, err)
 
-		require.Less(t, elapsed, self.config.HandshakeTimeout,
-			"the stop waited out the handshake bound instead of cancelling it")
+		// Nothing the stop waits on here has a timer of its own: the drain
+		// hooks of this harness return at once, so a stop that cancels the
+		// handshake takes no time at all, and one that does not takes the
+		// handshake's bound.
+		require.Zero(t, elapsed, "the stop waited out the handshake bound instead of cancelling it")
 	})
 }
 

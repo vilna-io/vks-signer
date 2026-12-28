@@ -112,8 +112,10 @@ func TestShutdownIsBoundedWhenAWorkerStepHangs(t *testing.T) {
 
 		// With no session there is no stream to close and no admission to
 		// withdraw: the sequence is the three drain hooks, of which only the
-		// hung abort runs its DrainTimeout out. A sequence that waited on it
-		// would never return; one without the bound would spend less.
+		// stalled abort runs its DrainTimeout out. The stall honours its
+		// context, so this pins that the step is handed a context bounded by
+		// exactly DrainTimeout: a step handed none would never return. That a
+		// step ignoring its context is abandoned is the drain test's claim.
 		require.Equal(t, self.config.DrainTimeout, elapsed,
 			"the hanging shutdown step was not abandoned exactly when its budget ran out")
 		require.Contains(t, self.steps.recorded(), "quarantine-material",
@@ -157,13 +159,13 @@ func TestAStopDuringTheDialIsPrompt(t *testing.T) {
 			return nil, errDialRefused
 		})
 
-		self := newHarness(t, dialer, func(c *announcementresponder.Config) {
-			// The dial's bound: only the shutdown reaching into the dial can
-			// end it before this timer.
-			c.HandshakeTimeout = time.Hour
-		})
+		// The dial's own bound, as the adapter has one: a stop that did not
+		// reach into the dial would wait exactly this long.
+		const dialBound = time.Hour
+
+		self := newHarness(t, dialer, nil)
 		self.pairings.appear()
-		self.blockDial(t, dialing)
+		self.blockDial(t, dialBound)
 
 		self.start(t)
 
@@ -172,7 +174,9 @@ func TestAStopDuringTheDialIsPrompt(t *testing.T) {
 		elapsed, err := self.stopTimed()
 		require.NoError(t, err)
 
-		require.Less(t, elapsed, self.config.HandshakeTimeout,
-			"the stop waited out the dial instead of cancelling it")
+		// Nothing the stop waits on here has a timer of its own: the drain
+		// hooks of this harness return at once, so a stop that cancels the
+		// dial takes no time at all, and one that does not takes dialBound.
+		require.Zero(t, elapsed, "the stop waited out the dial instead of cancelling it")
 	})
 }

@@ -159,13 +159,11 @@ func TestControlOverloadIsNotRemembered(t *testing.T) {
 
 		reoffer(t, stream, control, 2, pairing.ErrorControlOverload, "the redelivered overload was never answered")
 
-		// The exact side of the not-remembered property: the retry reached the
-		// REACTION again. How many of the offered redeliveries the lane admitted
-		// beyond that first retry is the lane's own scheduling, and every admitted
-		// one re-runs the reaction -- CONTROL_OVERLOAD asks the Hub to retry, so a
-		// reaction per admitted redelivery is the answer doing its job, not a
-		// second working of one announcement.
-		require.GreaterOrEqual(t, len(self.controls.announced()), 2,
+		// The not-remembered property: the one retry reached the REACTION
+		// again. CONTROL_OVERLOAD asks the Hub to retry, so a reaction per
+		// redelivery is the answer doing its job, not a second working of one
+		// announcement.
+		require.Len(t, self.controls.announced(), 2,
 			"an overload refusal was remembered: the Hub's retry never reached the reaction again")
 	})
 }
@@ -250,12 +248,9 @@ func TestAStateDependentRefusalReachesTheReactionAgainOnceTheStateMoved(t *testi
 			}
 		}
 
-		// The exact side of the not-remembered property: the moved state reached
-		// the REACTION again. Extra admitted offers re-run it the same way and
-		// answer with the same approval, so the count is a lower bound -- the
-		// lane admits whatever lands after the key releases, which is the Hub's
-		// own reconciliation behaviour, not a second working of one announcement.
-		require.GreaterOrEqual(t, len(self.controls.announced()), 2,
+		// The not-remembered property: the one redelivery, offered after the
+		// key was released, reached the REACTION again under the moved state.
+		require.Len(t, self.controls.announced(), 2,
 			"the state-dependent refusal was remembered: the Hub's retry never reached the reaction again")
 	})
 }

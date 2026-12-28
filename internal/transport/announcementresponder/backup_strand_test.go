@@ -264,10 +264,9 @@ func TestAFullBackupQueueStillCompletesARound(t *testing.T) {
 
 		close(release)
 
-		// The hub repeats the start until it is handled. How many repeats that
-		// takes depends on when the strand gives the first frame's place back,
-		// which nothing outside the session sees, so only the outcome is pinned:
-		// the repeat is handled after the first frame and its copy is sent.
+		// The hub repeats the start. Offered once the bubble settled, after the
+		// strand gave the first frame's place back, the one repeat is handled
+		// after the first frame and its copy is sent.
 		session.awaitHandledRound(t, stream, dropped)
 
 		sent := awaitFrame(t, stream, func(frame pairing.SignerFrame) bool {
@@ -276,9 +275,8 @@ func TestAFullBackupQueueStillCompletesARound(t *testing.T) {
 		}, "the copy of the repeated start never reached the Hub")
 		require.NotNil(t, sent.Artifact)
 
-		handled := session.rounds()
-		require.Equal(t, busy.RoundID, handled[0])
-		require.Contains(t, handled[1:], dropped.RoundID)
+		require.Equal(t, []ids.RoundID{busy.RoundID, dropped.RoundID}, session.rounds(),
+			"the repeated start was not handled once, after the first frame")
 	})
 }
 
@@ -361,6 +359,12 @@ func TestABackupFrameNeverEndsTheProcess(t *testing.T) {
 			return frame.Kind == pairing.SignerFrameShareBackup &&
 				bytes.Equal(frame.Artifact.Canonical, carried.RoundID[:])
 		}, "the session did not go on after a handler failed")
+
+		// The answer above was sent on the first stream; a session that ended
+		// after it would redial within one backoff step, so that step passes
+		// before the dials are counted.
+		time.Sleep(self.config.BackoffMax)
+		synctest.Wait()
 		require.Equal(t, 1, dialer.callCount(), "a handler failure ended the session")
 
 		stream.push(t, backupHubFrame(roundStart()))
@@ -461,20 +465,17 @@ func TestBackupRefusalsAreLoggedWithinABudget(t *testing.T) {
 		close(release)
 		session.awaitHandled(t)
 
-		// A refusal is logged after its handler returned, so a line may still
-		// be on its way when awaitHandled does: each count is waited for before
-		// it is held exact.
+		// A refusal is logged after its handler returned, which is done once
+		// the bubble settled.
 		send(98)
-		requireSettled(t, func() bool { return lines("refusing a backup frame") >= 8 },
-			"a flood of drops silenced the refusals")
+		synctest.Wait()
 		require.Equal(t, 8, lines("refusing a backup frame"), "the refusals were not logged within their budget")
 		require.Zero(t, lines("keeps sending backup frames"))
 
 		send(1024 - 100)
-		requireSettled(t, func() bool { return lines("keeps sending backup frames") >= 1 },
-			"the 1024th refusal was not reported")
+		synctest.Wait()
 		require.Equal(t, 8, lines("refusing a backup frame"))
-		require.Equal(t, 1, lines("keeps sending backup frames"), "the 1024th refusal was reported more than once")
+		require.Equal(t, 1, lines("keeps sending backup frames"), "the 1024th refusal was not reported exactly once")
 
 		for line := range strings.SplitSeq(logs.String(), "\n") {
 			require.NotContains(t, line, hostileBytes, "a log line echoes the bytes the hub sent")
@@ -497,15 +498,20 @@ func TestTheKeyPassRunsAtAttachAndAtItsInterval(t *testing.T) {
 		t.Parallel()
 
 		synctest.Test(t, func(t *testing.T) {
+			const interval = 10 * tick
+
 			session := newFakeBackupSession(nil)
 			connectedWithBackups(t, session, func(config *announcementresponder.Config) {
-				config.BackupKeyPassInterval = time.Hour
+				config.BackupKeyPassInterval = interval
 			})
 
 			requireSettled(t, func() bool { return session.passes.Load() == 1 },
 				"no key pass ran when the session attached")
-			require.Never(t, func() bool { return session.passes.Load() > 1 }, 10*tick, tick,
-				"a key pass ran before its interval")
+
+			// The last instant before the interval: still the one pass.
+			time.Sleep(interval - time.Nanosecond)
+			synctest.Wait()
+			require.Equal(t, int64(1), session.passes.Load(), "a key pass ran before its interval")
 			require.Equal(t, int64(1), session.attaches.Load())
 		})
 	})

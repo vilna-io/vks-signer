@@ -631,11 +631,9 @@ func TestASelfTestLeavesAControlStrandForSigning(t *testing.T) {
 			stream.push(t, trySelfTestRequest(t))
 		}
 
-		sent := time.Now()
 		stream.push(t, controlFrame(pairing.ControlSigningAttempt, ids.AttemptID(uuid.New())))
 
-		taken := takeSettled(t, signing, "the signing control waited behind the self-test of a try")
-		t.Logf("the signing control was taken %v after it was sent", taken.Sub(sent))
+		takeSettled(t, signing, "the signing control waited behind the self-test of a try")
 
 		require.Empty(t, running, "a second self-test of a try ran beside the first")
 	})

@@ -288,7 +288,8 @@ func TestDirectoryReplyBypassesBusyControlStrandsOnAuthenticatedStream(t *testin
 			}.Build(),
 		},
 	)
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	// A lookup over the real socket, guarded by patience.
+	ctx, cancel := context.WithTimeout(t.Context(), patience)
 	defer cancel()
 	bundles, err := link.Directory.ResolveSigners(ctx, []ids.SignerID{signerID})
 	require.NoError(t, err, "directory request/reply must use existing writer/reader while both control strands wait")
