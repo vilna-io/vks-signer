@@ -26,7 +26,7 @@ func TestDelayedDraftCertificateForClosedAccountIsRefusedWithoutAcceptance(t *te
 
 	sample := newFixture(t)
 	database := pgtest.Clone(t)
-	handle := postgres.NewHandle(database.Pool(t))
+	handle := postgres.NewHandle(database.Pool(t, pgtest.Owner, 3))
 	manager := postgres.NewManager(handle)
 	accounts := postgres.NewAccountRepo(handle)
 	vaults := postgres.NewVaultRepo(handle)

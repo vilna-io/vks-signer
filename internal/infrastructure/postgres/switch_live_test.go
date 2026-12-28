@@ -960,7 +960,7 @@ func TestTheSwitchsAccountLockLeavesKeyShareFree(t *testing.T) {
 		return err
 	})
 
-	sharer := connectAsRole(t, store.testDB.adminDSN, store.testDB.name, signerRole)
+	sharer := connectAsRole(t, store.testDB, signerRole)
 	shared := make(chan error, 1)
 
 	go func() {

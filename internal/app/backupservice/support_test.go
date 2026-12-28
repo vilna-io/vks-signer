@@ -3,14 +3,12 @@ package backupservice_test
 import (
 	"context"
 	"errors"
-	"net/url"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/accessrule"
 	"github.com/vilna-io/vks-core/artifacts"
@@ -97,19 +95,9 @@ func newNodeIn(t *testing.T, made shape) *node {
 	self := all[1]
 
 	database := pgtest.Clone(t)
-	owner := postgres.NewHandle(database.Pool(t))
+	owner := postgres.NewHandle(database.Pool(t, pgtest.Owner, 3))
 
-	dsn, err := url.Parse(database.DSN)
-	require.NoError(t, err)
-	dsn.User = url.UserPassword("signer_dev_worker", "signer_dev_worker")
-
-	config, err := pgxpool.ParseConfig(dsn.String())
-	require.NoError(t, err)
-	config.MaxConns = 4
-
-	pool, err := pgxpool.NewWithConfig(t.Context(), config)
-	require.NoError(t, err)
-	t.Cleanup(pool.Close)
+	pool := database.Pool(t, pgtest.Worker, 4)
 
 	others := make([]backuptest.Party, 0, len(all)-1)
 	for _, party := range all {

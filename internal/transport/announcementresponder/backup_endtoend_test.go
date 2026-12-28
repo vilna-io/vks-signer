@@ -3,7 +3,6 @@ package announcementresponder_test
 import (
 	"bytes"
 	"context"
-	"net/url"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -11,7 +10,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/chain"
@@ -235,7 +233,7 @@ func backupRoundThroughASession(
 		VaultHash: start.VaultHash, VaultID: vaultID, KeySetHash: keySet.Hash(), Attestations: attestations,
 	}))
 
-	owner := postgres.NewHandle(database.Pool(t))
+	owner := postgres.NewHandle(database.Pool(t, pgtest.Owner, 3))
 
 	require.Eventually(t, func() bool {
 		round, found, readErr := storedRound(t.Context(), owner, certified.ID, start.RoundID)
@@ -446,19 +444,7 @@ func composedSwitches(
 func workerHandle(t *testing.T, database *pgtest.Database) postgres.Handle {
 	t.Helper()
 
-	dsn, err := url.Parse(database.DSN)
-	require.NoError(t, err)
-	dsn.User = url.UserPassword("signer_dev_worker", "signer_dev_worker")
-
-	config, err := pgxpool.ParseConfig(dsn.String())
-	require.NoError(t, err)
-	config.MaxConns = 4
-
-	pool, err := pgxpool.NewWithConfig(t.Context(), config)
-	require.NoError(t, err)
-	t.Cleanup(pool.Close)
-
-	return postgres.NewHandle(pool)
+	return postgres.NewHandle(database.Pool(t, pgtest.Worker, 4))
 }
 
 // wireWait bounds a wait for a frame on the real wire as a whole: heartbeats

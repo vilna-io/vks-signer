@@ -25,7 +25,7 @@ import (
 //nolint:paralleltest // shares the process environment with the other database tests here.
 func TestTheStoredPolicyIsTheNewestTheSessionFetched(t *testing.T) {
 	database := pgtest.Clone(t)
-	pool := database.Pool(t)
+	pool := database.Pool(t, pgtest.Owner, 3)
 
 	source := newFakePolicySource()
 	dialer := alwaysOpens()

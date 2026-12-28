@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -122,14 +121,11 @@ func transferTables() []string {
 }
 
 type testDatabase struct {
-	adminDSN string
-	// shared is the pgtest handle the insert-barrier helpers take: it names
-	// the admin DSN and the database for probes that must run outside the
-	// owner connection.
-	shared      *pgtest.Database
-	databaseDSN string
-	name        string
-	owner       *pgx.Conn
+	// shared is the pgtest handle: the insert-barrier helpers take it, and
+	// every further connection to the database is opened through it.
+	shared *pgtest.Database
+	name   string
+	owner  *pgx.Conn
 }
 
 // TestSchemaRoundTrips verifies that rolling back all migrations removes the
@@ -2052,8 +2048,8 @@ func TestRolesKeepLeastPrivilege(t *testing.T) {
 	t.Parallel()
 
 	testDB := newTestDatabase(t)
-	api := connectAsRole(t, testDB.adminDSN, testDB.name, apiRole)
-	signer := connectAsRole(t, testDB.adminDSN, testDB.name, signerRole)
+	api := connectAsRole(t, testDB, apiRole)
+	signer := connectAsRole(t, testDB, signerRole)
 
 	// The signer deletes only what it may evict or clear; the guards on vaults,
 	// vault_versions and vault_invitations narrow that further to undecided
@@ -2350,35 +2346,18 @@ func newEmptyTestDatabase(t *testing.T) *testDatabase {
 }
 
 func wrapTestDatabase(database *pgtest.Database) *testDatabase {
-	return &testDatabase{
-		adminDSN:    database.AdminDSN,
-		shared:      database,
-		databaseDSN: database.DSN,
-		name:        database.Name,
-		owner:       database.Owner,
-	}
+	return &testDatabase{shared: database, name: database.Name, owner: database.Owner}
 }
 
-func dsnForDatabase(t *testing.T, adminDSN, database string) string {
+// connectAsRole opens one connection to testDB under the development login
+// that holds the capability role.
+func connectAsRole(t *testing.T, testDB *testDatabase, role string) *pgx.Conn {
 	t.Helper()
 
-	return pgtest.DSNFor(t, adminDSN, database)
-}
+	login, known := map[string]pgtest.Login{apiRole: pgtest.API, signerRole: pgtest.Worker}[role]
+	require.True(t, known, "no development login holds %s", role)
 
-func connectAsRole(t *testing.T, adminDSN, database, role string) *pgx.Conn {
-	t.Helper()
-
-	dsn, err := url.Parse(dsnForDatabase(t, adminDSN, database))
-	require.NoError(t, err)
-	login := map[string]string{apiRole: "signer_dev_api", signerRole: "signer_dev_worker"}[role]
-	dsn.User = url.UserPassword(login, login)
-
-	conn, err := pgx.Connect(t.Context(), dsn.String())
-	require.NoError(t, err)
-	cleanupContext := context.WithoutCancel(t.Context())
-	t.Cleanup(func() { require.NoError(t, conn.Close(cleanupContext)) })
-
-	return conn
+	return testDB.shared.Conn(t, login)
 }
 
 func assertConstraintExists(t *testing.T, conn *pgx.Conn, name string) {

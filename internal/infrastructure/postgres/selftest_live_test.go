@@ -634,7 +634,7 @@ func TestTheAPIRoleReadsNoSelfTestRow(t *testing.T) {
 	_, _, err := store.apiSelfTests.SelfTest(t.Context(), value.AttemptID)
 	requirePermissionDenied(t, err, "the API process read a self-test")
 
-	api := connectAsRole(t, store.testDB.adminDSN, store.testDB.name, apiRole)
+	api := connectAsRole(t, store.testDB, apiRole)
 
 	var counts int
 	err = api.QueryRow(t.Context(), "SELECT count(*) FROM transfer_self_test_counts").Scan(&counts)

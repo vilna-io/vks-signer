@@ -295,7 +295,7 @@ type node struct {
 func readNode(t *testing.T, db *pgtest.Database, entry artifacts.LineageEntry) node {
 	t.Helper()
 
-	handle := postgres.NewHandle(db.Pool(t))
+	handle := postgres.NewHandle(db.Pool(t, pgtest.Owner, 3))
 	vaultID := ids.VaultID(entry.Manifest.VaultID)
 	versions := postgres.NewVaultVersionRepo(handle)
 
@@ -437,7 +437,7 @@ func TestAStoredNodeOpensItsShare(t *testing.T) {
 
 	backuptest.StoreNode(t, db, self, live.version, &live.account)
 
-	handle := postgres.NewHandle(db.Pool(t))
+	handle := postgres.NewHandle(db.Pool(t, pgtest.Owner, 3))
 
 	stored, found, err := postgres.NewMaterialRepo(handle).GetByAccountIDAndKeyEpoch(t.Context(), live.account.ID, 0)
 	require.NoError(t, err)

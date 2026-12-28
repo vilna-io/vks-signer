@@ -13,9 +13,9 @@ import (
 	"github.com/vilna-io/vks-signer/internal/testutil/testinfra"
 )
 
-// database is this package's PostgreSQL server, which TestMain starts
+// postgresServer is this package's PostgreSQL server, which TestMain starts
 // before the tests and stops after them.
-var database = pgtest.Postgres("../../../database/postgres/migrations")
+var postgresServer = pgtest.Postgres("../../../database/postgres/migrations")
 
 // capturedLog is everything this suite's code under test wrote to the global
 // logger, guarded because the tests run in parallel.
@@ -62,5 +62,5 @@ var logged = &capturedLog{mu: sync.Mutex{}, buffer: bytes.Buffer{}}
 func TestMain(m *testing.M) {
 	log.Logger = zerolog.New(logged).Level(zerolog.DebugLevel)
 
-	testinfra.Main(m, testinfra.Start(database))
+	testinfra.Main(m, testinfra.Start(postgresServer))
 }

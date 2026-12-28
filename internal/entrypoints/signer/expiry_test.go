@@ -38,7 +38,7 @@ func TestTheRunningSignerExpiresUndecidedWorkWhoseWindowClosed(t *testing.T) {
 
 	t.Setenv("SIGNER_EXPIRY_SWEEP_INTERVAL", "100ms")
 
-	running := startSigner(t, freshDataDir(t), roleDSN(t, database.DSN))
+	running := startSigner(t, freshDataDir(t), roleDSN(t, database))
 
 	for _, due := range []struct{ table, key, id string }{
 		{"vaults", "vault_id", dueVault},

@@ -1,15 +1,18 @@
 package pgtest_test
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
@@ -51,13 +54,13 @@ func databaseACL(t *testing.T, conn *pgx.Conn, name string) string {
 	return acl
 }
 
-func TestACloneHoldsEveryCommittedMigrationFromOneRun(t *testing.T) {
+func TestACloneIsAtTheLatestMigrationAndClean(t *testing.T) {
 	t.Parallel()
 
 	clone := pgtest.Clone(t)
 
-	// golang-migrate keeps one row; a second run over the template would
-	// have failed on its lock or left the row dirty.
+	// golang-migrate keeps one row: the version reached and whether a run
+	// stopped half-way through a migration.
 	var (
 		rows    int
 		version int64
@@ -93,8 +96,13 @@ func TestATemplateRefusesConnections(t *testing.T) {
 
 	clone := pgtest.Clone(t)
 
+	admin := clone.AdminConn(t).Config()
+
 	for _, template := range []string{"signer_template", "signer_template_empty"} {
-		conn, err := pgx.Connect(t.Context(), pgtest.DSNFor(t, clone.AdminDSN, template))
+		config := admin.Copy()
+		config.Database = template
+
+		conn, err := pgx.ConnectConfig(t.Context(), config)
 		if err == nil {
 			require.NoError(t, conn.Close(t.Context()))
 		}
@@ -135,7 +143,7 @@ func TestMigrateRunsOnTheClone(t *testing.T) {
 func TestASecondStartFails(t *testing.T) {
 	t.Parallel()
 
-	stop, err := database.Start(t.Context())
+	stop, err := postgresServer.Start(t.Context())
 	require.Error(t, err)
 	require.Nil(t, stop)
 }
@@ -158,4 +166,130 @@ func TestCloneBeforeStartNamesTheMissingStart(t *testing.T) {
 	var exit *exec.ExitError
 	require.ErrorAs(t, err, &exit, "the child fails:\n%s", output)
 	require.Contains(t, string(output), "testinfra.Start")
+}
+
+// tooManyConnections is the SQLSTATE PostgreSQL refuses a login with when the
+// database is at its CONNECTION LIMIT.
+const tooManyConnections = "53300"
+
+// connectUncounted opens a connection with config, which no harness charge
+// covers: what a test would open behind the harness's back.
+func connectUncounted(t *testing.T, config *pgx.ConnConfig) error {
+	t.Helper()
+
+	conn, err := pgx.ConnectConfig(t.Context(), config.Copy())
+	if err == nil {
+		cleanupContext := context.WithoutCancel(t.Context())
+		t.Cleanup(func() { require.NoError(t, conn.Close(cleanupContext)) })
+	}
+
+	return err
+}
+
+// requireRefusedAtTheLimit asserts that err is PostgreSQL refusing a login at
+// the database's CONNECTION LIMIT.
+func requireRefusedAtTheLimit(t *testing.T, err error) {
+	t.Helper()
+
+	var pgErr *pgconn.PgError
+	require.ErrorAs(t, err, &pgErr)
+	require.Equal(t, tooManyConnections, pgErr.Code, pgErr.Message)
+	require.Contains(t, pgErr.Message, "too many connections for database")
+}
+
+func TestADSNCarriesItsWidthAndTheCloneAdmitsTwiceItsCharge(t *testing.T) {
+	t.Parallel()
+
+	clone := pgtest.Clone(t)
+
+	pool, err := pgxpool.New(t.Context(), clone.DSN(t, pgtest.API, 2))
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+
+	for range 2 {
+		conn, acquireErr := pool.Acquire(t.Context())
+		require.NoError(t, acquireErr)
+		t.Cleanup(conn.Release)
+	}
+
+	busy, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+
+	_, err = pool.Acquire(busy)
+	require.ErrorIs(t, err, context.DeadlineExceeded, "the pool holds the width its DSN declares")
+	require.EqualValues(t, 2, pool.Stat().TotalConns())
+
+	// Charged: the owner connection and the DSN's two, so the limit is six.
+	// Three more connections reach it; the next is refused.
+	for range 3 {
+		err = connectUncounted(t, pool.Config().ConnConfig)
+		require.NoError(t, err)
+	}
+
+	err = connectUncounted(t, pool.Config().ConnConfig)
+	requireRefusedAtTheLimit(t, err)
+}
+
+func TestMigrateRunsOnACloneAtItsLimit(t *testing.T) {
+	t.Parallel()
+
+	clone := pgtest.Clone(t)
+	pool := clone.Pool(t, pgtest.Worker, 4)
+	require.EqualValues(t, 4, pool.Stat().MaxConns())
+
+	for range 4 {
+		conn, err := pool.Acquire(t.Context())
+		require.NoError(t, err)
+		t.Cleanup(conn.Release)
+	}
+
+	// Charged: the owner connection and the pool's four, so the limit is ten,
+	// and five uncounted connections fill it.
+	for range 5 {
+		err := connectUncounted(t, pool.Config().ConnConfig)
+		require.NoError(t, err)
+	}
+
+	err := connectUncounted(t, pool.Config().ConnConfig)
+	requireRefusedAtTheLimit(t, err)
+
+	clone.Migrate(t, "down", "1")
+	clone.Migrate(t, "up")
+
+	var version int64
+	require.NoError(t, clone.Owner.QueryRow(t.Context(),
+		"SELECT version FROM schema_migrations").Scan(&version))
+	require.Equal(t, latestMigration(t), version)
+}
+
+func TestAConnIsOpenedAsItsLogin(t *testing.T) {
+	t.Parallel()
+
+	clone := pgtest.Clone(t)
+
+	for _, login := range []pgtest.Login{pgtest.Owner, pgtest.API, pgtest.Worker} {
+		var user, database string
+		require.NoError(t, clone.Conn(t, login).QueryRow(t.Context(),
+			"SELECT current_user, current_database()").Scan(&user, &database))
+		require.Equal(t, string(login), user)
+		require.Equal(t, clone.Name, database)
+	}
+}
+
+func TestAnAdminConnIsASuperuserOnItsCloneOnly(t *testing.T) {
+	t.Parallel()
+
+	clone := pgtest.Clone(t)
+	admin := clone.AdminConn(t)
+
+	var (
+		superuser bool
+		database  string
+	)
+	require.NoError(t, admin.QueryRow(t.Context(),
+		"SELECT rolsuper, current_database() FROM pg_catalog.pg_roles WHERE rolname = current_user").
+		Scan(&superuser, &database))
+	require.True(t, superuser)
+	require.Equal(t, clone.Name, database)
+	require.Equal(t, clone.Name, admin.Config().Database)
 }

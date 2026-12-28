@@ -3,7 +3,6 @@ package transferservice_test
 import (
 	"bytes"
 	"context"
-	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -13,7 +12,6 @@ import (
 
 	"github.com/gokern/null"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/accessrule"
 	"github.com/vilna-io/vks-core/artifacts"
@@ -108,17 +106,7 @@ func newNodeOf(t *testing.T, made shape, parties int) *node {
 
 	database := pgtest.Clone(t)
 
-	dsn, err := url.Parse(database.DSN)
-	require.NoError(t, err)
-	dsn.User = url.UserPassword("signer_dev_worker", "signer_dev_worker")
-
-	config, err := pgxpool.ParseConfig(dsn.String())
-	require.NoError(t, err)
-	config.MaxConns = 4
-
-	pool, err := pgxpool.NewWithConfig(t.Context(), config)
-	require.NoError(t, err)
-	t.Cleanup(pool.Close)
+	pool := database.Pool(t, pgtest.Worker, 4)
 
 	others := slices.DeleteFunc(slices.Clone(all), func(party backuptest.Party) bool { return party.ID == self.ID })
 
@@ -190,7 +178,7 @@ func (nd *node) markRestored(t *testing.T, vaultID ids.VaultID) {
 	t.Helper()
 
 	nd.inOwnerUnit(t, func(ctx context.Context) {
-		vaults := postgres.NewVaultRepo(postgres.NewHandle(nd.database.Pool(t)))
+		vaults := postgres.NewVaultRepo(postgres.NewHandle(nd.database.Pool(t, pgtest.Owner, 3)))
 
 		_, found, err := vaults.GetLockByVaultID(ctx, vaultID)
 		require.NoError(t, err)
@@ -213,7 +201,7 @@ func (nd *node) storeOffChain(t *testing.T, entry artifacts.LineageEntry, status
 	vaultID := ids.VaultID(manifest.VaultID)
 
 	nd.inOwnerUnit(t, func(ctx context.Context) {
-		handle := postgres.NewHandle(nd.database.Pool(t))
+		handle := postgres.NewHandle(nd.database.Pool(t, pgtest.Owner, 3))
 		versions := postgres.NewVaultVersionRepo(handle)
 
 		_, found, err := postgres.NewVaultRepo(handle).GetLockByVaultID(ctx, vaultID)
@@ -239,7 +227,7 @@ func (nd *node) storeOffChain(t *testing.T, entry artifacts.LineageEntry, status
 func (nd *node) inOwnerUnit(t *testing.T, fn func(ctx context.Context)) {
 	t.Helper()
 
-	owner := postgres.NewHandle(nd.database.Pool(t))
+	owner := postgres.NewHandle(nd.database.Pool(t, pgtest.Owner, 3))
 	require.NoError(t, postgres.NewManager(owner).Do(t.Context(), func(ctx context.Context) error {
 		fn(ctx)
 
@@ -750,7 +738,7 @@ func (nd *node) putHistory(t *testing.T, history transfer.History) {
 	t.Helper()
 
 	nd.inOwnerUnit(t, func(ctx context.Context) {
-		handle := postgres.NewHandle(nd.database.Pool(t))
+		handle := postgres.NewHandle(nd.database.Pool(t, pgtest.Owner, 3))
 
 		_, _, err := postgres.NewVaultRepo(handle).GetLockByVaultID(ctx, history.VaultID)
 		require.NoError(t, err)

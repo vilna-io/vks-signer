@@ -8,7 +8,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,8 +16,6 @@ import (
 	"time"
 
 	"github.com/gokern/probez"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vilna-io/vks-signer/internal/app/pairingservice"
@@ -30,7 +27,9 @@ import (
 )
 
 const (
-	apiLogin = "signer_dev_api"
+	// apiConnections is the width of the API process's pool: these tests
+	// have only a few requests and probes in flight at once.
+	apiConnections = 4
 
 	// routingDelayForTest is the drain window this test observes from the
 	// outside: readiness has to be seen withdrawn AND the API has to be seen
@@ -356,13 +355,8 @@ func seedIdentity(t *testing.T, database *testDatabase, dataDir string) {
 	// mode wider than 0700 for the directory holding the master key.
 	require.NoError(t, os.Chmod(dataDir, 0o700))
 
-	pool, err := pgxpool.New(t.Context(), database.databaseDSN)
-	require.NoError(t, err)
-
-	defer pool.Close()
-
 	custodian, err := keyprotector.OpenSigner(t.Context(), dataDir,
-		postgres.NewIdentityRepo(postgres.NewHandle(pool)))
+		postgres.NewIdentityRepo(postgres.NewHandle(database.database.AdminConn(t))))
 	require.NoError(t, err)
 
 	metadata, err := custodian.Metadata(t.Context())
@@ -373,34 +367,24 @@ func seedIdentity(t *testing.T, database *testDatabase, dataDir string) {
 	require.NoError(t, custodian.Close(t.Context()))
 }
 
+// testDatabase is a throwaway database the API process runs against.
 type testDatabase struct {
-	adminDSN    string
-	databaseDSN string
+	database *pgtest.Database
 }
 
+// roleDSN is the database under the API process's LOGIN, at the width of the
+// process's pool.
 func (d *testDatabase) roleDSN(t *testing.T) string {
 	t.Helper()
 
-	dsn, err := url.Parse(d.databaseDSN)
-	require.NoError(t, err)
-	dsn.User = url.UserPassword(apiLogin, apiLogin)
-	query := dsn.Query()
-	query.Set("default_query_exec_mode", "exec")
-	dsn.RawQuery = query.Encode()
-
-	return dsn.String()
+	return d.database.DSN(t, pgtest.API, apiConnections)
 }
 
 func (d *testDatabase) countIdentities(t *testing.T) int {
 	t.Helper()
 
-	conn, err := pgx.Connect(t.Context(), d.databaseDSN)
-	require.NoError(t, err)
-
-	defer func() { require.NoError(t, conn.Close(context.WithoutCancel(t.Context()))) }()
-
 	var count int
-	require.NoError(t, conn.QueryRow(t.Context(), "SELECT count(*) FROM signer_identity").Scan(&count))
+	require.NoError(t, d.database.Owner.QueryRow(t.Context(), "SELECT count(*) FROM signer_identity").Scan(&count))
 
 	return count
 }
@@ -410,9 +394,7 @@ func (d *testDatabase) countIdentities(t *testing.T) int {
 func newTestDatabase(t *testing.T) *testDatabase {
 	t.Helper()
 
-	database := pgtest.Clone(t)
-
-	return &testDatabase{adminDSN: database.AdminDSN, databaseDSN: pgtest.DSNFor(t, database.AdminDSN, database.Name)}
+	return &testDatabase{database: pgtest.Clone(t)}
 }
 
 // ── sockets ──────────────────────────────────────────────────────────────

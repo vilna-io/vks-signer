@@ -12,12 +12,12 @@ import (
 	"github.com/vilna-io/vks-signer/internal/testutil/testinfra"
 )
 
-// database is this package's PostgreSQL server, which TestMain starts
+// postgresServer is this package's PostgreSQL server, which TestMain starts
 // before the tests and stops after them.
-var database = pgtest.Postgres("../../database/postgres/migrations")
+var postgresServer = pgtest.Postgres("../../database/postgres/migrations")
 
 // TestMain starts the database server before the tests, stops it after them
 // and carries the goroutine-leak barrier.
 func TestMain(m *testing.M) {
-	testinfra.Main(m, testinfra.Start(database))
+	testinfra.Main(m, testinfra.Start(postgresServer))
 }

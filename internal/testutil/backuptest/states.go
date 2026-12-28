@@ -66,7 +66,7 @@ func StoreExpired(t *testing.T, database *pgtest.Database, self Party, version a
 	storeAnnounced(t, database, self, version)
 
 	closes := time.UnixMilli(version.ExpiresAtUnixMs).UTC()
-	pool := database.Pool(t)
+	pool := database.Pool(t, pgtest.Owner, storeConnections)
 	defer pool.Close()
 
 	handle := postgres.NewHandle(pool)
@@ -94,7 +94,7 @@ func StoreJoining(t *testing.T, database *pgtest.Database, self Party, entry art
 	require.NoError(t, err)
 
 	instant := now()
-	pool := database.Pool(t)
+	pool := database.Pool(t, pgtest.Owner, storeConnections)
 	defer pool.Close()
 
 	handle := postgres.NewHandle(pool)
@@ -114,7 +114,7 @@ func storeAnnounced(t *testing.T, database *pgtest.Database, self Party, version
 	require.True(t, seated(version, self.ID), "party %s is no participant of the version", self.ID)
 
 	instant := now()
-	pool := database.Pool(t)
+	pool := database.Pool(t, pgtest.Owner, storeConnections)
 	defer pool.Close()
 
 	handle := postgres.NewHandle(pool)
@@ -145,7 +145,7 @@ func storeManagersDecision(
 	t.Helper()
 
 	instant := now()
-	pool := database.Pool(t)
+	pool := database.Pool(t, pgtest.Owner, storeConnections)
 	defer pool.Close()
 
 	handle := postgres.NewHandle(pool)
@@ -197,7 +197,7 @@ func GiveUpSeat(t *testing.T, database *pgtest.Database, self Party, removing ar
 	require.NoError(t, removing.VerifyAcceptances())
 
 	instant := now()
-	pool := database.Pool(t)
+	pool := database.Pool(t, pgtest.Owner, storeConnections)
 	defer pool.Close()
 
 	handle := postgres.NewHandle(pool)

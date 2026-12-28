@@ -211,7 +211,7 @@ func newLiveTransactions(
 	t.Helper()
 
 	database := pgtest.Clone(t)
-	pool := database.Pool(t)
+	pool := database.Pool(t, pgtest.Owner, 3)
 	handle := postgres.NewHandle(pool)
 
 	identity := seedLiveIdentity(t, handle)

@@ -309,7 +309,7 @@ func resetBusinessUser(
 func TestAuthenticatedSettingsAuthorizeBeforeWriting(t *testing.T) {
 	t.Parallel()
 	db := pgtest.Clone(t)
-	handle := postgres.NewHandle(db.Pool(t))
+	handle := postgres.NewHandle(db.Pool(t, pgtest.Owner, 3))
 	manager := postgres.NewManager(handle)
 	authorizer, principal := businessPrincipal(t, handle, manager, "Owner")
 	baseline := testNew(t,
@@ -357,7 +357,7 @@ func TestUpdateIsOneUnit(t *testing.T) {
 	t.Parallel()
 
 	db := pgtest.Clone(t)
-	handle := postgres.NewHandle(db.Pool(t))
+	handle := postgres.NewHandle(db.Pool(t, pgtest.Owner, 3))
 	manager := postgres.NewManager(handle)
 	authorizer, principal := businessPrincipal(t, handle, manager, "Owner")
 	repo := postgres.NewSettingsRepo(handle)

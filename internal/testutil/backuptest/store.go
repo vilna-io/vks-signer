@@ -42,6 +42,9 @@ import (
 // acceptance (the newcomer's own one from the entry), the participants known
 // from it, and the lineage made final behind the proposal once it verifies.
 
+// storeConnections is the width of the owner's pool a builder writes through.
+const storeConnections = 3
+
 // StoreNode writes into db what the node self holds after it took part in
 // certified: its identity; the vault row of version, the vault's first version,
 // accepted by its managers; the account row active with the certificate's key
@@ -53,7 +56,7 @@ func StoreNode(t *testing.T, db *pgtest.Database, self Party, version artifacts.
 	t.Helper()
 
 	instant := now()
-	pool := db.Pool(t)
+	pool := db.Pool(t, pgtest.Owner, storeConnections)
 	defer pool.Close()
 
 	handle := postgres.NewHandle(pool)

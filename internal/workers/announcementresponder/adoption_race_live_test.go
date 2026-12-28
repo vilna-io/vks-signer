@@ -225,7 +225,7 @@ func newRaceStage(t *testing.T) *raceStage {
 	t.Helper()
 
 	database := pgtest.Clone(t)
-	handle := postgres.NewHandle(database.Pool(t))
+	handle := postgres.NewHandle(database.Pool(t, pgtest.Owner, 3))
 	self := newRaceSigner(t, handle)
 	seedSettingsRow(t, self, "race-stage")
 

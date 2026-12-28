@@ -45,7 +45,7 @@ func StoreFinalSuccessor(t *testing.T, db *pgtest.Database, self Party, entry ar
 	t.Helper()
 
 	instant := now()
-	pool := db.Pool(t)
+	pool := db.Pool(t, pgtest.Owner, storeConnections)
 	defer pool.Close()
 
 	handle := postgres.NewHandle(pool)

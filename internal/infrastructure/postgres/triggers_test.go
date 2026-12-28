@@ -32,8 +32,8 @@ func newVersionSchema(t *testing.T) *versionSchema {
 
 	return &versionSchema{
 		owner:  testDB.owner,
-		api:    connectAsRole(t, testDB.adminDSN, testDB.name, apiRole),
-		signer: connectAsRole(t, testDB.adminDSN, testDB.name, signerRole),
+		api:    connectAsRole(t, testDB, apiRole),
+		signer: connectAsRole(t, testDB, signerRole),
 		now:    time.Date(2026, time.December, 23, 12, 0, 0, 0, time.UTC),
 	}
 }

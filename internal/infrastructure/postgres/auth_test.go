@@ -19,8 +19,8 @@ import (
 func TestAuthRuntimeGrants(t *testing.T) {
 	t.Parallel()
 	testDB := newTestDatabase(t)
-	api := connectAsRole(t, testDB.adminDSN, testDB.name, apiRole)
-	worker := connectAsRole(t, testDB.adminDSN, testDB.name, signerRole)
+	api := connectAsRole(t, testDB, apiRole)
+	worker := connectAsRole(t, testDB, signerRole)
 	for _, table := range []string{"auth_settings", "auth_users", "auth_sessions", "auth_totp"} {
 		_, err := api.Exec(t.Context(), "SELECT count(*) FROM "+table)
 		require.NoError(t, err)

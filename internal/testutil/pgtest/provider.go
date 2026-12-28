@@ -27,10 +27,6 @@ const (
 	// migration, which Empty copies for the tests of the migration chain.
 	emptyTemplateName = "signer_template_empty"
 
-	// ownerLogin owns every test database and runs the migrations, as the
-	// development login of the same name does on a developer's database.
-	ownerLogin = "signer_dev_ddl"
-
 	// adminConnections is the size of the provider's administrator pool,
 	// which creates and drops the test databases.
 	adminConnections = 4
@@ -79,10 +75,10 @@ type grant struct {
 // Postgres returns the provider of the calling package. TestMain declares it
 // and starts it through testinfra:
 //
-//	var database = pgtest.Postgres("../../../database/postgres/migrations")
+//	var postgresServer = pgtest.Postgres("../../../database/postgres/migrations")
 //
 //	func TestMain(m *testing.M) {
-//		testinfra.Main(m, testinfra.Start(database))
+//		testinfra.Main(m, testinfra.Start(postgresServer))
 //	}
 //
 // migrationsFromHere is the relative path from the calling package's
@@ -257,7 +253,7 @@ func (p *Provider) createProvisioned(ctx context.Context, name, template string)
 		create += " TEMPLATE " + pgx.Identifier{template}.Sanitize()
 	}
 
-	_, err = p.admin.Exec(ctx, create+" OWNER "+pgx.Identifier{ownerLogin}.Sanitize())
+	_, err = p.admin.Exec(ctx, create+" OWNER "+pgx.Identifier{string(Owner)}.Sanitize())
 	if err != nil {
 		return werr.Wrapf(err, "create %s", name)
 	}
@@ -378,7 +374,7 @@ func (p *Provider) adminURL(database string) string {
 func (p *Provider) ownerURL(database string) string {
 	dsn := *p.serverURL
 	dsn.Path = "/" + database
-	dsn.User = url.UserPassword(ownerLogin, ownerLogin)
+	dsn.User = url.UserPassword(string(Owner), string(Owner))
 
 	return dsn.String()
 }

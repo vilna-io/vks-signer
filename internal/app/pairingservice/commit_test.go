@@ -184,7 +184,7 @@ func newLiveFixture(t *testing.T) *liveFixture {
 	t.Helper()
 
 	database := pgtest.Clone(t)
-	handle := postgres.NewHandle(database.Pool(t))
+	handle := postgres.NewHandle(database.Pool(t, pgtest.Owner, 3))
 	identity := newLiveIdentity(t, handle)
 
 	fixture := &liveFixture{

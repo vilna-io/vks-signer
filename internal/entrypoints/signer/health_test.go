@@ -5,7 +5,6 @@ import (
 	"context"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"sync"
@@ -22,8 +21,12 @@ import (
 )
 
 const (
-	signerLogin     = "signer_dev_worker"
 	processPatience = 30 * time.Second
+
+	// signerConnections is the width of the signer process's pool: its
+	// declared control, MPC and backup strands, one connection each.
+	signerConnections = announcementresponder.NormativeControlConcurrency +
+		announcementresponder.NormativeMPCConcurrency + announcementresponder.NormativeBackupConcurrency
 )
 
 // The signer is the sole first-boot initializer. On
@@ -38,7 +41,7 @@ func TestSignerInitializesItsIdentityOnAFirstBoot(t *testing.T) {
 
 	require.Zero(t, countIdentities(t, database), "the throwaway database is not clean")
 
-	running := startSigner(t, dataDir, roleDSN(t, database.DSN))
+	running := startSigner(t, dataDir, roleDSN(t, database))
 
 	require.Equal(t, 1, countIdentities(t, database),
 		"the signer did not create the identity singleton it is the sole initializer of")
@@ -56,7 +59,7 @@ func TestSignerInitializesItsIdentityOnAFirstBoot(t *testing.T) {
 //nolint:paralleltest // t.Setenv mutates the process environment; these tests stay serial.
 func TestAnUnpairedSignerIsReadyAndStaysReady(t *testing.T) {
 	database := pgtest.Clone(t)
-	running := startSigner(t, freshDataDir(t), roleDSN(t, database.DSN))
+	running := startSigner(t, freshDataDir(t), roleDSN(t, database))
 
 	require.Equal(t, announcementresponder.StatusUnpaired, running.supervisor.Status())
 
@@ -73,7 +76,7 @@ func TestAnUnpairedSignerIsReadyAndStaysReady(t *testing.T) {
 //nolint:paralleltest // t.Setenv mutates the process environment; these tests stay serial.
 func TestShutdownWithdrawsReadinessAndZeroizesCustodyLast(t *testing.T) {
 	database := pgtest.Clone(t)
-	running := startSigner(t, freshDataDir(t), roleDSN(t, database.DSN))
+	running := startSigner(t, freshDataDir(t), roleDSN(t, database))
 
 	require.True(t, running.probeIsReady(t))
 
@@ -258,14 +261,10 @@ func freshDataDir(t *testing.T) string {
 
 // roleDSN connects through the independent signer LOGIN inheriting its capability,
 // so process startup uses runtime permissions rather than the migration owner.
-func roleDSN(t *testing.T, databaseDSN string) string {
+func roleDSN(t *testing.T, database *pgtest.Database) string {
 	t.Helper()
 
-	dsn, err := url.Parse(databaseDSN)
-	require.NoError(t, err)
-	dsn.User = url.UserPassword(signerLogin, signerLogin)
-
-	return dsn.String()
+	return database.DSN(t, pgtest.Worker, signerConnections)
 }
 
 func countIdentities(t *testing.T, database *pgtest.Database) int {
@@ -343,7 +342,7 @@ func TestTheNormativeRuntimeValuesComeFromTheRuntimeNotTheEnvironment(t *testing
 //nolint:paralleltest // t.Setenv mutates the process environment; these tests stay serial.
 func TestIdentityCustodyIsZeroizedOnlyAfterTheWorkerStops(t *testing.T) {
 	database := pgtest.Clone(t)
-	running := startSigner(t, freshDataDir(t), roleDSN(t, database.DSN))
+	running := startSigner(t, freshDataDir(t), roleDSN(t, database))
 
 	require.NotNil(t, running.custodian, "the entrypoint did not expose its identity custodian")
 

@@ -97,7 +97,7 @@ func newHubSupportFixture(t *testing.T) (*testDatabase, *postgres.HubSupportRepo
 
 	testDB := newTestDatabase(t)
 	paired := seedHubPairing(t, postgres.NewHandle(testDB.owner))
-	signer := connectAsRole(t, testDB.adminDSN, testDB.name, signerRole)
+	signer := connectAsRole(t, testDB, signerRole)
 
 	return testDB, postgres.NewHubSupportRepo(postgres.NewHandle(signer)), paired.HubID
 }

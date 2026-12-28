@@ -17,7 +17,7 @@ func TestTheSignerRoleCannotInsertAForgedManagerDecision(t *testing.T) {
 	t.Parallel()
 
 	testDB := newTestDatabase(t)
-	signer := connectAsRole(t, testDB.adminDSN, testDB.name, signerRole)
+	signer := connectAsRole(t, testDB, signerRole)
 
 	now := time.Date(2026, time.September, 6, 13, 0, 0, 0, time.UTC)
 	vaultID := uuid.Must(uuid.NewV7())
@@ -96,7 +96,7 @@ func TestTheSignerRoleCanExpireButNotDecideAVault(t *testing.T) {
 	t.Parallel()
 
 	testDB := newTestDatabase(t)
-	signer := connectAsRole(t, testDB.adminDSN, testDB.name, signerRole)
+	signer := connectAsRole(t, testDB, signerRole)
 
 	now := time.Date(2026, time.September, 6, 13, 0, 0, 0, time.UTC)
 	vaultID := uuid.Must(uuid.NewV7())
@@ -171,8 +171,8 @@ func TestHubSupportIsWrittenByTheSignerAndReadByTheAPI(t *testing.T) {
 	}
 
 	paired := seedHubPairing(t, postgres.NewHandle(testDB.owner))
-	signer := postgres.NewHubSupportRepo(postgres.NewHandle(connectAsRole(t, testDB.adminDSN, testDB.name, signerRole)))
-	api := postgres.NewHubSupportRepo(postgres.NewHandle(connectAsRole(t, testDB.adminDSN, testDB.name, apiRole)))
+	signer := postgres.NewHubSupportRepo(postgres.NewHandle(connectAsRole(t, testDB, signerRole)))
+	api := postgres.NewHubSupportRepo(postgres.NewHandle(connectAsRole(t, testDB, apiRole)))
 
 	require.NoError(t, signer.RecordAnswer(t.Context(), paired.HubID, supportAnnouncement(t), admittedAnswer(t)))
 	wrote, err := signer.RecordPolicy(t.Context(), paired.HubID, supportPolicy(1_790_000_000_000, 0x01))

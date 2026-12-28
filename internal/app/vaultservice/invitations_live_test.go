@@ -3,7 +3,6 @@ package vaultservice_test
 import (
 	"bytes"
 	"context"
-	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -12,7 +11,6 @@ import (
 
 	"github.com/gokern/paging"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/accessrule"
 	"github.com/vilna-io/vks-core/artifacts"
@@ -63,16 +61,16 @@ func (l *chainLive) readsOver(
 	t.Helper()
 
 	return composeReads(t, readsSetup{
-		dsn: l.dsn, owner: l.owner, identity: l.identity, now: func() time.Time { return l.now },
+		database: l.database, owner: l.owner, identity: l.identity, now: func() time.Time { return l.now },
 		accounts: accounts, facts: facts,
 	})
 }
 
-// readsSetup is what composeReads composes the reads over: the database at
-// dsn and its owner, this node's identity and clock, and, when set, what
+// readsSetup is what composeReads composes the reads over: the database and
+// its owner, this node's identity and clock, and, when set, what
 // stands in for the accounts and the backup tables.
 type readsSetup struct {
-	dsn      string
+	database *pgtest.Database
 	owner    postgres.Handle
 	identity vaultservice.Identity
 	now      func() time.Time
@@ -85,7 +83,7 @@ type readsSetup struct {
 func composeReads(t *testing.T, setup readsSetup) apiReads {
 	t.Helper()
 
-	api := apiHandle(t, setup.dsn, 2)
+	api := apiHandle(t, setup.database, 2)
 
 	accounts, facts := setup.accounts, setup.facts
 	if accounts == nil {
@@ -135,27 +133,15 @@ func (f failingFacts) HeldIssues(context.Context, ids.VaultID, ids.SignerID) (ba
 func (l *chainLive) apiHandle(t *testing.T, conns int32) postgres.Handle {
 	t.Helper()
 
-	return apiHandle(t, l.dsn, conns)
+	return apiHandle(t, l.database, conns)
 }
 
-// apiHandle is a pool of conns connections to the database at raw under the
-// API process's role.
-func apiHandle(t *testing.T, raw string, conns int32) postgres.Handle {
+// apiHandle is a pool of conns connections to database under the API
+// process's role.
+func apiHandle(t *testing.T, database *pgtest.Database, conns int32) postgres.Handle {
 	t.Helper()
 
-	dsn, err := url.Parse(raw)
-	require.NoError(t, err)
-	dsn.User = url.UserPassword("signer_dev_api", "signer_dev_api")
-
-	config, err := pgxpool.ParseConfig(dsn.String())
-	require.NoError(t, err)
-	config.MaxConns = conns
-
-	pool, err := pgxpool.NewWithConfig(t.Context(), config)
-	require.NoError(t, err)
-	t.Cleanup(pool.Close)
-
-	return postgres.NewHandle(pool)
+	return postgres.NewHandle(database.Pool(t, pgtest.API, conns))
 }
 
 func (r apiReads) list(t *testing.T, sort string, limit, page int, states ...string) vaultservice.ListInvitationsResp {
@@ -1365,13 +1351,13 @@ func newKnownFromRounds(
 	leaving := backuptest.Successor(t, joined.Manifest, []backuptest.Party{a, joiner}, taker, b.ID)
 
 	database := pgtest.Clone(t)
-	owner := postgres.NewHandle(database.Pool(t))
+	owner := postgres.NewHandle(database.Pool(t, pgtest.Owner, 3))
 	backuptest.StoreFinalSuccessor(t, database, joiner, joined)
 
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	invitation := storeInvitation(t, owner, leaving.Manifest, now)
 	reads := composeReads(t, readsSetup{
-		dsn: database.DSN, owner: owner, identity: metadataOnly{joiner.Identity}, now: func() time.Time { return now },
+		database: database, owner: owner, identity: metadataOnly{joiner.Identity}, now: func() time.Time { return now },
 	})
 
 	return &knownFromRounds{
@@ -1608,7 +1594,7 @@ func TestTheAtRiskListOfASwitchedAccountIsJudgedFromItsNewVersion(t *testing.T) 
 	leaving := backuptest.Successor(t, joined.Manifest, []backuptest.Party{a, kept, joiner}, taker, b.ID)
 
 	database := pgtest.Clone(t)
-	owner := postgres.NewHandle(database.Pool(t))
+	owner := postgres.NewHandle(database.Pool(t, pgtest.Owner, 3))
 	backuptest.StoreNode(t, database, a, first, &made)
 	backuptest.StoreFinalSuccessor(t, database, a, joined)
 	backuptest.StoreSwitch(t, database, a, &made, &next)
@@ -1617,7 +1603,7 @@ func TestTheAtRiskListOfASwitchedAccountIsJudgedFromItsNewVersion(t *testing.T) 
 	vaultID := ids.VaultID(first.VaultID)
 	invitation := storeInvitation(t, owner, leaving.Manifest, now)
 	reads := composeReads(t, readsSetup{
-		dsn: database.DSN, owner: owner, identity: metadataOnly{a.Identity}, now: func() time.Time { return now },
+		database: database, owner: owner, identity: metadataOnly{a.Identity}, now: func() time.Time { return now },
 	})
 
 	holdsIssues(t, owner, vaultID, kept.ID, now, 1)

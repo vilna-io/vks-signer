@@ -301,7 +301,7 @@ func newLiveSigner(t *testing.T, hub *relayhubtest.Hub, name string) *liveSigner
 	require.NoError(t, err)
 
 	database := pgtest.Clone(t)
-	handle := postgres.NewHandle(database.Pool(t))
+	handle := postgres.NewHandle(database.Pool(t, pgtest.Owner, 3))
 
 	self := &liveSigner{
 		signerID: ids.SignerID(uuid.Must(uuid.NewV7())),

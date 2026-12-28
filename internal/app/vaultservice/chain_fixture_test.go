@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"net/url"
 	"slices"
 	"sync"
 	"testing"
@@ -12,7 +11,6 @@ import (
 
 	"github.com/gokern/null"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/accessrule"
 	"github.com/vilna-io/vks-core/artifacts"
@@ -97,7 +95,6 @@ func (h chainHolder) participant(seat string) artifacts.Participant {
 // it was handed.
 type chainLive struct {
 	now        time.Time
-	dsn        string
 	database   *pgtest.Database
 	owner      postgres.Handle
 	ownerUnit  *postgres.Manager
@@ -147,27 +144,14 @@ func newChainLive(t *testing.T, options ...chainOption) *chainLive {
 	t.Helper()
 
 	database := pgtest.Clone(t)
-	owner := postgres.NewHandle(database.Pool(t))
+	owner := postgres.NewHandle(database.Pool(t, pgtest.Owner, 3))
 
-	dsn, err := url.Parse(database.DSN)
-	require.NoError(t, err)
-	dsn.User = url.UserPassword("signer_dev_worker", "signer_dev_worker")
-
-	config, err := pgxpool.ParseConfig(dsn.String())
-	require.NoError(t, err)
-	config.MaxConns = 2
-
-	pool, err := pgxpool.NewWithConfig(t.Context(), config)
-	require.NoError(t, err)
-	t.Cleanup(pool.Close)
-
-	worker := postgres.NewHandle(pool)
+	worker := postgres.NewHandle(database.Pool(t, pgtest.Worker, 2))
 	self := newChainHolder(t)
 	identity := seedChainIdentity(t, owner, self)
 
 	live := &chainLive{
 		now:      time.Now().UTC().Truncate(time.Millisecond),
-		dsn:      database.DSN,
 		database: database,
 		owner:    owner, ownerUnit: postgres.NewManager(owner),
 		worker: worker, workerUnit: postgres.NewManager(worker),

@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
@@ -165,12 +164,7 @@ func runConcurrentInsert(
 func newConcurrentDatabase(t *testing.T, testDB *testDatabase) postgres.Handle {
 	t.Helper()
 
-	conn, err := pgx.Connect(t.Context(), testDB.databaseDSN)
-	require.NoError(t, err)
-	cleanupContext := context.WithoutCancel(t.Context())
-	t.Cleanup(func() { require.NoError(t, conn.Close(cleanupContext)) })
-
-	return postgres.NewHandle(conn)
+	return postgres.NewHandle(testDB.shared.Conn(t, pgtest.Owner))
 }
 
 // repositoryTestSeededVault inserts one vault as a subject for the fixtures

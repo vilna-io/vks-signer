@@ -34,7 +34,7 @@ func StoreConflict(t *testing.T, database *pgtest.Database, self Party, conflict
 	require.NoError(t, conflicting.VerifyAcceptances())
 
 	instant := now()
-	pool := database.Pool(t)
+	pool := database.Pool(t, pgtest.Owner, storeConnections)
 	defer pool.Close()
 
 	handle := postgres.NewHandle(pool)

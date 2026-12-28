@@ -131,8 +131,8 @@ func TestThePreviousBuildsRowsReadBackAsTheirFirstVersion(t *testing.T) {
 
 	store := newVersionStore(t)
 	statements := previousBuildStatements(t)
-	signer := connectAsRole(t, store.testDB.adminDSN, store.testDB.name, signerRole)
-	api := connectAsRole(t, store.testDB.adminDSN, store.testDB.name, apiRole)
+	signer := connectAsRole(t, store.testDB, signerRole)
+	api := connectAsRole(t, store.testDB, apiRole)
 
 	insert := func(t *testing.T, receivedAt time.Time) *vault.Vault {
 		t.Helper()

@@ -29,7 +29,7 @@ func TestHubPairingRepo_GetLock_APIRoleLocksAnEmptySingleton(t *testing.T) {
 	t.Parallel()
 
 	testDB := newTestDatabase(t)
-	api := connectAsRole(t, testDB.adminDSN, testDB.name, apiRole)
+	api := connectAsRole(t, testDB, apiRole)
 	database := postgres.NewHandle(api)
 	repo := postgres.NewHubPairingRepo(database)
 	manager := postgres.NewManager(database)
@@ -54,7 +54,7 @@ func TestHubPairingRepo_GetLock_APIRoleLocksAPopulatedSingleton(t *testing.T) {
 
 	seeded := seedHubPairing(t, postgres.NewHandle(testDB.owner))
 
-	api := connectAsRole(t, testDB.adminDSN, testDB.name, apiRole)
+	api := connectAsRole(t, testDB, apiRole)
 	database := postgres.NewHandle(api)
 	repo := postgres.NewHubPairingRepo(database)
 	manager := postgres.NewManager(database)

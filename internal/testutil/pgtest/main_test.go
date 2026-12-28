@@ -9,8 +9,8 @@ import (
 	"github.com/vilna-io/vks-signer/internal/testutil/testinfra"
 )
 
-// database is this binary's PostgreSQL provider.
-var database = pgtest.Postgres("../../../database/postgres/migrations")
+// postgresServer is this binary's PostgreSQL provider.
+var postgresServer = pgtest.Postgres("../../../database/postgres/migrations")
 
 // unstartedVariable makes TestMain start no provider. Only the child process
 // TestCloneBeforeStartNamesTheMissingStart runs sets it: the property it shows
@@ -29,7 +29,7 @@ func provider() testinfra.Provider {
 		return unstarted{}
 	}
 
-	return database
+	return postgresServer
 }
 
 func TestMain(m *testing.M) {

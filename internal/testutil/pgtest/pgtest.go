@@ -3,6 +3,7 @@ package pgtest
 import (
 	"context"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -15,15 +16,39 @@ import (
 	"github.com/vilna-io/vks-signer/internal/testutil/pgservertest"
 )
 
+// Login is a development login a test connects as; each has its name as its
+// password (build/development-logins.sql).
+type Login string
+
+// The development logins.
+const (
+	// Owner owns every test database and runs the migrations.
+	Owner Login = "signer_dev_ddl"
+	// API is the login of the API process.
+	API Login = "signer_dev_api"
+	// Worker is the login of the signer worker.
+	Worker Login = "signer_dev_worker"
+)
+
 // Database is one throwaway database and an open connection to it as its
 // owner.
+//
+// Every other connection a test opens to it comes from Pool, Conn, DSN or
+// AdminConn, each with the width it declares, and is charged to the database
+// for as long as the test that asked runs; Migrate is charged while the CLI
+// runs. The database's CONNECTION LIMIT is twice the most it has had charged
+// at once: PostgreSQL refuses a login beyond it with "too many connections
+// for database", and the second half is room for backends that outlive their
+// clients for a moment, such as one whose statement was cancelled.
 type Database struct {
-	AdminDSN string
-	DSN      string
-	Name     string
-	Owner    *pgx.Conn
+	Name  string
+	Owner *pgx.Conn
 
-	migrations string
+	provider *Provider
+
+	mu      sync.Mutex
+	charged int32
+	limit   int32
 }
 
 // Clone creates a copy of the migrated template for t and drops it at cleanup.
@@ -61,7 +86,8 @@ func copyTemplate(t *testing.T, template string) *Database {
 	cleanupContext := context.WithoutCancel(t.Context())
 
 	_, err := provider.admin.Exec(t.Context(), "CREATE DATABASE "+quoted+
-		" TEMPLATE "+pgx.Identifier{template}.Sanitize()+" OWNER "+pgx.Identifier{ownerLogin}.Sanitize())
+		" TEMPLATE "+pgx.Identifier{template}.Sanitize()+" OWNER "+pgx.Identifier{string(Owner)}.Sanitize()+
+		" CONNECTION LIMIT "+strconv.Itoa(headroom*ownerConnections))
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		_, dropErr := provider.admin.Exec(cleanupContext, "DROP DATABASE "+quoted+" WITH (FORCE)")
@@ -71,16 +97,18 @@ func copyTemplate(t *testing.T, template string) *Database {
 	_, err = provider.admin.Exec(t.Context(), grantsSQL(name, provider.grants[template]))
 	require.NoError(t, err)
 
-	adminDSN := provider.serverURL.String()
-	databaseDSN := DSNFor(t, provider.ownerURL(name), name)
-	owner, err := pgx.Connect(t.Context(), databaseDSN)
+	database := &Database{
+		Name: name, Owner: nil, provider: provider,
+		mu: sync.Mutex{}, charged: ownerConnections, limit: headroom * ownerConnections,
+	}
+
+	database.Owner, err = pgx.Connect(t.Context(), database.url(Owner).String())
 	require.NoError(t, err)
+
+	owner := database.Owner
 	t.Cleanup(func() { require.NoError(t, owner.Close(cleanupContext)) })
 
-	return &Database{
-		AdminDSN: adminDSN, DSN: databaseDSN, Name: name, Owner: owner,
-		migrations: provider.migrations,
-	}
+	return database
 }
 
 // Migrate runs one migrate command against the database as its owner. A test
@@ -89,8 +117,148 @@ func copyTemplate(t *testing.T, template string) *Database {
 func (d *Database) Migrate(t *testing.T, args ...string) {
 	t.Helper()
 
-	output, err := runMigrate(t.Context(), d.migrations, d.DSN, args...)
+	d.reserve(t, 1)
+	defer d.release(1)
+
+	output, err := runMigrate(t.Context(), d.provider.migrations, d.url(Owner).String(), args...)
 	require.NoError(t, err, "running signer migrations %v:\n%s", args, output)
+}
+
+// Pool opens a pool of at most conns connections as login and closes it at
+// cleanup. A test about two callers racing each other needs two connections:
+// everything sharing one *pgx.Conn is serialized by the wire protocol before
+// it reaches PostgreSQL.
+func (d *Database) Pool(t *testing.T, login Login, conns int32) *pgxpool.Pool {
+	t.Helper()
+
+	config, err := pgxpool.ParseConfig(d.DSN(t, login, conns))
+	require.NoError(t, err)
+
+	pool, err := pgxpool.NewWithConfig(t.Context(), config)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+
+	return pool
+}
+
+// Conn opens one connection as login and closes it at cleanup.
+func (d *Database) Conn(t *testing.T, login Login) *pgx.Conn {
+	t.Helper()
+
+	d.charge(t, 1)
+
+	return connect(t, d.url(login).String())
+}
+
+// DSN is the URL of the database for login, for code under test that opens
+// its own pool. It carries pool_max_conns=conns, which pgxpool reads as the
+// pool's width, and default_query_exec_mode=exec; conns stay charged until t
+// ends. It is a pgxpool address only: pgx.Connect would send pool_max_conns
+// to the server, which refuses it as an unknown setting.
+func (d *Database) DSN(t *testing.T, login Login, conns int32) string {
+	t.Helper()
+
+	if conns < 1 {
+		t.Fatalf("pgtest: a DSN of %s declares %d connections; it needs at least one", d.Name, conns)
+	}
+
+	d.charge(t, conns)
+
+	dsn := d.url(login)
+	query := dsn.Query()
+	query.Set("pool_max_conns", strconv.Itoa(int(conns)))
+	dsn.RawQuery = query.Encode()
+
+	return dsn.String()
+}
+
+// AdminConn opens one connection as the server's superuser to this database
+// and closes it at cleanup, for a test that reads or does what only a
+// superuser may. CONNECTION LIMIT does not bind a superuser; the connection is
+// charged all the same.
+func (d *Database) AdminConn(t *testing.T) *pgx.Conn {
+	t.Helper()
+
+	d.charge(t, 1)
+
+	dsn := d.url(Owner)
+	dsn.User = d.provider.serverURL.User
+
+	return connect(t, dsn.String())
+}
+
+// connect opens one connection and closes it at cleanup.
+func connect(t *testing.T, dsn string) *pgx.Conn {
+	t.Helper()
+
+	conn, err := pgx.Connect(t.Context(), dsn)
+	require.NoError(t, err)
+
+	cleanupContext := context.WithoutCancel(t.Context())
+	t.Cleanup(func() { require.NoError(t, conn.Close(cleanupContext)) })
+
+	return conn
+}
+
+// url is the database's URL for login, in pgx's exec query mode: the product
+// runs behind a transaction pooler, which prepared statements do not survive.
+func (d *Database) url(login Login) *url.URL {
+	dsn := *d.provider.serverURL
+	dsn.Path = "/" + d.Name
+	dsn.User = url.UserPassword(string(login), string(login))
+	query := dsn.Query()
+	query.Set("default_query_exec_mode", "exec")
+	dsn.RawQuery = query.Encode()
+
+	return &dsn
+}
+
+// The charge a database starts with and the factor its CONNECTION LIMIT
+// keeps above the most it has had charged at once.
+const (
+	ownerConnections = 1
+	headroom         = 2
+)
+
+// charge counts conns more connections on the database until t ends.
+func (d *Database) charge(t *testing.T, conns int32) {
+	t.Helper()
+
+	d.reserve(t, conns)
+	t.Cleanup(func() { d.release(conns) })
+}
+
+// reserve counts conns more connections on the database and, before any of
+// them opens, raises its CONNECTION LIMIT to twice the new count if that is
+// above the limit it has.
+func (d *Database) reserve(t *testing.T, conns int32) {
+	t.Helper()
+
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	d.charged += conns
+	if headroom*d.charged <= d.limit {
+		return
+	}
+
+	limit := headroom * d.charged
+
+	_, err := d.provider.admin.Exec(t.Context(),
+		"ALTER DATABASE "+pgx.Identifier{d.Name}.Sanitize()+" CONNECTION LIMIT "+strconv.Itoa(int(limit)))
+	require.NoError(t, err)
+
+	d.limit = limit
+}
+
+// release stops counting conns connections. The limit stays: lowering it
+// could refuse a test's next login while backends of connections just closed
+// are still exiting.
+func (d *Database) release(conns int32) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	d.charged -= conns
 }
 
 // The bounds that keep a fully parallel package inside its PostgreSQL
@@ -185,48 +353,4 @@ func acquire(t *testing.T) {
 
 		<-slots
 	})
-}
-
-// Pool opens a connection pool over the throwaway database and closes it at
-// cleanup.
-//
-// A pool rather than the single owner connection: a test about two callers
-// racing each other needs two connections, and everything sharing one *pgx.Conn
-// is serialized by the wire protocol before it ever reaches PostgreSQL.
-func (d *Database) Pool(t *testing.T) *pgxpool.Pool {
-	t.Helper()
-
-	config, err := pgxpool.ParseConfig(d.DSN)
-	require.NoError(t, err)
-
-	// A throwaway database needs a handful of connections, not one per CPU.
-	//
-	// pgx sizes a pool by NumCPU, which is right for a service and wrong here:
-	// the suite runs every package's live tests at once, so the default
-	// multiplies by however many throwaway databases exist at that moment and
-	// the SERVER runs out of clients long before any single test does. Three
-	// is above what the widest test needs — the ones about two callers racing
-	// each other need two.
-	config.MaxConns = maxTestConnections
-
-	pool, err := pgxpool.NewWithConfig(t.Context(), config)
-	require.NoError(t, err)
-
-	t.Cleanup(pool.Close)
-
-	return pool
-}
-
-// DSNFor rewrites a DSN to name another database on the same server.
-func DSNFor(t *testing.T, adminDSN, database string) string {
-	t.Helper()
-
-	dsn, err := url.Parse(adminDSN)
-	require.NoError(t, err)
-	dsn.Path = "/" + database
-	query := dsn.Query()
-	query.Set("default_query_exec_mode", "exec")
-	dsn.RawQuery = query.Encode()
-
-	return dsn.String()
 }

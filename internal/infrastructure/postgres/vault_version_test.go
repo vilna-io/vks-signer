@@ -51,8 +51,8 @@ func newVersionStore(t *testing.T) *versionStore {
 	t.Helper()
 
 	testDB := newTestDatabase(t)
-	worker := postgres.NewHandle(connectAsRole(t, testDB.adminDSN, testDB.name, signerRole))
-	api := postgres.NewHandle(connectAsRole(t, testDB.adminDSN, testDB.name, apiRole))
+	worker := postgres.NewHandle(connectAsRole(t, testDB, signerRole))
+	api := postgres.NewHandle(connectAsRole(t, testDB, apiRole))
 
 	return &versionStore{
 		testDB: testDB, owner: testDB.owner,
@@ -1083,7 +1083,7 @@ func TestTwoWritersOnOnePredecessorKeepTheBound(t *testing.T) {
 func (s *versionStore) secondWorker(t *testing.T) postgres.Handle {
 	t.Helper()
 
-	return postgres.NewHandle(connectAsRole(t, s.testDB.adminDSN, s.testDB.name, signerRole))
+	return postgres.NewHandle(connectAsRole(t, s.testDB, signerRole))
 }
 
 // What the decoders read was stored from a hub's input: a row they do not

@@ -352,7 +352,7 @@ func TestVaultRepo_ExpireSweepSkipsRowsAnotherTransactionHolds(t *testing.T) {
 	_, err = locker.Exec(t.Context(), `SELECT 1 FROM vaults WHERE vault_id = $1 FOR UPDATE`, held.VaultID.UUID())
 	require.NoError(t, err)
 
-	other := connectAsRole(t, testDB.adminDSN, testDB.name, signerRole)
+	other := connectAsRole(t, testDB, signerRole)
 	sweeper := postgres.NewVaultRepo(postgres.NewHandle(other))
 
 	affected, err := sweeper.ExpireSweep(t.Context(), now.Add(3*time.Hour), 10)

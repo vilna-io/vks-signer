@@ -13,6 +13,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres/sqlc"
+	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
 )
 
 const idleTransactionStatus = byte('I')
@@ -83,9 +84,7 @@ func TestDoConsistentRead_SelectsBothReadsInOneSnapshot(t *testing.T) {
 	database := postgres.NewHandle(testDB.owner)
 	repo := postgres.NewAuthRepo(database)
 	manager := postgres.NewManager(database)
-	other, err := pgx.Connect(t.Context(), testDB.databaseDSN)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, other.Close(context.WithoutCancel(t.Context()))) })
+	other := testDB.shared.Conn(t, pgtest.Owner)
 
 	var first, second int64
 

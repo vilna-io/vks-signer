@@ -93,8 +93,8 @@ func TestThePreviousReleasesVaultsReadThroughTheVersionRepositories(t *testing.T
 
 	testDB.shared.Migrate(t, "up")
 
-	api := postgres.NewHandle(connectAsRole(t, testDB.adminDSN, testDB.name, apiRole))
-	worker := postgres.NewHandle(connectAsRole(t, testDB.adminDSN, testDB.name, signerRole))
+	api := postgres.NewHandle(connectAsRole(t, testDB, apiRole))
+	worker := postgres.NewHandle(connectAsRole(t, testDB, signerRole))
 	apiVersions, workerVersions := postgres.NewVaultVersionRepo(api), postgres.NewVaultVersionRepo(worker)
 	workerVaults := postgres.NewVaultRepo(worker)
 

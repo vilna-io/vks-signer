@@ -6,10 +6,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
+	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
 )
 
 // The writer owns the user before its credential rows, as ordinary auth does.
@@ -97,9 +97,7 @@ func TestAuthCleanupDefersCredentialWriters(t *testing.T) {
 				var cleanupErr error
 				finished := false
 				if releaseBlocked {
-					observer, connectErr := pgx.Connect(ctx, testDB.databaseDSN)
-					require.NoError(t, connectErr)
-					defer observer.Close(context.WithoutCancel(ctx)) //nolint:errcheck // test observer
+					observer := testDB.shared.Conn(t, pgtest.Owner)
 					require.Eventually(t, func() bool {
 						select {
 						case cleanupErr = <-done:

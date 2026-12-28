@@ -220,7 +220,7 @@ func newLiveAudit(t *testing.T) *liveAudit {
 	t.Helper()
 
 	database := pgtest.Clone(t)
-	handle := postgres.NewHandle(database.Pool(t))
+	handle := postgres.NewHandle(database.Pool(t, pgtest.Owner, 3))
 
 	identity := seedLiveIdentity(t, handle)
 	manager := postgres.NewManager(handle)

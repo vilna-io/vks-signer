@@ -29,7 +29,7 @@ import (
 //nolint:paralleltest // shares the process environment with the other database tests here.
 func TestTheAdvancedGenerationIsCommittedBeforeTheDialBegins(t *testing.T) {
 	database := pgtest.Clone(t)
-	pool := database.Pool(t)
+	pool := database.Pool(t, pgtest.Owner, 3)
 
 	hub := newHubKeys(t)
 	self := newFakeIdentity(t)
