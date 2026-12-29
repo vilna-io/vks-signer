@@ -716,7 +716,18 @@ type planNode struct {
 	IndexName    string     `json:"Index Name"`
 	SharedHit    int64      `json:"Shared Hit Blocks"`
 	SharedRead   int64      `json:"Shared Read Blocks"`
+	ActualRows   float64    `json:"Actual Rows"`
+	ActualLoops  float64    `json:"Actual Loops"`
+	Filtered     float64    `json:"Rows Removed by Filter"`
+	Rechecked    float64    `json:"Rows Removed by Index Recheck"`
 	Plans        []planNode `json:"Plans"`
+}
+
+// rowsRead is how many rows the node took from its relation: those it
+// returned and those its filter or recheck removed, over all its loops.
+// EXPLAIN prints each of the three as an average per loop.
+func (n planNode) rowsRead() float64 {
+	return (n.ActualRows + n.Filtered + n.Rechecked) * max(n.ActualLoops, 1)
 }
 
 // explained is one statement EXPLAIN prints as JSON.
@@ -735,11 +746,17 @@ func (n planNode) walk(fn func(planNode)) {
 	}
 }
 
-// The switch's two closures read the account's open transactions through
-// transactions_switch_closure_idx: on an account with thousands of ended
-// transactions at the key epoch it leaves, beside a handful still open and a
-// second account's rows, neither reads transactions sequentially, and the
+// The switch's two closures read open transactions only: on an account with
+// thousands of ended transactions at the key epoch it leaves, beside a handful
+// still open and a second account's rows, neither reads transactions
+// sequentially, neither takes more rows from it than are open, and the
 // buffers each reads stay the same when the ended history grows tenfold.
+//
+// No index is named. The states TransactionFailOfOtherEpochs closes are in the
+// predicates of both transactions_switch_closure_idx and
+// transactions_expiry_sweep_idx, each of which holds every open row it would
+// read and no ended one, and on this seed the planner's costs of the two can
+// come out equal. Either keeps the claim; a plan through neither breaks it.
 func TestTheSwitchClosuresReadOnlyTheOpenTransactions(t *testing.T) {
 	t.Parallel()
 
@@ -806,9 +823,19 @@ func TestTheSwitchClosuresReadOnlyTheOpenTransactions(t *testing.T) {
 		read := make(map[string]int64, len(statements))
 
 		for _, name := range statements {
-			var output []byte
+			var (
+				output []byte
+				open   int64
+			)
 
 			require.NoError(t, inRollback(t, store.owner, func(tx pgx.Tx) error {
+				err := tx.QueryRow(t.Context(), `
+					SELECT count(*) FROM transactions WHERE state IN ('pending_decision', 'approved', 'signing')`).
+					Scan(&open)
+				if err != nil {
+					return err
+				}
+
 				return tx.QueryRow(t.Context(), "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "+
 					arguments.Replace(statementOf(t, "transactions.sql", name))).Scan(&output)
 			}))
@@ -817,14 +844,15 @@ func TestTheSwitchClosuresReadOnlyTheOpenTransactions(t *testing.T) {
 			require.NoError(t, json.Unmarshal(output, &plans))
 			require.Len(t, plans, 1)
 
-			var closureIndex bool
-
 			plans[0].Plan.walk(func(node planNode) {
-				closureIndex = closureIndex || node.IndexName == "transactions_switch_closure_idx"
-				require.False(t, node.NodeType == "Seq Scan" && node.RelationName == "transactions",
-					"%s reads all of transactions:\n%s", name, output)
+				if node.RelationName != "transactions" {
+					return
+				}
+
+				require.NotEqual(t, "Seq Scan", node.NodeType, "%s reads all of transactions:\n%s", name, output)
+				require.LessOrEqual(t, node.rowsRead(), float64(open),
+					"%s reads more rows of transactions than are open:\n%s", name, output)
 			})
-			require.True(t, closureIndex, "%s does not read the open rows by account:\n%s", name, output)
 
 			// The read is the plan under the update, which writes the
 			// closed rows' new versions into every index of the table.
