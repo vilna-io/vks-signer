@@ -817,8 +817,11 @@ func TestTheSwitchClosuresReadOnlyTheOpenTransactions(t *testing.T) {
 		// dead index entries those leave are paid for by the first scan that
 		// meets them, which marks them; which measurement that is depends on
 		// what ran first. VACUUM removes them, so each measurement reads the
-		// table as it stands.
-		_, err := store.owner.Exec(t.Context(), `VACUUM (ANALYZE) transactions, ceremony_attempts, accounts`)
+		// table as it stands. INDEX_CLEANUP ON, because by default VACUUM may
+		// skip the indexes when a table has very few dead rows, as this one
+		// has, and leave exactly these entries behind.
+		_, err := store.owner.Exec(t.Context(),
+			`VACUUM (INDEX_CLEANUP ON, ANALYZE) transactions, ceremony_attempts, accounts`)
 		require.NoError(t, err)
 	}
 
@@ -919,6 +922,13 @@ func TestTheSwitchClosuresReadOnlyTheOpenTransactions(t *testing.T) {
 		return read
 	}
 
+	// The signing closure looks each open row's attempt up in
+	// ceremony_attempts_pkey, and the seed grows that table tenfold: about
+	// 2,000 attempts, then 20,000. Both sizes stay on a btree of two levels
+	// (11 and 105 pages), so a lookup reads the same pages at both and the
+	// comparison below can be exact. A seed large enough to fill the root
+	// page, a few hundred leaves, would add a level and one page per lookup
+	// on a correct product.
 	seed(t, 1000)
 	smaller := buffers(t)
 	seed(t, 9000)
