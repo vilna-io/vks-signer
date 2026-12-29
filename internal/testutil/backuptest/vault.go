@@ -8,12 +8,19 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/accessrule"
 	"github.com/vilna-io/vks-core/artifacts"
+
+	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
 )
 
 // versionWindow is how long a version the fixture makes stays open for
-// acceptance. It is wide enough for any test to finish inside it and well
-// inside the longest window a replacement version may declare.
-const versionWindow = 24 * time.Hour
+// acceptance after it is made: the longest window the node admits for a
+// vault version, less the minute a first version's creation is back-dated
+// by. A replacement version's bound is artifacts.RevisionMaxWindowMs; a
+// first version has no bound of its own (its manifest only has to expire
+// after it is created), so it is held to the same one. A first version's
+// window is then exactly that bound and a successor's a minute inside it, so
+// a version built once per test binary stays open for the whole run.
+const versionWindow = time.Duration(artifacts.RevisionMaxWindowMs)*time.Millisecond - time.Minute
 
 // anyTwo and anyThree are the thresholds of AnyTwo and AnyThree.
 const (
@@ -31,7 +38,14 @@ const (
 func FirstVersion(t *testing.T, parties []Party, rule accessrule.Rule) artifacts.VaultManifest {
 	t.Helper()
 
-	instant := now()
+	return makeFirstVersion(t, parties, rule)
+}
+
+// makeFirstVersion is FirstVersion for any Setup, a build's included.
+func makeFirstVersion(t pgtest.Setup, parties []Party, rule accessrule.Rule) artifacts.VaultManifest {
+	t.Helper()
+
+	instant := now(t)
 	participants := make([]artifacts.Participant, 0, len(parties))
 
 	for _, party := range parties {
@@ -70,7 +84,14 @@ func FirstVersion(t *testing.T, parties []Party, rule accessrule.Rule) artifacts
 func FirstVersionV2(t *testing.T, parties []Party, rule accessrule.Rule) artifacts.VaultManifest {
 	t.Helper()
 
-	instant := now()
+	return makeFirstVersionV2(t, parties, rule)
+}
+
+// makeFirstVersionV2 is FirstVersionV2 for any Setup, a build's included.
+func makeFirstVersionV2(t pgtest.Setup, parties []Party, rule accessrule.Rule) artifacts.VaultManifest {
+	t.Helper()
+
+	instant := now(t)
 	participants := make([]artifacts.Participant, 0, len(parties))
 
 	for _, party := range parties {
@@ -99,7 +120,7 @@ func FirstVersionV2(t *testing.T, parties []Party, rule accessrule.Rule) artifac
 // chose.
 //
 // The parties must be the manifest's participants, sorted by signer id.
-func AcceptFirstVersion(t *testing.T, parties []Party, manifest artifacts.VaultManifest) artifacts.VaultManifest {
+func AcceptFirstVersion(t pgtest.Setup, parties []Party, manifest artifacts.VaultManifest) artifacts.VaultManifest {
 	t.Helper()
 
 	require.NoError(t, manifest.Validate())
@@ -107,7 +128,7 @@ func AcceptFirstVersion(t *testing.T, parties []Party, manifest artifacts.VaultM
 	root := artifacts.LineageEntry{Manifest: manifest, Acceptances: nil}
 
 	for _, party := range parties {
-		root.Acceptances = append(root.Acceptances, vaultAcceptance(t, party, manifest.Hash(), now().UnixMilli()))
+		root.Acceptances = append(root.Acceptances, vaultAcceptance(t, party, manifest.Hash(), now(t).UnixMilli()))
 	}
 
 	require.NoError(t, artifacts.VerifyLineage([]artifacts.LineageEntry{root}))

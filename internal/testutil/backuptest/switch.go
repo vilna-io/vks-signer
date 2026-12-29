@@ -35,7 +35,7 @@ func StoreSwitch(t *testing.T, database *pgtest.Database, self Party, previous, 
 	require.Equal(t, previous.ID, next.ID, "a switch keeps its account")
 	require.Greater(t, next.Manifest.KeyEpoch, previous.Manifest.KeyEpoch, "a switch moves to a higher key epoch")
 
-	instant := now()
+	instant := now(t)
 	handle := postgres.NewHandle(database.Fixtures(t))
 	material := sealedMaterial(t, self, next, instant)
 	certificate := storedCertificate(t, self, next, instant)

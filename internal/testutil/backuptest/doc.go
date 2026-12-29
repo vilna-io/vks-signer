@@ -47,5 +47,24 @@
 //
 // Nothing in the package takes a database of its own: every builder writes
 // into the one a test hands it, so a test holds exactly the databases it asks
-// pgtest for.
+// pgtest for. The builders take a pgtest.Setup, which a test's *testing.T and
+// a *pgtest.Build both are, and stamp what they make on its clock
+// (pgtest.Now), so a build back-dated with pgtest.Backdated makes artifacts
+// and rows as old as its clock. The windows of an account manifest and of a
+// vault version are the longest the node admits, so a state built once stays
+// open for the whole run.
+//
+// A certified node, a holder or a newcomer of a vault with its account, can
+// be built once per test binary (CertifiedNode) and reopened for every test
+// that asks for its variant: the node's database is a sealed template a test
+// gets a copy of (pgtest.CloneOf), each party's master key file is copied into
+// the test's own temporary directory, and its custodians, backend, identity
+// store and lineages are the test's own. The build keeps what a test copies
+// (KeptParty, KeptAccount): canonical bytes, an identity bundle, key file
+// paths and, for a holder whose node the build did not store, its share as
+// its own custodian sealed it. No plaintext share outlives its build or its
+// test: a test gets each share by unsealing it, the stored node's from its
+// row, and zeroes it when it ends. Two tests of one variant hold the same
+// identities, vault and account, and share no memory and no file
+// (RequireApart).
 package backuptest

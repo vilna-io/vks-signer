@@ -33,7 +33,7 @@ func StoreConflict(t *testing.T, database *pgtest.Database, self Party, conflict
 
 	require.NoError(t, conflicting.VerifyAcceptances())
 
-	instant := now()
+	instant := now(t)
 	handle := postgres.NewHandle(database.Fixtures(t))
 	vaultID := ids.VaultID(conflicting.Manifest.VaultID)
 	hash := conflicting.Manifest.Hash()

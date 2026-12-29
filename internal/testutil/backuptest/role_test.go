@@ -65,7 +65,7 @@ func aReplacedNodeTakesNoLaterVersion(t *testing.T, firstVersion firstVersionBui
 	first := firstVersion(t, holders, AnyTwo(holders))
 	entry := Successor(t, first, holders[:2], newcomer, holders[2].ID)
 
-	row := vault.NewJoining(artifacts.LineageEntry{Manifest: first, Acceptances: nil}, now())
+	row := vault.NewJoining(artifacts.LineageEntry{Manifest: first, Acceptances: nil}, now(t))
 	current, _ := vault.VersionZero(row)
 
 	require.NoError(t, checkHolder(holders[0].ID, row, current, entry))

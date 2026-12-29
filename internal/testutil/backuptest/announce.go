@@ -11,6 +11,7 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
 )
 
 // Announce is party's signed announcement of issue of its recovery key in
@@ -45,7 +46,7 @@ const (
 // RoundID mints a UUIDv7 round id whose millisecond time is instant's, so a test
 // can place a round before, at or after any instant. uuid.NewV7 reads the
 // wall clock and cannot.
-func RoundID(t *testing.T, instant time.Time) ids.RoundID {
+func RoundID(t pgtest.Setup, instant time.Time) ids.RoundID {
 	t.Helper()
 
 	var id uuid.UUID

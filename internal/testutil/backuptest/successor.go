@@ -3,7 +3,6 @@ package backuptest
 import (
 	"bytes"
 	"slices"
-	"testing"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
+	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
 )
 
 // Successor is the second-layout version that follows previous with the
@@ -27,7 +27,7 @@ import (
 // StoreFinalSuccessor joins it to the vault. Seats can be replaced in a row
 // this way, the same seat included.
 func Successor(
-	t *testing.T, previous artifacts.VaultManifest, keep []Party, newcomer Party, replaces ids.SignerID,
+	t pgtest.Setup, previous artifacts.VaultManifest, keep []Party, newcomer Party, replaces ids.SignerID,
 ) artifacts.LineageEntry {
 	t.Helper()
 
@@ -36,7 +36,7 @@ func Successor(
 	base, held := keep[0].lineages.lineageOf(previous.Hash())
 	require.True(t, held, "party %s does not hold the version the successor follows", keep[0].ID)
 
-	instant := now()
+	instant := now(t)
 	next := artifacts.VaultManifest{
 		Version:           artifacts.VaultManifestVersion2,
 		VaultID:           previous.VaultID,
@@ -119,7 +119,7 @@ func replacedRule(rule accessrule.Rule, replaced, newcomer ids.SignerID) accessr
 // vaultAcceptance is party's managers' acceptance of the version with
 // vaultHash, signed by the party's API custodian as the API process signs a
 // manager decision.
-func vaultAcceptance(t *testing.T, party Party, vaultHash string, atUnixMs int64) artifacts.SignedVaultDecision {
+func vaultAcceptance(t pgtest.Setup, party Party, vaultHash string, atUnixMs int64) artifacts.SignedVaultDecision {
 	t.Helper()
 
 	return vaultDecision(t, party, vaultHash, artifacts.DecisionAccepted, atUnixMs)
@@ -128,7 +128,7 @@ func vaultAcceptance(t *testing.T, party Party, vaultHash string, atUnixMs int64
 // vaultDecision is party's managers' decision on the version with
 // vaultHash, signed by the party's API custodian.
 func vaultDecision(
-	t *testing.T, party Party, vaultHash string, decision artifacts.Decision, atUnixMs int64,
+	t pgtest.Setup, party Party, vaultHash string, decision artifacts.Decision, atUnixMs int64,
 ) artifacts.SignedVaultDecision {
 	t.Helper()
 

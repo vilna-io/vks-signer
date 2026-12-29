@@ -90,7 +90,7 @@ func StoreJoining(t *testing.T, database *pgtest.Database, self Party, entry art
 	lineage, err := newcomerLineage(self, entry)
 	require.NoError(t, err)
 
-	instant := now()
+	instant := now(t)
 	handle := postgres.NewHandle(database.Fixtures(t))
 
 	require.NoError(t, postgres.NewManager(handle).Do(t.Context(), func(ctx context.Context) error {
@@ -107,7 +107,7 @@ func storeAnnounced(t *testing.T, database *pgtest.Database, self Party, version
 
 	require.True(t, seated(version, self.ID), "party %s is no participant of the version", self.ID)
 
-	instant := now()
+	instant := now(t)
 	handle := postgres.NewHandle(database.Fixtures(t))
 
 	row, err := vault.NewVault(vault.Params{
@@ -135,7 +135,7 @@ func storeManagersDecision(
 ) {
 	t.Helper()
 
-	instant := now()
+	instant := now(t)
 	handle := postgres.NewHandle(database.Fixtures(t))
 	vaults := postgres.NewVaultRepo(handle)
 
@@ -184,7 +184,7 @@ func GiveUpSeat(t *testing.T, database *pgtest.Database, self Party, removing ar
 
 	require.NoError(t, removing.VerifyAcceptances())
 
-	instant := now()
+	instant := now(t)
 	handle := postgres.NewHandle(database.Fixtures(t))
 	vaultID := ids.VaultID(removing.Manifest.VaultID)
 

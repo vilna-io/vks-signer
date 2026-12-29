@@ -18,6 +18,7 @@ import (
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/cbmpc"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
+	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
 )
 
 // Party is one in-process signer: its identity, the custodian that holds its
@@ -42,7 +43,7 @@ type Party struct {
 // NewParties opens n parties, sorted by signer id: a vault manifest lists its
 // participants in that order, so parties[i] is the manifest's participant i.
 // Every party has a backend of its own.
-func NewParties(t *testing.T, n int) []Party {
+func NewParties(t pgtest.Setup, n int) []Party {
 	t.Helper()
 
 	parties := make([]Party, 0, n)
@@ -55,7 +56,7 @@ func NewParties(t *testing.T, n int) []Party {
 	return parties
 }
 
-func newParty(t *testing.T) Party {
+func newParty(t pgtest.Setup) Party {
 	t.Helper()
 
 	cleanup := context.WithoutCancel(t.Context())
@@ -155,7 +156,7 @@ func (p Party) participant(seat string) artifacts.Participant {
 }
 
 // partyOf finds the party with id.
-func partyOf(t *testing.T, parties []Party, id ids.SignerID) Party {
+func partyOf(t pgtest.Setup, parties []Party, id ids.SignerID) Party {
 	t.Helper()
 
 	index := slices.IndexFunc(parties, func(p Party) bool { return p.ID == id })
@@ -170,9 +171,10 @@ func compareSigners(a, b ids.SignerID) int {
 	return bytes.Compare(left[:], right[:])
 }
 
-// now is the instant the fixture stamps what it makes: UTC, in whole
-// milliseconds, as the artifacts and the columns carry it.
-func now() time.Time { return time.Now().UTC().Truncate(time.Millisecond) }
+// now is the instant the fixture stamps what it makes on s's clock
+// (pgtest.Now): UTC, in whole milliseconds, as the artifacts and the columns
+// carry it.
+func now(s pgtest.Setup) time.Time { return pgtest.Now(s).UTC().Truncate(time.Millisecond) }
 
 // identityStore keeps a signer identity in memory, as the identity table
 // would. StoreNode writes the same bundle into a node's database.

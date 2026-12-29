@@ -15,6 +15,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/cbmpc"
+	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
 )
 
 const (
@@ -103,7 +104,7 @@ func NewMesh(parties []ids.SignerID) map[ids.SignerID]*Mesh {
 // RunAll runs fn for every index concurrently and waits for all of them. A
 // multi-party computation stops if one side is late, so the bounded wait is
 // what turns a hang into a named failure.
-func RunAll(t *testing.T, count int, fn func(index int)) {
+func RunAll(t pgtest.Setup, count int, fn func(index int)) {
 	t.Helper()
 
 	done := make(chan struct{})
@@ -123,7 +124,7 @@ func RunAll(t *testing.T, count int, fn func(index int)) {
 	select {
 	case <-done:
 	case <-time.After(ceremonyTimeout):
-		t.Fatal("the multi-party computation never finished")
+		require.FailNow(t, "the multi-party computation never finished")
 	}
 }
 

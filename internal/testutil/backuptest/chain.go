@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"testing"
 	"time"
 
 	"github.com/gokern/null"
@@ -41,10 +40,10 @@ var errRole = errors.New("the fixture refuses a node state the product does not 
 //
 // Each step's participants are recorded as known from the chain and the
 // holders it removed as removed.
-func StoreFinalSuccessor(t *testing.T, db *pgtest.Database, self Party, entry artifacts.LineageEntry) {
+func StoreFinalSuccessor(t pgtest.Setup, db *pgtest.Database, self Party, entry artifacts.LineageEntry) {
 	t.Helper()
 
-	instant := now()
+	instant := now(t)
 	handle := postgres.NewHandle(db.Fixtures(t))
 	vaultID := ids.VaultID(entry.Manifest.VaultID)
 
@@ -133,7 +132,7 @@ func seated(version artifacts.VaultManifest, self ids.SignerID) bool {
 // step's participants, and gives up the node's seat when entry removes it.
 func advance(
 	ctx context.Context,
-	t *testing.T,
+	t pgtest.Setup,
 	handle postgres.Handle,
 	self Party,
 	row *vault.Vault,
@@ -169,7 +168,7 @@ func advance(
 // participants and removed holders of every step.
 func join(
 	ctx context.Context,
-	t *testing.T,
+	t pgtest.Setup,
 	handle postgres.Handle,
 	self Party,
 	lineage []artifacts.LineageEntry,
@@ -233,7 +232,7 @@ func join(
 // returns the invitation.
 func propose(
 	ctx context.Context,
-	t *testing.T,
+	t pgtest.Setup,
 	handle postgres.Handle,
 	lineage []artifacts.LineageEntry,
 	entry artifacts.LineageEntry,
@@ -276,7 +275,7 @@ func propose(
 // participants as known from an accepted proposal.
 func acceptManagers(
 	ctx context.Context,
-	t *testing.T,
+	t pgtest.Setup,
 	versions *postgres.VaultVersionRepo,
 	self Party,
 	invitation vault.Invitation,
@@ -330,7 +329,7 @@ type step struct {
 // each step removed, which it returns.
 func recordSteps(
 	ctx context.Context,
-	t *testing.T,
+	t pgtest.Setup,
 	versions *postgres.VaultVersionRepo,
 	vaultID ids.VaultID,
 	root *artifacts.VaultManifest,
@@ -366,7 +365,7 @@ func recordSteps(
 // storeIdentity stores self's identity, which every node holds before
 // anything else. A database holding another node's identity is refused: one
 // database is one node.
-func storeIdentity(ctx context.Context, t *testing.T, handle postgres.Handle, self Party) {
+func storeIdentity(ctx context.Context, t pgtest.Setup, handle postgres.Handle, self Party) {
 	t.Helper()
 
 	identities := postgres.NewIdentityRepo(handle)

@@ -18,6 +18,7 @@ import (
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/cbmpc"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
+	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
 )
 
 // ActivationNonceLen is the length of an activation challenge's one-time
@@ -25,8 +26,13 @@ import (
 const ActivationNonceLen = 32
 
 // accountWindow is how long the account manifest the fixture makes stays
-// open.
-const accountWindow = time.Hour
+// open after it is made: the longest window the node admits for any account
+// manifest, a transfer's (artifact.TransferMaxWindowMs; key generation bounds
+// none), less the minute its creation is back-dated by. The manifest's window
+// is then exactly that bound, so an account built once per test binary stays
+// admissible for the whole run, and its manifest stays admissible as a
+// transfer's base.
+const accountWindow = time.Duration(artifact.TransferMaxWindowMs)*time.Millisecond - time.Minute
 
 // Account is one account of a vault after its key generation and
 // certification: its manifest, every party's share, and the final
@@ -64,7 +70,16 @@ func CertifiedAccountV1(
 ) Account {
 	t.Helper()
 
-	instant := now()
+	return certifyV1(t, parties, version, chains)
+}
+
+// certifyV1 is CertifiedAccountV1 for any Setup, a build's included.
+func certifyV1(
+	t pgtest.Setup, parties []Party, version artifacts.VaultManifest, chains chain.Set,
+) Account {
+	t.Helper()
+
+	instant := now(t)
 	descriptor := parties[0].Backend.Descriptors()[0]
 
 	manifest := artifacts.AccountManifest{
@@ -155,6 +170,15 @@ func CertifiedAccount(
 	return certifiedAt(t, parties, version, chains, 0, "")
 }
 
+// certify is CertifiedAccount for any Setup, a build's included.
+func certify(
+	t pgtest.Setup, parties []Party, version artifacts.VaultManifest, chains chain.Set,
+) Account {
+	t.Helper()
+
+	return certifiedAt(t, parties, version, chains, 0, "")
+}
+
 // ContinuingAccount is an account CertifiedAccount makes, certified the way
 // a later certificate of an account is: at keyEpoch, above zero, naming
 // previous as the certificate it continues, every party attesting its share
@@ -174,16 +198,16 @@ func ContinuingAccount(
 	return certifiedAt(t, parties, version, chains, keyEpoch, previous)
 }
 
-// certifiedAt is CertifiedAccount at keyEpoch, naming previous: the
-// account's first certificate at key epoch 0 with no previous certificate,
-// or a later one.
+// certifiedAt is CertifiedAccount at keyEpoch, naming previous, for any
+// Setup, a build's included: the account's first certificate at key epoch 0
+// with no previous certificate, or a later one.
 func certifiedAt(
-	t *testing.T, parties []Party, version artifacts.VaultManifest, chains chain.Set,
+	t pgtest.Setup, parties []Party, version artifacts.VaultManifest, chains chain.Set,
 	keyEpoch uint64, previous string,
 ) Account {
 	t.Helper()
 
-	instant := now()
+	instant := now(t)
 	descriptor := parties[0].Backend.Descriptors()[0]
 
 	lineage, held := parties[0].lineages.lineageOf(version.Hash())
@@ -264,7 +288,7 @@ func certifiedAt(
 // signs the attestation it reports, and returned both as the signed pair
 // and decoded as the certificate carries it.
 func keyAttestation(
-	t *testing.T,
+	t pgtest.Setup,
 	party Party,
 	version artifacts.VaultManifest,
 	share mpc.Material,
@@ -312,7 +336,7 @@ func keyAttestation(
 // generateKey runs one key generation over version, every party on its own
 // backend, and returns each party's share and the account's public key.
 func generateKey(
-	t *testing.T, parties []Party, version artifacts.VaultManifest, suite protocol.Suite,
+	t pgtest.Setup, parties []Party, version artifacts.VaultManifest, suite protocol.Suite,
 ) (map[ids.SignerID]mpc.Material, []byte) {
 	t.Helper()
 
@@ -344,7 +368,7 @@ func generateKey(
 	return shares, results[0].PublicKey
 }
 
-func deriveAddress(t *testing.T, chains chain.Set, format protocol.AddressFormat, publicKey []byte) string {
+func deriveAddress(t pgtest.Setup, chains chain.Set, format protocol.AddressFormat, publicKey []byte) string {
 	t.Helper()
 
 	family, err := chains.ForFormat(format)
@@ -364,7 +388,7 @@ func deriveAddress(t *testing.T, chains chain.Set, format protocol.AddressFormat
 // signed with party's custodian through the test seam, since no production
 // path signs one.
 func dkgAttestation(
-	t *testing.T, party Party, certificate *artifacts.AccountCertificate, instant time.Time,
+	t pgtest.Setup, party Party, certificate *artifacts.AccountCertificate, instant time.Time,
 ) *artifacts.DKGAttestation {
 	t.Helper()
 
@@ -388,7 +412,7 @@ func dkgAttestation(
 // on its own backend, and every member attest that it took part. The
 // library hands the signature to the quorum's first member.
 func activationTest(
-	t *testing.T,
+	t pgtest.Setup,
 	parties []Party,
 	version artifacts.VaultManifest,
 	shares map[ids.SignerID]mpc.Material,
@@ -475,7 +499,7 @@ func activationTest(
 // certificateAcceptance is party's acceptance of the certificate as it
 // stands without acceptances, which is what its hash covers.
 func certificateAcceptance(
-	t *testing.T, party Party, certificate *artifacts.AccountCertificate, instant time.Time,
+	t pgtest.Setup, party Party, certificate *artifacts.AccountCertificate, instant time.Time,
 ) *artifacts.CertificateAcceptance {
 	t.Helper()
 

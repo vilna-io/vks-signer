@@ -2,7 +2,6 @@ package backuptest
 
 import (
 	"context"
-	"testing"
 	"time"
 
 	"github.com/gokern/null"
@@ -49,10 +48,10 @@ import (
 // the final certificate with its own acceptance, which is also its acceptance
 // row at the certificate's key epoch. db is one node's database:
 // a test stores each node in a database of its own.
-func StoreNode(t *testing.T, db *pgtest.Database, self Party, version artifacts.VaultManifest, certified *Account) {
+func StoreNode(t pgtest.Setup, db *pgtest.Database, self Party, version artifacts.VaultManifest, certified *Account) {
 	t.Helper()
 
-	instant := now()
+	instant := now(t)
 	handle := postgres.NewHandle(db.Fixtures(t))
 	vaultID := ids.VaultID(version.VaultID)
 
@@ -89,7 +88,7 @@ func StoreNode(t *testing.T, db *pgtest.Database, self Party, version artifacts.
 
 // sealedMaterial is self's share sealed under its own material custodian,
 // the row the key generation stores.
-func sealedMaterial(t *testing.T, self Party, stored *Account, instant time.Time) *account.Material {
+func sealedMaterial(t pgtest.Setup, self Party, stored *Account, instant time.Time) *account.Material {
 	t.Helper()
 
 	share, held := stored.Shares[self.ID]
@@ -120,7 +119,7 @@ func sealedMaterial(t *testing.T, self Party, stored *Account, instant time.Time
 
 // storedCertificate is the certificate row: its canonical bytes and hash,
 // and self's own acceptance of it as the stored signed pair.
-func storedCertificate(t *testing.T, self Party, stored *Account, instant time.Time) *account.Certificate {
+func storedCertificate(t pgtest.Setup, self Party, stored *Account, instant time.Time) *account.Certificate {
 	t.Helper()
 
 	var own *artifacts.CertificateAcceptance
@@ -149,7 +148,7 @@ func storedCertificate(t *testing.T, self Party, stored *Account, instant time.T
 
 // acceptedVault is the vault row of version with self's managers' signed
 // acceptance on it.
-func acceptedVault(t *testing.T, self Party, version artifacts.VaultManifest, instant time.Time) *vault.Vault {
+func acceptedVault(t pgtest.Setup, self Party, version artifacts.VaultManifest, instant time.Time) *vault.Vault {
 	t.Helper()
 
 	row, err := vault.NewVault(vault.Params{
@@ -169,7 +168,7 @@ func acceptedVault(t *testing.T, self Party, version artifacts.VaultManifest, in
 	return row
 }
 
-func storeAcceptedVault(ctx context.Context, t *testing.T, handle postgres.Handle, accepted *vault.Vault) {
+func storeAcceptedVault(ctx context.Context, t pgtest.Setup, handle postgres.Handle, accepted *vault.Vault) {
 	t.Helper()
 
 	vaults := postgres.NewVaultRepo(handle)
@@ -193,7 +192,12 @@ func storeAcceptedVault(ctx context.Context, t *testing.T, handle postgres.Handl
 }
 
 func storeAccount(
-	ctx context.Context, t *testing.T, handle postgres.Handle, vaultID ids.VaultID, stored *Account, instant time.Time,
+	ctx context.Context,
+	t pgtest.Setup,
+	handle postgres.Handle,
+	vaultID ids.VaultID,
+	stored *Account,
+	instant time.Time,
 ) {
 	t.Helper()
 
@@ -212,7 +216,7 @@ func storeAccount(
 // activate moves the share, the epoch and the account to active, as the
 // final certificate's activation does.
 func activate(
-	ctx context.Context, t *testing.T, handle postgres.Handle, stored *Account, material *account.Material,
+	ctx context.Context, t pgtest.Setup, handle postgres.Handle, stored *Account, material *account.Material,
 	instant time.Time,
 ) {
 	t.Helper()
