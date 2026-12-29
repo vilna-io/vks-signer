@@ -221,14 +221,21 @@ func Built[V any](t *testing.T, key string, build func(*Build) V, options ...Bui
 		variant += " backdated " + chosen.backdate.String()
 	}
 
-	refusal := insideSynctest(t, variant)
-	if refusal != "" {
-		provider.lanes.refuse(t, refusal)
+	layout, err := testTree()
+	if err != nil {
+		provider.lanes.refuse(t, fmt.Sprintf("pgtest: %s asks for the built state %s, but its place in the "+
+			"test tree cannot be read, so whether it may have one cannot be told: %v", t.Name(), variant, err))
 
 		return zero
 	}
 
-	refusal = provider.lanes.realPathRefusal(t, variant)
+	asker := layout.node(t)
+
+	refusal := insideSynctest(asker, variant)
+	if refusal == "" {
+		refusal = provider.lanes.realPathRefusal(asker, variant)
+	}
+
 	if refusal != "" {
 		provider.lanes.refuse(t, refusal)
 
@@ -271,17 +278,10 @@ func RealPath(t *testing.T) {
 	provider.lanes.markRealPath(t)
 }
 
-// insideSynctest is why t may not ask for a build, or empty: a goroutine
-// started inside a synctest bubble would join the bubble.
-func insideSynctest(t *testing.T, key string) string {
-	t.Helper()
-
-	layout, err := testTree()
-	if err != nil {
-		return err.Error()
-	}
-
-	if asker := layout.node(t); asker.inSynctest() {
+// insideSynctest is why asker may not ask for a build, or empty: a
+// goroutine started inside a synctest bubble would join the bubble.
+func insideSynctest(asker treeNode, key string) string {
+	if asker.inSynctest() {
 		return fmt.Sprintf("pgtest: %s asks for the built state %s inside a synctest bubble; "+
 			"a build is real time and real I/O, so it is asked for outside the bubble", asker.name(), key)
 	}

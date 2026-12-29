@@ -606,25 +606,17 @@ func (l *lanes) markRealPath(t *testing.T) {
 	})
 }
 
-// realPathRefusal is why t may not have the built state of variant: t or
-// an ancestor declared that it builds its own state, or the test tree cannot
-// be read, so that cannot be ruled out. It is empty when t may have it.
-func (l *lanes) realPathRefusal(t *testing.T, variant string) string {
-	t.Helper()
-
-	layout, err := testTree()
-	if err != nil {
-		return fmt.Sprintf("pgtest: %s asks for the built state %s, and whether it declared that it builds its "+
-			"own state (RealPath) cannot be told: %v", t.Name(), variant, err)
-	}
-
+// realPathRefusal is why asker may not have the built state of variant: it
+// or an ancestor declared that it builds its own state. It is empty when
+// asker may have it.
+func (l *lanes) realPathRefusal(asker treeNode, variant string) string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	for test, ok := layout.node(t), true; ok; test, ok = test.parent() {
+	for test, ok := asker, true; ok; test, ok = test.parent() {
 		if l.realPaths[test.key()] {
 			return fmt.Sprintf("pgtest: %s asks for the built state %s, but %s declared that it builds its own "+
-				"state (RealPath); a built value would replace the step it tests", t.Name(), variant, test.name())
+				"state (RealPath); a built value would replace the step it tests", asker.name(), variant, test.name())
 		}
 	}
 

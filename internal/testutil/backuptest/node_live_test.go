@@ -119,10 +119,10 @@ func requireVerifiedForEveryHolder(t *testing.T, node backuptest.Node) {
 
 // requireSharesOfTheKey checks that every holder's share is its own share of
 // the account's key: in the second layout the own public share it attested;
-// in the first, the account's key read from every holder's share, and a
-// signature of two holders, each with the share under its id. A share of
-// another key fails the first check, and a share under another holder's id
-// the signing.
+// in the first, the account's key read from every holder's share, and two
+// signatures, by the first two holders and by the last two, each with the
+// share under its id. A share of another key fails the first check, and a
+// share under another holder's id a signing.
 func requireSharesOfTheKey(t *testing.T, node backuptest.Node) {
 	t.Helper()
 
@@ -148,8 +148,11 @@ func requireSharesOfTheKey(t *testing.T, node backuptest.Node) {
 		require.Equal(t, certificate.PublicKey, key, "party %s holds a share of another key", holder.ID)
 	}
 
+	// Two signings, so that every holder signs with the share under its id
+	// at least once.
 	digest := sha256.Sum256([]byte(t.Name()))
 	backuptest.SignTogether(t, node.Holders[:2], node.First, suite, node.Account.Shares, digest)
+	backuptest.SignTogether(t, node.Holders[1:], node.First, suite, node.Account.Shares, digest)
 }
 
 // requireStoredShareOpens checks that the holder node's active share row
