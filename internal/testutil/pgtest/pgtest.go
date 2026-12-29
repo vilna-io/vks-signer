@@ -84,8 +84,7 @@ func copyTemplate(t *testing.T, template string) *Database {
 
 	provider := active.Load()
 	if provider == nil {
-		t.Fatal("pgtest: no PostgreSQL provider is started in this test binary; " +
-			"declare one with pgtest.Postgres and start it in TestMain with testinfra.Start")
+		t.Fatal(noProviderMessage)
 	}
 
 	charge := provider.lanes.take(t, t, amounts{databases: 1, connections: ownerConnections})
@@ -300,26 +299,18 @@ func (d *Database) closeFixtures() {
 
 // poolURL is the database's URL for login with pool_max_conns=conns.
 func (d *Database) poolURL(login Login, conns int32) string {
-	dsn := d.url(login)
-	query := dsn.Query()
-	query.Set("pool_max_conns", strconv.Itoa(int(conns)))
-	dsn.RawQuery = query.Encode()
-
-	return dsn.String()
+	return poolURL(d.url(login), conns)
 }
 
-// url is the database's URL for login, in pgx's exec query mode: the product
-// runs behind a transaction pooler, which prepared statements do not survive.
+// url is the database's URL for login.
 func (d *Database) url(login Login) *url.URL {
-	dsn := *d.provider.serverURL
-	dsn.Path = "/" + d.Name
-	dsn.User = url.UserPassword(string(login), string(login))
-	query := dsn.Query()
-	query.Set("default_query_exec_mode", "exec")
-	dsn.RawQuery = query.Encode()
-
-	return &dsn
+	return d.provider.databaseURL(d.Name, login)
 }
+
+// noProviderMessage is what a test asking for a database is told when no
+// provider of its binary is started.
+const noProviderMessage = "pgtest: no PostgreSQL provider is started in this test binary; " +
+	"declare one with pgtest.Postgres and start it in TestMain with testinfra.Start"
 
 // The charge a database starts with and the width of its Fixtures pool.
 const (

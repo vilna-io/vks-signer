@@ -2,6 +2,9 @@ package pgtest_test
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/binary"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -364,4 +367,110 @@ func TestFixturesOfADroppedDatabaseIsRefused(t *testing.T) {
 	require.Len(t, refusals, 1, "%+v", refusals)
 	require.True(t, refusals[0].Fatal)
 	require.Contains(t, refusals[0].Message, dropped.Name+" is dropped")
+}
+
+// sharedVersion is a schema_migrations version no migration has, minted for
+// the row one test owns on the shared database.
+func sharedVersion(t *testing.T) int64 {
+	t.Helper()
+
+	var version int64
+	require.NoError(t, binary.Read(rand.Reader, binary.BigEndian, &version))
+
+	return -(version & math.MaxInt32) - 1
+}
+
+// rowsOfVersions counts the schema_migrations rows of versions.
+func rowsOfVersions(t *testing.T, pool *pgxpool.Pool, versions ...int64) int {
+	t.Helper()
+
+	var rows int
+	require.NoError(t, pool.QueryRow(t.Context(),
+		"SELECT count(*) FROM schema_migrations WHERE version = ANY($1)", versions).Scan(&rows))
+
+	return rows
+}
+
+//nolint:tparallel // the subtests run in turn: the second reads what the first committed after it ended.
+func TestTestsOnTheSharedDatabaseSeeEachOtherOnlyByKey(t *testing.T) {
+	t.Parallel()
+
+	first, second := sharedVersion(t), sharedVersion(t)
+
+	//nolint:paralleltest // the first writes before the second reads.
+	t.Run("first", func(t *testing.T) {
+		pool := pgtest.Shared(t).Pool(t, pgtest.Owner, 1)
+
+		_, err := pool.Exec(t.Context(), "INSERT INTO schema_migrations (version, dirty) VALUES ($1, false)", first)
+		require.NoError(t, err)
+	})
+
+	//nolint:paralleltest // the second reads what the first committed.
+	t.Run("second", func(t *testing.T) {
+		pool := pgtest.Shared(t).Pool(t, pgtest.Owner, 1)
+
+		_, err := pool.Exec(t.Context(), "INSERT INTO schema_migrations (version, dirty) VALUES ($1, false)", second)
+		require.NoError(t, err)
+
+		require.Equal(t, 1, rowsOfVersions(t, pool, second), "a test reads its own row by its key")
+		require.Equal(t, 1, rowsOfVersions(t, pool, first),
+			"the row another test committed is there, on the one database of the binary")
+
+		var database string
+		require.NoError(t, pool.QueryRow(t.Context(), "SELECT current_database()").Scan(&database))
+		require.Equal(t, pgtest.Shared(t).Name, database)
+	})
+}
+
+// connectionLimit is the CONNECTION LIMIT of the database pool is on.
+func connectionLimit(t *testing.T, pool *pgxpool.Pool) int {
+	t.Helper()
+
+	var limit int
+	require.NoError(t, pool.QueryRow(t.Context(),
+		"SELECT datconnlimit FROM pg_catalog.pg_database WHERE datname = current_database()").Scan(&limit))
+
+	return limit
+}
+
+// The shared database's limit is twice what its open pools are charged, so it
+// is read in a sequential test: those run before any parallel test, whose
+// pools on it would move the limit under the reading.
+//
+//nolint:paralleltest // see above.
+func TestTheSharedDatabaseAdmitsTwiceTheChargesOfItsOpenPools(t *testing.T) {
+	shared := pgtest.Shared(t)
+	pool := shared.Pool(t, pgtest.Worker, 3)
+	require.EqualValues(t, 3, pool.Stat().MaxConns())
+	require.Equal(t, 6, connectionLimit(t, pool))
+	require.Equal(t, pgtest.Holding{Databases: 0, Connections: 3}, pgtest.ActiveLanes().Held(t),
+		"a pool is charged to the lane of its test, and the shared database to none")
+
+	t.Run("a second pool", func(t *testing.T) {
+		second := shared.Pool(t, pgtest.API, 2)
+		require.Equal(t, 10, connectionLimit(t, second))
+	})
+
+	require.Equal(t, 6, connectionLimit(t, pool), "the limit comes down when a pool closes")
+
+	// Charged: the pool's three, so the limit is six. Three more connections
+	// reach it; the next is refused.
+	for range 3 {
+		conn, err := pool.Acquire(t.Context())
+		require.NoError(t, err)
+		t.Cleanup(conn.Release)
+	}
+
+	for range 3 {
+		require.NoError(t, connectUncounted(t, pool.Config().ConnConfig))
+	}
+
+	requireRefusedAtTheLimit(t, connectUncounted(t, pool.Config().ConnConfig))
+}
+
+func TestTheSharedDatabaseOfAProviderWithoutItNamesTheOption(t *testing.T) {
+	t.Parallel()
+
+	_, err := pgtest.SharedOf(pgtest.Postgres(migrationsFromHere))
+	require.ErrorContains(t, err, "pgtest.WithShared()")
 }

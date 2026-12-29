@@ -66,6 +66,9 @@ type Provider struct {
 	admin      *pgxpool.Pool
 	grants     map[string][]grant
 	lanes      *lanes
+
+	withShared bool
+	shared     *SharedDatabase
 }
 
 // grant is one grantee's privileges on a database, as GRANT spells them.
@@ -85,9 +88,9 @@ type grant struct {
 //
 // migrationsFromHere is the relative path from the calling package's
 // directory to database/postgres/migrations; a test package cannot learn its
-// own location any other way.
-func Postgres(migrationsFromHere string) *Provider {
-	return &Provider{
+// own location any other way. WithShared adds the package's shared database.
+func Postgres(migrationsFromHere string, options ...Option) *Provider {
+	provider := &Provider{
 		migrationsFromHere: migrationsFromHere,
 		mu:                 sync.Mutex{},
 		started:            false,
@@ -97,10 +100,19 @@ func Postgres(migrationsFromHere string) *Provider {
 		admin:              nil,
 		grants:             nil,
 		lanes:              nil,
+		withShared:         false,
+		shared:             nil,
 	}
+
+	for _, option := range options {
+		option(provider)
+	}
+
+	return provider
 }
 
-// Start runs the server and builds the two templates. A provider starts once,
+// Start runs the server and builds the two templates, and the shared database
+// of a provider declared WithShared. A provider starts once,
 // and a binary has one started provider. The stop it returns is non-nil as
 // soon as a container exists, including when a later step fails.
 //
@@ -156,6 +168,11 @@ func (p *Provider) Start(ctx context.Context) (func(context.Context) error, erro
 	err = p.build(ctx)
 	if err != nil {
 		return p.stop, werr.Wrapf(err, "build the template databases")
+	}
+
+	err = p.createShared(ctx)
+	if err != nil {
+		return p.stop, err
 	}
 
 	err = p.checkLimits(ctx, ceiling(parallel))
@@ -430,6 +447,30 @@ func (p *Provider) readBuildFile(name string) (string, error) {
 func (p *Provider) adminURL(database string) string {
 	dsn := *p.serverURL
 	dsn.Path = "/" + database
+
+	return dsn.String()
+}
+
+// databaseURL is the URL of database for login, in pgx's exec query mode: the
+// product runs behind a transaction pooler, which prepared statements do not
+// survive.
+func (p *Provider) databaseURL(database string, login Login) *url.URL {
+	dsn := *p.serverURL
+	dsn.Path = "/" + database
+	dsn.User = url.UserPassword(string(login), string(login))
+	query := dsn.Query()
+	query.Set("default_query_exec_mode", "exec")
+	dsn.RawQuery = query.Encode()
+
+	return &dsn
+}
+
+// poolURL is dsn with pool_max_conns=conns, which pgxpool reads as the pool's
+// width.
+func poolURL(dsn *url.URL, conns int32) string {
+	query := dsn.Query()
+	query.Set("pool_max_conns", strconv.Itoa(int(conns)))
+	dsn.RawQuery = query.Encode()
 
 	return dsn.String()
 }

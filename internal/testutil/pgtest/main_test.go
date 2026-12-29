@@ -10,7 +10,7 @@ import (
 )
 
 // postgresServer is this binary's PostgreSQL provider.
-var postgresServer = pgtest.Postgres("../../../database/postgres/migrations")
+var postgresServer = pgtest.Postgres("../../../database/postgres/migrations", pgtest.WithShared())
 
 // unstartedVariable makes TestMain start no provider. Only the child process
 // TestCloneBeforeStartNamesTheMissingStart runs sets it: the property it shows

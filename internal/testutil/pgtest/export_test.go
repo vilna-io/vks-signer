@@ -123,3 +123,8 @@ func ReadTree(t *testing.T) (Tree, error) {
 
 	return tree, nil
 }
+
+// SharedOf is the shared database of provider, or why it has none.
+func SharedOf(provider *Provider) (*SharedDatabase, error) {
+	return provider.sharedDatabase()
+}

@@ -19,7 +19,10 @@ import (
 // run before any parallel one when there is none. -test.parallel bounds how
 // many lanes run at once, and every database and connection a test opens
 // through this package is charged to its lane, so the server needs room for
-// -test.parallel lanes at their budget, twice over (ceiling).
+// -test.parallel lanes at their budget, twice over (ceiling). The shared
+// database counts as no lane's database: the provider makes it before any
+// test runs and it lives as long as the server. Its pools are charged to the
+// lanes of their tests like any connection, so the ceiling covers them.
 const (
 	// laneConnections is the connection capacity one lane may hold at once.
 	laneConnections = 128
