@@ -63,6 +63,9 @@ func TestAnUnpairedSignerIsReadyAndStaysReady(t *testing.T) {
 
 	require.Equal(t, announcementresponder.StatusUnpaired, running.supervisor.Status())
 
+	// That readiness is never withdrawn has no event to wait on: the probe
+	// state changes only when it is withdrawn, and a withdrawal that does not
+	// happen leaves nothing to observe, so the check is a real-time window.
 	require.Never(t, func() bool { return !running.probeIsReady(t) }, 2*time.Second, 100*time.Millisecond,
 		"an unpaired signer withdrew readiness")
 

@@ -151,8 +151,9 @@ func TestARefusalOverTheRealWireIsVerifiedAndSlowsTheRetry(t *testing.T) {
 	}
 
 	// The refused attempt ended right after its record, long before the
-	// window above closed.
-	require.Equal(t, announcementresponder.StatusBackoff, self.supervisor.Status())
+	// window above closed, so the poll returns at once; it only keeps a
+	// supervisor goroutine that a loaded runner delayed from failing the test.
+	self.awaitStatus(t, announcementresponder.StatusBackoff)
 
 	requireStillRunning(t, self)
 	require.NoError(t, self.stop(t))

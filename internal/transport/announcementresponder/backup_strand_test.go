@@ -525,10 +525,11 @@ func TestTheKeyPassRunsAtAttachAndAtItsInterval(t *testing.T) {
 				config.BackupKeyPassInterval = tick
 			})
 
-			// One pass at attach and one per interval after it.
+			// One pass at attach and one per interval after it: at 0, 1, 2 and 3
+			// ticks, no fake time having passed since the attach, and no more.
 			time.Sleep(3 * tick)
-			requireSettled(t, func() bool { return session.passes.Load() >= 4 },
-				"the key pass did not run again at its interval")
+			requireSettled(t, func() bool { return session.passes.Load() == 4 },
+				"the key pass did not run exactly at attach and at each of three intervals")
 		})
 	})
 }

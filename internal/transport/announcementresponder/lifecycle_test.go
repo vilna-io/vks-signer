@@ -501,8 +501,9 @@ func TestReconnectDelaysStayInsideTheConfiguredWindow(t *testing.T) {
 		self.start(t)
 
 		// Five delays between six dials, none longer than BackoffMax; without
-		// the ceiling the delays double each time and the sixth dial comes
-		// after 1+2+4+8+16 ticks' worth of floors at the earliest.
+		// the ceiling the delays double each time, each is at least half its
+		// step's ceiling, and the sixth dial comes after 0.5+1+2+4+8 = 15.5
+		// ticks at the earliest, past the 10 this test waits.
 		time.Sleep(5 * self.config.BackoffMax)
 		synctest.Wait()
 		require.GreaterOrEqual(t, dialer.callCount(), 6, "a reconnect delay grew past the configured ceiling")

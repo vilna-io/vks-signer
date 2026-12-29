@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
@@ -48,33 +49,92 @@ func TestAnAccountInsertDoesNotWaitOnTheVaultRowLock(t *testing.T) {
 }
 
 // Two units that take one vault's row lock still run one after the other:
-// the second waits until the first ends.
+// the second waits until the first ends. The test sees the wait in the
+// database, as the second unit's backend blocked by the first's, and not
+// as a count of waiters: on the shared database that count would include
+// other tests' waiters.
 func TestTwoUnitsTakingTheVaultRowLockSerialise(t *testing.T) {
 	t.Parallel()
 
 	store := newVersionStore(t, newTestDatabaseOnShared(t))
 	parent := store.acceptedVault(t)
 
+	var firstBackend int32
+
 	holder := store.secondWorker(t)
 	release, held := heldUnit(t, holder, func(ctx context.Context) error {
-		_, _, err := postgres.NewVaultRepo(holder).GetLockByVaultID(ctx, parent.VaultID)
+		err := holder.Client(ctx).QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&firstBackend)
+		if err != nil {
+			return err
+		}
+
+		_, _, err = postgres.NewVaultRepo(holder).GetLockByVaultID(ctx, parent.VaultID)
 
 		return err
 	})
 
+	secondBackend := make(chan int32, 1)
 	waiting := unitResult(t, store.worker, func(ctx context.Context) error {
-		_, _, err := store.vaults.GetLockByVaultID(ctx, parent.VaultID)
+		var pid int32
+
+		err := store.worker.Client(ctx).QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&pid)
+		if err != nil {
+			return err
+		}
+
+		secondBackend <- pid
+
+		_, _, err = store.vaults.GetLockByVaultID(ctx, parent.VaultID)
 
 		return err
 	})
+
+	var blocked int32
+
+	select {
+	case blocked = <-secondBackend:
+	case err := <-waiting:
+		require.Failf(t, "the second unit ended before it asked for the lock", "result: %v", err)
+	case <-time.After(5 * time.Second):
+		require.Fail(t, "the second unit never started")
+	}
+
+	requireBlockedBy(t, store.owner, blocked, firstBackend)
 
 	select {
 	case err := <-waiting:
 		require.Failf(t, "the second unit took the vault row lock while the first held it", "result: %v", err)
-	case <-time.After(300 * time.Millisecond):
+	default:
 	}
 
 	release()
 	require.NoError(t, <-held)
 	require.NoError(t, <-waiting, "the second unit takes the lock once the first ends")
+}
+
+// requireBlockedBy waits until the backend waiter is blocked by the backend
+// holder, read through conn, and fails the test when that does not happen. The
+// polls run one at a time on the test's goroutine, so none outlives it.
+func requireBlockedBy(t *testing.T, conn *pgx.Conn, waiter, holder int32) {
+	t.Helper()
+
+	deadline := time.Now().Add(5 * time.Second)
+
+	for {
+		var blocked bool
+
+		err := conn.QueryRow(t.Context(),
+			`SELECT $2::int = ANY(pg_catalog.pg_blocking_pids($1::int))`, waiter, holder).Scan(&blocked)
+		require.NoError(t, err)
+
+		if blocked {
+			return
+		}
+
+		if time.Now().After(deadline) {
+			require.Fail(t, "the second unit's backend is not blocked by the first unit's")
+		}
+
+		time.Sleep(10 * time.Millisecond)
+	}
 }
