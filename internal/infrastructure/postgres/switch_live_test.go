@@ -723,11 +723,16 @@ type planNode struct {
 	Plans        []planNode `json:"Plans"`
 }
 
-// rowsRead is how many rows the node took from its relation: those it
-// returned and those its filter or recheck removed, over all its loops.
-// EXPLAIN prints each of the three as an average per loop.
-func (n planNode) rowsRead() float64 {
-	return (n.ActualRows + n.Filtered + n.Rechecked) * max(n.ActualLoops, 1)
+// rowsRead is how many rows the node took from its relation in its one loop:
+// those it returned and those its filter or recheck removed. EXPLAIN prints
+// each of the three as an average per loop, rounded, so a total over several
+// loops is not exact and a node with more than one is not read here.
+func (n planNode) rowsRead(t *testing.T) float64 {
+	t.Helper()
+
+	require.InDelta(t, 1, n.ActualLoops, 0, "the %s of %s runs %v loops", n.NodeType, n.RelationName, n.ActualLoops)
+
+	return n.ActualRows + n.Filtered + n.Rechecked
 }
 
 // explained is one statement EXPLAIN prints as JSON.
@@ -829,6 +834,8 @@ func TestTheSwitchClosuresReadOnlyTheOpenTransactions(t *testing.T) {
 			)
 
 			require.NoError(t, inRollback(t, store.owner, func(tx pgx.Tx) error {
+				// The test runs on a copy of its own: the bound is every open row
+				// of every account, which the copy's whole table counts.
 				err := tx.QueryRow(t.Context(), `
 					SELECT count(*) FROM transactions WHERE state IN ('pending_decision', 'approved', 'signing')`).
 					Scan(&open)
@@ -850,7 +857,7 @@ func TestTheSwitchClosuresReadOnlyTheOpenTransactions(t *testing.T) {
 				}
 
 				require.NotEqual(t, "Seq Scan", node.NodeType, "%s reads all of transactions:\n%s", name, output)
-				require.LessOrEqual(t, node.rowsRead(), float64(open),
+				require.LessOrEqual(t, node.rowsRead(t), float64(open),
 					"%s reads more rows of transactions than are open:\n%s", name, output)
 			})
 

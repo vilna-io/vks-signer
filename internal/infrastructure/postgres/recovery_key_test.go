@@ -450,6 +450,8 @@ func TestNothingIsRecordedForAJoiningVault(t *testing.T) {
 	}
 
 	for _, table := range []string{"recovery_keys", "recovery_keys_seen", "backup_accounts"} {
+		// The test runs on a copy of its own, so nothing anywhere in the table
+		// is the claim: no write of any vault went through.
 		require.Equal(t, 0, store.countRows(t, `SELECT count(*) FROM `+table), table)
 	}
 

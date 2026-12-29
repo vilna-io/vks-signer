@@ -16,6 +16,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgproto3"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
@@ -433,39 +434,129 @@ func connectionLimit(t *testing.T, pool *pgxpool.Pool) int {
 	return limit
 }
 
-// The shared database's limit is twice what its open pools are charged, so it
-// is read in a sequential test: those run before any parallel test, whose
-// pools on it would move the limit under the reading.
+// The shared database's limit is twice the most its pools have had charged
+// at once. It is read in a sequential test: those run before any parallel
+// test, whose pools on it would raise it under the reading. A test that ran
+// before, or an earlier -count iteration, may have raised it further, so the
+// test reads it as at least what its own pools need.
 //
 //nolint:paralleltest // see above.
-func TestTheSharedDatabaseAdmitsTwiceTheChargesOfItsOpenPools(t *testing.T) {
+func TestTheSharedDatabaseAdmitsTwiceTheMostItsPoolsHadCharged(t *testing.T) {
 	shared := pgtest.Shared(t)
 	pool := shared.Pool(t, pgtest.Worker, 3)
 	require.EqualValues(t, 3, pool.Stat().MaxConns())
-	require.Equal(t, 6, connectionLimit(t, pool))
+	require.GreaterOrEqual(t, connectionLimit(t, pool), 6)
 	require.Equal(t, pgtest.Holding{Databases: 0, Connections: 3}, pgtest.ActiveLanes().Held(t),
 		"a pool is charged to the lane of its test, and the shared database to none")
 
+	var raised int
+
 	t.Run("a second pool", func(t *testing.T) {
 		second := shared.Pool(t, pgtest.API, 2)
-		require.Equal(t, 10, connectionLimit(t, second))
+		raised = connectionLimit(t, second)
+		require.GreaterOrEqual(t, raised, 10)
 	})
 
-	require.Equal(t, 6, connectionLimit(t, pool), "the limit comes down when a pool closes")
+	require.Equal(t, pgtest.Holding{Databases: 0, Connections: 3}, pgtest.ActiveLanes().Held(t),
+		"the closed pool is no longer charged")
+	require.Equal(t, raised, connectionLimit(t, pool), "the limit stays where the most charged put it")
 
-	// Charged: the pool's three, so the limit is six. Three more connections
-	// reach it; the next is refused.
+	// The limit admits as many connections as it says, uncounted ones too
+	// once the pool's three are open; the next is refused.
 	for range 3 {
 		conn, err := pool.Acquire(t.Context())
 		require.NoError(t, err)
 		t.Cleanup(conn.Release)
 	}
 
-	for range 3 {
+	for range raised - 3 {
 		require.NoError(t, connectUncounted(t, pool.Config().ConnConfig))
 	}
 
 	requireRefusedAtTheLimit(t, connectUncounted(t, pool.Config().ConnConfig))
+}
+
+// stuckBackend opens a pool of one on the shared database whose backend
+// waits for the advisory lock key and never checks for its client. The
+// statement is written to the socket and never read, and at t's cleanup the
+// socket closes before the pool does: no reader means no cancel request and
+// no Terminate, so the backend stays in the database, a connection no charge
+// counts, until the lock is released.
+func stuckBackend(t *testing.T, shared *pgtest.SharedDatabase, key int64) {
+	t.Helper()
+
+	conn, err := shared.Pool(t, pgtest.Owner, 1).Acquire(t.Context())
+	require.NoError(t, err)
+
+	_, err = conn.Exec(t.Context(), "SET client_connection_check_interval = 0")
+	require.NoError(t, err)
+
+	frontend := conn.Conn().PgConn().Frontend()
+	frontend.Send(&pgproto3.Query{String: "SELECT pg_advisory_lock(" + strconv.FormatInt(key, 10) + ")"})
+	require.NoError(t, frontend.Flush())
+
+	t.Cleanup(func() {
+		require.NoError(t, conn.Conn().PgConn().Conn().Close())
+		conn.Release()
+	})
+}
+
+// lockWaiters is how many backends of holder's database wait for a lock, as
+// holder, the owner login, sees them in pg_stat_activity.
+func lockWaiters(t *testing.T, holder *pgxpool.Conn) int {
+	t.Helper()
+
+	var waiting int
+	require.NoError(t, holder.QueryRow(t.Context(), `
+		SELECT count(*) FROM pg_catalog.pg_stat_activity
+		WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting))
+
+	return waiting
+}
+
+// Pools of one close while their backends are still in the database, as a
+// backend whose statement was cancelled stays for a moment, and the next pool
+// logs in at once. Its login counts those backends: the shared database's
+// limit has to stay at the most that was charged, as a copy's does, or the
+// login is refused. The backends wait for an advisory lock the test holds on
+// a pool of its own, so they are there for as long as it holds it. Advisory
+// locks belong to one database, so the holder is on the shared database too,
+// and three closed pools beside it are the fewest a limit lowered to the
+// open charges would refuse.
+//
+//nolint:paralleltest // it reads the shared database's backends, which other tests' pools would add to.
+func TestTheSharedDatabaseAdmitsTheNextPoolWhileClosedPoolsBackendsLeave(t *testing.T) {
+	shared := pgtest.Shared(t)
+	holder := shared.Pool(t, pgtest.Owner, 1)
+	key := sharedVersion(t)
+
+	locked, err := holder.Acquire(t.Context())
+	require.NoError(t, err)
+	t.Cleanup(locked.Release)
+
+	_, err = locked.Exec(t.Context(), "SELECT pg_advisory_lock($1)", key)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, unlockErr := locked.Exec(context.WithoutCancel(t.Context()), "SELECT pg_advisory_unlock_all()")
+		require.NoError(t, unlockErr)
+	})
+
+	t.Run("three pools close with their backends waiting", func(t *testing.T) {
+		for range 3 {
+			stuckBackend(t, shared, key)
+		}
+
+		require.Eventually(t, func() bool { return lockWaiters(t, locked) == 3 }, 5*time.Second, 10*time.Millisecond,
+			"the three backends wait for the lock")
+	})
+
+	require.Equal(t, pgtest.Holding{Databases: 0, Connections: 1}, pgtest.ActiveLanes().Held(t),
+		"the closed pools are no longer charged; the holder's pool is")
+	require.Equal(t, 3, lockWaiters(t, locked), "the closed pools' backends are still in the database")
+
+	conn, err := shared.Pool(t, pgtest.Owner, 1).Acquire(t.Context())
+	require.NoError(t, err, "the next pool logs in beside the closed pools' backends")
+	conn.Release()
 }
 
 func TestTheSharedDatabaseOfAProviderWithoutItNamesTheOption(t *testing.T) {

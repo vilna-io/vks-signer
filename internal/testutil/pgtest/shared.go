@@ -3,7 +3,6 @@ package pgtest
 import (
 	"context"
 	"errors"
-	"strconv"
 	"sync"
 	"testing"
 
@@ -42,17 +41,15 @@ func WithShared() Option {
 //
 // A test reaches it only through Pool: a pool of its own, closed and no
 // longer charged at the test's cleanup. The database's CONNECTION LIMIT is
-// twice what its open pools are charged, raised before a pool opens and
-// lowered once it closed. The database itself is created by the provider
-// before any test runs and is charged to no lane; its connections are,
-// through the pools.
+// twice the most its pools have had charged at once, raised before a pool
+// opens and never lowered (connectionLimit). The database itself is created
+// by the provider before any test runs and is charged to no lane; its
+// connections are, through the pools.
 type SharedDatabase struct {
 	Name string
 
-	provider *Provider
-
-	mu      sync.Mutex
-	charged int32
+	provider    *Provider
+	connections *connectionLimit
 }
 
 // Shared is the shared database of this binary. It fails t when the provider
@@ -111,7 +108,10 @@ func (p *Provider) createShared(ctx context.Context) error {
 		return werr.Wrapf(err, "grant access to %s", sharedName)
 	}
 
-	p.shared = &SharedDatabase{Name: sharedName, provider: p, mu: sync.Mutex{}, charged: 0}
+	p.shared = &SharedDatabase{
+		Name: sharedName, provider: p,
+		connections: &connectionLimit{name: sharedName, admin: p.admin, mu: sync.Mutex{}, charged: 0, limit: 0},
+	}
 
 	return nil
 }
@@ -130,7 +130,7 @@ func (s *SharedDatabase) Pool(t *testing.T, login Login, conns int32) *pgxpool.P
 		return nil
 	}
 
-	err := s.reserve(t.Context(), conns)
+	err := s.connections.reserve(t.Context(), conns)
 	if err != nil {
 		charge.release()
 		t.Fatalf("pgtest: %v", err)
@@ -138,17 +138,12 @@ func (s *SharedDatabase) Pool(t *testing.T, login Login, conns int32) *pgxpool.P
 
 	var pool *pgxpool.Pool
 
-	cleanupContext := context.WithoutCancel(t.Context())
 	t.Cleanup(func() {
 		if pool != nil {
 			pool.Close()
 		}
 
-		releaseErr := s.reserve(cleanupContext, -conns)
-		if releaseErr != nil {
-			t.Errorf("pgtest: %v", releaseErr)
-		}
-
+		s.connections.release(conns)
 		charge.end()
 	})
 
@@ -159,24 +154,4 @@ func (s *SharedDatabase) Pool(t *testing.T, login Login, conns int32) *pgxpool.P
 	require.NoError(t, err)
 
 	return pool
-}
-
-// reserve changes the connections charged on the shared database by delta
-// and sets its CONNECTION LIMIT to twice the new count: raised before a pool
-// opens, lowered after it closed. A failed change leaves the count as it was.
-func (s *SharedDatabase) reserve(ctx context.Context, delta int32) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	limit := headroom * (s.charged + delta)
-
-	_, err := s.provider.admin.Exec(ctx,
-		"ALTER DATABASE "+pgx.Identifier{s.Name}.Sanitize()+" CONNECTION LIMIT "+strconv.Itoa(int(limit)))
-	if err != nil {
-		return werr.Wrapf(err, "set the connection limit of %s to %d", s.Name, limit)
-	}
-
-	s.charged += delta
-
-	return nil
 }

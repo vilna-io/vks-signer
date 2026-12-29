@@ -49,9 +49,7 @@ type Database struct {
 	provider *Provider
 	creator  *testing.T
 
-	mu      sync.Mutex
-	charged int32
-	limit   int32
+	connections *connectionLimit
 
 	fixturesMu     sync.Mutex
 	fixtures       *pgxpool.Pool
@@ -121,7 +119,10 @@ func copyTemplate(t *testing.T, template string) *Database {
 
 	database := &Database{
 		Name: name, Owner: nil, provider: provider, creator: t,
-		mu: sync.Mutex{}, charged: ownerConnections, limit: headroom * ownerConnections,
+		connections: &connectionLimit{
+			name: name, admin: provider.admin,
+			mu: sync.Mutex{}, charged: ownerConnections, limit: headroom * ownerConnections,
+		},
 		fixturesMu: sync.Mutex{}, fixtures: nil, fixturesCharge: nil, dropped: false,
 	}
 	t.Cleanup(database.closeFixtures)
@@ -147,7 +148,7 @@ func (d *Database) Migrate(t *testing.T, args ...string) {
 	}
 
 	defer func() {
-		d.release(1)
+		d.connections.release(1)
 		charge.release()
 	}()
 
@@ -293,7 +294,7 @@ func (d *Database) closeFixtures() {
 	}
 
 	d.fixtures.Close()
-	d.release(fixtureConnections)
+	d.connections.release(fixtureConnections)
 	d.fixturesCharge.end()
 }
 
@@ -329,7 +330,7 @@ func (d *Database) charge(t *testing.T, conns int32) bool {
 	}
 
 	t.Cleanup(func() {
-		d.release(conns)
+		d.connections.release(conns)
 		charge.end()
 	})
 
@@ -347,7 +348,7 @@ func (d *Database) hold(t, owner *testing.T, conns int32) *claim {
 		return nil
 	}
 
-	err := d.reserve(t.Context(), conns)
+	err := d.connections.reserve(t.Context(), conns)
 	if err != nil {
 		charge.release()
 		t.Fatalf("pgtest: %v", err)
@@ -356,35 +357,49 @@ func (d *Database) hold(t, owner *testing.T, conns int32) *claim {
 	return charge
 }
 
+// connectionLimit is what a database is charged and the CONNECTION LIMIT it
+// has, for a copy and for the shared database alike. The limit is twice the
+// most that has been charged at once and is never lowered: PostgreSQL counts
+// the backends of connections just closed against the limit until they have
+// exited, so a lower limit could refuse a test's next login while they leave.
+type connectionLimit struct {
+	name  string
+	admin *pgxpool.Pool
+
+	mu      sync.Mutex
+	charged int32
+	limit   int32
+}
+
 // reserve counts conns more connections on the database and raises its
 // CONNECTION LIMIT to twice the new count if that is above the limit it has.
-func (d *Database) reserve(ctx context.Context, conns int32) error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
+// A failed raise leaves the count as it was.
+func (c *connectionLimit) reserve(ctx context.Context, conns int32) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 
-	if headroom*(d.charged+conns) > d.limit {
-		limit := headroom * (d.charged + conns)
+	if headroom*(c.charged+conns) > c.limit {
+		limit := headroom * (c.charged + conns)
 
-		_, err := d.provider.admin.Exec(ctx,
-			"ALTER DATABASE "+pgx.Identifier{d.Name}.Sanitize()+" CONNECTION LIMIT "+strconv.Itoa(int(limit)))
+		_, err := c.admin.Exec(ctx,
+			"ALTER DATABASE "+pgx.Identifier{c.name}.Sanitize()+" CONNECTION LIMIT "+strconv.Itoa(int(limit)))
 		if err != nil {
-			return werr.Wrapf(err, "raise the connection limit of %s", d.Name)
+			return werr.Wrapf(err, "raise the connection limit of %s", c.name)
 		}
 
-		d.limit = limit
+		c.limit = limit
 	}
 
-	d.charged += conns
+	c.charged += conns
 
 	return nil
 }
 
-// release stops counting conns connections on the database. The limit stays:
-// lowering it could refuse a test's next login while backends of connections
-// just closed are still exiting.
-func (d *Database) release(conns int32) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
+// release stops counting conns connections on the database; the limit stays
+// (connectionLimit).
+func (c *connectionLimit) release(conns int32) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 
-	d.charged -= conns
+	c.charged -= conns
 }

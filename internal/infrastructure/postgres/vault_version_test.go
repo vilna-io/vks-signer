@@ -551,7 +551,7 @@ func TestTheResolverReadsVersionZeroFromTheVaultRow(t *testing.T) {
 		return nil
 	})
 
-	_, found, err := store.apiVersions.VersionByHash(t.Context(), hashOf("never stored"))
+	_, found, err := store.apiVersions.VersionByHash(t.Context(), randomHash(t))
 	require.NoError(t, err)
 	require.False(t, found)
 }
