@@ -757,11 +757,12 @@ func (n planNode) walk(fn func(planNode)) {
 // sequentially, neither takes more rows from it than are open, and the
 // buffers each reads stay the same when the ended history grows tenfold.
 //
-// No index is named. The states TransactionFailOfOtherEpochs closes are in the
-// predicates of both transactions_switch_closure_idx and
-// transactions_expiry_sweep_idx, each of which holds every open row it would
-// read and no ended one, and on this seed the planner's costs of the two can
-// come out equal. Either keeps the claim; a plan through neither breaks it.
+// The plan is not required to use one index. The states
+// TransactionFailOfOtherEpochs closes are in the predicates of both
+// transactions_switch_closure_idx and transactions_expiry_sweep_idx, each of
+// which holds every open row it would read and no ended one, and on this seed
+// the planner's costs of the two can come out equal. Either keeps the claim;
+// a plan through neither breaks it.
 func TestTheSwitchClosuresReadOnlyTheOpenTransactions(t *testing.T) {
 	t.Parallel()
 
@@ -812,7 +813,12 @@ func TestTheSwitchClosuresReadOnlyTheOpenTransactions(t *testing.T) {
 			require.NoError(t, err)
 		}
 
-		_, err := store.owner.Exec(t.Context(), `ANALYZE transactions, ceremony_attempts, accounts`)
+		// The seed's rows were written by updates as well as inserts, and the
+		// dead index entries those leave are paid for by the first scan that
+		// meets them, which marks them; which measurement that is depends on
+		// what ran first. VACUUM removes them, so each measurement reads the
+		// table as it stands.
+		_, err := store.owner.Exec(t.Context(), `VACUUM (ANALYZE) transactions, ceremony_attempts, accounts`)
 		require.NoError(t, err)
 	}
 
@@ -820,38 +826,75 @@ func TestTheSwitchClosuresReadOnlyTheOpenTransactions(t *testing.T) {
 	arguments := strings.NewReplacer(
 		"sqlc.arg('account_id')", "'"+moved.AccountID.String()+"'::uuid", "sqlc.arg('key_epoch')", "1",
 		"sqlc.arg('code')", "'code'", "sqlc.arg('now')", "now()")
-	// buffers runs each closure under EXPLAIN ANALYZE in a unit it rolls
-	// back and reports the buffers its read of the rows took.
-	buffers := func(t *testing.T) map[string]int64 {
+	// explain runs the closure under EXPLAIN ANALYZE in a unit it rolls back,
+	// after dropping the index drop names, if any, inside that unit, and
+	// returns the plan under the update, which is the closure's read: the
+	// update itself writes the closed rows' new versions into every index of
+	// the table. open is how many rows of transactions are open.
+	explain := func(t *testing.T, name, drop string) (planNode, int64, []byte) {
 		t.Helper()
 
-		read := make(map[string]int64, len(statements))
+		var (
+			open   int64
+			output []byte
+		)
 
-		for _, name := range statements {
-			var (
-				output []byte
-				open   int64
-			)
-
-			require.NoError(t, inRollback(t, store.owner, func(tx pgx.Tx) error {
-				// The test runs on a copy of its own: the bound is every open row
-				// of every account, which the copy's whole table counts.
-				err := tx.QueryRow(t.Context(), `
-					SELECT count(*) FROM transactions WHERE state IN ('pending_decision', 'approved', 'signing')`).
-					Scan(&open)
+		require.NoError(t, inRollback(t, store.owner, func(tx pgx.Tx) error {
+			if drop != "" {
+				_, err := tx.Exec(t.Context(), "DROP INDEX "+pgx.Identifier{drop}.Sanitize())
 				if err != nil {
 					return err
 				}
+			}
 
-				return tx.QueryRow(t.Context(), "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "+
-					arguments.Replace(statementOf(t, "transactions.sql", name))).Scan(&output)
-			}))
+			// The test runs on a copy of its own: the bound is every open row
+			// of every account, which the copy's whole table counts.
+			err := tx.QueryRow(t.Context(), `
+				SELECT count(*) FROM transactions WHERE state IN ('pending_decision', 'approved', 'signing')`).
+				Scan(&open)
+			if err != nil {
+				return err
+			}
 
-			var plans []explained
-			require.NoError(t, json.Unmarshal(output, &plans))
-			require.Len(t, plans, 1)
+			return tx.QueryRow(t.Context(), "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "+
+				arguments.Replace(statementOf(t, "transactions.sql", name))).Scan(&output)
+		}))
 
-			plans[0].Plan.walk(func(node planNode) {
+		var plans []explained
+		require.NoError(t, json.Unmarshal(output, &plans))
+		require.Len(t, plans, 1)
+		require.Equal(t, "ModifyTable", plans[0].Plan.NodeType)
+		require.Len(t, plans[0].Plan.Plans, 1)
+
+		return plans[0].Plan.Plans[0], open, output
+	}
+	// readsAll is whether the read takes transactions sequentially.
+	readsAll := func(read planNode) bool {
+		all := false
+
+		read.walk(func(node planNode) {
+			all = all || (node.RelationName == "transactions" && node.NodeType == "Seq Scan")
+		})
+
+		return all
+	}
+	// The planner may serve TransactionFailOfOtherEpochs through either
+	// partial index, and their reads differ by a page or two, so the growth is
+	// compared through one index at a time: each forced by dropping the
+	// other. A variant whose plan then reads transactions sequentially is not
+	// served by an index and is not measured.
+	forced := []string{"transactions_expiry_sweep_idx", "transactions_switch_closure_idx"}
+	// buffers checks each closure's own plan and reports, per closure and per
+	// forced index, the buffers its read took; -1 for a variant no index
+	// serves.
+	buffers := func(t *testing.T) map[string]map[string]int64 {
+		t.Helper()
+
+		read := make(map[string]map[string]int64, len(statements))
+
+		for _, name := range statements {
+			planned, open, output := explain(t, name, "")
+			planned.walk(func(node planNode) {
 				if node.RelationName != "transactions" {
 					return
 				}
@@ -861,12 +904,16 @@ func TestTheSwitchClosuresReadOnlyTheOpenTransactions(t *testing.T) {
 					"%s reads more rows of transactions than are open:\n%s", name, output)
 			})
 
-			// The read is the plan under the update, which writes the
-			// closed rows' new versions into every index of the table.
-			update := plans[0].Plan
-			require.Equal(t, "ModifyTable", update.NodeType)
-			require.Len(t, update.Plans, 1)
-			read[name] = update.Plans[0].SharedHit + update.Plans[0].SharedRead
+			read[name] = make(map[string]int64, len(forced))
+
+			for _, drop := range forced {
+				variant, _, _ := explain(t, name, drop)
+				read[name][drop] = variant.SharedHit + variant.SharedRead
+
+				if readsAll(variant) {
+					read[name][drop] = -1
+				}
+			}
 		}
 
 		return read
@@ -878,8 +925,25 @@ func TestTheSwitchClosuresReadOnlyTheOpenTransactions(t *testing.T) {
 	larger := buffers(t)
 
 	for _, name := range statements {
-		t.Logf("%s reads %d buffers over 4000 ended rows and %d over 40000", name, smaller[name], larger[name])
-		require.LessOrEqual(t, larger[name], smaller[name], "%s reads more as the ended history grows", name)
+		served := 0
+
+		for _, drop := range forced {
+			t.Logf("%s with %s dropped reads %d buffers over 4000 ended rows and %d over 40000",
+				name, drop, smaller[name][drop], larger[name][drop])
+
+			if smaller[name][drop] < 0 {
+				continue
+			}
+
+			served++
+
+			require.GreaterOrEqual(t, larger[name][drop], int64(0),
+				"%s with %s dropped reads all of transactions once the ended history grows", name, drop)
+			require.LessOrEqual(t, larger[name][drop], smaller[name][drop],
+				"%s with %s dropped reads more as the ended history grows", name, drop)
+		}
+
+		require.Positive(t, served, "no index serves %s", name)
 	}
 }
 
