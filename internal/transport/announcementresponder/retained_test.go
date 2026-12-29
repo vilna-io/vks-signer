@@ -65,7 +65,7 @@ func TestRetainedLinkPreservesUnretainedAnswerWait(t *testing.T) {
 		}()
 		// An hour of the bubble's clock: past any bound this session could
 		// put on the wait (its configuration is zero, and the package's
-		// longest constant is the 30 s liveness margin), so a refusal given up
+		// longest constant is the one-minute hello skew), so a refusal given up
 		// after any timeout would have returned by now.
 		time.Sleep(time.Hour)
 		synctest.Wait()

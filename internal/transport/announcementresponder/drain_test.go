@@ -151,7 +151,7 @@ func TestANonCooperativeShutdownStepIsAbandoned(t *testing.T) {
 		// quarantine each return at once, and the hung abort costs exactly
 		// one DrainTimeout. A sequence that waited on the hung step would
 		// never return; one under a longer bound would spend more, and one
-		// that skipped a step would not reach the quarantine.
+		// that skipped the hung step would spend nothing.
 		require.Equal(t, live.config.DrainTimeout, time.Since(started),
 			"the hung step was not abandoned exactly when its budget ran out")
 		require.Contains(t, steps.recorded(), "quarantine-material",

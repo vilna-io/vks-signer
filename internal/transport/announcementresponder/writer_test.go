@@ -225,6 +225,10 @@ func TestAdmissionCannotChangeWhileASendHoldsTheLease(t *testing.T) {
 
 		<-requested
 
+		// The withdrawal has reached the lease and waits there once the bubble
+		// settled; only then is the invariant read.
+		synctest.Wait()
+
 		// The invariant, read while the lease is held by the send: no withdrawal
 		// can have taken effect, however long it has been waiting, because taking
 		// effect means holding this lease.

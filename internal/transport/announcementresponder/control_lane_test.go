@@ -365,7 +365,7 @@ func TestTheOverloadAnswerWaitsForTheWriterAndOnlyTheSession(t *testing.T) {
 		// It is still waiting, because a refusal is not something to drop.
 		// An hour of the bubble's clock passes first: past any bound this
 		// session could put on the wait (its configuration is zero, and the
-		// package's longest constant is the 30 s liveness margin), so an
+		// package's longest constant is the one-minute hello skew), so an
 		// answer given up after any timeout would have returned by now.
 		time.Sleep(time.Hour)
 		synctest.Wait()
