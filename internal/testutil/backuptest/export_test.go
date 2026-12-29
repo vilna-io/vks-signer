@@ -1,7 +1,6 @@
 package backuptest
 
 import (
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -44,9 +43,6 @@ func KeyFilesOf(t *testing.T, variant NodeVariant) []string {
 
 	return files
 }
-
-// KeyFileOf is p's master key file.
-func KeyFileOf(p Party) string { return filepath.Join(p.dataDir, masterKeyFile) }
 
 // Invited reports whether p was invited, as a newcomer, to the version with
 // vaultHash.

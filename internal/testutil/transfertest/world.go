@@ -11,6 +11,18 @@
 // and custodian. Every key, share and copy is made at run time; nothing is
 // read from or written to a file of the repository, and nothing is printed.
 //
+// A world of the rules every caller passes is built once per test binary
+// (pgtest.Built) and reopened for every test that asks for its variant: each
+// party's database is a copy of a sealed template, its master key file a copy
+// in the test's own temporary directory, and its custodians, backend,
+// identity store and lineages are the test's own; every share is opened
+// anew from its holder's row and zeroed when the test ends. The build keeps
+// canonical bytes, identity bundles and key file paths, never an open share.
+// The builders take a pgtest.Setup and every product service composed in the
+// build reads the build's clock (pgtest.Now), so a back-dated build stores
+// rows as old as its artifacts. A test that declares pgtest.RealPath is
+// refused a built world.
+//
 // The package composes the live transfer service for tests, which hands the
 // library backend and the restore custodian to the service as its ports.
 package transfertest
@@ -108,12 +120,36 @@ func NewWorld(t *testing.T, rule func([]backuptest.Party) accessrule.Rule, layou
 
 // NewWorldOf is NewWorld with parties holders, each with a database of its
 // own: up to accessrule.MaxParticipants, the largest vault a node holds.
+//
+// A world of backuptest.AnyTwo or backuptest.AnyThree is built once per test
+// binary for its count and layout and reopened for t: every party's database
+// is a copy of a sealed template, its master key file a copy in t's own
+// temporary directory, and its custodians, backend, identity store and
+// lineages are t's own; every share is opened anew from its holder's row.
+// Two tests of one variant hold the same identities, vault, account and
+// round, and share no memory and no file. A world of any other rule is built
+// for t alone, through every ceremony.
 func NewWorldOf(
 	t *testing.T, parties int, rule func([]backuptest.Party) accessrule.Rule, layout Layout,
 ) *World {
 	t.Helper()
 
-	signers := backuptest.NewParties(t, parties)
+	kept, ok := builtWorld(t, parties, rule, layout)
+	if !ok {
+		return realWorldOf(t, parties, rule, layout)
+	}
+
+	return kept.open(t)
+}
+
+// realWorldOf makes the world NewWorldOf names through every ceremony, for
+// setup alone.
+func realWorldOf(
+	setup pgtest.Setup, parties int, rule func([]backuptest.Party) accessrule.Rule, layout Layout,
+) *World {
+	setup.Helper()
+
+	signers := backuptest.NewParties(setup, parties)
 
 	var (
 		first     artifacts.VaultManifest
@@ -121,11 +157,11 @@ func NewWorldOf(
 	)
 
 	if layout == LayoutOne {
-		first = backuptest.FirstVersion(t, signers, rule(signers))
-		certified = backuptest.CertifiedAccountV1(t, signers, first, Chains())
+		first = backuptest.FirstVersion(setup, signers, rule(signers))
+		certified = backuptest.CertifiedAccountV1(setup, signers, first, Chains())
 	} else {
-		first = backuptest.FirstVersionV2(t, signers, rule(signers))
-		certified = backuptest.CertifiedAccount(t, signers, first, Chains())
+		first = backuptest.FirstVersionV2(setup, signers, rule(signers))
+		certified = backuptest.CertifiedAccount(setup, signers, first, Chains())
 	}
 
 	world := &World{
@@ -134,14 +170,14 @@ func NewWorldOf(
 	}
 
 	for _, signer := range signers {
-		party := newParty(t, signer)
-		backuptest.StoreNode(t, party.Database, party.Party, first, &certified)
-		world.Settle(t, party, GenerousLimit)
-		world.issueKey(t, party)
+		party := newParty(setup, signer)
+		backuptest.StoreNode(setup, party.Database, party.Party, first, &certified)
+		world.Settle(setup, party, GenerousLimit)
+		world.issueKey(setup, party)
 		world.Parties = append(world.Parties, party)
 	}
 
-	world.Round(t)
+	world.Round(setup)
 
 	return world
 }
@@ -171,10 +207,15 @@ const (
 )
 
 // newParty gives signer a database of its own and the handles over it.
-func newParty(t *testing.T, signer backuptest.Party) *Party {
+func newParty(t pgtest.Setup, signer backuptest.Party) *Party {
 	t.Helper()
 
-	database := pgtest.Clone(t)
+	return partyOn(t, signer, pgtest.Clone(t))
+}
+
+// partyOn is signer on database, with the handles over it.
+func partyOn(t pgtest.Setup, signer backuptest.Party, database *pgtest.Database) *Party {
+	t.Helper()
 
 	return &Party{
 		Party: signer, Database: database,
@@ -259,7 +300,7 @@ func (w *World) Replace(t *testing.T, lost *Party) *Party {
 // takes part with the account's certificate the frames carry, and a holder
 // the certificate is a later state of the account for is taken through its
 // switch first.
-func (w *World) Round(t *testing.T) {
+func (w *World) Round(t pgtest.Setup) {
 	t.Helper()
 
 	holders := w.Holders()
@@ -327,7 +368,7 @@ func (w *World) Round(t *testing.T) {
 // RoundStart is the start of a fresh backup round of the account under the
 // current version, as an honest hub sends it to every holder: every
 // holder's recovery key announcement and the account's certificate.
-func (w *World) RoundStart(t *testing.T) pairing.BackupFrame {
+func (w *World) RoundStart(t pgtest.Setup) pairing.BackupFrame {
 	t.Helper()
 
 	holders := w.Holders()
@@ -350,7 +391,7 @@ func (w *World) RoundStart(t *testing.T) pairing.BackupFrame {
 // and custodian, and its own switch of accounts, which a round start's
 // certificate is taken through. A test may change any of it before it
 // composes the service.
-func (w *World) RoundsParams(t *testing.T, party *Party) backupservice.RoundsParams {
+func (w *World) RoundsParams(t pgtest.Setup, party *Party) backupservice.RoundsParams {
 	t.Helper()
 
 	return backupservice.RoundsParams{
@@ -369,12 +410,12 @@ func (w *World) RoundsParams(t *testing.T, party *Party) backupservice.RoundsPar
 		Auditor:   auditservice.NewChain(postgres.NewAuditEventRepo(party.Worker), party.Custodian),
 		Switches:  w.Switches(t, party),
 		Chains:    Chains(),
-		Now:       func() time.Time { return time.Now().UTC() },
+		Now:       func() time.Time { return pgtest.Now(t).UTC() },
 	}
 }
 
 // Rounds composes party's backup rounds as the signer process does.
-func (w *World) Rounds(t *testing.T, party *Party) *backupservice.Rounds {
+func (w *World) Rounds(t pgtest.Setup, party *Party) *backupservice.Rounds {
 	t.Helper()
 
 	rounds, err := backupservice.NewRounds(w.RoundsParams(t, party))
@@ -400,20 +441,20 @@ func (*World) APIHandle(t *testing.T, party *Party) postgres.Handle {
 }
 
 // Settle names party's node and sets its account limit, as its managers do.
-func (*World) Settle(t *testing.T, party *Party, maxAccounts int) {
+func (*World) Settle(t pgtest.Setup, party *Party, maxAccounts int) {
 	t.Helper()
 
 	settings := postgres.NewSettingsRepo(party.Owner)
 
 	name, err := domainsettings.ParseName("signer-01")
 	require.NoError(t, err)
-	require.NoError(t, settings.SetName(t.Context(), name, time.Now().UTC()))
-	require.NoError(t, settings.SetMaxAccounts(t.Context(), maxAccounts, time.Now().UTC()))
+	require.NoError(t, settings.SetName(t.Context(), name, pgtest.Now(t).UTC()))
+	require.NoError(t, settings.SetMaxAccounts(t.Context(), maxAccounts, pgtest.Now(t).UTC()))
 }
 
 // Histories composes party's history of accounts over its database under
 // the signer process's role.
-func (*World) Histories(t *testing.T, party *Party) *transferservice.Histories {
+func (*World) Histories(t pgtest.Setup, party *Party) *transferservice.Histories {
 	t.Helper()
 
 	histories, err := transferservice.NewHistories(transferservice.HistoriesParams{
@@ -423,7 +464,7 @@ func (*World) Histories(t *testing.T, party *Party) *transferservice.Histories {
 		Histories: postgres.NewHistoryRepo(party.Worker),
 		Signer:    party.Custodian,
 		Chains:    Chains(),
-		Now:       func() time.Time { return time.Now().UTC() },
+		Now:       func() time.Time { return pgtest.Now(t).UTC() },
 	})
 	require.NoError(t, err)
 
@@ -484,7 +525,7 @@ func Compose(t *testing.T, params transferservice.TransfersParams) *transferserv
 // accounts to a later certificate with, over its database under the signer
 // process's role, its own backend and its own restore custodian. A test may
 // change any of it before it composes the service.
-func (w *World) SwitchesParams(t *testing.T, party *Party) transferservice.SwitchesParams {
+func (w *World) SwitchesParams(t pgtest.Setup, party *Party) transferservice.SwitchesParams {
 	t.Helper()
 
 	return transferservice.SwitchesParams{
@@ -508,19 +549,19 @@ func (w *World) SwitchesParams(t *testing.T, party *Party) transferservice.Switc
 		Auditor:      auditservice.NewChain(postgres.NewAuditEventRepo(party.Worker), party.Custodian),
 		Signer:       party.Custodian,
 		Chains:       Chains(),
-		Now:          func() time.Time { return time.Now().UTC() },
+		Now:          func() time.Time { return pgtest.Now(t).UTC() },
 	}
 }
 
 // Switches composes party's switch of accounts as the signer process does.
-func (w *World) Switches(t *testing.T, party *Party) *transferservice.Switches {
+func (w *World) Switches(t pgtest.Setup, party *Party) *transferservice.Switches {
 	t.Helper()
 
 	return ComposeSwitches(t, w.SwitchesParams(t, party))
 }
 
 // ComposeSwitches composes the switch params says.
-func ComposeSwitches(t *testing.T, params transferservice.SwitchesParams) *transferservice.Switches {
+func ComposeSwitches(t pgtest.Setup, params transferservice.SwitchesParams) *transferservice.Switches {
 	t.Helper()
 
 	switches, err := transferservice.NewSwitches(params)
@@ -600,13 +641,13 @@ func (w *World) Manifest(keyEpoch uint64) artifacts.AccountManifest {
 }
 
 // roundID mints a round id after every one the world minted before.
-func (w *World) roundID(t *testing.T) ids.RoundID {
+func (w *World) roundID(t pgtest.Setup) ids.RoundID {
 	t.Helper()
 
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
-	instant := time.Now().UTC().Truncate(time.Millisecond)
+	instant := pgtest.Now(t).UTC().Truncate(time.Millisecond)
 	if !instant.After(w.minted) {
 		instant = w.minted.Add(time.Millisecond)
 	}
@@ -617,7 +658,7 @@ func (w *World) roundID(t *testing.T) ids.RoundID {
 }
 
 // storedRound reads a round the party stored.
-func (w *World) storedRound(t *testing.T, party *Party, roundID ids.RoundID) backup.Round {
+func (w *World) storedRound(t pgtest.Setup, party *Party, roundID ids.RoundID) backup.Round {
 	t.Helper()
 
 	var round backup.Round
@@ -638,7 +679,7 @@ func (w *World) storedRound(t *testing.T, party *Party, roundID ids.RoundID) bac
 
 // announcement is party's announcement of its newest recovery key of the
 // vault, as a round start carries it.
-func (w *World) announcement(t *testing.T, party *Party) pairing.SignedArtifact {
+func (w *World) announcement(t pgtest.Setup, party *Party) pairing.SignedArtifact {
 	t.Helper()
 
 	key, found, err := postgres.NewRecoveryKeyRepo(party.Owner).Newest(t.Context(), w.VaultID())
@@ -651,7 +692,7 @@ func (w *World) announcement(t *testing.T, party *Party) pairing.SignedArtifact 
 }
 
 // issueKey runs party's key pass, which issues its recovery key of the vault.
-func (w *World) issueKey(t *testing.T, party *Party) {
+func (w *World) issueKey(t pgtest.Setup, party *Party) {
 	t.Helper()
 
 	keys, err := backupservice.NewKeys(backupservice.KeysParams{
@@ -663,7 +704,7 @@ func (w *World) issueKey(t *testing.T, party *Party) {
 		Custody:  backupCustody{custodian: party.Custodian},
 		Signer:   party.Custodian,
 		Auditor:  auditservice.NewChain(postgres.NewAuditEventRepo(party.Worker), party.Custodian),
-		Now:      func() time.Time { return time.Now().UTC() },
+		Now:      func() time.Time { return pgtest.Now(t).UTC() },
 	})
 	require.NoError(t, err)
 

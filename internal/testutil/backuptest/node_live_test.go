@@ -269,7 +269,7 @@ func twoNodesOfOneVariantShareNoMemoryAndNoFile(t *testing.T, variant backuptest
 	overwrite := make([]byte, 33)
 	_, err := rand.Read(overwrite)
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(backuptest.KeyFileOf(a.Self), overwrite, 0o600))
+	require.NoError(t, os.WriteFile(a.Self.KeyFile(), overwrite, 0o600))
 
 	// B's full verification needs every acceptance A cut.
 	require.NoError(t, artifact.VerifyFinalCertificate(b.Account.Certificate, artifact.FinalBinding{

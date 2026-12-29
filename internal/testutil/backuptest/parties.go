@@ -119,6 +119,9 @@ func (p Party) Reopened(t *testing.T) Party {
 	return reopened
 }
 
+// KeyFile is the path of the party's master key file in its data directory.
+func (p Party) KeyFile() string { return filepath.Join(p.dataDir, masterKeyFile) }
+
 // SignTransactionApproval signs canonical, the canonical bytes of a
 // transaction approval, with the party's API custodian, as the node signs
 // its managers' approval of a transaction.

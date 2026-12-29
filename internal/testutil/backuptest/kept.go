@@ -70,6 +70,10 @@ func (p Party) Keep(b *pgtest.Build) KeptParty {
 	}
 }
 
+// KeyFile is the path of the kept party's master key file in the build's
+// run directory, which every Open copies and no test may change.
+func (k KeptParty) KeyFile() string { return k.keyFile }
+
 // Open is the kept party as t's own: a data directory of t's own holding a
 // copy of the master key file, an identity store holding a copy of the
 // bundle, its lineages decoded anew, its custodians opened over them and
