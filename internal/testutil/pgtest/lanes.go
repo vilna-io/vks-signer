@@ -249,7 +249,9 @@ func (l *lanes) admit(t, owner *testing.T, need amounts) (*claim, string) {
 //
 // It looks at every parallel test among the asker and its ancestors and at
 // the lane of that test's parent, so it sees a holder of that lane that is not
-// an ancestor, such as a sibling started by Run from another goroutine.
+// an ancestor, such as a sibling started by Run from another goroutine. When
+// that lane is the one of the sequential tests, the holder broke the rule
+// about creating databases after t.Parallel(), and the refusal says so.
 func (l *lanes) parallelUnderHolder(asker treeNode) string {
 	for test := asker; ; {
 		parent, ok := test.parent()
@@ -260,14 +262,27 @@ func (l *lanes) parallelUnderHolder(asker treeNode) string {
 		if test.parallel() {
 			key, head := parent.head()
 			if holder := l.heads[key]; holder != nil {
-				return fmt.Sprintf("pgtest: %s runs in parallel under the lane of %s, which still holds %s; "+
-					"a test that holds a database runs its subtests in sequence. Held: %s",
-					asker.name(), laneName(head), holder.held, holder.holders())
+				return holderRefusal(asker.name(), head, holder)
 			}
 		}
 
 		test = parent
 	}
+}
+
+// holderRefusal words the refusal of a parallel test under a holder: as the
+// rule about creating databases after t.Parallel() when the holder is a test of
+// the sequential phase, as the rule about subtests when it is a parallel test.
+func holderRefusal(asker, head string, holder *lane) string {
+	if head == "" {
+		return fmt.Sprintf("pgtest: %s runs in parallel while a test of the sequential phase holds %s; "+
+			"a test of the sequential phase holds a database; a test creates its databases after t.Parallel(). "+
+			"Held: %s", asker, holder.held, holder.holders())
+	}
+
+	return fmt.Sprintf("pgtest: %s runs in parallel under the lane of %s, which still holds %s; "+
+		"a test that holds a database runs its subtests in sequence. Held: %s",
+		asker, head, holder.held, holder.holders())
 }
 
 // end releases the charge at the cleanup of the test it was made for, after

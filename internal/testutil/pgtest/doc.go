@@ -14,20 +14,20 @@
 // development logins' grants and no table, and signer_template is the same
 // with every migration applied. Clone gives a test its own copy of
 // signer_template; Empty gives a test of the migration chain on a fresh
-// database a copy of signer_template_empty to migrate itself. The copy is dropped when the test
-// ends. A provider declared WithShared also makes signer_shared at start, one
-// copy for the whole binary: a test whose every row is under keys it minted
-// opens a pool of its own on it (Shared) instead of taking a copy. Nothing
-// here touches the developer's vks_signer database.
+// database a copy of signer_template_empty to migrate itself. The copy is
+// dropped when the test ends. A provider declared WithShared also makes
+// signer_shared at start, one copy for the whole binary: a test whose every
+// row is under keys it minted opens a pool of its own on it (Shared) instead
+// of taking a copy. Nothing here touches the developer's vks_signer database.
 //
 // Every connection a test opens to its copy comes from the Database, with the
 // width the test declares: Fixtures, the copy's one owner pool that helpers
 // build a test's initial state through, Pool, Conn, DSN for code that opens
-// its own pool, and AdminConn for a superuser on that copy. The copy's CONNECTION LIMIT is
-// twice the most it has had charged at once: PostgreSQL refuses a login beyond
-// it, so connections nothing counted cannot take the server from other tests.
-// A test that fails with "too many connections for database" opened a
-// connection to its copy outside these methods.
+// its own pool, and AdminConn for a superuser on that copy. The copy's
+// CONNECTION LIMIT is twice the most it has had charged at once: PostgreSQL
+// refuses a login beyond it, so connections nothing counted cannot take the
+// server from other tests. A test that fails with "too many connections for
+// database" opened a connection to its copy outside these methods.
 //
 // Nothing here waits for another test. Every copy and connection is charged
 // to the lane of the test that opens it: the parallel unit of the testing

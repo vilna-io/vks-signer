@@ -131,6 +131,7 @@ func TestAParallelTestUnderAHolderIsRefusedAtCreation(t *testing.T) {
 				test: t.Name() + "/holder/descendant", fatal: true,
 				fragments: []string{
 					"runs in parallel under the lane of " + t.Name() + ",",
+					"a test that holds a database runs its subtests in sequence",
 					t.Name() + "/holder 1 databases",
 				},
 			},
@@ -182,6 +183,34 @@ func TestAParallelTestUnderAHolderIsRefusedAtCreation(t *testing.T) {
 				t.Name() + "/lane/holder 1 databases",
 			},
 		})
+	})
+}
+
+// A top-level test is in the sequential phase: a database it holds is held
+// while every parallel test of the package runs, so the refusal names that
+// rule, not the one about subtests.
+//
+//nolint:tparallel // the holder is a sequential top-level test with a parallel subtest: that is the property.
+func TestAParallelTestUnderAHolderOfTheSequentialPhaseIsRefusedAsSuch(t *testing.T) {
+	lanes := pgtest.LanesOfParallel(4)
+	recorder := lanes.RecordFailures(t)
+
+	require.True(t, hold(t, lanes, pgtest.Databases, 1))
+
+	t.Run("descendant", func(t *testing.T) {
+		t.Parallel()
+		require.False(t, hold(t, lanes, pgtest.Databases, 1))
+	})
+
+	t.Cleanup(func() {
+		got := recorder.Refusals()
+		require.True(t, containsRefusal(got, wantRefusal{
+			test: t.Name() + "/descendant", fatal: true,
+			fragments: []string{
+				"a test of the sequential phase holds a database; a test creates its databases after t.Parallel()",
+				t.Name() + " 1 databases",
+			},
+		}), "%+v", got)
 	})
 }
 
