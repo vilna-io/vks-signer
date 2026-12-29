@@ -18,8 +18,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
 )
 
-const migrationsFromHere = "../../../database/postgres/migrations"
-
 // The fence has to be DURABLE before the connection exists, not merely
 // assigned: the hello signs a generation the Hub will accept, and a signer
 // that lost power an instant later must come back knowing it already used it.
@@ -27,11 +25,11 @@ const migrationsFromHere = "../../../database/postgres/migrations"
 // Nothing in the fake repository can show that. This test reads the row from a
 // SEPARATE connection, at the moment the dialer is called — so what it
 // observes is a committed transaction, not this session's own uncommitted view.
-//
-//nolint:paralleltest // shares the process environment with the other database tests here.
 func TestTheAdvancedGenerationIsCommittedBeforeTheDialBegins(t *testing.T) {
-	database := pgtest.New(t, migrationsFromHere)
-	pool := database.Pool(t)
+	t.Parallel()
+
+	database := pgtest.Clone(t)
+	pool := database.Pool(t, pgtest.Owner, 3)
 
 	hub := newHubKeys(t)
 	self := newFakeIdentity(t)
@@ -48,6 +46,8 @@ func TestTheAdvancedGenerationIsCommittedBeforeTheDialBegins(t *testing.T) {
 	// for out of the server's connection budget.
 	observer := database.Owner
 
+	// The fence is committed in PostgreSQL, which a synctest bubble cannot
+	// reach: the waits below are real, on channels the doubles send on.
 	seen := make(chan int64, 4)
 	dialer := newFakeDialer(func() (announcementresponder.Stream, error) {
 		seen <- committedGeneration(t, observer)

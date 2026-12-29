@@ -55,8 +55,8 @@ func TestThePreviousReleasesVaultsReadThroughTheVersionRepositories(t *testing.T
 	t.Parallel()
 
 	testDB := newTestDatabase(t)
-	runTestMigration(t, testDB.databaseDSN, "down", "-all")
-	runTestMigration(t, testDB.databaseDSN, "up", "24")
+	testDB.clone.Migrate(t, "down", "-all")
+	testDB.clone.Migrate(t, "up", "24")
 
 	now := repositoryTestTime()
 	owner := testDB.owner
@@ -91,10 +91,10 @@ func TestThePreviousReleasesVaultsReadThroughTheVersionRepositories(t *testing.T
 	require.NoError(t, err)
 	require.Equal(t, int64(1), swept.RowsAffected())
 
-	runTestMigration(t, testDB.databaseDSN, "up")
+	testDB.clone.Migrate(t, "up")
 
-	api := postgres.NewHandle(connectAsRole(t, testDB.adminDSN, testDB.name, apiRole))
-	worker := postgres.NewHandle(connectAsRole(t, testDB.adminDSN, testDB.name, signerRole))
+	api := postgres.NewHandle(connectAsRole(t, testDB, apiRole))
+	worker := postgres.NewHandle(connectAsRole(t, testDB, signerRole))
 	apiVersions, workerVersions := postgres.NewVaultVersionRepo(api), postgres.NewVaultVersionRepo(worker)
 	workerVaults := postgres.NewVaultRepo(worker)
 

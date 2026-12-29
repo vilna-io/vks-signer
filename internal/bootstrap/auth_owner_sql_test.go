@@ -39,13 +39,16 @@ func recoveryPHC(password string) string {
 }
 func TestOwnerSQLBootstrapRecovery(t *testing.T) {
 	t.Parallel()
-	db := pgtest.New(t, "../../database/postgres/migrations")
-	pool := db.Pool(t)
+	db := pgtest.Clone(t)
+	pool := db.Pool(t, pgtest.Owner, 3)
 	seedPreservedOwnerState(t, pool)
-	parsed, err := url.Parse(db.DSN)
+	// psql runs one connection at a time, and libpq refuses pgx's own
+	// parameters as unknown server settings.
+	parsed, err := url.Parse(db.DSN(t, pgtest.Owner, 1))
 	require.NoError(t, err)
 	query := parsed.Query()
 	query.Del("default_query_exec_mode")
+	query.Del("pool_max_conns")
 	parsed.RawQuery = query.Encode()
 	psqlDSN := parsed.String()
 	phc := recoveryPHC("temporary recovery input")

@@ -5,16 +5,13 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
-
-	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
 )
 
 // An upgrade assigns unknown history without rewriting any signed evidence.
 func TestAuditActorMigration(t *testing.T) {
 	t.Parallel()
 	testDB := newTestDatabase(t)
-	const migrations = "../../../database/postgres/migrations"
-	pgtest.Migrate(t, migrations, testDB.databaseDSN, "goto", "14")
+	testDB.clone.Migrate(t, "goto", "14")
 	signer := uuid.New()
 	now := repositoryTestTime()
 	repositoryTestSignerIdentity(t, testDB.owner, signer, now)
@@ -28,8 +25,8 @@ func TestAuditActorMigration(t *testing.T) {
 		now,
 	)
 	require.NoError(t, err)
-	pgtest.Migrate(t, migrations, testDB.databaseDSN, "goto", "15")
-	pgtest.Migrate(t, migrations, testDB.databaseDSN, "up")
+	testDB.clone.Migrate(t, "goto", "15")
+	testDB.clone.Migrate(t, "up")
 	var kind string
 	var user *uuid.UUID
 	var login *string
@@ -59,7 +56,7 @@ func TestAuditActorMigration(t *testing.T) {
 		uuid.New(),
 	)
 	require.Equal(t, "23503", postgresCode(t, err))
-	pgtest.Migrate(t, migrations, testDB.databaseDSN, "down", "1")
+	testDB.clone.Migrate(t, "down", "1")
 	for _, table := range []string{"auth_users", "auth_settings", "auth_sessions", "auth_totp"} {
 		_, err = testDB.owner.Exec(t.Context(), "SELECT count(*) FROM "+table)
 		require.NoError(t, err)

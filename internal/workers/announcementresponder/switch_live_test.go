@@ -370,14 +370,14 @@ func TestANewHoldersFirstCertificateArrivesAsAFinalSuccessor(t *testing.T) {
 // mismatch. A new holder, which holds that certificate as history and no
 // certificate row of it, answers nothing and writes nothing.
 //
-//nolint:tparallel // the subtests run in turn on this test's databases: a test holding a throwaway database does not wait for parallel subtests (pgtest's slots).
+//nolint:tparallel // the subtests share this test's world.
 func TestTheEarlierCertificateAgainIsAnsweredFromItsRow(t *testing.T) {
 	t.Parallel()
 
 	made := newTransferred(t, 1)
 	earlier := made.world.Account.Certificate
 
-	//nolint:paralleltest // the subtests run in turn; see above.
+	//nolint:paralleltest // the subtests share this test's world; see above.
 	t.Run("a kept holder", func(t *testing.T) {
 		worker := transferWorker(t, made.world, made.kept)
 		requireAcceptance(t, announced(t, worker, made.final), ownAcceptanceIn(t, made.final, made.kept))
@@ -398,7 +398,7 @@ func TestTheEarlierCertificateAgainIsAnsweredFromItsRow(t *testing.T) {
 			"SELECT count(*) FROM audit_events WHERE event_type = 'mismatch_detected'"))
 	})
 
-	//nolint:paralleltest // the subtests run in turn; see above.
+	//nolint:paralleltest // the subtests share this test's world; see above.
 	t.Run("a new holder", func(t *testing.T) {
 		newcomer := made.restoration.New
 		worker := transferWorker(t, made.world, newcomer)

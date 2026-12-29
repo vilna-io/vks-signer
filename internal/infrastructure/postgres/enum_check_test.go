@@ -72,7 +72,7 @@ func TestEnumCheckConstraints(t *testing.T) {
 		{"transactions_result_form_check", "result_form", stringValues(chain.FormValues())},
 	}
 
-	testDB := newTestDatabase(t)
+	testDB := newTestDatabaseOnShared(t)
 
 	for _, tc := range cases {
 		dbValues := queryCheckValues(t, testDB.owner, tc.constraint, tc.column)
@@ -200,7 +200,7 @@ func queryCheckValues(t *testing.T, conn *pgx.Conn, constraintName, column strin
 func TestTheGeneratedInvitationStateIsTheDomainVocabulary(t *testing.T) {
 	t.Parallel()
 
-	testDB := newTestDatabase(t)
+	testDB := newTestDatabaseOnShared(t)
 
 	var expression string
 	require.NoError(t, testDB.owner.QueryRow(t.Context(), `

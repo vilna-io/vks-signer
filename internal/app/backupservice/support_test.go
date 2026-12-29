@@ -3,15 +3,12 @@ package backupservice_test
 import (
 	"context"
 	"errors"
-	"net/url"
-	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/accessrule"
 	"github.com/vilna-io/vks-core/artifacts"
@@ -37,10 +34,6 @@ import (
 // role, with a real library backend and the node's real custodian. Every
 // vault comes from the backup fixture's builders, but for one row the
 // product never writes (unexpectedRow).
-
-func migrations() string {
-	return filepath.Join("..", "..", "..", "database", "postgres", "migrations")
-}
 
 // chains is the set the fixture's EVM account is certified under.
 //
@@ -101,20 +94,10 @@ func newNodeIn(t *testing.T, made shape) *node {
 	all := backuptest.NewParties(t, 5)
 	self := all[1]
 
-	database := pgtest.New(t, migrations())
-	owner := postgres.NewHandle(database.Pool(t))
+	database := pgtest.Clone(t)
+	owner := postgres.NewHandle(database.Pool(t, pgtest.Owner, 3))
 
-	dsn, err := url.Parse(database.DSN)
-	require.NoError(t, err)
-	dsn.User = url.UserPassword("signer_dev_worker", "signer_dev_worker")
-
-	config, err := pgxpool.ParseConfig(dsn.String())
-	require.NoError(t, err)
-	config.MaxConns = 4
-
-	pool, err := pgxpool.NewWithConfig(t.Context(), config)
-	require.NoError(t, err)
-	t.Cleanup(pool.Close)
+	pool := database.Pool(t, pgtest.Worker, 4)
 
 	others := make([]backuptest.Party, 0, len(all)-1)
 	for _, party := range all {

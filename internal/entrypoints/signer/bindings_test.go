@@ -13,7 +13,6 @@ import (
 	secp256k1 "github.com/decred/dcrd/dcrec/secp256k1/v4"
 	"github.com/gokern/null"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/accessrule"
 	"github.com/vilna-io/vks-core/artifacts"
@@ -88,8 +87,8 @@ type guardVault struct {
 func newGuardVault(t *testing.T, removed ...int) *guardVault {
 	t.Helper()
 
-	database := pgtest.New(t, migrationsPath)
-	owner := postgres.NewHandle(database.Pool(t))
+	database := pgtest.Clone(t)
+	owner := postgres.NewHandle(database.Pool(t, pgtest.Owner, 3))
 	manager := postgres.NewManager(owner)
 	now := time.Now().UTC().Truncate(time.Millisecond)
 
@@ -254,16 +253,7 @@ func newGuardVault(t *testing.T, removed ...int) *guardVault {
 
 	// The attempt's reads go through the signer process's own bindings, under
 	// its own database role.
-	config, err := pgxpool.ParseConfig(roleDSN(t, database.DSN))
-	require.NoError(t, err)
-
-	config.MaxConns = 2
-
-	pool, err := pgxpool.NewWithConfig(t.Context(), config)
-	require.NoError(t, err)
-	t.Cleanup(pool.Close)
-
-	worker := postgres.NewHandle(pool)
+	worker := postgres.NewHandle(database.Pool(t, pgtest.Worker, 2))
 
 	live := &guardVault{
 		now: now, holders: holders, vaultID: vaultID, account: accountManifest,

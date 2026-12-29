@@ -385,7 +385,7 @@ func TestTheSwitchTakesTheAccountBeforeTheTry(t *testing.T) {
 		admitting <- outcome
 	}()
 
-	pool := party.Database.Pool(t)
+	pool := party.Database.Pool(t, pgtest.Owner, 3)
 	defer pool.Close()
 
 	deadline := time.Now().Add(30 * time.Second)

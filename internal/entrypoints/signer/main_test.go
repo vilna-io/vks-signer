@@ -11,10 +11,14 @@ import (
 	"github.com/vilna-io/vks-signer/internal/testutil/testinfra"
 )
 
+// postgresServer is this package's PostgreSQL server, which TestMain starts
+// before the tests and stops after them.
+var postgresServer = pgtest.Postgres("../../../database/postgres/migrations")
+
 // Environment mutation requires serial tests.
 
 func TestMain(m *testing.M) {
-	testinfra.Main(m, testinfra.Teardown(closeReporter), testinfra.Teardown(pgtest.Stop))
+	testinfra.Main(m, testinfra.Teardown(closeReporter), testinfra.Start(postgresServer))
 }
 
 func TestRunLoadsOnlySignerConfiguration(t *testing.T) {

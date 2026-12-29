@@ -3,7 +3,6 @@ package backuptest_test
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -31,10 +30,6 @@ import (
 //
 //nolint:exhaustive // the fixture's account names one format, so the set carries exactly its family.
 func chains() chain.Set { return chain.Set{protocol.FamilyEVM: evm.Family{}} }
-
-func migrations() string {
-	return filepath.Join("..", "..", "..", "database", "postgres", "migrations")
-}
 
 // world is three holders of a two-of-three vault and one account of it, in
 // the shape the product makes them: a first version that names seats and a
@@ -171,12 +166,9 @@ func TestTheLayoutTwoFixtureCertificatePassesFullVerification(t *testing.T) {
 // accepts it, and once stored it is the current final version of the two
 // kept holders, of the leaving holder, which gives up its seat, and of the
 // newcomer, each in a database of its own.
-//
-// The nodes are stored one after another, each in its own subtest, so the
-// test holds one database at a time.
-//
-//nolint:paralleltest // the subtests run in turn to hold one database at a time.
 func TestTheFixtureSuccessorIsFinalForEveryParty(t *testing.T) {
+	t.Parallel()
+
 	parties := backuptest.NewParties(t, 4)
 	holders, newcomer := parties[:3], parties[3]
 	live := newWorld(t, holders)
@@ -191,7 +183,9 @@ func TestTheFixtureSuccessorIsFinalForEveryParty(t *testing.T) {
 
 	for index, party := range kept {
 		t.Run(fmt.Sprintf("kept holder %d", index), func(t *testing.T) {
-			db := pgtest.New(t, migrations())
+			t.Parallel()
+
+			db := pgtest.Clone(t)
 
 			backuptest.StoreNode(t, db, party, live.version, &live.account)
 			backuptest.StoreFinalSuccessor(t, db, party, entry)
@@ -204,7 +198,9 @@ func TestTheFixtureSuccessorIsFinalForEveryParty(t *testing.T) {
 	}
 
 	t.Run("leaving holder", func(t *testing.T) {
-		db := pgtest.New(t, migrations())
+		t.Parallel()
+
+		db := pgtest.Clone(t)
 
 		backuptest.StoreNode(t, db, leaving, live.version, &live.account)
 		backuptest.StoreFinalSuccessor(t, db, leaving, entry)
@@ -215,7 +211,9 @@ func TestTheFixtureSuccessorIsFinalForEveryParty(t *testing.T) {
 	})
 
 	t.Run("newcomer", func(t *testing.T) {
-		db := pgtest.New(t, migrations())
+		t.Parallel()
+
+		db := pgtest.Clone(t)
 
 		backuptest.StoreFinalSuccessor(t, db, newcomer, entry)
 
@@ -231,9 +229,9 @@ func TestTheFixtureSuccessorIsFinalForEveryParty(t *testing.T) {
 // One seat is replaced twice in a row: the first newcomer joins and then
 // gives the seat up to the second, which joins on the whole lineage from the
 // vault's first version, and the kept holders follow both versions.
-//
-//nolint:paralleltest // the subtests run in turn to hold one database at a time.
 func TestASeatReplacedTwiceIsFinalForEveryParty(t *testing.T) {
+	t.Parallel()
+
 	parties := backuptest.NewParties(t, 5)
 	holders, first, second := parties[:3], parties[3], parties[4]
 	live := newWorld(t, holders)
@@ -251,7 +249,9 @@ func TestASeatReplacedTwiceIsFinalForEveryParty(t *testing.T) {
 	}
 
 	t.Run("kept holder", func(t *testing.T) {
-		database := pgtest.New(t, migrations())
+		t.Parallel()
+
+		database := pgtest.Clone(t)
 
 		backuptest.StoreNode(t, database, kept[0], live.version, &live.account)
 		backuptest.StoreFinalSuccessor(t, database, kept[0], middle)
@@ -264,7 +264,9 @@ func TestASeatReplacedTwiceIsFinalForEveryParty(t *testing.T) {
 	})
 
 	t.Run("first newcomer", func(t *testing.T) {
-		db := pgtest.New(t, migrations())
+		t.Parallel()
+
+		db := pgtest.Clone(t)
 
 		backuptest.StoreFinalSuccessor(t, db, first, middle)
 		backuptest.StoreFinalSuccessor(t, db, first, last)
@@ -275,7 +277,9 @@ func TestASeatReplacedTwiceIsFinalForEveryParty(t *testing.T) {
 	})
 
 	t.Run("second newcomer", func(t *testing.T) {
-		db := pgtest.New(t, migrations())
+		t.Parallel()
+
+		db := pgtest.Clone(t)
 
 		backuptest.StoreFinalSuccessor(t, db, second, last)
 
@@ -300,7 +304,7 @@ type node struct {
 func readNode(t *testing.T, db *pgtest.Database, entry artifacts.LineageEntry) node {
 	t.Helper()
 
-	handle := postgres.NewHandle(db.Pool(t))
+	handle := postgres.NewHandle(db.Pool(t, pgtest.Owner, 3))
 	vaultID := ids.VaultID(entry.Manifest.VaultID)
 	versions := postgres.NewVaultVersionRepo(handle)
 
@@ -438,11 +442,11 @@ func TestAStoredNodeOpensItsShare(t *testing.T) {
 
 	live := newWorld(t, backuptest.NewParties(t, 3))
 	self := live.parties[1]
-	db := pgtest.New(t, migrations())
+	db := pgtest.Clone(t)
 
 	backuptest.StoreNode(t, db, self, live.version, &live.account)
 
-	handle := postgres.NewHandle(db.Pool(t))
+	handle := postgres.NewHandle(db.Pool(t, pgtest.Owner, 3))
 
 	stored, found, err := postgres.NewMaterialRepo(handle).GetByAccountIDAndKeyEpoch(t.Context(), live.account.ID, 0)
 	require.NoError(t, err)

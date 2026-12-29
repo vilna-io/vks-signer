@@ -76,7 +76,7 @@ func (s *versionStore) roomForJoining(t *testing.T) bool {
 func TestUndecidedJoiningVaultsAreBounded(t *testing.T) {
 	t.Parallel()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, newTestDatabase(t))
 	minute := func(minutes int) time.Time { return store.now.Add(time.Duration(minutes) * time.Minute) }
 
 	decided := store.joiningVault(t, minute(-10))
@@ -164,7 +164,7 @@ func (s *versionStore) rejectedNewcomer(
 func TestNewcomerRejectionsAreCountedPerProposal(t *testing.T) {
 	t.Parallel()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, newTestDatabase(t))
 	old := store.now.Add(-72 * time.Hour)
 	minute := func(minutes int) time.Time { return store.now.Add(time.Duration(minutes) * time.Minute) }
 
@@ -238,7 +238,7 @@ func TestNewcomerRejectionsAreCountedPerProposal(t *testing.T) {
 func TestHeldLineagesKeepSixteen(t *testing.T) {
 	t.Parallel()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, newTestDatabase(t))
 	vaultIDs := make([]ids.VaultID, 0, vault.MaxHeldLineages+1)
 
 	for index := range vault.MaxHeldLineages + 1 {
@@ -285,7 +285,7 @@ func TestHeldLineagesKeepSixteen(t *testing.T) {
 func TestConflictCapIsEight(t *testing.T) {
 	t.Parallel()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, newTestDatabase(t))
 	parent := store.acceptedVault(t)
 	own := lineageEntry(parent.VaultID, 1, parent.VaultHash, store.now)
 
@@ -355,7 +355,7 @@ func TestConflictCapIsEight(t *testing.T) {
 func TestTheVaultMemoryReadsBackWhatEachRoleRecorded(t *testing.T) {
 	t.Parallel()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, newTestDatabase(t))
 	parent := store.acceptedVault(t)
 	offer := store.proposal(t, parent.VaultID, parent.VaultHash, 1, vault.VersionStatusRemovalOffer, store.now)
 	participant := offer.version.Manifest.Participants[0]
@@ -454,7 +454,7 @@ func TestTheVaultMemoryReadsBackWhatEachRoleRecorded(t *testing.T) {
 func TestTheRemovedParticipantsOfAVaultReadBackForASession(t *testing.T) {
 	t.Parallel()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, newTestDatabase(t))
 	parent := store.acceptedVault(t)
 	other := store.acceptedVault(t)
 	own := lineageEntry(parent.VaultID, 1, parent.VaultHash, store.now)
@@ -515,7 +515,7 @@ func TestTheRemovedParticipantsOfAVaultReadBackForASession(t *testing.T) {
 func TestTwoWritersOfTheJoiningBoundKeepIt(t *testing.T) {
 	t.Parallel()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, newTestDatabase(t))
 
 	for index := range vault.MaxUndecidedJoining - 1 {
 		store.joiningVault(t, store.now.Add(time.Duration(index)*time.Minute))
@@ -540,7 +540,7 @@ func TestTwoWritersOfTheJoiningBoundKeepIt(t *testing.T) {
 	release, first := heldUnit(t, store.worker, write(store.worker, joiningValue(store.now.Add(time.Hour))))
 	waiting := unitResult(t, second, write(second, joiningValue(store.now.Add(2*time.Hour))))
 
-	pgtest.AwaitBlockedWriters(t, store.testDB.shared, 1, 5*time.Second,
+	pgtest.AwaitBlockedWriters(t, store.testDB.clone, 1, 5*time.Second,
 		"the second writer must wait on the joining bound's lock")
 	release()
 
@@ -559,7 +559,7 @@ var errNoRoom = errors.New("no room")
 func TestTwoWritersOfTheNewcomerRejectionBoundKeepIt(t *testing.T) {
 	t.Parallel()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, newTestDatabase(t))
 	old := store.now.Add(-72 * time.Hour)
 
 	evictable := store.joiningVault(t, old)
@@ -603,7 +603,7 @@ func TestTwoWritersOfTheNewcomerRejectionBoundKeepIt(t *testing.T) {
 	release, first := heldUnit(t, store.worker, write(store.worker, rejectingA, proposalA))
 	waiting := unitResult(t, second, write(second, rejectingB, proposalB))
 
-	pgtest.AwaitBlockedWriters(t, store.testDB.shared, 1, 5*time.Second,
+	pgtest.AwaitBlockedWriters(t, store.testDB.clone, 1, 5*time.Second,
 		"the second writer must wait on the newcomer-rejection bound's lock")
 	release()
 
@@ -621,7 +621,7 @@ func TestTwoWritersOfTheNewcomerRejectionBoundKeepIt(t *testing.T) {
 func TestTwoWritersOfTheHeldLineageBoundKeepIt(t *testing.T) {
 	t.Parallel()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, newTestDatabase(t))
 
 	for index := range vault.MaxHeldLineages - 1 {
 		store.holdLineage(t, ids.VaultID(uuid.Must(uuid.NewV7())), store.now.Add(time.Duration(index)*time.Minute))
@@ -641,7 +641,7 @@ func TestTwoWritersOfTheHeldLineageBoundKeepIt(t *testing.T) {
 	release, first := heldUnit(t, store.worker, write(store.worker, store.now.Add(time.Hour)))
 	waiting := unitResult(t, second, write(second, store.now.Add(2*time.Hour)))
 
-	pgtest.AwaitBlockedWriters(t, store.testDB.shared, 1, 5*time.Second,
+	pgtest.AwaitBlockedWriters(t, store.testDB.clone, 1, 5*time.Second,
 		"the second writer must wait on the held-lineage bound's lock")
 	release()
 
@@ -655,7 +655,7 @@ func TestTwoWritersOfTheHeldLineageBoundKeepIt(t *testing.T) {
 func TestANewcomerRejectionDecidedOnceChosenIsKeptAndTheNextTried(t *testing.T) {
 	t.Parallel()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, newTestDatabase(t))
 	old := store.now.Add(-72 * time.Hour)
 
 	first := store.joiningVault(t, old)
@@ -714,7 +714,7 @@ func TestANewcomerRejectionDecidedOnceChosenIsKeptAndTheNextTried(t *testing.T) 
 func TestALockedVictimVaultIsPassedOverWithoutWaiting(t *testing.T) {
 	t.Parallel()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, newTestDatabase(t))
 	joining := make([]*vault.Vault, 0, vault.MaxUndecidedJoining)
 
 	for index := range vault.MaxUndecidedJoining {
@@ -754,7 +754,7 @@ func TestALockedVictimVaultIsPassedOverWithoutWaiting(t *testing.T) {
 func TestHeldLineagesAndConflictsOfAnotherVaultAreRefused(t *testing.T) {
 	t.Parallel()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, newTestDatabase(t))
 	parent := store.acceptedVault(t)
 	other := store.acceptedVault(t)
 	foreign := lineageEntry(other.VaultID, 1, other.VaultHash, store.now)
@@ -810,7 +810,7 @@ func TestHeldLineagesAndConflictsOfAnotherVaultAreRefused(t *testing.T) {
 func TestTheHeldLineageBoundNeverWaitsOnARowAnotherUnitHolds(t *testing.T) {
 	t.Parallel()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, newTestDatabase(t))
 	held := make([]ids.VaultID, 0, vault.MaxHeldLineages)
 
 	for index := range vault.MaxHeldLineages {
@@ -863,7 +863,7 @@ func TestTheHeldLineageBoundNeverWaitsOnARowAnotherUnitHolds(t *testing.T) {
 func TestAJoiningVaultDecidedOnceChosenIsKeptAndTheNextTried(t *testing.T) {
 	t.Parallel()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, newTestDatabase(t))
 
 	// Seventeen undecided: sixteen once the oldest is decided, so room still
 	// needs the next candidate.

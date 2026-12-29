@@ -3,341 +3,403 @@ package pgtest
 import (
 	"context"
 	"net/url"
-	"os"
-	"os/exec"
-	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
-
-	"github.com/vilna-io/vks-signer/internal/testutil/pgservertest"
 )
 
-// serverStartTimeout bounds starting the package's PostgreSQL container: an
-// image pull on a slow link is the longest legitimate wait, and a Docker
-// daemon that never answers must become a failure rather than a hang.
-const serverStartTimeout = 3 * time.Minute
+// Login is a development login a test connects as; each has its name as its
+// password (build/development-logins.sql).
+type Login string
 
-// serverStopTimeout bounds removing the container at the end of the run.
-const serverStopTimeout = 30 * time.Second
-
-// sessionVariable is the variable testcontainers-go reads its session identity
-// from. It is named here as a string so this package reads no configuration of
-// its own: it only writes.
-const sessionVariable = "TESTCONTAINERS_SESSION_ID"
-
-// shared is the one PostgreSQL server a test binary uses. It starts on the
-// first test that needs a database, so a package whose selected tests need none
-// starts no container, and Stop removes it when the binary ends.
-//
-//nolint:gochecknoglobals // one server per test binary is the unit of isolation; there is no narrower owner.
-var shared struct {
-	once   sync.Once
-	server *pgservertest.Server
-	err    error
-}
-
-// startShared starts this binary's server. It takes no *testing.T: the server
-// outlives the test that happens to ask for it first.
-func startShared() {
-	// Each test binary is its own testcontainers session and owns its reaper.
-	// Binaries of one `go test ./...` run otherwise share one session derived
-	// from the parent process, and racing to create or find that reaper fails
-	// packages for reasons that look like flakes.
-	shared.err = os.Setenv(sessionVariable, "pgtest-"+uuid.NewString())
-	if shared.err != nil {
-		return
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), serverStartTimeout)
-	defer cancel()
-
-	shared.server, shared.err = pgservertest.Start(ctx)
-}
-
-// serverDSN returns the administrator connection of this binary's server,
-// starting the server on first use. A server that cannot start fails the test:
-// a package that needs a database and cannot have one is red, never skipped.
-func serverDSN(t *testing.T) string {
-	t.Helper()
-
-	shared.once.Do(startShared)
-
-	require.NoError(t, shared.err, "starting the PostgreSQL container for this package's tests")
-
-	return shared.server.AdminURL()
-}
-
-// Stop removes the server this binary started, if any. It is the cleanup a
-// test package passes to testinfra.Main in its TestMain:
-//
-//	testinfra.Main(m, testinfra.Teardown(pgtest.Stop))
-//
-// testinfra.Main runs it after the tests and before its leak inspection, which is when
-// the container's client connections have to be closed. A stop that fails is
-// returned, and testinfra.Main turns it into a failed run.
-func Stop() error {
-	if shared.server == nil {
-		return nil
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), serverStopTimeout)
-	defer cancel()
-
-	err := shared.server.Stop(ctx)
-	if err != nil {
-		return werr.Wrapf(err, "stopping the PostgreSQL container")
-	}
-
-	return nil
-}
+// The development logins.
+const (
+	// Owner owns every test database and runs the migrations.
+	Owner Login = "signer_dev_ddl"
+	// API is the login of the API process.
+	API Login = "signer_dev_api"
+	// Worker is the login of the signer worker.
+	Worker Login = "signer_dev_worker"
+)
 
 // Database is one throwaway database and an open connection to it as its
 // owner.
+//
+// Every other connection a test opens to it comes from Fixtures, Pool, Conn,
+// DSN or AdminConn, each with the width it declares, and is charged for as
+// long as the test that asked runs, Fixtures for as long as the database
+// lives; Migrate is charged while the CLI runs. A charge counts twice: on the
+// database, whose CONNECTION LIMIT is twice the most it has had charged at
+// once, and on the lane of the test, which the server's own limit is sized
+// for. PostgreSQL refuses a login beyond the database's limit with "too many
+// connections for database", and the second half is room for backends that
+// outlive their clients for a moment, such as one whose statement was
+// cancelled.
 type Database struct {
-	AdminDSN string
-	DSN      string
-	Name     string
-	Owner    *pgx.Conn
+	Name  string
+	Owner *pgx.Conn
+
+	provider *Provider
+	creator  *testing.T
+
+	connections *connectionLimit
+
+	fixturesMu     sync.Mutex
+	fixtures       *pgxpool.Pool
+	fixturesCharge *claim
+	dropped        bool
 }
 
-// New creates a migrated throwaway database for t and drops it at cleanup.
-//
-// migrationsFromHere is the relative path from the CALLING package's directory
-// to database/postgres/migrations; a test package cannot learn its own
-// location any other way, and hard-coding one path would break the first
-// caller at a different depth.
-func New(t *testing.T, migrationsFromHere string) *Database {
+// Clone creates a copy of the migrated template for t and drops it at cleanup.
+func Clone(t *testing.T) *Database {
 	t.Helper()
 
-	// Resolve the connection before acquiring a database slot; failed tests
-	// must not consume concurrency capacity.
-	adminDSN := serverDSN(t)
+	return copyTemplate(t, templateName)
+}
 
-	acquire(t)
+// Empty creates a copy of the template without migrations for t and drops it
+// at cleanup: the database a deployment migrates, for a test of the migration
+// chain itself.
+func Empty(t *testing.T) *Database {
+	t.Helper()
+
+	return copyTemplate(t, emptyTemplateName)
+}
+
+// copyTemplate copies template under a fresh name, gives the copy the template's
+// access list, which CREATE DATABASE does not copy, and opens its owner's
+// connection. The copy and its owner connection are charged to t's lane until
+// the copy is dropped; a copy that cannot be dropped keeps its charge.
+func copyTemplate(t *testing.T, template string) *Database {
+	t.Helper()
+
+	provider := active.Load()
+	if provider == nil {
+		t.Fatal(noProviderMessage)
+	}
+
+	charge := provider.lanes.take(t, t, amounts{databases: 1, connections: ownerConnections})
+	if charge == nil {
+		return nil
+	}
 
 	name := "test_sgn_state_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	admin, err := pgx.Connect(t.Context(), adminDSN)
-	require.NoError(t, err)
-
+	quoted := pgx.Identifier{name}.Sanitize()
 	cleanupContext := context.WithoutCancel(t.Context())
-	t.Cleanup(func() { require.NoError(t, admin.Close(cleanupContext)) })
 
-	artifactPath, err := filepath.Abs(filepath.Join(migrationsFromHere, ".."))
-	require.NoError(t, err)
-	//nolint:gosec // public developer credentials in a repository-owned fixture.
-	logins, err := os.ReadFile(filepath.Join(artifactPath, "..", "..", "build", "development-logins.sql"))
-	require.NoError(t, err)
-	_, err = admin.Exec(t.Context(), string(logins))
-	require.NoError(t, err)
-	_, err = admin.Exec(t.Context(), "CREATE DATABASE "+pgx.Identifier{name}.Sanitize()+" OWNER signer_dev_ddl")
-	require.NoError(t, err)
-	t.Cleanup(func() { drop(t, cleanupContext, adminDSN, name) })
-	databaseAdminDSN := DSNFor(t, adminDSN, name)
-	setup, err := pgx.Connect(t.Context(), databaseAdminDSN)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, setup.Close(cleanupContext)) })
-	//nolint:gosec // operator policy in this same trusted repository.
-	policy, err := os.ReadFile(filepath.Join(artifactPath, "..", "..", "build", "provision-postgres.sql"))
-	require.NoError(t, err)
-	_, err = setup.Exec(t.Context(), string(policy))
-	require.NoError(t, err)
-	require.NoError(t, setup.Close(cleanupContext))
-	require.NoError(t, admin.Close(cleanupContext))
-	direct, err := url.Parse(databaseAdminDSN)
-	require.NoError(t, err)
-	direct.User = url.UserPassword("signer_dev_ddl", "signer_dev_ddl")
-	databaseDSN := direct.String()
-	Migrate(t, migrationsFromHere, databaseDSN, "up")
-	owner, err := pgx.Connect(t.Context(), databaseDSN)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, owner.Close(cleanupContext)) })
-
-	return &Database{AdminDSN: adminDSN, DSN: databaseDSN, Name: name, Owner: owner}
-}
-
-// The bounds that keep a fully parallel package inside its PostgreSQL
-// server's client limit.
-//
-// Each test binary runs its own server (startShared), so the ceiling is that
-// server's max_connections, which pgservertest.MaxConnections sets, and the
-// tests of one package run at once inside it. Without a bound the suite does
-// not fail on any test's own logic — it fails on "sorry, too many clients
-// already", which looks like a flake and is not one.
-//
-// A slot is held by a test, not by a database: a test of several nodes, each
-// with a database of its own, holds all of them under its one slot, since a
-// test needing more databases than there are slots would otherwise wait for
-// itself. The ceiling is therefore concurrentTests × maxTestDatabases ×
-// databaseConnections, where databaseConnections is what one database's
-// fixtures hold at once: the owner connection, one Pool of
-// maxTestConnections and one pool of a login role of at most four
-// connections. A test that opens more pools over one database spends the
-// headroom pgservertest.MaxConnections leaves above that product.
-const (
-	concurrentTests     = 3
-	maxTestDatabases    = 8
-	maxTestConnections  = 3
-	databaseConnections = 1 + maxTestConnections + 4
-)
-
-// The server's limit must hold the product above.
-var _ = [pgservertest.MaxConnections - concurrentTests*maxTestDatabases*databaseConnections]struct{}{}
-
-// slots bounds how many tests of one package hold throwaway databases at a
-// time.
-//
-// A slot is taken by the first New of a test and given back when that test
-// ends, which for a test with subtests is after its last subtest ends. A
-// test that holds a database therefore runs its subtests in sequence: a
-// parallel subtest waits for the testing package's parallel limit, which
-// tests waiting here for a slot can fill, while its parent keeps its slot,
-// and once every slot is held by such a parent no test moves again. A
-// subtest that creates a database takes a slot of its own, so it belongs to
-// a parent that holds none, or it is a test of its own.
-//
-//nolint:gochecknoglobals // a package-wide resource bound has no other home.
-var slots = make(chan struct{}, concurrentTests)
-
-// holders are the tests that hold a slot now, with how many databases each
-// holds under it.
-//
-//nolint:gochecknoglobals // the slots' owners live as long as the slots.
-var holders = struct {
-	sync.Mutex
-
-	tests map[*testing.T]int
-}{Mutex: sync.Mutex{}, tests: map[*testing.T]int{}}
-
-// acquire takes a slot for t, unless t holds one already, and releases it
-// when the test ends. A test that asks for more than maxTestDatabases
-// databases fails rather than take the server's clients from the others.
-func acquire(t *testing.T) {
-	t.Helper()
-
-	holders.Lock()
-	held, holding := holders.tests[t]
-
-	if holding {
-		holders.tests[t] = held + 1
+	_, err := provider.admin.Exec(t.Context(), "CREATE DATABASE "+quoted+
+		" TEMPLATE "+pgx.Identifier{template}.Sanitize()+" OWNER "+pgx.Identifier{string(Owner)}.Sanitize()+
+		" CONNECTION LIMIT "+strconv.Itoa(headroom*ownerConnections))
+	if err != nil {
+		charge.release()
+		t.Fatalf("pgtest: creating a copy of %s: %v", template, err)
 	}
-	holders.Unlock()
 
-	if holding {
-		if held+1 > maxTestDatabases {
-			t.Fatalf("a test holds at most %d throwaway databases; this one asked for more", maxTestDatabases)
+	t.Cleanup(func() {
+		_, dropErr := provider.admin.Exec(cleanupContext, "DROP DATABASE "+quoted+" WITH (FORCE)")
+		if dropErr != nil {
+			charge.keep()
+			t.Errorf("pgtest: dropping %s, whose charge it keeps: %v", name, dropErr)
+
+			return
 		}
 
+		charge.end()
+	})
+
+	_, err = provider.admin.Exec(t.Context(), grantsSQL(name, provider.grants[template]))
+	require.NoError(t, err)
+
+	database := &Database{
+		Name: name, Owner: nil, provider: provider, creator: t,
+		connections: &connectionLimit{
+			name: name, admin: provider.admin,
+			mu: sync.Mutex{}, charged: ownerConnections, limit: headroom * ownerConnections,
+		},
+		fixturesMu: sync.Mutex{}, fixtures: nil, fixturesCharge: nil, dropped: false,
+	}
+	t.Cleanup(database.closeFixtures)
+
+	database.Owner, err = pgx.Connect(t.Context(), database.url(Owner).String())
+	require.NoError(t, err)
+
+	owner := database.Owner
+	t.Cleanup(func() { require.NoError(t, owner.Close(cleanupContext)) })
+
+	return database
+}
+
+// Migrate runs one migrate command against the database as its owner. A test
+// ABOUT a migration uses it to step back and forward again, which is the only
+// way to observe a migration's effect on rows that were there before it ran.
+func (d *Database) Migrate(t *testing.T, args ...string) {
+	t.Helper()
+
+	charge := d.hold(t, t, 1)
+	if charge == nil {
 		return
 	}
 
-	select {
-	case slots <- struct{}{}:
-	case <-t.Context().Done():
-		t.Fatal("waiting for a throwaway database slot")
-	}
+	defer func() {
+		d.connections.release(1)
+		charge.release()
+	}()
 
-	holders.Lock()
-	holders.tests[t] = 1
-	holders.Unlock()
-
-	t.Cleanup(func() {
-		holders.Lock()
-		delete(holders.tests, t)
-		holders.Unlock()
-
-		<-slots
-	})
+	output, err := runMigrate(t.Context(), d.provider.migrations, d.url(Owner).String(), args...)
+	require.NoError(t, err, "running signer migrations %v:\n%s", args, output)
 }
 
-// Pool opens a connection pool over the throwaway database and closes it at
-// cleanup.
-//
-// A pool rather than the single owner connection: a test about two callers
-// racing each other needs two connections, and everything sharing one *pgx.Conn
-// is serialized by the wire protocol before it ever reaches PostgreSQL.
-func (d *Database) Pool(t *testing.T) *pgxpool.Pool {
+// Fixtures is the database's one pool for building a test's initial state:
+// fixtureConnections connections as the owner. The first call opens it,
+// whichever test or subtest makes it, and charges it to the test that created
+// the database; it stays open until the database is dropped, so a helper that
+// gets it with a subtest's t leaves it open for the rest of the test, and
+// every call answers the same pool. Helpers may call it at once from several
+// goroutines. A call after the database was dropped fails.
+func (d *Database) Fixtures(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 
-	config, err := pgxpool.ParseConfig(d.DSN)
+	d.fixturesMu.Lock()
+	defer d.fixturesMu.Unlock()
+
+	if d.dropped {
+		d.provider.lanes.refuse(t, "pgtest: "+d.Name+" is dropped; its Fixtures pool was closed with it")
+
+		return nil
+	}
+
+	if d.fixtures != nil {
+		return d.fixtures
+	}
+
+	config, err := pgxpool.ParseConfig(d.poolURL(Owner, fixtureConnections))
 	require.NoError(t, err)
 
-	// A throwaway database needs a handful of connections, not one per CPU.
-	//
-	// pgx sizes a pool by NumCPU, which is right for a service and wrong here:
-	// the suite runs every package's live tests at once, so the default
-	// multiplies by however many throwaway databases exist at that moment and
-	// the SERVER runs out of clients long before any single test does. Three
-	// is above what the widest test needs — the ones about two callers racing
-	// each other need two.
-	config.MaxConns = maxTestConnections
+	pool, err := pgxpool.NewWithConfig(context.WithoutCancel(t.Context()), config)
+	require.NoError(t, err)
+
+	// A refused charge returns nil, and a failed limit change ends the test
+	// inside hold; either way the pool is closed on the way out.
+	defer func() {
+		if d.fixtures != pool {
+			pool.Close()
+		}
+	}()
+
+	charge := d.hold(t, d.creator, fixtureConnections)
+	if charge == nil {
+		return nil
+	}
+
+	d.fixtures = pool
+	d.fixturesCharge = charge
+
+	return d.fixtures
+}
+
+// Pool opens a pool of at most conns connections as login and closes it at
+// cleanup. A test about two callers racing each other needs two connections:
+// everything sharing one *pgx.Conn is serialized by the wire protocol before
+// it reaches PostgreSQL.
+func (d *Database) Pool(t *testing.T, login Login, conns int32) *pgxpool.Pool {
+	t.Helper()
+
+	config, err := pgxpool.ParseConfig(d.DSN(t, login, conns))
+	require.NoError(t, err)
 
 	pool, err := pgxpool.NewWithConfig(t.Context(), config)
 	require.NoError(t, err)
-
 	t.Cleanup(pool.Close)
 
 	return pool
 }
 
-// DSNFor rewrites a DSN to name another database on the same server.
-func DSNFor(t *testing.T, adminDSN, database string) string {
+// Conn opens one connection as login and closes it at cleanup.
+func (d *Database) Conn(t *testing.T, login Login) *pgx.Conn {
 	t.Helper()
 
-	dsn, err := url.Parse(adminDSN)
-	require.NoError(t, err)
-	dsn.Path = "/" + database
-	query := dsn.Query()
-	query.Set("default_query_exec_mode", "exec")
-	dsn.RawQuery = query.Encode()
+	if !d.charge(t, 1) {
+		return nil
+	}
 
-	return dsn.String()
+	return connect(t, d.url(login).String())
 }
 
-// Migrate runs one migrate command against an existing database. New uses it
-// to bring a fresh throwaway database up; a test ABOUT a migration uses it to
-// step back and forward again, which is the only way to observe a migration's
-// effect on rows that were there before it ran.
-func Migrate(t *testing.T, migrationsFromHere, databaseDSN string, args ...string) {
+// DSN is the URL of the database for login, for code under test that opens
+// its own pool. It carries pool_max_conns=conns, which pgxpool reads as the
+// pool's width, and default_query_exec_mode=exec; conns stay charged until t
+// ends. It is a pgxpool address only: pgx.Connect would send pool_max_conns
+// to the server, which refuses it as an unknown setting.
+func (d *Database) DSN(t *testing.T, login Login, conns int32) string {
 	t.Helper()
 
-	migrationsPath, err := filepath.Abs(migrationsFromHere)
-	require.NoError(t, err)
+	if conns < 1 {
+		t.Fatalf("pgtest: a DSN of %s declares %d connections; it needs at least one", d.Name, conns)
+	}
 
-	// The migration tool uses lib/pq, not pgx's runtime configuration dialect.
-	direct, err := url.Parse(databaseDSN)
-	require.NoError(t, err)
-	query := direct.Query()
-	query.Del("default_query_exec_mode")
-	direct.RawQuery = query.Encode()
+	if !d.charge(t, conns) {
+		return ""
+	}
 
-	//nolint:gosec // the path is this repository's own, the DSN is one this package built, and the arguments are literals its callers write.
-	cmd := exec.CommandContext(t.Context(), "migrate",
-		append([]string{"-path", migrationsPath, "-database", direct.String()}, args...)...)
-
-	output, err := cmd.CombinedOutput()
-	require.NoError(t, err, "running signer migrations %v:\n%s", args, output)
+	return d.poolURL(login, conns)
 }
 
-// drop removes the throwaway database. The context comes second because it is
-// a cleanup context: t.Context is already cancelled by the time this runs.
-//
-//nolint:revive // context-as-argument, for the reason above.
-func drop(t *testing.T, ctx context.Context, adminDSN, name string) {
+// AdminConn opens one connection as the server's superuser to this database
+// and closes it at cleanup, for a test that reads or does what only a
+// superuser may. CONNECTION LIMIT does not bind a superuser; the connection is
+// charged all the same.
+func (d *Database) AdminConn(t *testing.T) *pgx.Conn {
 	t.Helper()
 
-	cleanup, err := pgx.Connect(ctx, adminDSN)
+	if !d.charge(t, 1) {
+		return nil
+	}
+
+	dsn := d.url(Owner)
+	dsn.User = d.provider.serverURL.User
+
+	return connect(t, dsn.String())
+}
+
+// connect opens one connection and closes it at cleanup.
+func connect(t *testing.T, dsn string) *pgx.Conn {
+	t.Helper()
+
+	conn, err := pgx.Connect(t.Context(), dsn)
 	require.NoError(t, err)
 
-	defer func() { require.NoError(t, cleanup.Close(ctx)) }()
+	cleanupContext := context.WithoutCancel(t.Context())
+	t.Cleanup(func() { require.NoError(t, conn.Close(cleanupContext)) })
 
-	_, err = cleanup.Exec(ctx, "DROP DATABASE "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)")
-	require.NoError(t, err)
+	return conn
+}
+
+// closeFixtures closes the Fixtures pool, if a test opened it, stops counting
+// it and makes every later call fail.
+func (d *Database) closeFixtures() {
+	d.fixturesMu.Lock()
+	defer d.fixturesMu.Unlock()
+
+	d.dropped = true
+
+	if d.fixtures == nil {
+		return
+	}
+
+	d.fixtures.Close()
+	d.connections.release(fixtureConnections)
+	d.fixturesCharge.end()
+}
+
+// poolURL is the database's URL for login with pool_max_conns=conns.
+func (d *Database) poolURL(login Login, conns int32) string {
+	return poolURL(d.url(login), conns)
+}
+
+// url is the database's URL for login.
+func (d *Database) url(login Login) *url.URL {
+	return d.provider.databaseURL(d.Name, login)
+}
+
+// noProviderMessage is what a test asking for a database is told when no
+// provider of its binary is started.
+const noProviderMessage = "pgtest: no PostgreSQL provider is started in this test binary; " +
+	"declare one with pgtest.Postgres and start it in TestMain with testinfra.Start"
+
+// The charge a database starts with and the width of its Fixtures pool.
+const (
+	ownerConnections   = 1
+	fixtureConnections = 3
+)
+
+// charge counts conns more connections on the database, and on t's lane,
+// until t ends. It reports false after it failed t.
+func (d *Database) charge(t *testing.T, conns int32) bool {
+	t.Helper()
+
+	charge := d.hold(t, t, conns)
+	if charge == nil {
+		return false
+	}
+
+	t.Cleanup(func() {
+		d.connections.release(conns)
+		charge.end()
+	})
+
+	return true
+}
+
+// hold counts conns more connections that t asks for on the lane of owner and
+// on the database, raising the database's CONNECTION LIMIT before any of them
+// opens. It returns nil after it failed t.
+func (d *Database) hold(t, owner *testing.T, conns int32) *claim {
+	t.Helper()
+
+	charge := d.provider.lanes.take(t, owner, amounts{databases: 0, connections: int(conns)})
+	if charge == nil {
+		return nil
+	}
+
+	err := d.connections.reserve(t.Context(), conns)
+	if err != nil {
+		charge.release()
+		t.Fatalf("pgtest: %v", err)
+	}
+
+	return charge
+}
+
+// connectionLimit is what a database is charged and the CONNECTION LIMIT it
+// has, for a copy and for the shared database alike. The limit is twice the
+// most that has been charged at once and is never lowered: PostgreSQL counts
+// the backends of connections just closed against the limit until they have
+// exited, so a lower limit could refuse a test's next login while they leave.
+type connectionLimit struct {
+	name  string
+	admin *pgxpool.Pool
+
+	mu      sync.Mutex
+	charged int32
+	limit   int32
+}
+
+// reserve counts conns more connections on the database and raises its
+// CONNECTION LIMIT to twice the new count if that is above the limit it has.
+// A failed raise leaves the count as it was.
+func (c *connectionLimit) reserve(ctx context.Context, conns int32) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if headroom*(c.charged+conns) > c.limit {
+		limit := headroom * (c.charged + conns)
+
+		_, err := c.admin.Exec(ctx,
+			"ALTER DATABASE "+pgx.Identifier{c.name}.Sanitize()+" CONNECTION LIMIT "+strconv.Itoa(int(limit)))
+		if err != nil {
+			return werr.Wrapf(err, "raise the connection limit of %s", c.name)
+		}
+
+		c.limit = limit
+	}
+
+	c.charged += conns
+
+	return nil
+}
+
+// release stops counting conns connections on the database; the limit stays
+// (connectionLimit).
+func (c *connectionLimit) release(conns int32) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	c.charged -= conns
 }

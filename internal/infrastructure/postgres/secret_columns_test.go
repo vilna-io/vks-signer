@@ -77,7 +77,7 @@ func TestIdentityRepo_InsertFailureCarriesNoSecret(t *testing.T) {
 func TestMaterialRepo_InsertFailureCarriesNoSecret(t *testing.T) {
 	t.Parallel()
 
-	testDB := newTestDatabase(t)
+	testDB := newTestDatabaseOnShared(t)
 	database := postgres.NewHandle(testDB.owner)
 	_, owner := repositoryTestSeededAccount(t, database)
 
@@ -180,8 +180,10 @@ func TestRPCSourceRepo_ReplaceFailureCarriesNoCiphertext(t *testing.T) {
 func TestTheAPIRoleCannotReadSealedKeysOrCopyBytes(t *testing.T) {
 	t.Parallel()
 
-	fixture := newBackupFixture(t)
+	fixture := newBackupFixture(t, newTestDatabaseOnShared(t))
 
+	// Every statement reads no row (WHERE false): the grants are checked before
+	// a predicate matters, and the shared tables hold other tests' rows.
 	for _, tc := range []struct {
 		table, column string
 	}{
@@ -192,20 +194,20 @@ func TestTheAPIRoleCannotReadSealedKeysOrCopyBytes(t *testing.T) {
 		{"backup_rounds", "own_copy_canonical"},
 	} {
 		t.Run(tc.table+"."+tc.column, func(t *testing.T) {
-			_, err := fixture.api.Exec(t.Context(), `SELECT `+tc.column+` FROM `+tc.table)
+			_, err := fixture.api.Exec(t.Context(), `SELECT `+tc.column+` FROM `+tc.table+` WHERE false`)
 			require.Equal(t, "42501", postgresCode(t, err))
 
-			_, err = fixture.signer.Exec(t.Context(), `SELECT `+tc.column+` FROM `+tc.table)
+			_, err = fixture.signer.Exec(t.Context(), `SELECT `+tc.column+` FROM `+tc.table+` WHERE false`)
 			require.NoError(t, err, "the signer process reads what it stores")
 		})
 	}
 
 	for _, statement := range []string{
-		`SELECT vault_id, issue, public_key, created_at FROM recovery_keys`,
-		`SELECT vault_id, signer_id, issue, held_issues FROM recovery_keys_seen`,
+		`SELECT vault_id, issue, public_key, created_at FROM recovery_keys WHERE false`,
+		`SELECT vault_id, signer_id, issue, held_issues FROM recovery_keys_seen WHERE false`,
 		`SELECT account_id, round_id, vault_id, vault_hash, key_set_hash, certificate_hash, certificate_file, state
-			FROM backup_rounds`,
-		`SELECT account_id, round_id, seat, signer_id, backup_hash FROM backup_copies`,
+			FROM backup_rounds WHERE false`,
+		`SELECT account_id, round_id, seat, signer_id, backup_hash FROM backup_copies WHERE false`,
 	} {
 		_, err := fixture.api.Exec(t.Context(), statement)
 		require.NoError(t, err, statement)

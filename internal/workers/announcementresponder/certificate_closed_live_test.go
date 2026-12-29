@@ -2,7 +2,6 @@ package announcementresponder_test
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 
 	"github.com/gokern/null"
@@ -26,8 +25,8 @@ func TestDelayedDraftCertificateForClosedAccountIsRefusedWithoutAcceptance(t *te
 	t.Parallel()
 
 	sample := newFixture(t)
-	database := pgtest.New(t, filepath.Join("..", "..", "..", "database", "postgres", "migrations"))
-	handle := postgres.NewHandle(database.Pool(t))
+	database := pgtest.Clone(t)
+	handle := postgres.NewHandle(database.Pool(t, pgtest.Owner, 3))
 	manager := postgres.NewManager(handle)
 	accounts := postgres.NewAccountRepo(handle)
 	vaults := postgres.NewVaultRepo(handle)

@@ -47,12 +47,11 @@ type versionStore struct {
 	now time.Time
 }
 
-func newVersionStore(t *testing.T) *versionStore {
+func newVersionStore(t *testing.T, testDB *testDatabase) *versionStore {
 	t.Helper()
 
-	testDB := newTestDatabase(t)
-	worker := postgres.NewHandle(connectAsRole(t, testDB.adminDSN, testDB.name, signerRole))
-	api := postgres.NewHandle(connectAsRole(t, testDB.adminDSN, testDB.name, apiRole))
+	worker := postgres.NewHandle(connectAsRole(t, testDB, signerRole))
+	api := postgres.NewHandle(connectAsRole(t, testDB, apiRole))
 
 	return &versionStore{
 		testDB: testDB, owner: testDB.owner,
@@ -466,6 +465,18 @@ func (s *versionStore) requireGone(t *testing.T, rows ...stored) {
 	}
 }
 
+// uuidArray is values as the text array a statement casts to uuid[]: the
+// exec query mode sends a parameter in the text form of its Go type, and pgx
+// has none for []uuid.UUID.
+func uuidArray(values ...uuid.UUID) []string {
+	texts := make([]string, 0, len(values))
+	for _, id := range values {
+		texts = append(texts, id.String())
+	}
+
+	return texts
+}
+
 func (s *versionStore) countRows(t *testing.T, statement string, arguments ...any) int {
 	t.Helper()
 
@@ -483,7 +494,7 @@ func (s *versionStore) countRows(t *testing.T, statement string, arguments ...an
 func TestTheResolverReadsVersionZeroFromTheVaultRow(t *testing.T) {
 	t.Parallel()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, newTestDatabaseOnShared(t))
 	accepted := store.acceptedVault(t)
 	invited := store.invitedVault(t)
 	joining := store.joiningVault(t, store.now)
@@ -540,7 +551,7 @@ func TestTheResolverReadsVersionZeroFromTheVaultRow(t *testing.T) {
 		return nil
 	})
 
-	_, found, err := store.apiVersions.VersionByHash(t.Context(), hashOf("never stored"))
+	_, found, err := store.apiVersions.VersionByHash(t.Context(), randomHash(t))
 	require.NoError(t, err)
 	require.False(t, found)
 }
@@ -551,7 +562,7 @@ func TestTheResolverReadsVersionZeroFromTheVaultRow(t *testing.T) {
 func TestTheResolverReadsALaterVersion(t *testing.T) {
 	t.Parallel()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, newTestDatabaseOnShared(t))
 	parent := store.acceptedVault(t)
 	final := store.proposal(t, parent.VaultID, parent.VaultHash, 1, vault.VersionStatusFinal, store.now)
 
@@ -606,7 +617,7 @@ func TestTheResolverReadsALaterVersion(t *testing.T) {
 func TestUndecidedVersionsAreBoundedPerPredecessor(t *testing.T) {
 	t.Parallel()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, newTestDatabaseOnShared(t))
 	parent := store.acceptedVault(t)
 	other := hashOf("another previous version")
 
@@ -641,7 +652,7 @@ func TestUndecidedVersionsAreBoundedPerPredecessor(t *testing.T) {
 func TestEvictionSkipsDecidedFinalAndReferencedRows(t *testing.T) {
 	t.Parallel()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, newTestDatabaseOnShared(t))
 	parent := store.acceptedVault(t)
 	previous := parent.VaultHash
 	minute := func(minutes int) time.Time { return store.now.Add(time.Duration(minutes) * time.Minute) }
@@ -708,7 +719,7 @@ func TestEvictionSkipsDecidedFinalAndReferencedRows(t *testing.T) {
 func TestAPopulationPastTheBoundIsBroughtBelowItInOneCall(t *testing.T) {
 	t.Parallel()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, newTestDatabaseOnShared(t))
 	parent := store.acceptedVault(t)
 	previous := parent.VaultHash
 
@@ -734,7 +745,7 @@ func TestAPopulationPastTheBoundIsBroughtBelowItInOneCall(t *testing.T) {
 func TestAFinalOrWithdrawnVersionDoesNotMove(t *testing.T) {
 	t.Parallel()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, newTestDatabaseOnShared(t))
 	parent := store.acceptedVault(t)
 	final := store.proposal(t, parent.VaultID, parent.VaultHash, 1, vault.VersionStatusFinal, store.now)
 	withdrawn := store.proposal(t, parent.VaultID, parent.VaultHash, 1, vault.VersionStatusWithdrawn, store.now)
@@ -771,7 +782,7 @@ func TestAFinalOrWithdrawnVersionDoesNotMove(t *testing.T) {
 func TestAVersionAndItsInvitationMoveOnlyUnderTheirOwnVault(t *testing.T) {
 	t.Parallel()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, newTestDatabaseOnShared(t))
 	parent := store.acceptedVault(t)
 	other := store.acceptedVault(t)
 	pending := store.proposal(t, parent.VaultID, parent.VaultHash, 1, vault.VersionStatusPending, store.now)
@@ -824,7 +835,7 @@ func TestAVersionAndItsInvitationMoveOnlyUnderTheirOwnVault(t *testing.T) {
 func TestAnInvitationReceivedAtItsDeadlineIsStoredOpen(t *testing.T) {
 	t.Parallel()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, newTestDatabaseOnShared(t))
 	parent := store.acceptedVault(t)
 
 	for index, lateBy := range []time.Duration{0, time.Second} {
@@ -869,7 +880,7 @@ func TestAnInvitationReceivedAtItsDeadlineIsStoredOpen(t *testing.T) {
 func TestNodeRejectedRowsDoNotCountTowardTheUndecidedBound(t *testing.T) {
 	t.Parallel()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, newTestDatabaseOnShared(t))
 	parent := store.acceptedVault(t)
 	previous := parent.VaultHash
 
@@ -923,7 +934,7 @@ func TestOwnRejectionSlotsAreBoundedPerPredecessor(t *testing.T) {
 
 	const tick = time.Microsecond
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, newTestDatabaseOnShared(t))
 	parent := store.acceptedVault(t)
 	previous := parent.VaultHash
 	base := store.now
@@ -997,7 +1008,7 @@ func TestANodeRejectedRowInsideItsMarginIsNeverEvicted(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			store := newVersionStore(t)
+			store := newVersionStore(t, newTestDatabaseOnShared(t))
 			parent := store.acceptedVault(t)
 			previous := parent.VaultHash
 
@@ -1029,7 +1040,7 @@ func TestANodeRejectedRowInsideItsMarginIsNeverEvicted(t *testing.T) {
 func TestTwoWritersOnOnePredecessorKeepTheBound(t *testing.T) {
 	t.Parallel()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, newTestDatabase(t))
 	parent := store.acceptedVault(t)
 	previous := parent.VaultHash
 
@@ -1067,7 +1078,7 @@ func TestTwoWritersOnOnePredecessorKeepTheBound(t *testing.T) {
 	release, first := heldUnit(t, store.worker, write(store.worker, store.now.Add(time.Hour)))
 	waiting := unitResult(t, second, write(second, store.now.Add(2*time.Hour)))
 
-	pgtest.AwaitRowLockWaiters(t, store.testDB.shared, 1, 5*time.Second,
+	pgtest.AwaitRowLockWaiters(t, store.testDB.clone, 1, 5*time.Second,
 		"the second writer must wait on the vault lock the first holds")
 	release()
 
@@ -1083,7 +1094,7 @@ func TestTwoWritersOnOnePredecessorKeepTheBound(t *testing.T) {
 func (s *versionStore) secondWorker(t *testing.T) postgres.Handle {
 	t.Helper()
 
-	return postgres.NewHandle(connectAsRole(t, s.testDB.adminDSN, s.testDB.name, signerRole))
+	return postgres.NewHandle(connectAsRole(t, s.testDB, signerRole))
 }
 
 // What the decoders read was stored from a hub's input: a row they do not
@@ -1103,7 +1114,7 @@ func TestAStoredVersionThatIsNotItsManifestIsAStorageFailure(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			store := newVersionStore(t)
+			store := newVersionStore(t, newTestDatabaseOnShared(t))
 			parent := store.acceptedVault(t)
 			row := store.proposal(t, parent.VaultID, parent.VaultHash, 1, vault.VersionStatusPending, store.now)
 
@@ -1188,7 +1199,7 @@ func (s *versionStore) newcomerProposal(
 func TestProvisionalRowsAreReusedAcrossProposals(t *testing.T) {
 	t.Parallel()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, newTestDatabaseOnShared(t))
 	joining := store.joiningVault(t, store.now)
 	first := lineageEntry(joining.VaultID, 1, joining.VaultHash, store.now)
 	second := lineageEntry(joining.VaultID, 2, first.Manifest.Hash(), store.now)
@@ -1266,7 +1277,7 @@ func TestProvisionalRowsAreReusedAcrossProposals(t *testing.T) {
 func TestALineageEntryStoredAsAProposalIsNotOverwritten(t *testing.T) {
 	t.Parallel()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, newTestDatabaseOnShared(t))
 	joining := store.joiningVault(t, store.now)
 	proposal := store.newcomerProposal(t, joining, nil, store.now)
 	asEntry := artifacts.LineageEntry{Manifest: proposal.version.Manifest, Acceptances: nil}
@@ -1294,7 +1305,7 @@ func TestALineageEntryStoredAsAProposalIsNotOverwritten(t *testing.T) {
 func TestReplaceJoiningRootRefusedOnceDecided(t *testing.T) {
 	t.Parallel()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, newTestDatabaseOnShared(t))
 	joining := store.joiningVault(t, store.now)
 	entry := lineageEntry(joining.VaultID, 1, joining.VaultHash, store.now)
 	proposal := store.newcomerProposal(t, joining, []artifacts.LineageEntry{entry}, store.now)
@@ -1332,7 +1343,7 @@ func TestReplaceJoiningRootRefusedOnceDecided(t *testing.T) {
 func TestAdvanceFinalMovesOnlyFromThePreviousSequence(t *testing.T) {
 	t.Parallel()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, newTestDatabaseOnShared(t))
 	parent := store.acceptedVault(t)
 	joining := store.joiningVault(t, store.now)
 
@@ -1369,7 +1380,7 @@ func TestAdvanceFinalMovesOnlyFromThePreviousSequence(t *testing.T) {
 func TestJoinChainMovesOnlyAJoiningVault(t *testing.T) {
 	t.Parallel()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, newTestDatabaseOnShared(t))
 	joining := store.joiningVault(t, store.now)
 	parent := store.acceptedVault(t)
 
@@ -1500,7 +1511,7 @@ func invitationIDs(rows []vault.InvitationRow) []ids.InvitationID {
 func TestTheInvitationListSpansBothKindsWithOneSortAndFilter(t *testing.T) {
 	t.Parallel()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, newTestDatabase(t))
 	minute := func(minutes int) time.Time { return store.now.Add(time.Duration(minutes) * time.Minute) }
 
 	invited := store.invitedVault(t)
@@ -1656,7 +1667,7 @@ func TestTheInvitationListSpansBothKindsWithOneSortAndFilter(t *testing.T) {
 func TestAnInvitationTheNodeCanNoLongerTakeIsShownWithdrawn(t *testing.T) {
 	t.Parallel()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, newTestDatabase(t))
 	minute := func(minutes int) time.Time { return store.now.Add(time.Duration(minutes) * time.Minute) }
 
 	moved := store.acceptedVault(t)
@@ -1740,7 +1751,7 @@ func TestAnInvitationTheNodeCanNoLongerTakeIsShownWithdrawn(t *testing.T) {
 func TestTheInvitationListNarrowsToAnInvitationAVaultAndAKind(t *testing.T) {
 	t.Parallel()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, newTestDatabaseOnShared(t))
 
 	accepted := store.acceptedVault(t)
 	pending := store.proposal(t, accepted.VaultID, accepted.VaultHash, 1, vault.VersionStatusPending, store.now)
@@ -1790,7 +1801,7 @@ func TestTheInvitationListNarrowsToAnInvitationAVaultAndAKind(t *testing.T) {
 func TestDueInvitationsSkipRestoredAndReplacedVaults(t *testing.T) {
 	t.Parallel()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, newTestDatabase(t))
 	joining := store.joiningVault(t, store.now)
 	member := store.acceptedVault(t)
 	replaced := store.acceptedVault(t)
@@ -1888,7 +1899,7 @@ func invitationIDsOf(invitations []vault.Invitation) []ids.InvitationID {
 func TestAJoiningRootIsKeptWhileARejectionOnItIsRemembered(t *testing.T) {
 	t.Parallel()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, newTestDatabaseOnShared(t))
 	joining := store.joiningVault(t, store.now)
 	entry := lineageEntry(joining.VaultID, 1, joining.VaultHash, store.now)
 	rejected := store.newcomerProposal(t, joining, []artifacts.LineageEntry{entry}, store.now)
@@ -2075,7 +2086,7 @@ func (s *versionStore) storedRootEntry(t *testing.T, vaultID ids.VaultID) []byte
 func TestSetRootEntryStoresAVerifiedRoot(t *testing.T) {
 	t.Parallel()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, newTestDatabaseOnShared(t))
 	root := newSeatedRoot(t, uuid.Must(uuid.NewV7()), store.now.Add(-time.Hour))
 	accepted := store.acceptedVaultOf(t, root.manifest)
 	require.Nil(t, accepted.RootEntry, "an accepted vault holds no acceptances before a lineage brings them")
@@ -2096,7 +2107,7 @@ func TestSetRootEntryStoresAVerifiedRoot(t *testing.T) {
 func TestSetRootEntryWritesOnlyInAVaultTheNodeTakesPartIn(t *testing.T) {
 	t.Parallel()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, newTestDatabaseOnShared(t))
 
 	for _, state := range []vault.State{vault.StateInvited, vault.StateRejected, vault.StateExpired} {
 		root := newSeatedRoot(t, uuid.Must(uuid.NewV7()), store.now.Add(-time.Hour))
@@ -2120,7 +2131,7 @@ func TestSetRootEntryWritesOnlyInAVaultTheNodeTakesPartIn(t *testing.T) {
 func TestASecondRootEntryIsIgnored(t *testing.T) {
 	t.Parallel()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, newTestDatabaseOnShared(t))
 	root := newSeatedRoot(t, uuid.Must(uuid.NewV7()), store.now.Add(-time.Hour))
 	accepted := store.acceptedVaultOf(t, root.manifest)
 
@@ -2140,7 +2151,7 @@ func TestASecondRootEntryIsIgnored(t *testing.T) {
 func TestSetRootEntryRefusesAnotherRoot(t *testing.T) {
 	t.Parallel()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, newTestDatabaseOnShared(t))
 	vaultID := uuid.Must(uuid.NewV7())
 	root := newSeatedRoot(t, vaultID, store.now.Add(-time.Hour))
 	accepted := store.acceptedVaultOf(t, root.manifest)
@@ -2165,8 +2176,9 @@ func TestSetRootEntryRefusesAnotherRoot(t *testing.T) {
 func TestARowWithTheRootEntryOfAnotherVaultIsRefused(t *testing.T) {
 	t.Parallel()
 
-	store := newVersionStore(t)
-	entry := newSeatedRoot(t, uuid.Must(uuid.NewV7()), store.now.Add(-time.Hour)).entry(t, store.now)
+	store := newVersionStore(t, newTestDatabaseOnShared(t))
+	rootVault := uuid.Must(uuid.NewV7())
+	entry := newSeatedRoot(t, rootVault, store.now.Add(-time.Hour)).entry(t, store.now)
 
 	row := vault.NewJoining(entry, store.now)
 	row.VaultID = ids.VaultID(uuid.Must(uuid.NewV7()))
@@ -2180,7 +2192,8 @@ func TestARowWithTheRootEntryOfAnotherVaultIsRefused(t *testing.T) {
 
 	var rows int
 
-	require.NoError(t, store.owner.QueryRow(t.Context(), "SELECT count(*) FROM vaults").Scan(&rows))
+	require.NoError(t, store.owner.QueryRow(t.Context(), "SELECT count(*) FROM vaults WHERE vault_id = ANY($1::uuid[])",
+		uuidArray(rootVault, row.VaultID.UUID())).Scan(&rows))
 	require.Zero(t, rows, "a vault row was stored")
 }
 
@@ -2190,7 +2203,7 @@ func TestARowWithTheRootEntryOfAnotherVaultIsRefused(t *testing.T) {
 func TestAJoiningRowKeepsTheEntryOfItsRoot(t *testing.T) {
 	t.Parallel()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, newTestDatabaseOnShared(t))
 	vaultID := uuid.Must(uuid.NewV7())
 	root := newSeatedRoot(t, vaultID, store.now.Add(-time.Hour))
 	entry := root.entry(t, store.now)

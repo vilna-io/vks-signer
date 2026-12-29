@@ -21,10 +21,10 @@ import (
 //
 //nolint:paralleltest // t.Setenv mutates the process environment; these tests stay serial.
 func TestTheSignerAnnouncesStartedAndArmsOnlyAfterTheGraphIsBuilt(t *testing.T) {
-	database := pgtest.New(t, migrationsPath)
+	database := pgtest.Clone(t)
 	entered, release := holdGraph(t)
 
-	running := launchSigner(t, freshDataDir(t), roleDSN(t, database.DSN))
+	running := launchSigner(t, freshDataDir(t), roleDSN(t, database))
 
 	// Registered after launchSigner's own wait, so it runs first: a failed
 	// assertion below must not leave the process blocked in the held graph.
@@ -64,9 +64,9 @@ func TestTheSignerAnnouncesStartedAndArmsOnlyAfterTheGraphIsBuilt(t *testing.T) 
 //
 //nolint:paralleltest // t.Setenv mutates the process environment; these tests stay serial.
 func TestShutdownOrder(t *testing.T) {
-	database := pgtest.New(t, migrationsPath)
+	database := pgtest.Clone(t)
 	withdrawn, release := holdWithdrawal(t)
-	running := startSigner(t, freshDataDir(t), roleDSN(t, database.DSN))
+	running := startSigner(t, freshDataDir(t), roleDSN(t, database))
 
 	probe := func(path string) int {
 		return probetest.Status(t.Context(), running.client, running.probeAddress, path)
@@ -100,8 +100,8 @@ func TestShutdownOrder(t *testing.T) {
 //
 //nolint:paralleltest // delivers a real signal to the test process
 func TestSignalDuringTheBootIsAFailedBoot(t *testing.T) {
-	database := pgtest.New(t, migrationsPath)
-	configureSigner(t, freshDataDir(t), roleDSN(t, database.DSN))
+	database := pgtest.Clone(t)
+	configureSigner(t, freshDataDir(t), roleDSN(t, database))
 
 	derived := watchSignalContext(t)
 	entered, release := holdGraph(t)

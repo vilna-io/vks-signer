@@ -53,10 +53,7 @@ func StoreNode(t *testing.T, db *pgtest.Database, self Party, version artifacts.
 	t.Helper()
 
 	instant := now()
-	pool := db.Pool(t)
-	defer pool.Close()
-
-	handle := postgres.NewHandle(pool)
+	handle := postgres.NewHandle(db.Fixtures(t))
 	vaultID := ids.VaultID(version.VaultID)
 
 	material := sealedMaterial(t, self, certified, instant)

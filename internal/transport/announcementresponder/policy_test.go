@@ -174,7 +174,7 @@ func (h *harness) reconnectAndShake(t *testing.T, dialer *fakeDialer, index int)
 	t.Helper()
 
 	dialer.stream(t, index).failReads(io.EOF)
-	h.handshake(t, dialer.stream(t, index+1))
+	h.handshake(t, h.redialed(t, index+1))
 	synctest.Wait()
 }
 
@@ -519,19 +519,22 @@ func TestAtMostOneFetchRunsAtATime(t *testing.T) {
 func TestStoppingTheSignerCancelsARunningFetch(t *testing.T) {
 	t.Parallel()
 
-	source := newFakePolicySource()
-	self, dialer := policyHarness(t, source, nil)
-	source.answers = []policyAnswer{self.hub.policy(t, 1_800_000_000_000)}
-	release := source.holdCalls()
-	t.Cleanup(release)
+	synctest.Test(t, func(t *testing.T) {
+		source := newFakePolicySource()
+		self, dialer := policyHarness(t, source, nil)
+		source.answers = []policyAnswer{self.hub.policy(t, 1_800_000_000_000)}
+		release := source.holdCalls()
+		t.Cleanup(release)
 
-	self.start(t)
-	self.handshake(t, dialer.stream(t, 0))
+		self.start(t)
+		self.handshake(t, dialer.stream(t, 0))
 
-	require.Eventually(t, func() bool { return source.heldCount() == 1 }, patience, tick/2, "no fetch was held")
-	require.NoError(t, self.stop(t))
-	require.Equal(t, 1, source.cancelledCount(), "the running fetch was not cancelled at stop")
-	require.Zero(t, source.heldCount(), "the supervisor returned before its fetch did")
+		synctest.Wait()
+		require.Equal(t, 1, source.heldCount(), "no fetch was held")
+		require.NoError(t, self.stop(t))
+		require.Equal(t, 1, source.cancelledCount(), "the running fetch was not cancelled at stop")
+		require.Zero(t, source.heldCount(), "the supervisor returned before its fetch did")
+	})
 }
 
 // The answer is recorded before the fetch starts, so the policy normally finds

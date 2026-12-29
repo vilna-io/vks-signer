@@ -17,15 +17,11 @@ package transfertest
 
 import (
 	"context"
-	"net/url"
-	"path/filepath"
-	"runtime"
 	"slices"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/accessrule"
 	"github.com/vilna-io/vks-core/artifacts"
@@ -168,46 +164,23 @@ func firstLineage(first artifacts.VaultManifest, certificate *artifacts.AccountC
 //nolint:exhaustive // the world's account names one format, so the set carries exactly its family.
 func Chains() chain.Set { return chain.Set{protocol.FamilyEVM: evm.Family{}} }
 
-// migrations is the path from this package to the committed migrations.
-func migrations() string {
-	_, file, _, found := runtime.Caller(0)
-	if !found {
-		return filepath.Join("..", "..", "..", "database", "postgres", "migrations")
-	}
-
-	return filepath.Join(filepath.Dir(file), "..", "..", "..", "database", "postgres", "migrations")
-}
+// The widths of a party's pools: the owner's, and each process login's.
+const (
+	ownerConnections = 3
+	roleConnections  = 4
+)
 
 // newParty gives signer a database of its own and the handles over it.
 func newParty(t *testing.T, signer backuptest.Party) *Party {
 	t.Helper()
 
-	database := pgtest.New(t, migrations())
+	database := pgtest.Clone(t)
 
 	return &Party{
 		Party: signer, Database: database,
-		Worker: postgres.NewHandle(rolePool(t, database, "signer_dev_worker")),
-		Owner:  postgres.NewHandle(database.Pool(t)),
+		Worker: postgres.NewHandle(database.Pool(t, pgtest.Worker, roleConnections)),
+		Owner:  postgres.NewHandle(database.Pool(t, pgtest.Owner, ownerConnections)),
 	}
-}
-
-// rolePool is a pool over database under the development login role.
-func rolePool(t *testing.T, database *pgtest.Database, role string) *pgxpool.Pool {
-	t.Helper()
-
-	dsn, err := url.Parse(database.DSN)
-	require.NoError(t, err)
-	dsn.User = url.UserPassword(role, role)
-
-	config, err := pgxpool.ParseConfig(dsn.String())
-	require.NoError(t, err)
-	config.MaxConns = 4
-
-	pool, err := pgxpool.NewWithConfig(t.Context(), config)
-	require.NoError(t, err)
-	t.Cleanup(pool.Close)
-
-	return pool
 }
 
 // VaultID is the world's vault.
@@ -415,7 +388,7 @@ func (w *World) Rounds(t *testing.T, party *Party) *backupservice.Rounds {
 func (*World) WorkerHandle(t *testing.T, party *Party) postgres.Handle {
 	t.Helper()
 
-	return postgres.NewHandle(rolePool(t, party.Database, "signer_dev_worker"))
+	return postgres.NewHandle(party.Database.Pool(t, pgtest.Worker, roleConnections))
 }
 
 // APIHandle is a handle over party's database under the management API
@@ -423,7 +396,7 @@ func (*World) WorkerHandle(t *testing.T, party *Party) postgres.Handle {
 func (*World) APIHandle(t *testing.T, party *Party) postgres.Handle {
 	t.Helper()
 
-	return postgres.NewHandle(rolePool(t, party.Database, "signer_dev_api"))
+	return postgres.NewHandle(party.Database.Pool(t, pgtest.API, roleConnections))
 }
 
 // Settle names party's node and sets its account limit, as its managers do.

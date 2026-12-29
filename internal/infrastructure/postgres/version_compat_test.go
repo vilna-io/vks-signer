@@ -43,7 +43,7 @@ func previousBuildStatements(t *testing.T) map[string]string {
 func TestThePreviousBuildsWritesStayReadable(t *testing.T) {
 	t.Parallel()
 
-	schema := newVersionSchema(t)
+	schema := newVersionSchema(t, newTestDatabase(t))
 	statements := previousBuildStatements(t)
 
 	insert := func(t *testing.T, receivedAt time.Time) uuid.UUID {
@@ -129,10 +129,10 @@ func TestThePreviousBuildsWritesStayReadable(t *testing.T) {
 func TestThePreviousBuildsRowsReadBackAsTheirFirstVersion(t *testing.T) {
 	t.Parallel()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, newTestDatabase(t))
 	statements := previousBuildStatements(t)
-	signer := connectAsRole(t, store.testDB.adminDSN, store.testDB.name, signerRole)
-	api := connectAsRole(t, store.testDB.adminDSN, store.testDB.name, apiRole)
+	signer := connectAsRole(t, store.testDB, signerRole)
+	api := connectAsRole(t, store.testDB, apiRole)
 
 	insert := func(t *testing.T, receivedAt time.Time) *vault.Vault {
 		t.Helper()

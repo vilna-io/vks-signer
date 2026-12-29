@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/chain"
 
@@ -26,6 +27,7 @@ import (
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
 	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
+	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
 	"github.com/vilna-io/vks-signer/internal/testutil/transfertest"
 )
 
@@ -95,6 +97,8 @@ type unitsFixture struct {
 	start    heldState
 	request  transferservice.SelfTestRequest
 	decision *transactionservice.Service
+	// observer is the pool every round counts the lock waiters over.
+	observer *pgxpool.Pool
 }
 
 func newUnitsFixture(t *testing.T) *unitsFixture {
@@ -105,7 +109,7 @@ func newUnitsFixture(t *testing.T) *unitsFixture {
 	fixture := &unitsFixture{
 		switching: made, party: party, start: made.startState(t, party),
 		request: made.selfTestRequest(t, party), decision: made.decisions(t, party),
-		units: map[string]*transfertest.Party{},
+		units: map[string]*transfertest.Party{}, observer: party.Database.Pool(t, pgtest.Owner, 3),
 	}
 
 	for _, name := range append(racingUnits(), heldUnits()...) {
@@ -545,9 +549,7 @@ func (f *unitsFixture) round(t *testing.T, round int, racing []string) {
 	t.Helper()
 
 	units := f.unitsOf(t)
-	pool := f.party.Database.Pool(t)
-
-	defer pool.Close()
+	pool := f.observer
 
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()

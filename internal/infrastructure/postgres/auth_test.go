@@ -13,15 +13,14 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
-	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
 )
 
 // Removing the API-only grants or singleton seed must break runtime startup.
 func TestAuthRuntimeGrants(t *testing.T) {
 	t.Parallel()
 	testDB := newTestDatabase(t)
-	api := connectAsRole(t, testDB.adminDSN, testDB.name, apiRole)
-	worker := connectAsRole(t, testDB.adminDSN, testDB.name, signerRole)
+	api := connectAsRole(t, testDB, apiRole)
+	worker := connectAsRole(t, testDB, signerRole)
 	for _, table := range []string{"auth_settings", "auth_users", "auth_sessions", "auth_totp"} {
 		_, err := api.Exec(t.Context(), "SELECT count(*) FROM "+table)
 		require.NoError(t, err)
@@ -187,7 +186,7 @@ func TestAuthSchemaLifecycle(t *testing.T) {
 	require.NoError(t, conn.QueryRow(t.Context(), `SELECT count(*) FROM auth_totp WHERE kind='draft'`).Scan(&count))
 	require.Zero(t, count)
 	// Dropping just migration 15 preserves every preceding business table.
-	pgtest.Migrate(t, "../../../database/postgres/migrations", testDB.databaseDSN, "goto", "14")
+	testDB.clone.Migrate(t, "goto", "14")
 	for _, table := range productTables() {
 		_, err = conn.Exec(t.Context(), "SELECT count(*) FROM "+table+" LIMIT 0")
 		require.NoError(t, err)
@@ -198,7 +197,7 @@ func TestAuthMigrationMarker(t *testing.T) {
 	t.Parallel()
 	testDB := newTestDatabase(t)
 	conn := testDB.owner
-	pgtest.Migrate(t, "../../../database/postgres/migrations", testDB.databaseDSN, "goto", "14")
+	testDB.clone.Migrate(t, "goto", "14")
 	id := uuid.New()
 	_, err := conn.Exec(
 		t.Context(),
@@ -209,7 +208,7 @@ func TestAuthMigrationMarker(t *testing.T) {
 		time.Now(),
 	)
 	require.NoError(t, err)
-	pgtest.Migrate(t, "../../../database/postgres/migrations", testDB.databaseDSN, "up")
+	testDB.clone.Migrate(t, "up")
 	var state string
 	require.NoError(t, conn.QueryRow(t.Context(), `SELECT initialization_state FROM auth_settings`).Scan(&state))
 	require.Equal(t, "legacy_pending", state)

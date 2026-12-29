@@ -32,6 +32,11 @@ import (
 //
 // What it adds is the agreement no unit test can show — that the fencing, the
 // signing, the mapping and the session cadence line up end to end.
+//
+// The tests in this file run over a real socket, so outside a synctest bubble:
+// a goroutine blocked in a socket read never lets a bubble settle. Their waits
+// are real, each on a channel the relay or a double closes, and patience is
+// only their hang guard.
 func TestTheSupervisorRunsAgainstTheContractsOwnRelayServer(t *testing.T) {
 	t.Parallel()
 
@@ -83,8 +88,8 @@ func TestTheSupervisorRunsAgainstTheContractsOwnRelayServer(t *testing.T) {
 	self.awaitStatus(t, announcementresponder.StatusConnected)
 
 	// And the answer came back the same way, through the generated decoder.
-	require.Eventually(t, func() bool { return len(self.settings.recorded()) > 0 },
-		patience, tick/2, "the Hub's answer never reached the settings row")
+	awaitOutside(t, self.changed, func() bool { return len(self.settings.recorded()) > 0 },
+		"the Hub's answer never reached the settings row")
 	require.Equal(t,
 		hubNameAnswer{name: defaultSignerName, status: domainsettings.HubNameStatusAccepted},
 		self.settings.recorded()[0])
@@ -126,8 +131,8 @@ func TestARefusalOverTheRealWireIsVerifiedAndSlowsTheRetry(t *testing.T) {
 	shape := self.hub.refusal(self.identity.meta.SignerID, hello.GetHubNonce())
 	relay.Send(t, relaytest.UpdateRequiredFrame(*shape.frame(t).UpdateRequired))
 
-	require.Eventually(t, func() bool { return len(self.support.recorded()) > 0 },
-		patience, tick/2, "the refusal over the wire was not recorded")
+	awaitOutside(t, self.changed, func() bool { return len(self.support.recorded()) > 0 },
+		"the refusal over the wire was not recorded")
 
 	records := self.support.recorded()
 	require.Equal(t, &pairing.SupportRefusal{
@@ -136,15 +141,19 @@ func TestARefusalOverTheRealWireIsVerifiedAndSlowsTheRetry(t *testing.T) {
 		Detail:         shape.body.Detail,
 	}, records[0].answer.Refusal)
 
-	self.awaitStatus(t, announcementresponder.StatusBackoff)
-
 	// The ordinary backoff in this suite is two ticks; the refused interval
-	// is an hour.
+	// is an hour. Nothing comes in a window ten times the ordinary backoff:
+	// an absence has no event to wait on, so this window is real time.
 	select {
 	case <-relay.Opened():
 		t.Fatal("a verified refusal over the wire was retried at the reconnect pace")
 	case <-time.After(20 * tick):
 	}
+
+	// The refused attempt ended right after its record, long before the
+	// window above closed, so the poll returns at once; it only keeps a
+	// supervisor goroutine that a loaded runner delayed from failing the test.
+	self.awaitStatus(t, announcementresponder.StatusBackoff)
 
 	requireStillRunning(t, self)
 	require.NoError(t, self.stop(t))
@@ -180,8 +189,8 @@ func TestThePolicyIsFetchedFromTheContractsOwnSupportService(t *testing.T) {
 	relay.Send(t, relaytest.HubHelloFrame(self.hub.hello(self.identity.meta.SignerID, hello.GetHubNonce()).sign(t)))
 
 	self.awaitStatus(t, announcementresponder.StatusConnected)
-	require.Eventually(t, func() bool { return self.support.storedPolicy() != nil },
-		patience, tick/2, "the policy the relay served was never stored")
+	awaitOutside(t, self.changed, func() bool { return self.support.storedPolicy() != nil },
+		"the policy the relay served was never stored")
 	require.Equal(t, served.signed, self.support.storedPolicy().Signed)
 	require.Equal(t, 1, relay.PolicyRequests())
 
@@ -252,14 +261,23 @@ func TestDirectoryReplyBypassesBusyControlStrandsOnAuthenticatedStream(t *testin
 				sign(t),
 		),
 	)
-	self.awaitStatus(t, announcementresponder.StatusConnected)
-	link := <-attached
+	// The session attaches its MPC strand only after CONNECTED is published.
+	var link workersannouncementresponder.Link
+
+	select {
+	case link = <-attached:
+	case <-time.After(patience):
+		t.Fatal("the connected session never attached its MPC strand")
+	}
+
+	require.Equal(t, announcementresponder.StatusConnected, self.supervisor.Status())
 	for index := range 2 {
 		frame := &relayv1.HubFrame{}
 		frame.SetVaultInvitation(relayv1.VaultInvitation_builder{ManifestCanonical: []byte{byte(index + 1)}}.Build())
 		relay.Send(t, frame)
 	}
-	require.Eventually(t, func() bool { return len(self.controls.announced()) == 2 }, patience, tick/2)
+	awaitOutside(t, self.changed, func() bool { return len(self.controls.announced()) == 2 },
+		"the two invitations never reached the control strands")
 	signerID := ids.SignerID(uuid.New())
 	raw := signerID.UUID()
 	relay.Answer(
@@ -271,6 +289,8 @@ func TestDirectoryReplyBypassesBusyControlStrandsOnAuthenticatedStream(t *testin
 			}.Build(),
 		},
 	)
+	// A lookup over the real socket: its wait is real, and a second bounds a
+	// reply that has a loopback connection to cross.
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 	bundles, err := link.Directory.ResolveSigners(ctx, []ids.SignerID{signerID})

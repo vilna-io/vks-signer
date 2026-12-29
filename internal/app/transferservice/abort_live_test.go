@@ -59,7 +59,7 @@ func (nd *node) storeAnswer(
 ) {
 	t.Helper()
 
-	owner := postgres.NewHandle(nd.database.Pool(t))
+	owner := postgres.NewHandle(nd.database.Fixtures(t))
 	nd.inOwnerUnit(t, func(ctx context.Context) {
 		_, _, err := postgres.NewVaultRepo(owner).GetLockByVaultID(ctx, vaultID)
 		require.NoError(t, err)

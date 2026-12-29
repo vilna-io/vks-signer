@@ -21,7 +21,7 @@ import (
 // and no repository call from the test -- to move it to expired, to leave the
 // work still inside its window alone, and to keep sweeping afterwards.
 func TestTheRunningSignerExpiresUndecidedWorkWhoseWindowClosed(t *testing.T) {
-	database := pgtest.New(t, migrationsPath)
+	database := pgtest.Clone(t)
 	now := time.Now().UTC()
 
 	dueVault := seedVault(t, database, now.Add(-2*time.Hour), now.Add(-time.Hour))
@@ -38,7 +38,7 @@ func TestTheRunningSignerExpiresUndecidedWorkWhoseWindowClosed(t *testing.T) {
 
 	t.Setenv("SIGNER_EXPIRY_SWEEP_INTERVAL", "100ms")
 
-	running := startSigner(t, freshDataDir(t), roleDSN(t, database.DSN))
+	running := startSigner(t, freshDataDir(t), roleDSN(t, database))
 
 	for _, due := range []struct{ table, key, id string }{
 		{"vaults", "vault_id", dueVault},

@@ -19,8 +19,14 @@ import (
 	"github.com/vilna-io/vks-signer/internal/testutil/testinfra"
 )
 
+// postgresServer is this package's PostgreSQL server, which TestMain starts
+// before the tests and stops after them.
+//
+//nolint:gochecknoglobals // one server per test binary is the unit of isolation; every test clones from it.
+var postgresServer = pgtest.Postgres("../../database/postgres/migrations")
+
 func TestMain(m *testing.M) {
-	testinfra.Main(m, testinfra.Teardown(closeReporter), testinfra.Teardown(pgtest.Stop))
+	testinfra.Main(m, testinfra.Teardown(closeReporter), testinfra.Start(postgresServer))
 }
 
 // RecoverInto is deferred first in every Run, so its contract is what the exit

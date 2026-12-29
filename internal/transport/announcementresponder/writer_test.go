@@ -5,6 +5,7 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gokern/werr/v2"
@@ -146,29 +147,26 @@ func TestTheWithdrawalReportsWhetherItTookTheFence(t *testing.T) {
 func TestTheWriterWritesAnAcknowledgementWhoseAdmissionStillStands(t *testing.T) {
 	t.Parallel()
 
-	stream := newGatedStream()
-	stream.unblock()
+	synctest.Test(t, func(t *testing.T) {
+		stream := newGatedStream()
+		stream.unblock()
 
-	sess := leasedSession(stream)
+		sess := leasedSession(stream)
 
-	pump := startWritePump(stream, sess.deliverUnderLease)
-	defer pump.stop()
+		pump := startWritePump(stream, sess.deliverUnderLease)
+		defer pump.stop()
 
-	receipt := pairing.SignerFrame{
-		Kind:          pairing.SignerFrameRelayAccepted,
-		RelayAccepted: &pairing.RelayReceipt{MessageID: ids.MessageID{}, AttemptID: ids.AttemptID{}},
-	}
+		receipt := pairing.SignerFrame{
+			Kind:          pairing.SignerFrameRelayAccepted,
+			RelayAccepted: &pairing.RelayReceipt{MessageID: ids.MessageID{}, AttemptID: ids.AttemptID{}},
+		}
 
-	pump.offer(outbound{frame: receipt, admission: sess.admission.Load()})
+		pump.offer(outbound{frame: receipt, admission: sess.admission.Load()})
 
-	select {
-	case err := <-pump.results:
-		require.NoError(t, err)
-	case <-time.After(5 * time.Second):
-		t.Fatal("the pump never finished the frame it was offered")
-	}
+		require.NoError(t, takeSettled(t, pump.results, "the pump never finished the frame it was offered"))
 
-	require.Len(t, stream.written(), 1, "an acknowledgement this session may still make was dropped")
+		require.Len(t, stream.written(), 1, "an acknowledgement this session may still make was dropped")
+	})
 }
 
 // While a send holds the lease, the admission it checked CANNOT change.
@@ -187,84 +185,76 @@ func TestTheWriterWritesAnAcknowledgementWhoseAdmissionStillStands(t *testing.T)
 func TestAdmissionCannotChangeWhileASendHoldsTheLease(t *testing.T) {
 	t.Parallel()
 
-	order := &sendOrder{mu: sync.Mutex{}, steps: nil}
-	stream := newGatedStream()
-	stream.observe = order
+	synctest.Test(t, func(t *testing.T) {
+		order := &sendOrder{mu: sync.Mutex{}, steps: nil}
+		stream := newGatedStream()
+		stream.observe = order
 
-	sess := leasedSession(stream)
-	pump := startWritePump(stream, sess.deliverUnderLease)
+		sess := leasedSession(stream)
+		pump := startWritePump(stream, sess.deliverUnderLease)
 
-	defer pump.stop()
+		defer pump.stop()
 
-	receipt := pairing.SignerFrame{
-		Kind:          pairing.SignerFrameRelayAccepted,
-		RelayAccepted: &pairing.RelayReceipt{MessageID: ids.MessageID{}, AttemptID: ids.AttemptID{}},
-	}
-
-	earned := sess.admission.Load()
-
-	// The acknowledgement is inside the send, holding the lease.
-	pump.offer(outbound{frame: receipt, admission: earned})
-	<-stream.entered
-
-	withdrawn := make(chan struct{})
-	requested := make(chan struct{})
-
-	go func() {
-		defer close(withdrawn)
-
-		close(requested)
-
-		if sess.refuseAdmission(t.Context()) {
-			order.record("withdrew")
-
-			return
+		receipt := pairing.SignerFrame{
+			Kind:          pairing.SignerFrameRelayAccepted,
+			RelayAccepted: &pairing.RelayReceipt{MessageID: ids.MessageID{}, AttemptID: ids.AttemptID{}},
 		}
 
-		order.record("withdrew-without-the-lease")
-	}()
+		earned := sess.admission.Load()
 
-	<-requested
+		// The acknowledgement is inside the send, holding the lease.
+		pump.offer(outbound{frame: receipt, admission: earned})
+		<-stream.entered
 
-	// The invariant, read while the lease is held by the send: no withdrawal
-	// can have taken effect, however long it has been waiting, because taking
-	// effect means holding this lease.
-	require.Equal(t, earned, sess.admission.Load(),
-		"admission changed while a send was between its check and the wire")
-	require.True(t, sess.stillAdmitted(outbound{frame: receipt, admission: earned}),
-		"the send in flight would now be refused by a rule it already passed")
+		withdrawn := make(chan struct{})
+		requested := make(chan struct{})
 
-	stream.unblock()
+		go func() {
+			defer close(withdrawn)
 
-	select {
-	case err := <-pump.results:
-		require.NoError(t, err)
-	case <-time.After(5 * time.Second):
-		t.Fatal("the pump never finished the frame it was offered")
-	}
+			close(requested)
 
-	select {
-	case <-withdrawn:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the withdrawal never returned after the send released the lease")
-	}
+			if sess.refuseAdmission(t.Context()) {
+				order.record("withdrew")
 
-	require.Equal(t, []string{"send-entered", "send-returned", "withdrew"}, order.taken(),
-		"the withdrawal did not wait for the send it interrupted")
+				return
+			}
 
-	// And the acknowledgement earned under the generation that has now gone is
-	// refused at the wire.
-	pump.offer(outbound{frame: receipt, admission: earned})
+			order.record("withdrew-without-the-lease")
+		}()
 
-	select {
-	case err := <-pump.results:
-		require.NoError(t, err)
-	case <-time.After(5 * time.Second):
-		t.Fatal("the pump never finished the stale frame")
-	}
+		<-requested
 
-	require.Len(t, stream.written(), 1,
-		"an acknowledgement earned under a generation this session no longer holds reached the Hub")
+		// The withdrawal has reached the lease and waits there once the bubble
+		// settled; only then is the invariant read.
+		synctest.Wait()
+
+		// The invariant, read while the lease is held by the send: no withdrawal
+		// can have taken effect, however long it has been waiting, because taking
+		// effect means holding this lease.
+		require.Equal(t, earned, sess.admission.Load(),
+			"admission changed while a send was between its check and the wire")
+		require.True(t, sess.stillAdmitted(outbound{frame: receipt, admission: earned}),
+			"the send in flight would now be refused by a rule it already passed")
+
+		stream.unblock()
+
+		require.NoError(t, takeSettled(t, pump.results, "the pump never finished the frame it was offered"))
+
+		takeSettled(t, withdrawn, "the withdrawal never returned after the send released the lease")
+
+		require.Equal(t, []string{"send-entered", "send-returned", "withdrew"}, order.taken(),
+			"the withdrawal did not wait for the send it interrupted")
+
+		// And the acknowledgement earned under the generation that has now gone is
+		// refused at the wire.
+		pump.offer(outbound{frame: receipt, admission: earned})
+
+		require.NoError(t, takeSettled(t, pump.results, "the pump never finished the stale frame"))
+
+		require.Len(t, stream.written(), 1,
+			"an acknowledgement earned under a generation this session no longer holds reached the Hub")
+	})
 }
 
 // sendOrder records the happens-before order of the two operations the lease

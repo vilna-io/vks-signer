@@ -31,7 +31,7 @@ func theFirstVersionBuildersStoreTheStatesTheyName(t *testing.T, firstVersion fi
 
 	parties := backuptest.NewParties(t, 3)
 	self := parties[0]
-	database := pgtest.New(t, migrations())
+	database := pgtest.Clone(t)
 
 	builders := []struct {
 		state    vault.State
@@ -84,12 +84,12 @@ func theJoiningBuilderStoresAnUndecidedProposal(t *testing.T, firstVersion first
 	holders, newcomer := parties[:3], parties[3]
 	first := firstVersion(t, holders, backuptest.AnyTwo(holders))
 	entry := backuptest.Successor(t, first, holders[:2], newcomer, holders[2].ID)
-	database := pgtest.New(t, migrations())
+	database := pgtest.Clone(t)
 
 	backuptest.StoreJoining(t, database, newcomer, entry)
 
 	vaultID := ids.VaultID(first.VaultID)
-	handle := postgres.NewHandle(database.Pool(t))
+	handle := postgres.NewHandle(database.Pool(t, pgtest.Owner, 3))
 	versions := postgres.NewVaultVersionRepo(handle)
 
 	require.NoError(t, postgres.NewManager(handle).Do(t.Context(), func(ctx context.Context) error {
@@ -137,7 +137,7 @@ func giveUpSeatKeepsTheChainAndRecordsTheSeatGivenUp(t *testing.T, firstVersion 
 	holders, self := parties[:3], parties[0]
 	version := firstVersion(t, holders, backuptest.AnyTwo(holders))
 	removing := backuptest.Successor(t, version, holders[1:], parties[3], self.ID)
-	database := pgtest.New(t, migrations())
+	database := pgtest.Clone(t)
 	vaultID := ids.VaultID(version.VaultID)
 
 	backuptest.StoreAccepted(t, database, self, version)
@@ -147,7 +147,7 @@ func giveUpSeatKeepsTheChainAndRecordsTheSeatGivenUp(t *testing.T, firstVersion 
 	require.Equal(t, vault.MembershipReplaced, row.Membership)
 	require.Equal(t, vault.StateAccepted, row.State)
 
-	handle := postgres.NewHandle(database.Pool(t))
+	handle := postgres.NewHandle(database.Pool(t, pgtest.Owner, 3))
 
 	var memory vault.Memory
 
@@ -190,14 +190,14 @@ func storeConflictRecordsTheConflictAndKeepsTheChain(t *testing.T, firstVersion 
 	kept := []backuptest.Party{holders[0], holders[1]}
 	own := backuptest.Successor(t, first, kept, parties[3], holders[2].ID)
 	conflicting := backuptest.Successor(t, first, kept, parties[4], holders[2].ID)
-	database := pgtest.New(t, migrations())
+	database := pgtest.Clone(t)
 	vaultID := ids.VaultID(first.VaultID)
 
 	backuptest.StoreAccepted(t, database, self, first)
 	backuptest.StoreFinalSuccessor(t, database, self, own)
 	backuptest.StoreConflict(t, database, self, conflicting)
 
-	handle := postgres.NewHandle(database.Pool(t))
+	handle := postgres.NewHandle(database.Pool(t, pgtest.Owner, 3))
 
 	var memory vault.Memory
 
@@ -222,7 +222,9 @@ func storeConflictRecordsTheConflictAndKeepsTheChain(t *testing.T, firstVersion 
 func readVault(t *testing.T, database *pgtest.Database, vaultID ids.VaultID) *vault.Vault {
 	t.Helper()
 
-	row, found, err := postgres.NewVaultRepo(postgres.NewHandle(database.Pool(t))).GetByVaultID(t.Context(), vaultID)
+	repo := postgres.NewVaultRepo(postgres.NewHandle(database.Pool(t, pgtest.Owner, 3)))
+
+	row, found, err := repo.GetByVaultID(t.Context(), vaultID)
 	require.NoError(t, err)
 	require.True(t, found)
 
@@ -261,7 +263,9 @@ func requireNoAccount(t *testing.T, database *pgtest.Database) {
 func readNodeIdentity(t *testing.T, database *pgtest.Database, self ids.SignerID) {
 	t.Helper()
 
-	identity, found, err := postgres.NewIdentityRepo(postgres.NewHandle(database.Pool(t))).Get(t.Context())
+	repo := postgres.NewIdentityRepo(postgres.NewHandle(database.Pool(t, pgtest.Owner, 3)))
+
+	identity, found, err := repo.Get(t.Context())
 	require.NoError(t, err)
 	require.True(t, found)
 	require.Equal(t, self, identity.SignerID)

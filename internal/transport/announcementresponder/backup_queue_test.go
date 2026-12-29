@@ -4,7 +4,7 @@ package announcementresponder
 import (
 	"bytes"
 	"testing"
-	"time"
+	"testing/synctest"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -29,13 +29,14 @@ func vaultHash(tag byte) string {
 }
 
 // takeNow takes one frame as the backup strand does: a token from ready,
-// then the frame whose turn it is, from a queue expected to hold one.
+// then the frame whose turn it is, from a queue expected to hold one. An
+// offer signals ready before it returns, so the token is there or never.
 func takeNow(t *testing.T, queue *backupQueue) pairing.BackupFrame {
 	t.Helper()
 
 	select {
 	case <-queue.ready:
-	case <-time.After(time.Second):
+	default:
 		t.Fatal("the queue signalled no frame")
 	}
 
@@ -48,31 +49,29 @@ func takeNow(t *testing.T, queue *backupQueue) pairing.BackupFrame {
 func TestTheBackupQueueDropsWhenFull(t *testing.T) {
 	t.Parallel()
 
-	queue := newBackupQueue(16)
+	synctest.Test(t, func(t *testing.T) {
+		queue := newBackupQueue(16)
 
-	for range 16 {
-		require.True(t, queue.offer(backupFrameOf(vaultHash(0))))
-	}
+		for range 16 {
+			require.True(t, queue.offer(backupFrameOf(vaultHash(0))))
+		}
 
-	offered := make(chan bool, 1)
+		offered := make(chan bool, 1)
 
-	go func() { offered <- queue.offer(backupFrameOf(vaultHash(1))) }()
+		go func() { offered <- queue.offer(backupFrameOf(vaultHash(1))) }()
 
-	select {
-	case taken := <-offered:
+		taken := takeSettled(t, offered, "offering to a full queue blocked the reader")
 		require.False(t, taken, "a full queue took a 17th frame")
-	case <-time.After(time.Second):
-		t.Fatal("offering to a full queue blocked the reader")
-	}
 
-	require.Equal(t, 16, queue.held())
+		require.Equal(t, 16, queue.held())
 
-	// A frame taken and not yet done still holds its place.
-	frame := takeNow(t, queue)
-	require.False(t, queue.offer(backupFrameOf(vaultHash(1))), "the frame being handled gave up its place")
+		// A frame taken and not yet done still holds its place.
+		frame := takeNow(t, queue)
+		require.False(t, queue.offer(backupFrameOf(vaultHash(1))), "the frame being handled gave up its place")
 
-	queue.done(frame.Key())
-	require.True(t, queue.offer(backupFrameOf(vaultHash(1))), "a handled frame did not give its place back")
+		queue.done(frame.Key())
+		require.True(t, queue.offer(backupFrameOf(vaultHash(1))), "a handled frame did not give its place back")
+	})
 }
 
 func TestTheBackupQueueCoalescesARepeatedRound(t *testing.T) {

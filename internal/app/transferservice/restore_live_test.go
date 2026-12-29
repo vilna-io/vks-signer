@@ -539,7 +539,7 @@ func TestTheAttestationNamesTheRestoreAsTheNodeRecordedIt(t *testing.T) {
 // answer and leaves nothing: an unknown attempt, a try in which the node
 // keeps its seat, and a manifest the try was not admitted with.
 //
-//nolint:tparallel,paralleltest // Subtests deliberately share one world, whose state each one checks.
+//nolint:tparallel,paralleltest // the subtests share this test's world, whose state each one checks.
 func TestAnUnmatchedBundleIsUnanswered(t *testing.T) {
 	t.Parallel()
 
@@ -770,7 +770,7 @@ func bundleRefusals(t *testing.T, r *restoring) []bundleRefusal {
 // with its code, stored as the try's attestation, with no restored share and
 // no share_restored event; whatever was opened on the way is zeroed.
 //
-//nolint:tparallel,paralleltest // Subtests deliberately share one world; each replaces the try of the last.
+//nolint:tparallel,paralleltest // the subtests share this test's world; each replaces the try of the last.
 func TestABundleRefusalIsSignedAndStored(t *testing.T) {
 	t.Parallel()
 
@@ -1220,7 +1220,7 @@ func restoreRecovered(
 // to seal, nor a cancelled restore, nor the refusal of a corrupted part
 // carries the bytes of a part or of the restored share.
 //
-//nolint:tparallel,paralleltest // Subtests deliberately share one world; each replaces the try of the last.
+//nolint:tparallel,paralleltest // the subtests share this test's world; each replaces the try of the last.
 func TestNoRestoreErrorQuotesASecret(t *testing.T) {
 	t.Parallel()
 

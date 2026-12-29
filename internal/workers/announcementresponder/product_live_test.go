@@ -300,8 +300,8 @@ func newLiveSigner(t *testing.T, hub *relayhubtest.Hub, name string) *liveSigner
 	encPublic, encPrivate, err := envelope.GenerateEncryptionKey(rand.Reader)
 	require.NoError(t, err)
 
-	database := pgtest.New(t, filepath.Join("..", "..", "..", "database", "postgres", "migrations"))
-	handle := postgres.NewHandle(database.Pool(t))
+	database := pgtest.Clone(t)
+	handle := postgres.NewHandle(database.Pool(t, pgtest.Owner, 3))
 
 	self := &liveSigner{
 		signerID: ids.SignerID(uuid.Must(uuid.NewV7())),
@@ -670,14 +670,9 @@ func (l *liveVault) runKeyGeneration(t *testing.T, attemptID ids.AttemptID) []*p
 // the relay contract adds: a sealed frame that names no account manifest — or
 // another account's — is a frame no recipient can refuse on the account axis,
 // which is the only axis the V1 envelope carries.
-//
-// It runs sequentially, and must: one signer is one throwaway database, a
-// vault roster is three of them, and internal/testutil/pgtest bounds a test
-// binary to three at a time — two of these running at once would each hold
-// databases the other is waiting for.
-//
-//nolint:paralleltest // three throwaway databases per test; see the note above.
 func TestAKeyGenerationCommitsItsShareAndAnswersNoTerminalCode(t *testing.T) {
+	t.Parallel()
+
 	live := newLiveVault(t)
 
 	attemptID := ids.AttemptID(uuid.Must(uuid.NewV7()))
@@ -749,12 +744,9 @@ func requireEverySealedEnvelopeNamesTheAccountManifest(t *testing.T, live *liveV
 // The refusal is a wire answer rather than a Go error the runtime logs: an
 // error would leave the row RUNNING, tell the Hub nothing, and run the whole
 // ceremony again on every reconciliation pass until the deadline.
-// It runs sequentially, and must: one signer is one throwaway database, a
-// vault roster is three of them, and internal/testutil/pgtest bounds a test
-// binary to three at a time.
-//
-//nolint:paralleltest // three throwaway databases per test; see the note above.
 func TestASwappedEncryptionKeyIsRefusedOnTheWireAndEndsTheAttempt(t *testing.T) {
+	t.Parallel()
+
 	live := newLiveVault(t)
 
 	// The Hub answers for one participant with another participant's key: a
@@ -788,12 +780,9 @@ func TestASwappedEncryptionKeyIsRefusedOnTheWireAndEndsTheAttempt(t *testing.T) 
 
 // A shutdown in the middle of a ceremony ends the attempt as NATIVE_STATE_LOST
 // and quarantines whatever share was still uncommitted, both in the database.
-// It runs sequentially, and must: one signer is one throwaway database, a
-// vault roster is three of them, and internal/testutil/pgtest bounds a test
-// binary to three at a time.
-//
-//nolint:paralleltest // three throwaway databases per test; see the note above.
 func TestAShutdownMidKeyGenerationEndsTheAttemptAndQuarantinesTheShare(t *testing.T) {
+	t.Parallel()
+
 	live := newLiveVault(t)
 
 	attemptID := ids.AttemptID(uuid.Must(uuid.NewV7()))
@@ -997,12 +986,9 @@ func seedPendingMaterial(t *testing.T, signer *liveSigner, accountID uuid.UUID) 
 // answers the immutable payload and its transaction records it; every other
 // member takes part, produces nothing, and its own attempt still ends. Both
 // halves are read back out of the database.
-// It runs sequentially, and must: one signer is one throwaway database, a
-// vault roster is three of them, and internal/testutil/pgtest bounds a test
-// binary to three at a time.
-//
-//nolint:paralleltest // three throwaway databases per test; see the note above.
 func TestASignatureCommitsItsResultOnTheResultPartyOnly(t *testing.T) {
+	t.Parallel()
+
 	// Two interchangeable minimal quorums allow a completed participant to
 	// become the result party on a legitimate remint of the same intent.
 	live := newLiveVaultWithRule(t, func(signers []*liveSigner) accessrule.Rule {

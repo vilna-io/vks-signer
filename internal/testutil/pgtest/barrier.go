@@ -34,9 +34,9 @@ const barrierPollInterval = 10 * time.Millisecond
 func InstallInsertBarrier(t *testing.T, database *Database, table string) int64 {
 	t.Helper()
 
-	// Derived from the database name as well as the table so that two
-	// packages racing in their own clones cannot collide on one lock key:
-	// advisory locks are cluster-wide, not per database.
+	// Derived from the database name as well as the table, so that barriers
+	// on different tables of one database get different keys. Advisory locks
+	// belong to one database, so clones of two packages cannot collide anyway.
 	hasher := fnv.New64a()
 	_, err := hasher.Write([]byte(database.Name + ":" + table))
 	require.NoError(t, err)

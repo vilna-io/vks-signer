@@ -3,6 +3,7 @@ package announcementresponder_test
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gokern/taskgroup"
@@ -35,44 +36,50 @@ func (wedgedPairings) AdvanceSessionGeneration(context.Context, time.Time) (*pai
 func TestAWedgedProcessLifetimeLoopFlipsLiveness(t *testing.T) {
 	t.Parallel()
 
-	config := announcementresponder.Config{
-		PairingPollInterval: time.Hour, // never reached: Get blocks before any sleep runs
-		HeartbeatTimeout:    time.Hour,
-	}
+	synctest.Test(t, func(t *testing.T) {
+		config := announcementresponder.Config{
+			PairingPollInterval: time.Hour, // never reached: Get blocks before any sleep runs
+			HeartbeatTimeout:    time.Hour,
+		}
 
-	const testWindow = 100 * time.Millisecond
+		const testWindow = 100 * time.Millisecond
 
-	dog := watchdog.New()
-	track := dog.Track("supervisor_loop", watchdog.NoStuckUnit(testWindow))
-	dog.Arm()
+		dog := watchdog.New()
+		track := dog.Track("supervisor_loop", watchdog.NoStuckUnit(testWindow))
+		dog.Arm()
 
-	require.True(t, dog.Live(), "the watchdog must start live once armed")
+		// The watchdog stamps a unit with its age on the watchdog's own clock
+		// and reads an age of zero as a free slot. On a bubble's clock the loop
+		// would enter its first unit at that very instant.
+		time.Sleep(time.Nanosecond)
 
-	supervisor := announcementresponder.NewSupervisor(announcementresponder.Dependencies{
-		Pairings: wedgedPairings{},
-		Config:   config,
-	}, track)
+		require.True(t, dog.Live(), "the watchdog must start live once armed")
 
-	tasks := taskgroup.New()
-	tasks.Add(supervisor.Task(func() {}))
+		supervisor := announcementresponder.NewSupervisor(announcementresponder.Dependencies{
+			Pairings: wedgedPairings{},
+			Config:   config,
+		}, track)
 
-	runContext, cancel := context.WithCancel(t.Context())
+		tasks := taskgroup.New()
+		tasks.Add(supervisor.Task(func() {}))
 
-	done := make(chan error, 1)
+		runContext, cancel := context.WithCancel(t.Context())
 
-	go func() { done <- tasks.Run(runContext) }()
+		done := make(chan error, 1)
 
-	require.Eventually(t, func() bool { return !dog.Live() }, 2*time.Second, 10*time.Millisecond,
-		"a wedged loop must flip liveness false within its own window")
+		go func() { done <- tasks.Run(runContext) }()
 
-	// Unblocks wedgedPairings.Get and lets the supervisor's own shutdown
-	// sequence run, so this goroutine does not outlive the test.
-	cancel()
+		// The unit entered Get when the run started; the first instant past its
+		// window is stuck.
+		time.Sleep(testWindow + time.Nanosecond)
+		synctest.Wait()
+		require.False(t, dog.Live(), "a wedged loop must flip liveness false within its own window")
 
-	select {
-	case shutdownErr := <-done:
+		// Unblocks wedgedPairings.Get and lets the supervisor's own shutdown
+		// sequence run, so this goroutine does not outlive the test.
+		cancel()
+
+		shutdownErr := takeSettled(t, done, "the supervisor never returned after cancellation")
 		t.Logf("Supervisor joined after cancellation: %v", shutdownErr)
-	case <-time.After(5 * time.Second):
-		t.Fatal("the supervisor never returned after cancellation")
-	}
+	})
 }

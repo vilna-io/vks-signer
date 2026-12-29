@@ -8,7 +8,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -220,8 +219,8 @@ type liveAudit struct {
 func newLiveAudit(t *testing.T) *liveAudit {
 	t.Helper()
 
-	database := pgtest.New(t, filepath.Join("..", "..", "..", "database", "postgres", "migrations"))
-	handle := postgres.NewHandle(database.Pool(t))
+	database := pgtest.Clone(t)
+	handle := postgres.NewHandle(database.Pool(t, pgtest.Owner, 3))
 
 	identity := seedLiveIdentity(t, handle)
 	manager := postgres.NewManager(handle)

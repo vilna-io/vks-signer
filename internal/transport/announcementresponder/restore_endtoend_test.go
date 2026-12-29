@@ -57,9 +57,9 @@ import (
 // The restore changes nothing the account signs with: N holds the share
 // sealed beside its try and has no key material of the account, and A and B
 // still sign with the shares they held before.
-//
-//nolint:paralleltest // shares the process environment with the other database tests here.
 func TestASeatIsRestoredThroughASession(t *testing.T) {
+	t.Parallel()
+
 	world := transfertest.NewWorld(t, backuptest.AnyTwo, transfertest.LayoutTwo)
 	a, b, lost := world.Parties[0], world.Parties[1], world.Parties[2]
 	seat := world.SeatOf(t, lost)
@@ -152,9 +152,9 @@ func TestASeatIsRestoredThroughASession(t *testing.T) {
 // A holder the transfer keeps in its seat answers the manifest of the
 // transfer, arriving through its session, with the key attestation it
 // stored with the try, and a repeat of the manifest with the same bytes.
-//
-//nolint:paralleltest // shares the process environment with the other database tests here.
 func TestAKeptHolderAnswersATransferManifestWithItsKeyAttestation(t *testing.T) {
+	t.Parallel()
+
 	world := transfertest.NewWorld(t, backuptest.AnyTwo, transfertest.LayoutTwo)
 	kept, lost := world.Parties[0], world.Parties[2]
 	world.Replace(t, lost)
@@ -187,9 +187,9 @@ func TestAKeptHolderAnswersATransferManifestWithItsKeyAttestation(t *testing.T) 
 // A seat's new holder that has not restored its share yet has nothing to
 // send when the manifest of the transfer arrives through its session: it
 // admits the try and answers no frame.
-//
-//nolint:paralleltest // shares the process environment with the other database tests here.
 func TestANewHolderSaysNothingToATransferManifestBeforeItsRestore(t *testing.T) {
+	t.Parallel()
+
 	world := transfertest.NewWorld(t, backuptest.AnyTwo, transfertest.LayoutTwo)
 	newcomer := world.Replace(t, world.Parties[2])
 
@@ -310,6 +310,9 @@ func awaitStoredTry(
 
 	var stored *transfer.Try
 
+	// The try is admitted by the product's transfer service in PostgreSQL,
+	// and nothing on the wire signals the write: the row is read until it is
+	// there, under the wait of a real socket and database.
 	require.Eventually(t, func() bool {
 		try, found, err := tries.AccountTry(t.Context(), accountID)
 		if err != nil || !found || try.ManifestHash != manifest.Hash() {
@@ -596,9 +599,9 @@ func connectedAsFullNode(t *testing.T, party *transfertest.Party) (*relaytest.Re
 //
 // The account then signs a transaction with its old state, A and B, as
 // before.
-//
-//nolint:paralleltest // shares the process environment with the other database tests here.
 func TestAKeyAttestationAndASelfTestThroughASession(t *testing.T) {
+	t.Parallel()
+
 	world := transfertest.NewWorld(t, backuptest.AnyTwo, transfertest.LayoutTwo)
 	a, b, lost := world.Parties[0], world.Parties[1], world.Parties[2]
 	seat := world.SeatOf(t, lost)
@@ -1069,9 +1072,9 @@ func keyAttestationOnTheWire(
 // the request before the manifest gets no frame, and the same request
 // after the manifest is answered with the holder's activation attestation
 // once the quorum's session ran.
-//
-//nolint:paralleltest // shares the process environment with the other database tests here.
 func TestASelfTestRequestAheadOfItsManifestIsAnsweredOnRepeat(t *testing.T) {
+	t.Parallel()
+
 	world := transfertest.NewWorld(t, backuptest.AnyTwo, transfertest.LayoutTwo)
 	a, b, lost := world.Parties[0], world.Parties[1], world.Parties[2]
 	world.Replace(t, lost)

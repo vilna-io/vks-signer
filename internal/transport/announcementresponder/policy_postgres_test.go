@@ -21,11 +21,11 @@ import (
 // -- a first policy, an older one, one issued at the same time, a failed
 // fetch, a newer one -- leaves the newest policy in the table after each
 // step, and the API process reads it back verified.
-//
-//nolint:paralleltest // shares the process environment with the other database tests here.
 func TestTheStoredPolicyIsTheNewestTheSessionFetched(t *testing.T) {
-	database := pgtest.New(t, migrationsFromHere)
-	pool := database.Pool(t)
+	t.Parallel()
+
+	database := pgtest.Clone(t)
+	pool := database.Pool(t, pgtest.Owner, 3)
 
 	source := newFakePolicySource()
 	dialer := alwaysOpens()
@@ -64,12 +64,18 @@ func TestTheStoredPolicyIsTheNewestTheSessionFetched(t *testing.T) {
 		Announcement: testAnnouncement(),
 	}, nil)
 
+	// The policy is stored in PostgreSQL, which a synctest bubble cannot
+	// reach: the harness's waits are real and wake on its doubles' changes.
+	self.outsideTheBubble()
 	self.start(t)
 	self.handshake(t, dialer.stream(t, 0))
 
 	want := []pairing.SignedArtifact{first.signed, first.signed, first.signed, first.signed, newest.signed}
 
 	for index, signed := range want {
+		// A fetch ends after its record in the real repository, and no double
+		// sees that: the supervisor's own report of a fetch in flight is read
+		// until it is over.
 		require.Eventually(t, func() bool {
 			return source.callCount() == index+1 && !self.supervisor.PolicyFetchRunning()
 		}, patience, tick/2, "fetch %d never finished", index+1)

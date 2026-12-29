@@ -14,11 +14,13 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gokern/taskgroup"
@@ -41,9 +43,16 @@ import (
 )
 
 // The whole suite runs on short intervals: every duration below is chosen so a
-// lifecycle that takes seconds in a deployment takes milliseconds here, and so
-// a test that waits for a transition waits for a handful of them rather than
-// for one whose boundary it could race.
+// lifecycle that takes seconds in a deployment takes milliseconds here.
+//
+// Most tests run their harness inside a synctest bubble, where these are
+// virtual durations: time moves only when every goroutine of the bubble is
+// blocked, so a wait is synctest.Wait and a direct assertion, and a test that
+// needs time to pass sleeps exactly as long as the product's own interval.
+// patience is the guard of the few tests that cannot run in a bubble because
+// they reach a real socket or a database: their waits are real, each on a
+// channel a double closes, and a wait that outlives patience fails naming what
+// never came.
 const (
 	tick      = 20 * time.Millisecond
 	patience  = 5 * time.Second
@@ -52,7 +61,7 @@ const (
 
 // livenessDeadline is the heartbeat timeout the two tests that exercise the
 // liveness deadline set for themselves. It is short enough that a Hub which
-// stops answering is noticed inside this suite's patience, and it is spelled
+// stops answering is noticed within a few heartbeats, and it is spelled
 // at their call sites rather than here so that forgetting it fails those
 // tests instead of silently ending every other session in the suite.
 const livenessDeadline = 5 * tick
@@ -80,8 +89,8 @@ func testConfig() announcementresponder.Config {
 	config.BackoffInitial = tick
 	config.BackoffMax = 2 * tick
 	// An hour, so an attempt wrongly taken for a verified refusal never comes
-	// back inside this suite's patience; the tests about the refusal itself
-	// run on a synctest clock.
+	// back inside the backoff a test lets pass; the tests about the refusal
+	// itself sleep it out on the bubble's clock.
 	config.HubRefusedRetry = time.Hour
 	config.MPCQueueCapacity = 8
 	config.BackupQueueCapacity = 16
@@ -418,6 +427,9 @@ type fakeSettings struct {
 	readPark  time.Duration
 	writePark time.Duration
 	readGate  chan struct{}
+
+	// changed, when set, announces every recorded answer.
+	changed *signal
 }
 
 // hubNameAnswer is one recorded write of the Hub's verdict.
@@ -429,7 +441,7 @@ type hubNameAnswer struct {
 func newFakeSettings(name string) *fakeSettings {
 	return &fakeSettings{
 		mu: sync.Mutex{}, absent: false, name: name, answers: nil, reads: 0,
-		getFail: nil, setFail: nil, readPark: 0, writePark: 0, readGate: nil,
+		getFail: nil, setFail: nil, readPark: 0, writePark: 0, readGate: nil, changed: nil,
 	}
 }
 
@@ -492,6 +504,7 @@ func (f *fakeSettings) SetHubName(
 	}
 
 	f.answers = append(f.answers, hubNameAnswer{name: name, status: status})
+	f.changed.fire()
 
 	return nil
 }
@@ -564,16 +577,20 @@ func (f *fakeSettings) recorded() []hubNameAnswer {
 	return append([]hubNameAnswer(nil), f.answers...)
 }
 
-// awaitReads waits for count further reads beyond the ones already made, and
-// answers how many there were before. It carries the message shared by the
-// tests that watch the tick's own read.
-func (f *fakeSettings) awaitReads(t *testing.T, count int) {
+// awaitReads lets count intervals pass in the bubble and asserts the name was
+// read at least once in each: interval is the cadence of the read under test,
+// the heartbeat tick in a session or the backoff step between attempts.
+func (f *fakeSettings) awaitReads(t *testing.T, interval time.Duration, count int) {
 	t.Helper()
+
+	synctest.Wait()
 
 	before := f.readCount()
 
-	require.Eventually(t, func() bool { return f.readCount() >= before+count },
-		patience, tick/2, "the session stopped re-reading its own name")
+	time.Sleep(time.Duration(count) * interval)
+	synctest.Wait()
+
+	require.GreaterOrEqual(t, f.readCount(), before+count, "the session stopped re-reading its own name")
 }
 
 func (f *fakeSettings) readCount() int {
@@ -619,6 +636,9 @@ type fakeSupport struct {
 	// policyRecords is every RecordPolicy outcome, in order.
 	policy        *pairing.SupportPolicy
 	policyRecords []pairing.PolicyRecord
+
+	// changed, when set, announces every recorded answer and policy.
+	changed *signal
 }
 
 // supportRecord is one RecordAnswer call as the session made it.
@@ -631,7 +651,7 @@ type supportRecord struct {
 func newFakeSupport() *fakeSupport {
 	return &fakeSupport{
 		mu: sync.Mutex{}, answers: nil, failing: nil,
-		policy: nil, policyRecords: nil,
+		policy: nil, policyRecords: nil, changed: nil,
 	}
 }
 
@@ -646,6 +666,7 @@ func (f *fakeSupport) RecordAnswer(
 	}
 
 	f.answers = append(f.answers, supportRecord{hubID: hubID, announcement: announcement, answer: answer})
+	f.changed.fire()
 
 	return nil
 }
@@ -668,6 +689,7 @@ func (f *fakeSupport) RecordPolicy(
 	}
 
 	f.policyRecords = append(f.policyRecords, record)
+	f.changed.fire()
 
 	return record, nil
 }
@@ -718,11 +740,9 @@ type fakeStream struct {
 	// closeHook records the moment this stream closed, which is the only way
 	// to place that step inside the shutdown order.
 	closeHook func()
-	// recvErr is what the next read fails with. It is how a test drives the
-	// adapter's own refusals -- a frame outside the contract, say -- without
-	// a wire.
-	recvErr   error
-	recvFrame pairing.HubFrame
+	// recvErr is what every read fails with once failReads closed failing:
+	// a stream that ended.
+	recvErr error
 
 	// failing is closed alongside recvErr, so a read already blocked inside
 	// Recv learns about the failure too -- the reader is normally waiting
@@ -744,6 +764,10 @@ type fakeStream struct {
 	// refusedReads are reads that each answer one frame the adapter refused,
 	// its kind and the refusal together, after which the stream reads on.
 	refusedReads chan refusedRead
+
+	// changed, when set, announces every frame the session writes, which is
+	// what a wait outside a bubble blocks on.
+	changed *signal
 }
 
 // refusedRead is one read the adapter answers with a refusal.
@@ -756,10 +780,11 @@ func newFakeStream() *fakeStream {
 	return &fakeStream{
 		inbound: make(chan pairing.HubFrame, 32),
 		mu:      sync.Mutex{}, sent: nil, closed: false, sendFail: nil, panicOnSend: false, closeHook: nil,
-		recvErr: nil, recvFrame: pairing.HubFrame{},
+		recvErr: nil,
 		failing: make(chan struct{}), done: make(chan struct{}), blocking: nil,
 		bundles: nil, resolved: nil,
 		refusedReads: make(chan refusedRead, 8),
+		changed:      nil,
 	}
 }
 
@@ -805,6 +830,7 @@ func (f *fakeStream) Send(frame pairing.SignerFrame) error {
 	}
 
 	f.sent = append(f.sent, frame)
+	f.changed.fire()
 
 	return f.sendFail
 }
@@ -819,7 +845,7 @@ func (f *fakeStream) Recv() (pairing.HubFrame, error) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 
-		return f.recvFrame, f.recvErr
+		return pairing.HubFrame{}, f.recvErr
 	case <-f.done:
 		return pairing.HubFrame{}, io.EOF
 	}
@@ -851,16 +877,15 @@ func (f *fakeStream) blockSends() {
 
 // failNextRead makes the next read answer frame AND err together, which is how
 // the adapter reports a payload that did not decode inside a class it could
-// still name.
+// still name. The reads after it read on: one refused frame is one refusal,
+// not a stream that answers the same refusal forever, which a session that
+// goes on would read in a loop that never waits.
 func (f *fakeStream) failNextRead(frame pairing.HubFrame, err error) {
-	f.mu.Lock()
-	f.recvErr = err
-	f.recvFrame = frame
-	f.mu.Unlock()
-
-	close(f.failing)
+	f.refusedReads <- refusedRead{frame: frame, err: err}
 }
 
+// failReads makes every later read fail with err, the shape of a stream that
+// ended.
 func (f *fakeStream) failReads(err error) {
 	f.mu.Lock()
 	f.recvErr = err
@@ -874,6 +899,14 @@ func (f *fakeStream) onClose(hook func()) {
 	defer f.mu.Unlock()
 
 	f.closeHook = hook
+}
+
+// signal is the stream's change signal, nil inside a bubble.
+func (f *fakeStream) signal() *signal {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return f.changed
 }
 
 func (f *fakeStream) isClosed() bool {
@@ -890,14 +923,13 @@ func (f *fakeStream) written() []pairing.SignerFrame {
 	return append([]pairing.SignerFrame(nil), f.sent...)
 }
 
+// push hands one frame down. Inbound frames are buffered, so the push itself
+// does not wait for the session; a full buffer is a session that stopped
+// reading, which a bubble shows once it settles.
 func (f *fakeStream) push(t *testing.T, frame pairing.HubFrame) {
 	t.Helper()
 
-	select {
-	case f.inbound <- frame:
-	case <-time.After(patience):
-		t.Fatal("the session never read a frame the Hub offered")
-	}
+	offer(t, f.inbound, frame, f.signal(), "the session never read a frame the Hub offered")
 }
 
 // pushRefused hands down one frame the adapter refused, as a frame outside
@@ -905,10 +937,39 @@ func (f *fakeStream) push(t *testing.T, frame pairing.HubFrame) {
 func (f *fakeStream) pushRefused(t *testing.T, frame pairing.HubFrame, err error) {
 	t.Helper()
 
+	offer(t, f.refusedReads, refusedRead{frame: frame, err: err}, f.signal(),
+		"the session never read a refused frame the Hub offered")
+}
+
+// offer puts value on a buffered lane the session reads. Inside a bubble
+// (changed is nil) a full lane after the bubble settled is a reader that
+// stopped; outside one the reader runs beside a real socket or database, and
+// the send is guarded by patience.
+func offer[T any](t *testing.T, lane chan T, value T, changed *signal, message string) {
+	t.Helper()
+
 	select {
-	case f.refusedReads <- refusedRead{frame: frame, err: err}:
-	case <-time.After(patience):
-		t.Fatal("the session never read a refused frame the Hub offered")
+	case lane <- value:
+		return
+	default:
+	}
+
+	if changed != nil {
+		select {
+		case lane <- value:
+		case <-time.After(patience):
+			t.Fatal(message)
+		}
+
+		return
+	}
+
+	synctest.Wait()
+
+	select {
+	case lane <- value:
+	default:
+		t.Fatal(message)
 	}
 }
 
@@ -921,12 +982,17 @@ type fakeDialer struct {
 	calls     int
 	endpoints []string
 	opened    []*fakeStream
-	// hang, when set, makes every dial block until the context it was handed
-	// is cancelled -- a channel that is still connecting.
-	hang chan struct{}
+	// hang, when positive, makes every dial block until the context it was
+	// handed is cancelled or hang has passed, whichever is first -- a channel
+	// that is still connecting, under a dial bound of its own as the
+	// adapter's is.
+	hang time.Duration
 	// at is when each dial happened, which is how a test reads the delays
 	// the supervisor put between them.
 	at []time.Time
+	// changed, when set, announces every dial and is handed to every stream
+	// a dial opens: the dialer of a harness outside a bubble.
+	changed *signal
 }
 
 // resolvedIdentities reports every lookup this stream's directory answered.
@@ -938,7 +1004,7 @@ func (f *fakeStream) resolvedIdentities() [][]ids.SignerID {
 }
 
 func newFakeDialer(outcomes ...func() (announcementresponder.Stream, error)) *fakeDialer {
-	return &fakeDialer{mu: sync.Mutex{}, outcomes: outcomes, calls: 0, endpoints: nil, opened: nil, hang: nil, at: nil}
+	return &fakeDialer{mu: sync.Mutex{}, outcomes: outcomes, calls: 0, endpoints: nil, opened: nil, hang: 0, at: nil}
 }
 
 // alwaysOpens is the ordinary case: every dial gets a fresh stream, recorded
@@ -948,7 +1014,7 @@ func newFakeDialer(outcomes ...func() (announcementresponder.Stream, error)) *fa
 // the supervisor's goroutine while the test waits for the stream on its own —
 // which `go test -race` reports and an ordinary run does not.
 func alwaysOpens() *fakeDialer {
-	dialer := &fakeDialer{mu: sync.Mutex{}, outcomes: nil, calls: 0, endpoints: nil, opened: nil, hang: nil, at: nil}
+	dialer := &fakeDialer{mu: sync.Mutex{}, outcomes: nil, calls: 0, endpoints: nil, opened: nil, hang: 0, at: nil}
 	dialer.outcomes = []func() (announcementresponder.Stream, error){func() (announcementresponder.Stream, error) {
 		stream := newFakeStream()
 
@@ -966,7 +1032,7 @@ func alwaysOpens() *fakeDialer {
 // and then answers every one after them. It is how a test widens the reconnect
 // ceiling before the property it is actually about.
 func refusesThenOpens(refusals int) *fakeDialer {
-	dialer := &fakeDialer{mu: sync.Mutex{}, outcomes: nil, calls: 0, endpoints: nil, opened: nil, hang: nil, at: nil}
+	dialer := &fakeDialer{mu: sync.Mutex{}, outcomes: nil, calls: 0, endpoints: nil, opened: nil, hang: 0, at: nil}
 
 	outcomes := make([]func() (announcementresponder.Stream, error), 0, refusals+1)
 	for range refusals {
@@ -996,7 +1062,7 @@ func refusesThenOpens(refusals int) *fakeDialer {
 // go. It is the same hold blockSends models mid-session, applied from the
 // stream's first moment so the HANDSHAKE's own send meets it.
 func alwaysOpensUnread() *fakeDialer {
-	dialer := &fakeDialer{mu: sync.Mutex{}, outcomes: nil, calls: 0, endpoints: nil, opened: nil, hang: nil, at: nil}
+	dialer := &fakeDialer{mu: sync.Mutex{}, outcomes: nil, calls: 0, endpoints: nil, opened: nil, hang: 0, at: nil}
 	dialer.outcomes = []func() (announcementresponder.Stream, error){func() (announcementresponder.Stream, error) {
 		stream := newFakeStream()
 		stream.blockSends()
@@ -1020,27 +1086,37 @@ func (d *fakeDialer) Connect(ctx context.Context, endpoint string) (announcement
 
 	outcome := d.outcomes[min(d.calls-1, len(d.outcomes)-1)]
 	hang := d.hang
+	changed := d.changed
 	d.mu.Unlock()
 
 	stream, err := outcome()
 
-	if hang != nil {
-		// A channel that is still connecting: it ends when the session
-		// context this dial was handed is cancelled, and not before.
-		<-ctx.Done()
+	// Every stream a dial opens outside a bubble carries the harness's
+	// signal, whichever outcome built it.
+	if opened, ok := stream.(*fakeStream); ok && changed != nil {
+		opened.mu.Lock()
+		opened.changed = changed
+		opened.mu.Unlock()
+	}
 
-		return nil, ctx.Err()
+	changed.fire()
+
+	if hang > 0 {
+		// A channel that is still connecting: it ends when the session
+		// context this dial was handed is cancelled, or when its own bound
+		// runs out, as the adapter's dial does.
+		bound := time.NewTimer(hang)
+		defer bound.Stop()
+
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-bound.C:
+			return nil, errDialRefused
+		}
 	}
 
 	return stream, err
-}
-
-// gap is how long after dial number from dial number to happened.
-func (d *fakeDialer) gap(from, to int) time.Duration {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-
-	return d.at[to].Sub(d.at[from])
 }
 
 // dialedAt is when dial index happened.
@@ -1058,24 +1134,41 @@ func (d *fakeDialer) callCount() int {
 	return d.calls
 }
 
-// stream returns the nth stream this dialer opened, waiting for it to exist.
+// stream returns the nth stream this dialer opened. Inside a bubble the dial
+// has happened by the time the bubble settles, or it never will without time
+// passing; outside one the wait is on the dialer's own signal.
 func (d *fakeDialer) stream(t *testing.T, index int) *fakeStream {
 	t.Helper()
 
-	var found *fakeStream
-
-	require.Eventually(t, func() bool {
+	opened := func() *fakeStream {
 		d.mu.Lock()
 		defer d.mu.Unlock()
 
 		if len(d.opened) <= index {
-			return false
+			return nil
 		}
 
-		found = d.opened[index]
+		return d.opened[index]
+	}
 
-		return true
-	}, patience, tick/2, "the supervisor never opened stream %d", index)
+	d.mu.Lock()
+	changed := d.changed
+	d.mu.Unlock()
+
+	message := fmt.Sprintf("the supervisor never opened stream %d", index)
+
+	if changed != nil {
+		// A stream is recorded inside its outcome and handed the signal
+		// right after it, so it is taken once it carries the signal.
+		awaitOutside(t, changed, func() bool { return opened() != nil && opened().signal() != nil }, message)
+
+		return opened()
+	}
+
+	synctest.Wait()
+
+	found := opened()
+	require.NotNil(t, found, message)
 
 	return found
 }
@@ -1137,12 +1230,16 @@ type fakeControls struct {
 	// deadlines records the live-deadline accessor each reaction was handed,
 	// which is how a test observes an extension reaching a running handler.
 	deadlines []pairing.Deadline
+
+	// changed, when set, announces every control taken and every reaction
+	// that returned.
+	changed *signal
 }
 
 func newFakeControls() *fakeControls {
 	return &fakeControls{
 		mu: sync.Mutex{}, controls: nil, block: nil, ignoreCtx: false, finished: 0,
-		reply: nil, failing: nil, panicking: nil, deadlines: nil,
+		reply: nil, failing: nil, panicking: nil, deadlines: nil, changed: nil,
 	}
 }
 
@@ -1159,6 +1256,7 @@ func (f *fakeControls) Announce(
 	reply := f.reply
 	failing := f.failing
 	panicking := f.panicking
+	f.changed.fire()
 	f.mu.Unlock()
 
 	if blocker != nil {
@@ -1174,6 +1272,7 @@ func (f *fakeControls) Announce(
 
 	f.mu.Lock()
 	f.finished++
+	f.changed.fire()
 	f.mu.Unlock()
 
 	if panicking != nil {
@@ -1244,6 +1343,96 @@ type harness struct {
 	tasks   *taskgroup.TaskGroup
 	cancel  context.CancelFunc
 	outcome chan error
+
+	// changed is nil for a harness inside a synctest bubble. Outside one it
+	// is the signal every double of this harness fires on a change, which
+	// is what the harness's waits block on (outsideTheBubble).
+	changed *signal
+}
+
+// signal is a change a double announces to a wait outside a bubble: next is a
+// channel that closes at the next fire. A nil signal fires nothing, which is
+// every double inside a bubble.
+type signal struct {
+	mu   sync.Mutex
+	next chan struct{}
+}
+
+func (s *signal) fire() {
+	if s == nil {
+		return
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.next != nil {
+		close(s.next)
+		s.next = nil
+	}
+}
+
+func (s *signal) await() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.next == nil {
+		s.next = make(chan struct{})
+	}
+
+	return s.next
+}
+
+// awaitOutside waits until done holds, waking on each change changed
+// announces. It is the wait of a test beside a real socket or a database,
+// whose doubles answer on goroutines a bubble cannot hold; patience is its
+// hang guard, and message names what never came.
+func awaitOutside(t *testing.T, changed *signal, done func() bool, message string) {
+	t.Helper()
+
+	guard := time.After(patience)
+
+	for {
+		next := changed.await()
+		if done() {
+			return
+		}
+
+		select {
+		case <-next:
+		case <-guard:
+			t.Fatal(message)
+		}
+	}
+}
+
+// requireSettled asserts done once the bubble has settled: inside a bubble
+// what the session does without time passing is done by then.
+func requireSettled(t *testing.T, done func() bool, message string, args ...any) {
+	t.Helper()
+
+	synctest.Wait()
+	require.Truef(t, done(), message, args...)
+}
+
+// takeSettled takes the value on ch once the bubble has settled, failing with
+// message when there is none: inside a bubble an event either happened by
+// then or needs time the test has not let pass.
+func takeSettled[T any](t *testing.T, ch <-chan T, message string) T {
+	t.Helper()
+
+	synctest.Wait()
+
+	select {
+	case value := <-ch:
+		return value
+	default:
+		t.Fatal(message)
+
+		var zero T
+
+		return zero
+	}
 }
 
 func newHarness(t *testing.T, dialer *fakeDialer, tune func(*announcementresponder.Config)) *harness {
@@ -1277,6 +1466,7 @@ func newHarness(t *testing.T, dialer *fakeDialer, tune func(*announcementrespond
 		tasks:        nil,
 		cancel:       nil,
 		outcome:      make(chan error, 1),
+		changed:      nil,
 	}
 
 	// A re-announcement that lands on a control a strand is still working also
@@ -1327,46 +1517,106 @@ func (h *harness) start(t *testing.T) {
 	t.Cleanup(func() {
 		cancel()
 
-		select {
-		case shutdownErr := <-h.outcome:
-			t.Logf("Supervisor joined during cleanup: %v", shutdownErr)
-		case <-time.After(patience):
+		returned, shutdownErr := h.ended()
+		if !returned {
 			t.Error("the supervisor never returned")
+
+			return
 		}
+
+		t.Logf("Supervisor joined during cleanup: %v", shutdownErr)
 	})
 }
 
-// stop cancels the run and returns what the task group reported.
+// ended takes what the task group reported. Inside a bubble the run has
+// returned by the time the bubble settles, or it waits on something; outside
+// one the wait is real and guarded by patience.
+func (h *harness) ended() (bool, error) {
+	if h.changed != nil {
+		select {
+		case err := <-h.outcome:
+			return true, err
+		case <-time.After(patience):
+			return false, nil
+		}
+	}
+
+	synctest.Wait()
+
+	select {
+	case err := <-h.outcome:
+		return true, err
+	default:
+		return false, nil
+	}
+}
+
+// stop cancels the run and returns what the task group reported. Inside a
+// bubble the stop takes no time at all: nothing a stop waits on in this
+// harness has a timer of its own, so a stop that only returns once time
+// passed is a stop that waited something out.
 func (h *harness) stop(t *testing.T) error {
 	t.Helper()
 
 	h.cancel()
 
-	select {
-	case err := <-h.outcome:
-		h.outcome <- err
-
-		return err
-	case <-time.After(patience):
+	returned, err := h.ended()
+	if !returned {
 		t.Fatal("the supervisor never returned after cancellation")
-
-		return nil
 	}
+
+	h.outcome <- err
+
+	return err
 }
 
-// failure waits for the supervisor to end on its own and returns why.
+// stopTimed cancels the run inside a bubble and waits for the task group as
+// long as the bubble's clock has to move, answering how much virtual time the
+// stop took and what the group reported. A stop that waited a timer out shows
+// exactly that timer.
+func (h *harness) stopTimed() (time.Duration, error) {
+	started := time.Now()
+
+	h.cancel()
+
+	err := <-h.outcome
+	h.outcome <- err
+
+	return time.Since(started), err
+}
+
+// failure returns why the supervisor ended on its own. Inside a bubble it has
+// ended by the time the bubble settles; a test whose failure needs a timer
+// lets that time pass first.
 func (h *harness) failure(t *testing.T) error {
 	t.Helper()
 
-	select {
-	case err := <-h.outcome:
-		h.outcome <- err
-
-		return err
-	case <-time.After(patience):
+	returned, err := h.ended()
+	if !returned {
 		t.Fatal("the supervisor never ended")
+	}
 
-		return nil
+	h.outcome <- err
+
+	return err
+}
+
+// outsideTheBubble marks the harness of a test that reaches a real socket or
+// a database, which cannot run in a synctest bubble: a goroutine blocked in a
+// socket read never lets a bubble settle, and pgtest refuses a database inside
+// one. Every double of the harness then fires one signal on each change, and
+// the harness's waits block on it, guarded by patience. It belongs before
+// start.
+func (h *harness) outsideTheBubble() {
+	h.changed = new(signal)
+	h.settings.changed = h.changed
+	h.support.changed = h.changed
+	h.controls.changed = h.changed
+
+	if h.dialer != nil {
+		h.dialer.mu.Lock()
+		h.dialer.changed = h.changed
+		h.dialer.mu.Unlock()
 	}
 }
 
@@ -1377,6 +1627,8 @@ func (h *harness) useDialer(t *testing.T, dialer announcementresponder.Dialer) {
 	t.Helper()
 
 	require.Nil(t, h.dialer, "useDialer replaces the fake dialer and must be called on a harness without one")
+
+	h.outsideTheBubble()
 
 	h.supervisor = announcementresponder.NewSupervisor(announcementresponder.Dependencies{
 		Dialer:       dialer,
@@ -1463,33 +1715,36 @@ func uuidFromBytes(raw []byte) (string, error) {
 	return parsed.String(), nil
 }
 
+// awaitStatus asserts the supervisor is in want once the bubble settled.
+//
+// Outside a bubble the status is polled: it is the supervisor's own cell and
+// announces no change, and a test over a real socket may compose reactions no
+// double of this harness sees. A change signal on the status is the seam that
+// would let this wait block instead.
 func (h *harness) awaitStatus(t *testing.T, want announcementresponder.Status) {
 	t.Helper()
 
-	require.Eventually(t, func() bool { return h.supervisor.Status() == want },
-		patience, tick/2, "status never reached %s (it is %s)", want, h.supervisor.Status())
+	if h.changed != nil {
+		require.Eventually(t, func() bool { return h.supervisor.Status() == want },
+			patience, tick/2, "status never reached %s", want)
+
+		return
+	}
+
+	synctest.Wait()
+	require.Equal(t, want, h.supervisor.Status(), "status is not %s", want)
 }
 
-// awaitHello waits for the signer's own hello to reach stream and returns it,
-// WITHOUT answering. Every hostile case answers for itself.
+// awaitHello returns the signer's own hello on stream, WITHOUT answering.
+// Every hostile case answers for itself.
 func (*harness) awaitHello(t *testing.T, stream *fakeStream) pairing.SignerHello {
 	t.Helper()
 
-	var hello pairing.SignerHello
+	frame := awaitFrame(t, stream, func(frame pairing.SignerFrame) bool {
+		return frame.Kind == pairing.SignerFrameHello
+	}, "the signer never sent its hello")
 
-	require.Eventually(t, func() bool {
-		for _, frame := range stream.written() {
-			if frame.Kind == pairing.SignerFrameHello {
-				hello = *frame.Hello
-
-				return true
-			}
-		}
-
-		return false
-	}, patience, tick/2, "the signer never sent its hello")
-
-	return hello
+	return *frame.Hello
 }
 
 // handshake drives one complete handshake on stream: it waits for the signer's
@@ -1519,16 +1774,28 @@ func (h *harness) handshakeAnswering(
 		h.hub.hello(h.identity.meta.SignerID, hello.HubNonce).answering(name, status).sign(t)))
 }
 
-// blockDial replaces the dialer's outcome with one that hangs until the
-// session context it was handed is cancelled, which is the shape a channel
-// still connecting has.
-func (h *harness) blockDial(t *testing.T, entered chan struct{}) {
+// redialed lets the longest reconnect delay pass in the bubble and returns
+// the stream of dial index: every backoff step is drawn below its ceiling,
+// and BackoffMax caps every ceiling, so the dial after a session or an
+// attempt ended has happened by then.
+func (h *harness) redialed(t *testing.T, index int) *fakeStream {
+	t.Helper()
+
+	time.Sleep(h.config.BackoffMax)
+
+	return h.dialer.stream(t, index)
+}
+
+// blockDial makes every later dial hang until the session context it was
+// handed is cancelled or bound has passed, which is the shape a channel still
+// connecting has under the adapter's own dial bound.
+func (h *harness) blockDial(t *testing.T, bound time.Duration) {
 	t.Helper()
 
 	h.dialer.mu.Lock()
 	defer h.dialer.mu.Unlock()
 
-	h.dialer.hang = entered
+	h.dialer.hang = bound
 }
 
 // openingDial hands back a stream nobody drives: it is enough for a test that
@@ -1551,7 +1818,11 @@ func (h *harness) expectSession(t *testing.T) <-chan struct{} {
 
 	attached := make(chan struct{}, 1)
 	h.mpc.EXPECT().Attach(mock.Anything).
-		Run(func(workersannouncementresponder.Link) { attached <- struct{}{} }).
+		Run(func(workersannouncementresponder.Link) {
+			attached <- struct{}{}
+
+			h.changed.fire()
+		}).
 		Return(sessiontest.IdleAttachment{Withdrawn: nil}).Once()
 
 	return attached
@@ -1566,7 +1837,9 @@ func (h *harness) expectSession(t *testing.T) <-chan struct{} {
 func (h *harness) expectMaybeSessions(t *testing.T) {
 	t.Helper()
 
-	h.mpc.EXPECT().Attach(mock.Anything).Return(sessiontest.IdleAttachment{Withdrawn: nil}).Maybe()
+	h.mpc.EXPECT().Attach(mock.Anything).
+		Run(func(workersannouncementresponder.Link) { h.changed.fire() }).
+		Return(sessiontest.IdleAttachment{Withdrawn: nil}).Maybe()
 }
 
 // leaseExtension is one recorded ExtendLease call.
@@ -1625,12 +1898,13 @@ func (h *harness) expectTerminations(t *testing.T, reports int) <-chan pairing.P
 	return terminated
 }
 
-// awaitFrame waits for the first outbound frame the predicate accepts.
+// awaitFrame returns the first outbound frame the predicate accepts.
 //
 // It lives here rather than beside one test because the session answers
-// asynchronously: what a caller can assert on is a frame that eventually
-// appears on the writer's record, never the frame at a fixed position, which
-// would be an assertion about scheduling.
+// asynchronously: what a caller can assert on is a frame on the writer's
+// record once the session has had its turn, never the frame at a fixed
+// position, which would be an assertion about scheduling. Inside a bubble that
+// turn is the bubble settling; outside one it is the stream's own signal.
 func awaitFrame(
 	t *testing.T,
 	stream *fakeStream,
@@ -1641,7 +1915,7 @@ func awaitFrame(
 
 	var found pairing.SignerFrame
 
-	require.Eventually(t, func() bool {
+	find := func() bool {
 		for _, frame := range stream.written() {
 			if want(frame) {
 				found = frame
@@ -1651,7 +1925,16 @@ func awaitFrame(
 		}
 
 		return false
-	}, patience, tick/2, message)
+	}
+
+	if changed := stream.signal(); changed != nil {
+		awaitOutside(t, changed, find, message)
+
+		return found
+	}
+
+	synctest.Wait()
+	require.True(t, find(), message)
 
 	return found
 }

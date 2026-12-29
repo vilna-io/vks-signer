@@ -205,7 +205,7 @@ func (f *accountRounds) seatsOf(t *testing.T, roundID ids.RoundID) []string {
 func TestBackupRoundsRoundTrip(t *testing.T) {
 	t.Parallel()
 
-	store := newBackupStore(t)
+	store := newBackupStore(t, newTestDatabaseOnShared(t))
 	fixture := store.backupAccount(t, store.acceptedVault(t))
 	hash := hashOf("version one")
 
@@ -265,7 +265,7 @@ func TestBackupRoundsRoundTrip(t *testing.T) {
 func TestARoundIsInsertedStartedWithItsCertificateFile(t *testing.T) {
 	t.Parallel()
 
-	store := newBackupStore(t)
+	store := newBackupStore(t, newTestDatabaseOnShared(t))
 	fixture := store.backupAccount(t, store.acceptedVault(t))
 	hash := hashOf("version one")
 
@@ -283,7 +283,8 @@ func TestARoundIsInsertedStartedWithItsCertificateFile(t *testing.T) {
 	attested.Attestation = new(attestationOf(roundAt(4)))
 	err := fixture.try(t, func(ctx context.Context) error { return store.backups.InsertRound(ctx, attested) })
 	require.ErrorIs(t, err, errorz.StorageFailure)
-	require.Equal(t, 1, store.countRows(t, `SELECT count(*) FROM backup_rounds`))
+	require.Equal(t, 1, store.countRows(t, `SELECT count(*) FROM backup_rounds WHERE account_id = $1`,
+		fixture.account.UUID()))
 }
 
 // A round only moves forward, one state at a time, and each move happens
@@ -292,7 +293,7 @@ func TestARoundIsInsertedStartedWithItsCertificateFile(t *testing.T) {
 func TestARoundMovesOnlyForward(t *testing.T) {
 	t.Parallel()
 
-	store := newBackupStore(t)
+	store := newBackupStore(t, newTestDatabaseOnShared(t))
 	fixture := store.backupAccount(t, store.acceptedVault(t))
 	hash := hashOf("version one")
 	attest := func(roundID ids.RoundID) error {
@@ -345,7 +346,7 @@ func TestARoundMovesOnlyForward(t *testing.T) {
 func TestDeleteStartedRemovesOnlyTheStartedRound(t *testing.T) {
 	t.Parallel()
 
-	store := newBackupStore(t)
+	store := newBackupStore(t, newTestDatabaseOnShared(t))
 	fixture := store.backupAccount(t, store.acceptedVault(t))
 	hash := hashOf("version one")
 
@@ -371,7 +372,8 @@ func TestDeleteStartedRemovesOnlyTheStartedRound(t *testing.T) {
 	require.False(t, found)
 	_, found = fixture.round(t, roundAt(2))
 	require.True(t, found)
-	require.Equal(t, len(fixtureSeats()), store.countRows(t, `SELECT count(*) FROM backup_round_keys`),
+	require.Equal(t, len(fixtureSeats()),
+		store.countRows(t, `SELECT count(*) FROM backup_round_keys WHERE account_id = $1`, fixture.account.UUID()),
 		"only the attested round's key set is left")
 }
 
@@ -382,7 +384,7 @@ func TestDeleteStartedRemovesOnlyTheStartedRound(t *testing.T) {
 func TestCountUnconfirmedCountsTheAttestedRoundsOfAVersionAndACertificate(t *testing.T) {
 	t.Parallel()
 
-	store := newBackupStore(t)
+	store := newBackupStore(t, newTestDatabaseOnShared(t))
 	fixture := store.backupAccount(t, store.acceptedVault(t))
 	current := hashOf("version one")
 	previous := hashOf("version zero")
@@ -442,7 +444,7 @@ func (f *accountRounds) deleteOlder(t *testing.T, roundID ids.RoundID, seats ...
 func TestDeleteOlderCopiesTouchesOnlyListedSeatsOfOlderRounds(t *testing.T) {
 	t.Parallel()
 
-	store := newBackupStore(t)
+	store := newBackupStore(t, newTestDatabaseOnShared(t))
 	fixture := store.backupAccount(t, store.acceptedVault(t))
 	hash := hashOf("version one")
 
@@ -471,7 +473,7 @@ func TestDeleteOlderCopiesTouchesOnlyListedSeatsOfOlderRounds(t *testing.T) {
 func TestDeleteOlderCopiesNeedsAConfirmedRoundHoldingTheSeat(t *testing.T) {
 	t.Parallel()
 
-	store := newBackupStore(t)
+	store := newBackupStore(t, newTestDatabaseOnShared(t))
 	fixture := store.backupAccount(t, store.acceptedVault(t))
 	hash := hashOf("version one")
 
@@ -495,7 +497,7 @@ func TestDeleteOlderCopiesNeedsAConfirmedRoundHoldingTheSeat(t *testing.T) {
 func TestDeleteEmptyRoundsKeepsTheStartedAndTheNewestConfirmed(t *testing.T) {
 	t.Parallel()
 
-	store := newBackupStore(t)
+	store := newBackupStore(t, newTestDatabaseOnShared(t))
 	fixture := store.backupAccount(t, store.acceptedVault(t))
 	hash := hashOf("version one")
 
@@ -554,7 +556,7 @@ func TestDeleteEmptyRoundsKeepsTheStartedAndTheNewestConfirmed(t *testing.T) {
 func TestARoundWhoseKeySetWasAlteredDoesNotLoad(t *testing.T) {
 	t.Parallel()
 
-	store := newBackupStore(t)
+	store := newBackupStore(t, newTestDatabaseOnShared(t))
 	fixture := store.backupAccount(t, store.acceptedVault(t))
 	hash := hashOf("version one")
 
@@ -585,7 +587,7 @@ func TestARoundWhoseKeySetWasAlteredDoesNotLoad(t *testing.T) {
 func TestAPinIsKeptAsFirstWritten(t *testing.T) {
 	t.Parallel()
 
-	store := newBackupStore(t)
+	store := newBackupStore(t, newTestDatabaseOnShared(t))
 	fixture := store.backupAccount(t, store.acceptedVault(t))
 
 	fixture.pin(t, "a-seat")
@@ -611,7 +613,7 @@ func TestAPinIsKeptAsFirstWritten(t *testing.T) {
 func TestBackupRowsKeepTheirBounds(t *testing.T) {
 	t.Parallel()
 
-	store := newBackupStore(t)
+	store := newBackupStore(t, newTestDatabaseOnShared(t))
 	fixture := store.backupAccount(t, store.acceptedVault(t))
 	other := store.acceptedVault(t)
 
@@ -635,7 +637,8 @@ func TestBackupRowsKeepTheirBounds(t *testing.T) {
 	postgresError, ok := errorsAsPg(err)
 	require.True(t, ok)
 	require.Equal(t, "backup_rounds_own_copy_canonical_check", postgresError.ConstraintName)
-	require.Equal(t, 0, store.countRows(t, `SELECT count(*) FROM backup_rounds`))
+	require.Equal(t, 0, store.countRows(t, `SELECT count(*) FROM backup_rounds WHERE account_id = $1`,
+		fixture.account.UUID()))
 }
 
 // The API reads the restorability facts: the held issues of a vault, its
@@ -644,7 +647,7 @@ func TestBackupRowsKeepTheirBounds(t *testing.T) {
 func TestTheAPIRoleReadsRestorabilityFacts(t *testing.T) {
 	t.Parallel()
 
-	store := newBackupStore(t)
+	store := newBackupStore(t, newTestDatabaseOnShared(t))
 	accepted := store.acceptedVault(t)
 	self := ids.NewSignerID()
 	peer := ids.NewSignerID()
@@ -738,7 +741,7 @@ func errorsAsPg(err error) (*pgconn.PgError, bool) {
 func TestAnAccountRecordNeverMovesBack(t *testing.T) {
 	t.Parallel()
 
-	store := newBackupStore(t)
+	store := newBackupStore(t, newTestDatabaseOnShared(t))
 	fixture := store.backupAccount(t, store.acceptedVault(t))
 	put := func(greatest ids.RoundID, confirmed null.Null[ids.RoundID], target null.Null[string]) backup.AccountRounds {
 		fixture.do(t, func(ctx context.Context) error {
@@ -780,7 +783,7 @@ func TestAnAccountRecordNeverMovesBack(t *testing.T) {
 func TestARoundIsStoredOnlyUnderTheAccountsVault(t *testing.T) {
 	t.Parallel()
 
-	store := newBackupStore(t)
+	store := newBackupStore(t, newTestDatabaseOnShared(t))
 	fixture := store.backupAccount(t, store.acceptedVault(t))
 	other := store.backupAccount(t, store.acceptedVault(t))
 	hash := hashOf("version one")
@@ -797,8 +800,11 @@ func TestARoundIsStoredOnlyUnderTheAccountsVault(t *testing.T) {
 	err = fixture.try(t, func(ctx context.Context) error { return store.backups.InsertRound(ctx, unknown) })
 	require.ErrorIs(t, err, postgres.ErrAccountInAnotherVault)
 
-	require.Equal(t, 0, store.countRows(t, `SELECT count(*) FROM backup_rounds`))
-	require.Equal(t, 0, store.countRows(t, `SELECT count(*) FROM backup_round_keys`))
+	accounts := uuidArray(fixture.account.UUID(), other.account.UUID(), unknown.AccountID.UUID())
+	require.Equal(t, 0,
+		store.countRows(t, `SELECT count(*) FROM backup_rounds WHERE account_id = ANY($1::uuid[])`, accounts))
+	require.Equal(t, 0,
+		store.countRows(t, `SELECT count(*) FROM backup_round_keys WHERE account_id = ANY($1::uuid[])`, accounts))
 }
 
 // A copy is found for a restore by its account, seat and backup hash, with
@@ -808,7 +814,7 @@ func TestARoundIsStoredOnlyUnderTheAccountsVault(t *testing.T) {
 func TestACopyIsFoundForARestoreByItsSeatAndHash(t *testing.T) {
 	t.Parallel()
 
-	store := newBackupStore(t)
+	store := newBackupStore(t, newTestDatabaseOnShared(t))
 	fixture := store.backupAccount(t, store.acceptedVault(t))
 	other := store.backupAccount(t, store.acceptedVault(t))
 	hash := hashOf("version one")
@@ -867,7 +873,7 @@ func TestACopyIsFoundForARestoreByItsSeatAndHash(t *testing.T) {
 func TestACopyWhoseKeySetWasAlteredIsNotReadForARestore(t *testing.T) {
 	t.Parallel()
 
-	store := newBackupStore(t)
+	store := newBackupStore(t, newTestDatabaseOnShared(t))
 	fixture := store.backupAccount(t, store.acceptedVault(t))
 	fixture.attested(t, roundAt(2), hashOf("version one"), "a-seat")
 
@@ -892,7 +898,7 @@ func TestACopyWhoseKeySetWasAlteredIsNotReadForARestore(t *testing.T) {
 func TestTheInventoryReadListsOneAccountOfOneVault(t *testing.T) {
 	t.Parallel()
 
-	store := newBackupStore(t)
+	store := newBackupStore(t, newTestDatabaseOnShared(t))
 	owner := store.acceptedVault(t)
 	fixture := store.backupAccount(t, owner)
 	sibling := store.backupAccount(t, owner)
@@ -931,7 +937,7 @@ func TestTheInventoryReadListsOneAccountOfOneVault(t *testing.T) {
 func TestTheInventoryReadStopsOnePastTheList(t *testing.T) {
 	t.Parallel()
 
-	store := newBackupStore(t)
+	store := newBackupStore(t, newTestDatabaseOnShared(t))
 	fixture := store.backupAccount(t, store.acceptedVault(t))
 
 	seats := make([]string, 0, pairing.MaxInventoryEntries+10)
@@ -976,7 +982,7 @@ func (f *accountRounds) attestWith(t *testing.T, roundID ids.RoundID, shares map
 func TestSeatSharesReadEveryCopyAndPinOfTheAccount(t *testing.T) {
 	t.Parallel()
 
-	store := newBackupStore(t)
+	store := newBackupStore(t, newTestDatabaseOnShared(t))
 	fixture := store.backupAccount(t, store.acceptedVault(t))
 	other := store.backupAccount(t, store.acceptedVault(t))
 	hash := hashOf("version one")

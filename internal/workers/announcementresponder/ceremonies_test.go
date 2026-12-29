@@ -676,9 +676,9 @@ func TestAnAccountManifestAnnouncedUnderAnotherKeyEpochIsRefusedBeforeAdmission(
 //
 // It runs on the product path over real databases, because "nothing" is a
 // statement about rows.
-//
-//nolint:paralleltest // three throwaway databases per test; see product_live_test.go.
 func TestWithoutTheRestoreCapabilityAManifestAboveKeyEpochZeroIsRefused(t *testing.T) {
+	t.Parallel()
+
 	live := newLiveVault(t)
 	live.runKeyGeneration(t, ids.AttemptID(uuid.Must(uuid.NewV7())))
 	live.activate(t)
@@ -723,9 +723,9 @@ func TestWithoutTheRestoreCapabilityAManifestAboveKeyEpochZeroIsRefused(t *testi
 // spent key epoch it names, and nothing of a key generation runs or is
 // written. An admitted try is answered with no
 // frame.
-//
-//nolint:paralleltest // three throwaway databases per test; see product_live_test.go.
 func TestAManifestAboveKeyEpochZeroGoesToTheTransfer(t *testing.T) {
+	t.Parallel()
+
 	live := newLiveVault(t)
 	live.runKeyGeneration(t, ids.AttemptID(uuid.Must(uuid.NewV7())))
 	live.activate(t)

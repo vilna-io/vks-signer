@@ -28,17 +28,20 @@ type Server struct {
 	adminURL  string
 }
 
-// MaxConnections is the client limit of the server: room for what pgtest
-// lets the tests of one binary hold at once (3 tests × 8 databases × 8
-// connections = 192, as pgtest states it), the connections that create and
-// drop the databases, and headroom for a test that opens one pool more.
-const MaxConnections = 256
+// clientCheckInterval is how often a backend running a statement checks that
+// its client is still there. A test that ends while a statement of its own is
+// running leaves a backend whose client is gone; with the check it ends within
+// this interval even if the cancel request pgx sends is lost.
+const clientCheckInterval = "100ms"
 
-// Start runs a PostgreSQL container and waits until it accepts connections.
+// Start runs a PostgreSQL container that admits maxConnections clients and
+// waits until it accepts connections. The caller sizes maxConnections for what
+// it opens: the test harness from -test.parallel, a one-off task from its own
+// few connections.
 //
 // Durability is switched off: the database dies with the process, so an fsync
 // buys nothing and the suite is measurably faster without it.
-func Start(ctx context.Context) (*Server, error) {
+func Start(ctx context.Context, maxConnections int) (*Server, error) {
 	container, err := postgres.Run(ctx, image,
 		postgres.WithDatabase(database),
 		postgres.WithUsername(superuser),
@@ -47,7 +50,8 @@ func Start(ctx context.Context) (*Server, error) {
 			"-c", "fsync=off",
 			"-c", "synchronous_commit=off",
 			"-c", "full_page_writes=off",
-			"-c", "max_connections="+strconv.Itoa(MaxConnections),
+			"-c", "max_connections="+strconv.Itoa(maxConnections),
+			"-c", "client_connection_check_interval="+clientCheckInterval,
 		),
 		postgres.BasicWaitStrategies(),
 	)

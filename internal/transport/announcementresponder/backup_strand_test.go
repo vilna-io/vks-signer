@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gokern/werr/v2"
@@ -21,7 +22,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/domain/transfer"
-	"github.com/vilna-io/vks-signer/internal/testutil/waittest"
 	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
 	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
 )
@@ -135,41 +135,24 @@ func (f *fakeBackupSession) rounds() []ids.RoundID {
 	return rounds
 }
 
-// awaitHandled waits for the strand to hand the plane one more frame.
+// awaitHandled takes the one more frame the strand handed the plane.
 func (f *fakeBackupSession) awaitHandled(t *testing.T) pairing.BackupFrame {
 	t.Helper()
 
-	select {
-	case frame := <-f.reached:
-		return frame
-	case <-time.After(patience):
-		t.Fatal("the backup strand never handed the frame on")
-
-		return pairing.BackupFrame{}
-	}
+	return takeSettled(t, f.reached, "the backup strand never handed the frame on")
 }
 
-// awaitHandledRound repeats frame, as a hub repeats what is still due, until
-// the strand hands it on: the place the last frame held is given back only
-// once its handling returned, and the test cannot see that moment.
+// awaitHandledRound offers frame, as a hub repeats what is still due, once the
+// bubble settled: the place the last frame held is given back only once its
+// handling returned, and by then it has.
 func (f *fakeBackupSession) awaitHandledRound(t *testing.T, stream *fakeStream, frame pairing.BackupFrame) {
 	t.Helper()
 
-	deadline := time.After(patience)
+	synctest.Wait()
+	stream.push(t, backupHubFrame(frame))
 
-	for {
-		stream.push(t, backupHubFrame(frame))
-
-		select {
-		case reached := <-f.reached:
-			require.Equal(t, frame.RoundID, reached.RoundID)
-
-			return
-		case <-time.After(5 * tick):
-		case <-deadline:
-			t.Fatal("the strand never handed the repeated frame on")
-		}
-	}
+	reached := takeSettled(t, f.reached, "the strand never handed the repeated frame on")
+	require.Equal(t, frame.RoundID, reached.RoundID)
 }
 
 // hostileBytes marks what a hub sent inside a frame, so a log line that
@@ -241,57 +224,60 @@ func marker(t *testing.T, stream *fakeStream) {
 
 	before := countFrames(stream, pairing.SignerFrameError)
 	stream.push(t, pairing.HubFrame{Kind: pairing.HubFrameUnknown})
-	require.Eventually(t, func() bool { return countFrames(stream, pairing.SignerFrameError) > before },
-		patience, tick/2, "the marker was never answered")
+	synctest.Wait()
+	require.Greater(t, countFrames(stream, pairing.SignerFrameError), before, "the marker was never answered")
 }
 
 func TestAFullBackupQueueStillCompletesARound(t *testing.T) {
 	t.Parallel()
 
-	release := make(chan struct{})
-	session := newFakeBackupSession(
-		func(_ context.Context, frame pairing.BackupFrame, call int) (*pairing.SignerFrame, pairing.FrameVerdict, error) {
-			if call == 1 {
-				<-release
-			}
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		session := newFakeBackupSession(
+			func(
+				_ context.Context, frame pairing.BackupFrame, call int,
+			) (*pairing.SignerFrame, pairing.FrameVerdict, error) {
+				if call == 1 {
+					<-release
+				}
 
-			return copyFor(frame), pairing.FrameVerdict{}, nil
-		},
-	)
+				return copyFor(frame), pairing.FrameVerdict{}, nil
+			},
+		)
 
-	_, _, stream := connectedWithBackups(t, session, func(config *announcementresponder.Config) {
-		config.BackupQueueCapacity = 1
+		_, _, stream := connectedWithBackups(t, session, func(config *announcementresponder.Config) {
+			config.BackupQueueCapacity = 1
+		})
+
+		busy, dropped := roundStart(), roundStart()
+
+		stream.push(t, backupHubFrame(busy))
+		session.awaitHandled(t)
+
+		stream.push(t, backupHubFrame(dropped))
+		marker(t, stream)
+
+		// The strand is still inside the first frame, so this is decided: the
+		// start offered to the full queue was dropped, not kept for later.
+		require.Equal(t, []ids.RoundID{busy.RoundID}, session.rounds(),
+			"the start offered while the queue was full was kept")
+
+		close(release)
+
+		// The hub repeats the start. Offered once the bubble settled, after the
+		// strand gave the first frame's place back, the one repeat is handled
+		// after the first frame and its copy is sent.
+		session.awaitHandledRound(t, stream, dropped)
+
+		sent := awaitFrame(t, stream, func(frame pairing.SignerFrame) bool {
+			return frame.Kind == pairing.SignerFrameShareBackup &&
+				bytes.Equal(frame.Artifact.Canonical, dropped.RoundID[:])
+		}, "the copy of the repeated start never reached the Hub")
+		require.NotNil(t, sent.Artifact)
+
+		require.Equal(t, []ids.RoundID{busy.RoundID, dropped.RoundID}, session.rounds(),
+			"the repeated start was not handled once, after the first frame")
 	})
-
-	busy, dropped := roundStart(), roundStart()
-
-	stream.push(t, backupHubFrame(busy))
-	session.awaitHandled(t)
-
-	stream.push(t, backupHubFrame(dropped))
-	marker(t, stream)
-
-	// The strand is still inside the first frame, so this is decided: the
-	// start offered to the full queue was dropped, not kept for later.
-	require.Equal(t, []ids.RoundID{busy.RoundID}, session.rounds(),
-		"the start offered while the queue was full was kept")
-
-	close(release)
-
-	// The hub repeats the start until it is handled. How many repeats that
-	// takes depends on when the strand gives the first frame's place back,
-	// which nothing outside the session sees, so only the outcome is pinned:
-	// the repeat is handled after the first frame and its copy is sent.
-	session.awaitHandledRound(t, stream, dropped)
-
-	sent := awaitFrame(t, stream, func(frame pairing.SignerFrame) bool {
-		return frame.Kind == pairing.SignerFrameShareBackup && bytes.Equal(frame.Artifact.Canonical, dropped.RoundID[:])
-	}, "the copy of the repeated start never reached the Hub")
-	require.NotNil(t, sent.Artifact)
-
-	handled := session.rounds()
-	require.Equal(t, busy.RoundID, handled[0])
-	require.Contains(t, handled[1:], dropped.RoundID)
 }
 
 // Until the hello announces share backups the session takes no part in
@@ -303,88 +289,104 @@ func TestAFullBackupQueueStillCompletesARound(t *testing.T) {
 func TestNothingOfABackupFrameRunsBeforeShareBackupsAreAnnounced(t *testing.T) {
 	logs := captureLogs(t)
 
-	session := newFakeBackupSession(
-		func(_ context.Context, frame pairing.BackupFrame, _ int) (*pairing.SignerFrame, pairing.FrameVerdict, error) {
-			return copyFor(frame), pairing.FrameVerdict{}, nil
-		})
+	synctest.Test(t, func(t *testing.T) {
+		session := newFakeBackupSession(
+			func(
+				_ context.Context, frame pairing.BackupFrame, _ int,
+			) (*pairing.SignerFrame, pairing.FrameVerdict, error) {
+				return copyFor(frame), pairing.FrameVerdict{}, nil
+			})
 
-	_, _, stream := connectedAnnouncing(t, session, nil, testAnnouncement())
-	before := len(logs.String())
+		_, _, stream := connectedAnnouncing(t, session, nil, testAnnouncement())
+		before := len(logs.String())
 
-	for _, class := range pairing.BackupClassValues() {
-		for range testConfig().BackupQueueCapacity + 4 {
-			frame := roundStart()
-			frame.Class = class
-			stream.push(t, backupHubFrame(frame))
-		}
-	}
-
-	stream.pushRefused(t, pairing.HubFrame{Kind: pairing.HubFrameBackup},
-		werr.Wrapf(pairing.ErrUndecodableFrame, "a backup frame outside the contract"))
-	marker(t, stream)
-
-	require.Empty(t, session.rounds(), "a backup frame reached the plane before share backups were announced")
-	require.Zero(t, session.attaches.Load(), "a backup strand attached before share backups were announced")
-	require.Zero(t, session.passes.Load(), "a key pass ran before share backups were announced")
-	require.Zero(t, countFrames(stream, pairing.SignerFrameShareBackup))
-
-	for line := range strings.SplitSeq(logs.String()[before:], "\n") {
-		if line == "" {
-			continue
+		for _, class := range pairing.BackupClassValues() {
+			for range testConfig().BackupQueueCapacity + 4 {
+				frame := roundStart()
+				frame.Class = class
+				stream.push(t, backupHubFrame(frame))
+			}
 		}
 
-		require.Contains(t, line, "does not recognise", "a line other than the marker's was logged: %s", line)
-	}
+		stream.pushRefused(t, pairing.HubFrame{Kind: pairing.HubFrameBackup},
+			werr.Wrapf(pairing.ErrUndecodableFrame, "a backup frame outside the contract"))
+		marker(t, stream)
+
+		require.Empty(t, session.rounds(), "a backup frame reached the plane before share backups were announced")
+		require.Zero(t, session.attaches.Load(), "a backup strand attached before share backups were announced")
+		require.Zero(t, session.passes.Load(), "a key pass ran before share backups were announced")
+		require.Zero(t, countFrames(stream, pairing.SignerFrameShareBackup))
+
+		for line := range strings.SplitSeq(logs.String()[before:], "\n") {
+			if line == "" {
+				continue
+			}
+
+			require.Contains(t, line, "does not recognise", "a line other than the marker's was logged: %s", line)
+		}
+	})
 }
 
 func TestABackupFrameNeverEndsTheProcess(t *testing.T) {
 	t.Parallel()
 
-	session := newFakeBackupSession(
-		func(_ context.Context, frame pairing.BackupFrame, call int) (*pairing.SignerFrame, pairing.FrameVerdict, error) {
-			switch call {
-			case 1:
-				return nil, pairing.FrameVerdict{}, errors.New("the node's own failure")
-			case 3:
-				panic("a backup handler panicked")
-			default:
-				return copyFor(frame), pairing.FrameVerdict{}, nil
-			}
-		},
-	)
+	synctest.Test(t, func(t *testing.T) {
+		session := newFakeBackupSession(
+			func(
+				_ context.Context, frame pairing.BackupFrame, call int,
+			) (*pairing.SignerFrame, pairing.FrameVerdict, error) {
+				switch call {
+				case 1:
+					return nil, pairing.FrameVerdict{}, errors.New("the node's own failure")
+				case 3:
+					panic("a backup handler panicked")
+				default:
+					return copyFor(frame), pairing.FrameVerdict{}, nil
+				}
+			},
+		)
 
-	self, dialer, stream := connectedWithBackups(t, session, nil)
+		self, dialer, stream := connectedWithBackups(t, session, nil)
 
-	stream.push(t, backupHubFrame(roundStart()))
-	session.awaitHandled(t)
+		stream.push(t, backupHubFrame(roundStart()))
+		session.awaitHandled(t)
 
-	carried := roundStart()
-	stream.push(t, backupHubFrame(carried))
-	session.awaitHandled(t)
+		carried := roundStart()
+		stream.push(t, backupHubFrame(carried))
+		session.awaitHandled(t)
 
-	awaitFrame(t, stream, func(frame pairing.SignerFrame) bool {
-		return frame.Kind == pairing.SignerFrameShareBackup && bytes.Equal(frame.Artifact.Canonical, carried.RoundID[:])
-	}, "the session did not go on after a handler failed")
-	require.Equal(t, 1, dialer.callCount(), "a handler failure ended the session")
+		awaitFrame(t, stream, func(frame pairing.SignerFrame) bool {
+			return frame.Kind == pairing.SignerFrameShareBackup &&
+				bytes.Equal(frame.Artifact.Canonical, carried.RoundID[:])
+		}, "the session did not go on after a handler failed")
 
-	stream.push(t, backupHubFrame(roundStart()))
-	session.awaitHandled(t)
+		// The answer above was sent on the first stream; a session that ended
+		// after it would redial within one backoff step, so that step passes
+		// before the dials are counted.
+		time.Sleep(self.config.BackoffMax)
+		synctest.Wait()
+		require.Equal(t, 1, dialer.callCount(), "a handler failure ended the session")
 
-	next := dialer.stream(t, 1)
-	requireStillRunning(t, self)
+		stream.push(t, backupHubFrame(roundStart()))
+		session.awaitHandled(t)
 
-	self.handshake(t, next)
-	self.awaitStatus(t, announcementresponder.StatusConnected)
+		next := self.redialed(t, 1)
+		requireStillRunning(t, self)
 
-	after := roundStart()
-	next.push(t, backupHubFrame(after))
-	require.Equal(t, after.RoundID, session.awaitHandled(t).RoundID)
+		self.handshake(t, next)
+		self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	awaitFrame(t, next, func(frame pairing.SignerFrame) bool {
-		return frame.Kind == pairing.SignerFrameShareBackup && bytes.Equal(frame.Artifact.Canonical, after.RoundID[:])
-	}, "the next session did not handle backup frames")
-	requireStillRunning(t, self)
-	require.NoError(t, self.stop(t))
+		after := roundStart()
+		next.push(t, backupHubFrame(after))
+		require.Equal(t, after.RoundID, session.awaitHandled(t).RoundID)
+
+		awaitFrame(t, next, func(frame pairing.SignerFrame) bool {
+			return frame.Kind == pairing.SignerFrameShareBackup &&
+				bytes.Equal(frame.Artifact.Canonical, after.RoundID[:])
+		}, "the next session did not handle backup frames")
+		requireStillRunning(t, self)
+		require.NoError(t, self.stop(t))
+	})
 }
 
 // The lane's drops and the stages' refusals each have a budget of their
@@ -396,96 +398,97 @@ func TestABackupFrameNeverEndsTheProcess(t *testing.T) {
 func TestBackupRefusalsAreLoggedWithinABudget(t *testing.T) {
 	logs := captureLogs(t)
 
-	release := make(chan struct{})
-	session := newFakeBackupSession(
-		func(_ context.Context, _ pairing.BackupFrame, call int) (*pairing.SignerFrame, pairing.FrameVerdict, error) {
-			if call == 1 {
-				<-release
-			}
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		session := newFakeBackupSession(
+			func(
+				_ context.Context, _ pairing.BackupFrame, call int,
+			) (*pairing.SignerFrame, pairing.FrameVerdict, error) {
+				if call == 1 {
+					<-release
+				}
 
-			return nil, pairing.FrameVerdict{Refused: true, Reason: backup.RefusalNoStart.String()}, nil
+				return nil, pairing.FrameVerdict{Refused: true, Reason: backup.RefusalNoStart.String()}, nil
+			})
+
+		// Room for the frame being handled and the next one: a frame sent once
+		// the last one reached the plane always finds its place.
+		_, _, stream := connectedWithBackups(t, session, func(config *announcementresponder.Config) {
+			config.BackupQueueCapacity = 2
 		})
 
-	// Room for the frame being handled and the next one: a frame sent once
-	// the last one reached the plane always finds its place.
-	_, _, stream := connectedWithBackups(t, session, func(config *announcementresponder.Config) {
-		config.BackupQueueCapacity = 2
-	})
+		sent := make([]pairing.BackupFrame, 0, 1100)
 
-	sent := make([]pairing.BackupFrame, 0, 1100)
+		hostile := func() pairing.BackupFrame {
+			frame := roundStart()
+			frame.Class = pairing.BackupClassShareBackups
+			frame.Backups = []pairing.SignedArtifact{
+				{Canonical: []byte(hostileBytes), IdentitySignature: bytes.Repeat([]byte{0x03}, 64)},
+			}
+			sent = append(sent, frame)
 
-	hostile := func() pairing.BackupFrame {
-		frame := roundStart()
-		frame.Class = pairing.BackupClassShareBackups
-		frame.Backups = []pairing.SignedArtifact{
-			{Canonical: []byte(hostileBytes), IdentitySignature: bytes.Repeat([]byte{0x03}, 64)},
+			return frame
 		}
-		sent = append(sent, frame)
 
-		return frame
-	}
-
-	send := func(count int) {
-		for range count {
-			stream.push(t, backupHubFrame(hostile()))
-			session.awaitHandled(t)
-		}
-	}
-
-	lines := func(text string) int {
-		count := 0
-
-		for line := range strings.SplitSeq(logs.String(), "\n") {
-			if strings.Contains(line, text) {
-				count++
+		send := func(count int) {
+			for range count {
+				stream.push(t, backupHubFrame(hostile()))
+				session.awaitHandled(t)
 			}
 		}
 
-		return count
-	}
+		lines := func(text string) int {
+			count := 0
 
-	// The strand holds the first frame and the lane one more: the next 40
-	// are dropped.
-	send(1)
-	stream.push(t, backupHubFrame(hostile()))
+			for line := range strings.SplitSeq(logs.String(), "\n") {
+				if strings.Contains(line, text) {
+					count++
+				}
+			}
 
-	for range 40 {
-		stream.push(t, backupHubFrame(hostile()))
-	}
-
-	marker(t, stream)
-	require.Equal(t, 8, lines("dropping the backup frame"), "the drops were not logged within their budget")
-	require.Zero(t, lines("refusing a backup frame"))
-
-	close(release)
-	session.awaitHandled(t)
-
-	// A refusal is logged after its handler returned, so a line may still
-	// be on its way when awaitHandled does: each count is waited for before
-	// it is held exact.
-	send(98)
-	require.Eventually(t, func() bool { return lines("refusing a backup frame") >= 8 }, patience, tick/2,
-		"a flood of drops silenced the refusals")
-	require.Equal(t, 8, lines("refusing a backup frame"), "the refusals were not logged within their budget")
-	require.Zero(t, lines("keeps sending backup frames"))
-
-	send(1024 - 100)
-	require.Eventually(t, func() bool { return lines("keeps sending backup frames") >= 1 }, patience, tick/2,
-		"the 1024th refusal was not reported")
-	require.Equal(t, 8, lines("refusing a backup frame"))
-	require.Equal(t, 1, lines("keeps sending backup frames"), "the 1024th refusal was reported more than once")
-
-	for line := range strings.SplitSeq(logs.String(), "\n") {
-		require.NotContains(t, line, hostileBytes, "a log line echoes the bytes the hub sent")
-		require.NotContains(t, line, sent[0].VaultHash, "a log line echoes the vault hash the hub sent")
-
-		for _, frame := range sent[:50] {
-			require.NotContains(t, line, frame.AccountID.String(), "a log line echoes the account the hub named")
+			return count
 		}
-	}
 
-	require.Contains(t, logs.String(), sent[0].RoundID.String(), "a refusal line does not name its round")
-	require.Contains(t, logs.String(), string(backup.RefusalNoStart), "a refusal line does not name its reason")
+		// The strand holds the first frame and the lane one more: the next 40
+		// are dropped.
+		send(1)
+		stream.push(t, backupHubFrame(hostile()))
+
+		for range 40 {
+			stream.push(t, backupHubFrame(hostile()))
+		}
+
+		marker(t, stream)
+		require.Equal(t, 8, lines("dropping the backup frame"), "the drops were not logged within their budget")
+		require.Zero(t, lines("refusing a backup frame"))
+
+		close(release)
+		session.awaitHandled(t)
+
+		// A refusal is logged after its handler returned, which is done once
+		// the bubble settled.
+		send(98)
+		synctest.Wait()
+		require.Equal(t, 8, lines("refusing a backup frame"), "the refusals were not logged within their budget")
+		require.Zero(t, lines("keeps sending backup frames"))
+
+		send(1024 - 100)
+		synctest.Wait()
+		require.Equal(t, 8, lines("refusing a backup frame"))
+		require.Equal(t, 1, lines("keeps sending backup frames"), "the 1024th refusal was not reported exactly once")
+
+		for line := range strings.SplitSeq(logs.String(), "\n") {
+			require.NotContains(t, line, hostileBytes, "a log line echoes the bytes the hub sent")
+			require.NotContains(t, line, sent[0].VaultHash, "a log line echoes the vault hash the hub sent")
+
+			for _, frame := range sent[:50] {
+				require.NotContains(t, line, frame.AccountID.String(), "a log line echoes the account the hub named")
+			}
+		}
+
+		require.Contains(t, logs.String(), sent[0].RoundID.String(), "a refusal line does not name its round")
+		require.Contains(t, logs.String(), string(backup.RefusalNoStart), "a refusal line does not name its reason")
+	})
 }
 
 func TestTheKeyPassRunsAtAttachAndAtItsInterval(t *testing.T) {
@@ -494,28 +497,40 @@ func TestTheKeyPassRunsAtAttachAndAtItsInterval(t *testing.T) {
 	t.Run("at attach", func(t *testing.T) {
 		t.Parallel()
 
-		session := newFakeBackupSession(nil)
-		connectedWithBackups(t, session, func(config *announcementresponder.Config) {
-			config.BackupKeyPassInterval = time.Hour
-		})
+		synctest.Test(t, func(t *testing.T) {
+			const interval = 10 * tick
 
-		require.Eventually(t, func() bool { return session.passes.Load() == 1 }, patience, tick/2,
-			"no key pass ran when the session attached")
-		require.Never(t, func() bool { return session.passes.Load() > 1 }, 10*tick, tick,
-			"a key pass ran before its interval")
-		require.Equal(t, int64(1), session.attaches.Load())
+			session := newFakeBackupSession(nil)
+			connectedWithBackups(t, session, func(config *announcementresponder.Config) {
+				config.BackupKeyPassInterval = interval
+			})
+
+			requireSettled(t, func() bool { return session.passes.Load() == 1 },
+				"no key pass ran when the session attached")
+
+			// The last instant before the interval: still the one pass.
+			time.Sleep(interval - time.Nanosecond)
+			synctest.Wait()
+			require.Equal(t, int64(1), session.passes.Load(), "a key pass ran before its interval")
+			require.Equal(t, int64(1), session.attaches.Load())
+		})
 	})
 
 	t.Run("at its interval", func(t *testing.T) {
 		t.Parallel()
 
-		session := newFakeBackupSession(nil)
-		connectedWithBackups(t, session, func(config *announcementresponder.Config) {
-			config.BackupKeyPassInterval = tick
-		})
+		synctest.Test(t, func(t *testing.T) {
+			session := newFakeBackupSession(nil)
+			connectedWithBackups(t, session, func(config *announcementresponder.Config) {
+				config.BackupKeyPassInterval = tick
+			})
 
-		require.Eventually(t, func() bool { return session.passes.Load() >= 4 }, patience, tick/2,
-			"the key pass did not run again at its interval")
+			// One pass at attach and one per interval after it: at 0, 1, 2 and 3
+			// ticks, no fake time having passed since the attach, and no more.
+			time.Sleep(3 * tick)
+			requireSettled(t, func() bool { return session.passes.Load() == 4 },
+				"the key pass did not run exactly at attach and at each of three intervals")
+		})
 	})
 }
 
@@ -539,40 +554,42 @@ func abortHubFrame(abort pairing.CeremonyAbort) pairing.HubFrame {
 func TestAnAbortOfALiveCeremonyKeepsItsPath(t *testing.T) {
 	t.Parallel()
 
-	dialer := alwaysOpens()
-	self := newHarness(t, dialer, nil)
+	synctest.Test(t, func(t *testing.T) {
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
 
-	plane := newComposed(t, self)
-	session := newFakeBackupSession(
-		func(context.Context, pairing.BackupFrame, int) (*pairing.SignerFrame, pairing.FrameVerdict, error) {
-			return nil, pairing.FrameVerdict{}, nil
-		})
-	self.useBackupSessionsBeside(t, plane.worker, session, restoreAnnouncement())
-	self.pairings.appear()
-	self.start(t)
+		plane := newComposed(t, self)
+		session := newFakeBackupSession(
+			func(context.Context, pairing.BackupFrame, int) (*pairing.SignerFrame, pairing.FrameVerdict, error) {
+				return nil, pairing.FrameVerdict{}, nil
+			})
+		self.useBackupSessionsBeside(t, plane.worker, session, restoreAnnouncement())
+		self.pairings.appear()
+		self.start(t)
 
-	stream := dialer.stream(t, 0)
-	self.handshake(t, stream)
-	self.awaitStatus(t, announcementresponder.StatusConnected)
+		stream := dialer.stream(t, 0)
+		self.handshake(t, stream)
+		self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	abort := pairing.CeremonyAbort{
-		AttemptID:           plane.binding.AttemptID,
-		AccountID:           plane.binding.AccountID,
-		AccountManifestHash: plane.binding.AccountManifestHash,
-	}
-	stream.push(t, abortHubFrame(abort))
+		abort := pairing.CeremonyAbort{
+			AttemptID:           plane.binding.AttemptID,
+			AccountID:           plane.binding.AccountID,
+			AccountManifestHash: plane.binding.AccountManifestHash,
+		}
+		stream.push(t, abortHubFrame(abort))
 
-	require.Eventually(t, func() bool { return len(plane.ended.taken()) == 1 },
-		patience, tick/2, "the abort of a live key generation did not reach the MPC strand")
+		synctest.Wait()
+		require.Len(t, plane.ended.taken(), 1, "the abort of a live key generation did not reach the MPC strand")
 
-	_, err := plane.live.Receive(plane.peer.signerID)
-	require.Error(t, err, "the native run kept waiting after the Hub declared the attempt over")
+		_, err := plane.live.Receive(plane.peer.signerID)
+		require.Error(t, err, "the native run kept waiting after the Hub declared the attempt over")
 
-	offered := session.awaitHandled(t)
-	require.Equal(t, pairing.BackupClassTryAbort, offered.Class)
-	require.Equal(t, abort.AccountID, offered.AccountID)
-	require.NotNil(t, offered.Abort)
-	require.Equal(t, abort, *offered.Abort)
+		offered := session.awaitHandled(t)
+		require.Equal(t, pairing.BackupClassTryAbort, offered.Class)
+		require.Equal(t, abort.AccountID, offered.AccountID)
+		require.NotNil(t, offered.Abort)
+		require.Equal(t, abort, *offered.Abort)
+	})
 }
 
 // A session whose hello did not announce share restore offers no abort to
@@ -580,33 +597,35 @@ func TestAnAbortOfALiveCeremonyKeepsItsPath(t *testing.T) {
 func TestNoAbortReachesTheBackupStrandUntilShareRestoreIsAnnounced(t *testing.T) {
 	t.Parallel()
 
-	session := newFakeBackupSession(
-		func(context.Context, pairing.BackupFrame, int) (*pairing.SignerFrame, pairing.FrameVerdict, error) {
-			return nil, pairing.FrameVerdict{}, nil
-		})
+	synctest.Test(t, func(t *testing.T) {
+		session := newFakeBackupSession(
+			func(context.Context, pairing.BackupFrame, int) (*pairing.SignerFrame, pairing.FrameVerdict, error) {
+				return nil, pairing.FrameVerdict{}, nil
+			})
 
-	dialer := alwaysOpens()
-	self := newHarness(t, dialer, nil)
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
 
-	aborted := make(chan pairing.CeremonyAbort, 1)
-	self.mpc.EXPECT().Abort(mock.Anything, mock.Anything).
-		Run(func(_ context.Context, abort pairing.CeremonyAbort) { aborted <- abort }).Return(nil).Once()
+		aborted := make(chan pairing.CeremonyAbort, 1)
+		self.mpc.EXPECT().Abort(mock.Anything, mock.Anything).
+			Run(func(_ context.Context, abort pairing.CeremonyAbort) { aborted <- abort }).Return(nil).Once()
 
-	self.pairings.appear()
-	self.expectMaybeSessions(t)
-	self.useBackupSessions(t, session, backupAnnouncement())
-	self.start(t)
+		self.pairings.appear()
+		self.expectMaybeSessions(t)
+		self.useBackupSessions(t, session, backupAnnouncement())
+		self.start(t)
 
-	stream := dialer.stream(t, 0)
-	self.handshake(t, stream)
-	self.awaitStatus(t, announcementresponder.StatusConnected)
+		stream := dialer.stream(t, 0)
+		self.handshake(t, stream)
+		self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	abort := abortOf()
-	stream.push(t, abortHubFrame(abort))
-	require.Equal(t, abort, waittest.Within(t, aborted, patience, "the abort never reached the MPC lane"))
-	marker(t, stream)
+		abort := abortOf()
+		stream.push(t, abortHubFrame(abort))
+		require.Equal(t, abort, takeSettled(t, aborted, "the abort never reached the MPC lane"))
+		marker(t, stream)
 
-	require.Empty(t, session.rounds(), "an abort reached the backup strand before share restore was announced")
+		require.Empty(t, session.rounds(), "an abort reached the backup strand before share restore was announced")
+	})
 }
 
 // A hub flooding a session with aborts of attempts the node holds nothing of
@@ -618,74 +637,78 @@ func TestNoAbortReachesTheBackupStrandUntilShareRestoreIsAnnounced(t *testing.T)
 func TestAFloodOfAbortsCostsAtMostTheQueue(t *testing.T) {
 	logs := captureLogs(t)
 
-	release := make(chan struct{})
-	session := newFakeBackupSession(
-		func(_ context.Context, _ pairing.BackupFrame, call int) (*pairing.SignerFrame, pairing.FrameVerdict, error) {
-			if call == 1 {
-				<-release
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		session := newFakeBackupSession(
+			func(
+				_ context.Context, _ pairing.BackupFrame, call int,
+			) (*pairing.SignerFrame, pairing.FrameVerdict, error) {
+				if call == 1 {
+					<-release
+				}
+
+				return nil, pairing.FrameVerdict{}, nil
+			})
+
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
+		capacity := self.config.BackupQueueCapacity
+
+		self.mpc.EXPECT().Abort(mock.Anything, mock.Anything).Return(nil).Maybe()
+
+		delivered := make(chan pairing.Envelope, 1)
+		self.mpc.EXPECT().Deliver(mock.Anything, mock.Anything).
+			Run(func(_ context.Context, envelope pairing.Envelope) { delivered <- envelope }).Return(nil, nil).Once()
+
+		self.pairings.appear()
+		self.expectMaybeSessions(t)
+		self.useBackupSessions(t, session, restoreAnnouncement())
+		self.start(t)
+
+		stream := dialer.stream(t, 0)
+		self.handshake(t, stream)
+		self.awaitStatus(t, announcementresponder.StatusConnected)
+
+		sent := make([]pairing.CeremonyAbort, 0, 1000)
+
+		first := abortOf()
+		sent = append(sent, first)
+		stream.push(t, abortHubFrame(first))
+		session.awaitHandled(t)
+
+		for range 999 {
+			abort := abortOf()
+			sent = append(sent, abort)
+			stream.push(t, abortHubFrame(abort))
+		}
+
+		marker(t, stream)
+		close(release)
+
+		// The strand drains what the lane held; nothing else arrives.
+		synctest.Wait()
+		require.Len(t, session.rounds(), capacity, "the strand did not drain what the lane held")
+		stream.push(t, envelopeFrame(0))
+		takeSettled(t, delivered, "the MPC lane stopped serving envelopes after the flood")
+		require.Len(t, session.rounds(), capacity, "more aborts reached the backup strand than the lane holds")
+
+		drops := 0
+
+		for line := range strings.SplitSeq(logs.String(), "\n") {
+			if strings.Contains(line, "dropping the abort") {
+				drops++
 			}
 
-			return nil, pairing.FrameVerdict{}, nil
-		})
+			for _, abort := range sent {
+				require.NotContains(t, line, abort.AttemptID.String(), "a log line names the attempt the hub sent")
+				require.NotContains(t, line, abort.AccountID.String(), "a log line names the account the hub sent")
+			}
 
-	dialer := alwaysOpens()
-	self := newHarness(t, dialer, nil)
-	capacity := self.config.BackupQueueCapacity
-
-	self.mpc.EXPECT().Abort(mock.Anything, mock.Anything).Return(nil).Maybe()
-
-	delivered := make(chan pairing.Envelope, 1)
-	self.mpc.EXPECT().Deliver(mock.Anything, mock.Anything).
-		Run(func(_ context.Context, envelope pairing.Envelope) { delivered <- envelope }).Return(nil, nil).Once()
-
-	self.pairings.appear()
-	self.expectMaybeSessions(t)
-	self.useBackupSessions(t, session, restoreAnnouncement())
-	self.start(t)
-
-	stream := dialer.stream(t, 0)
-	self.handshake(t, stream)
-	self.awaitStatus(t, announcementresponder.StatusConnected)
-
-	sent := make([]pairing.CeremonyAbort, 0, 1000)
-
-	first := abortOf()
-	sent = append(sent, first)
-	stream.push(t, abortHubFrame(first))
-	session.awaitHandled(t)
-
-	for range 999 {
-		abort := abortOf()
-		sent = append(sent, abort)
-		stream.push(t, abortHubFrame(abort))
-	}
-
-	marker(t, stream)
-	close(release)
-
-	// The strand drains what the lane held; nothing else arrives.
-	require.Eventually(t, func() bool { return len(session.rounds()) == capacity },
-		patience, tick/2, "the strand did not drain what the lane held")
-	stream.push(t, envelopeFrame(0))
-	waittest.Within(t, delivered, patience, "the MPC lane stopped serving envelopes after the flood")
-	require.Len(t, session.rounds(), capacity, "more aborts reached the backup strand than the lane holds")
-
-	drops := 0
-
-	for line := range strings.SplitSeq(logs.String(), "\n") {
-		if strings.Contains(line, "dropping the abort") {
-			drops++
+			require.NotContains(t, line, first.AccountManifestHash, "a log line names the hash the hub sent")
 		}
 
-		for _, abort := range sent {
-			require.NotContains(t, line, abort.AttemptID.String(), "a log line names the attempt the hub sent")
-			require.NotContains(t, line, abort.AccountID.String(), "a log line names the account the hub sent")
-		}
-
-		require.NotContains(t, line, first.AccountManifestHash, "a log line names the hash the hub sent")
-	}
-
-	require.Equal(t, 8, drops, "the dropped aborts were not logged within the lane's budget")
+		require.Equal(t, 8, drops, "the dropped aborts were not logged within the lane's budget")
+	})
 }
 
 // A try abort the node failed to handle is logged as what it is: no round,
@@ -696,37 +719,39 @@ func TestAFloodOfAbortsCostsAtMostTheQueue(t *testing.T) {
 func TestAFailedTryAbortIsNotLoggedAsDue(t *testing.T) {
 	logs := captureLogs(t)
 
-	session := newFakeBackupSession(
-		func(context.Context, pairing.BackupFrame, int) (*pairing.SignerFrame, pairing.FrameVerdict, error) {
-			return nil, pairing.FrameVerdict{}, errors.New("the database is away")
-		})
+	synctest.Test(t, func(t *testing.T) {
+		session := newFakeBackupSession(
+			func(context.Context, pairing.BackupFrame, int) (*pairing.SignerFrame, pairing.FrameVerdict, error) {
+				return nil, pairing.FrameVerdict{}, errors.New("the database is away")
+			})
 
-	self, _, stream := connectedAnnouncing(t, session, nil, restoreAnnouncement())
-	self.mpc.EXPECT().Abort(mock.Anything, mock.Anything).Return(nil).Maybe()
+		self, _, stream := connectedAnnouncing(t, session, nil, restoreAnnouncement())
+		self.mpc.EXPECT().Abort(mock.Anything, mock.Anything).Return(nil).Maybe()
 
-	abort := abortOf()
-	stream.push(t, abortHubFrame(abort))
-	session.awaitHandled(t)
+		abort := abortOf()
+		stream.push(t, abortHubFrame(abort))
+		session.awaitHandled(t)
 
-	var line string
+		var line string
 
-	require.Eventually(t, func() bool {
-		for candidate := range strings.SplitSeq(logs.String(), "\n") {
-			if strings.Contains(candidate, "try abort failed") {
-				line = candidate
+		requireSettled(t, func() bool {
+			for candidate := range strings.SplitSeq(logs.String(), "\n") {
+				if strings.Contains(candidate, "try abort failed") {
+					line = candidate
 
-				return true
+					return true
+				}
 			}
-		}
 
-		return false
-	}, patience, tick/2, "the failed try abort was not logged")
+			return false
+		}, "the failed try abort was not logged")
 
-	require.NotContains(t, line, "stays due", "a failed try abort was logged as due")
-	require.NotContains(t, line, "round_id", "a failed try abort was logged with a round")
-	require.NotContains(t, line, abort.AttemptID.String())
-	require.NotContains(t, line, abort.AccountID.String())
-	require.Contains(t, line, string(pairing.BackupClassTryAbort))
+		require.NotContains(t, line, "stays due", "a failed try abort was logged as due")
+		require.NotContains(t, line, "round_id", "a failed try abort was logged with a round")
+		require.NotContains(t, line, abort.AttemptID.String())
+		require.NotContains(t, line, abort.AccountID.String())
+		require.Contains(t, line, string(pairing.BackupClassTryAbort))
+	})
 }
 
 // refusingRounds is backup rounds whose every stage refuses, an answer
@@ -773,45 +798,56 @@ func (quietKeys) Newest(context.Context) ([]backup.OwnKey, error) { return nil, 
 func TestARoundRefusalStillSendsNothing(t *testing.T) {
 	logs := captureLogs(t)
 
-	plane := workersannouncementresponder.NewBackupPlane(workersannouncementresponder.BackupPlaneParams{
-		Announced: true, Restore: false, Rounds: refusingRounds{}, Keys: quietKeys{},
-		Transfers: nil, Restores: nil, Now: nil,
+	synctest.Test(t, func(t *testing.T) {
+		plane := workersannouncementresponder.NewBackupPlane(workersannouncementresponder.BackupPlaneParams{
+			Announced: true, Restore: false, Rounds: refusingRounds{}, Keys: quietKeys{},
+			Transfers: nil, Restores: nil, Now: nil,
+		})
+
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
+		self.pairings.appear()
+		self.expectMaybeSessions(t)
+		self.supervisor = announcementresponder.NewSupervisor(announcementresponder.Dependencies{
+			Dialer:       self.dialer,
+			Pairings:     self.pairings,
+			Transactions: &passthroughTransactions{inside: atomic.Int64{}},
+			Identity:     self.identity,
+			Control:      self.controls,
+			MPC:          self.mpc,
+			Drain:        self.drain,
+			Settings:     self.settings,
+			Support:      self.support,
+			Backup:       announcementresponder.ProvideBackupSessions(plane),
+			Config:       self.config,
+			Announcement: backupAnnouncement(),
+		}, nil)
+
+		self.start(t)
+
+		stream := dialer.stream(t, 0)
+		self.handshake(t, stream)
+		self.awaitStatus(t, announcementresponder.StatusConnected)
+
+		for _, class := range []pairing.BackupClass{
+			pairing.BackupClassRoundStart, pairing.BackupClassShareBackups, pairing.BackupClassRoundResult,
+		} {
+			frame := roundStart()
+			frame.Class = class
+			stream.push(t, backupHubFrame(frame))
+		}
+
+		synctest.Wait()
+		require.Equal(t, 3, strings.Count(logs.String(), "refusing a backup frame"), "the refusals were not logged")
+		marker(t, stream)
+
+		answers := []pairing.SignerFrameKind{pairing.SignerFrameShareBackup, pairing.SignerFrameBackupAttestation}
+		for _, kind := range answers {
+			require.Zero(t, countFrames(stream, kind), "a refused round frame was answered with a %s", kind)
+		}
+
+		requireStillRunning(t, self)
 	})
-
-	dialer := alwaysOpens()
-	self := newHarness(t, dialer, nil)
-	self.pairings.appear()
-	self.expectMaybeSessions(t)
-	self.supervisor = announcementresponder.NewSupervisor(announcementresponder.Dependencies{
-		Dialer: self.dialer, Pairings: self.pairings, Transactions: &passthroughTransactions{inside: atomic.Int64{}},
-		Identity: self.identity, Control: self.controls, MPC: self.mpc, Drain: self.drain, Settings: self.settings,
-		Support: self.support, Backup: announcementresponder.ProvideBackupSessions(plane), Config: self.config,
-		Announcement: backupAnnouncement(),
-	}, nil)
-
-	self.start(t)
-
-	stream := dialer.stream(t, 0)
-	self.handshake(t, stream)
-	self.awaitStatus(t, announcementresponder.StatusConnected)
-
-	for _, class := range []pairing.BackupClass{
-		pairing.BackupClassRoundStart, pairing.BackupClassShareBackups, pairing.BackupClassRoundResult,
-	} {
-		frame := roundStart()
-		frame.Class = class
-		stream.push(t, backupHubFrame(frame))
-	}
-
-	require.Eventually(t, func() bool { return strings.Count(logs.String(), "refusing a backup frame") == 3 },
-		patience, tick/2, "the refusals were not logged")
-	marker(t, stream)
-
-	for _, kind := range []pairing.SignerFrameKind{pairing.SignerFrameShareBackup, pairing.SignerFrameBackupAttestation} {
-		require.Zero(t, countFrames(stream, kind), "a refused round frame was answered with a %s", kind)
-	}
-
-	requireStillRunning(t, self)
 }
 
 // restoreRequestFrame is a restore request of a fresh account and attempt.
@@ -851,34 +887,38 @@ func TestRestoreRoundAndInventoryRefusalsHaveBudgetsOfTheirOwn(t *testing.T) {
 		t.Run(flood, func(t *testing.T) {
 			logs := captureLogs(t)
 
-			session := newFakeBackupSession(
-				func(_ context.Context, frame pairing.BackupFrame, _ int) (*pairing.SignerFrame, pairing.FrameVerdict, error) {
-					return nil, pairing.FrameVerdict{Refused: true, Reason: string(frame.Class)}, nil
-				},
-			)
-			_, _, stream := connectedAnnouncing(t, session, nil, restoreAnnouncement())
+			synctest.Test(t, func(t *testing.T) {
+				session := newFakeBackupSession(
+					func(
+						_ context.Context, frame pairing.BackupFrame, _ int,
+					) (*pairing.SignerFrame, pairing.FrameVerdict, error) {
+						return nil, pairing.FrameVerdict{Refused: true, Reason: string(frame.Class)}, nil
+					},
+				)
+				_, _, stream := connectedAnnouncing(t, session, nil, restoreAnnouncement())
 
-			for range 40 {
-				stream.push(t, backupHubFrame(floodFrame()))
-				session.awaitHandled(t)
-			}
-
-			for kind, other := range kinds {
-				if kind == flood {
-					continue
+				for range 40 {
+					stream.push(t, backupHubFrame(floodFrame()))
+					session.awaitHandled(t)
 				}
 
-				stream.push(t, backupHubFrame(other()))
-				session.awaitHandled(t)
+				for kind, other := range kinds {
+					if kind == flood {
+						continue
+					}
 
-				otherClass := string(other().Class)
-				require.Eventually(t, func() bool {
-					return strings.Contains(logs.String(), `"reason":"`+otherClass+`"`)
-				}, patience, tick/2, "a flood of %s refusals silenced the first refusal of %s", flood, kind)
-			}
+					stream.push(t, backupHubFrame(other()))
+					session.awaitHandled(t)
 
-			require.Equal(t, 8, strings.Count(logs.String(), `"reason":"`+string(floodFrame().Class)+`"`),
-				"the flood was not logged within its own budget")
+					otherClass := string(other().Class)
+					requireSettled(t, func() bool {
+						return strings.Contains(logs.String(), `"reason":"`+otherClass+`"`)
+					}, "a flood of %s refusals silenced the first refusal of %s", flood, kind)
+				}
+
+				require.Equal(t, 8, strings.Count(logs.String(), `"reason":"`+string(floodFrame().Class)+`"`),
+					"the flood was not logged within its own budget")
+			})
 		})
 	}
 }
@@ -889,23 +929,25 @@ func TestRestoreRoundAndInventoryRefusalsHaveBudgetsOfTheirOwn(t *testing.T) {
 func TestWithoutTheRestoreAnnouncementARestoreFrameTakesNoPlace(t *testing.T) {
 	t.Parallel()
 
-	session := newFakeBackupSession(
-		func(context.Context, pairing.BackupFrame, int) (*pairing.SignerFrame, pairing.FrameVerdict, error) {
-			return nil, pairing.FrameVerdict{}, nil
+	synctest.Test(t, func(t *testing.T) {
+		session := newFakeBackupSession(
+			func(context.Context, pairing.BackupFrame, int) (*pairing.SignerFrame, pairing.FrameVerdict, error) {
+				return nil, pairing.FrameVerdict{}, nil
+			})
+		_, _, stream := connectedWithBackups(t, session, func(config *announcementresponder.Config) {
+			config.BackupQueueCapacity = 1
 		})
-	_, _, stream := connectedWithBackups(t, session, func(config *announcementresponder.Config) {
-		config.BackupQueueCapacity = 1
+
+		for range 4 {
+			stream.push(t, backupHubFrame(restoreRequestFrame()))
+		}
+
+		round := roundStart()
+		stream.push(t, backupHubFrame(round))
+
+		require.Equal(t, round.RoundID, session.awaitHandled(t).RoundID,
+			"a restore frame reached the plane, or took the place the round needed")
+		marker(t, stream)
+		require.Equal(t, []ids.RoundID{round.RoundID}, session.rounds(), "a restore frame reached the plane")
 	})
-
-	for range 4 {
-		stream.push(t, backupHubFrame(restoreRequestFrame()))
-	}
-
-	round := roundStart()
-	stream.push(t, backupHubFrame(round))
-
-	require.Equal(t, round.RoundID, session.awaitHandled(t).RoundID,
-		"a restore frame reached the plane, or took the place the round needed")
-	marker(t, stream)
-	require.Equal(t, []ids.RoundID{round.RoundID}, session.rounds(), "a restore frame reached the plane")
 }

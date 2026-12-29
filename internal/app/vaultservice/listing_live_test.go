@@ -26,9 +26,9 @@ import (
 // reports a total of two — an empty screen beside an outstanding decision,
 // which is what a manager with one invited vault among fifty would see for
 // as many pages as it took to reach it.
-//
-//nolint:paralleltest // one throwaway database per test; the harness owns it.
 func TestTheInvitedSliceIsPagedAndCountedOnItsOwnRows(t *testing.T) {
+	t.Parallel()
+
 	live := newLiveVaults(t, nil, testNow)
 
 	// Ordered by received_at ascending, so the ACCEPTED vault comes first and
@@ -129,9 +129,9 @@ func zeroHash() string {
 // A vault this node is only joining through a later version is not a vault
 // it holds: the managers' vault list and its total leave it out, a filter
 // naming its state finds nothing, and reading it by id is not found.
-//
-//nolint:paralleltest // one throwaway database per test; the harness owns it.
 func TestAJoiningVaultIsNoVaultOfTheNode(t *testing.T) {
+	t.Parallel()
+
 	live := newLiveVaults(t, nil, testNow)
 
 	invited := seedVaultAt(t, live, uuid.MustParse("01993c3c-0000-7000-8000-000000000301"),

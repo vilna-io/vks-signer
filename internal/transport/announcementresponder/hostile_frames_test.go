@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"buf.build/go/protovalidate"
@@ -223,48 +224,47 @@ func isUnsupportedPayload(name protoreflect.Name) bool {
 // The fake counts the notice as worked inside its reaction, before the
 // strand returns and the queue releases the key, and the same notice offered
 // while its key is held merges into the one being worked, by design. So the
-// second notice is pushed again, as a hub repeats what is still due, until it
-// is worked: a key that was never released would leave the count at one
-// however often it is pushed.
+// second notice is offered once the bubble settled, as a hub repeats what is
+// still due: by then the first reaction returned, and a key that was never
+// released would leave the count at one.
 func TestAVaultFrameHandledWithNoAnswerSendsNothingAndReleasesItsKey(t *testing.T) {
 	t.Parallel()
 
-	dialer := alwaysOpens()
-	self := newHarness(t, dialer, nil)
-	self.pairings.appear()
-	self.expectSession(t)
+	synctest.Test(t, func(t *testing.T) {
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
+		self.pairings.appear()
+		self.expectSession(t)
 
-	self.start(t)
+		self.start(t)
 
-	stream := dialer.stream(t, 0)
-	self.handshake(t, stream)
-	self.awaitStatus(t, announcementresponder.StatusConnected)
+		stream := dialer.stream(t, 0)
+		self.handshake(t, stream)
+		self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	notice := pairing.HubFrame{Kind: pairing.HubFrameControl, Control: &pairing.Control{
-		Class:  pairing.ControlVaultRevisionNotice,
-		Notice: &pairing.VaultNotice{ManifestCanonical: []byte("a version"), Outcome: pairing.NoticeOutcomeProposed},
-	}}
+		notice := pairing.HubFrame{Kind: pairing.HubFrameControl, Control: &pairing.Control{
+			Class: pairing.ControlVaultRevisionNotice,
+			Notice: &pairing.VaultNotice{
+				ManifestCanonical: []byte("a version"), Outcome: pairing.NoticeOutcomeProposed,
+			},
+		}}
 
-	stream.push(t, notice)
-	require.Eventually(t, func() bool { return self.controls.finishedCount() == 1 },
-		patience, tick/2, "the notice was not worked")
-
-	deadline := time.After(patience)
-
-	for self.controls.finishedCount() < 2 {
 		stream.push(t, notice)
+		synctest.Wait()
+		require.Equal(t, 1, self.controls.finishedCount(), "the notice was not worked")
 
-		select {
-		case <-time.After(5 * tick):
-		case <-deadline:
-			t.Fatal("the same notice was never worked again: its key was not released")
-		}
-	}
+		stream.push(t, notice)
+		synctest.Wait()
+		require.Equal(t, 2, self.controls.finishedCount(),
+			"the same notice was never worked again: its key was not released")
 
-	require.Never(t, func() bool { return countFrames(stream, pairing.SignerFrameError) > 0 },
-		10*tick, tick, "a reaction that answered nothing was answered anyway")
-	require.Equal(t, 1, dialer.callCount(), "a reaction that answered nothing ended the session")
-	requireStillRunning(t, self)
+		time.Sleep(10 * tick)
+		synctest.Wait()
+		require.Zero(t, countFrames(stream, pairing.SignerFrameError),
+			"a reaction that answered nothing was answered anyway")
+		require.Equal(t, 1, dialer.callCount(), "a reaction that answered nothing ended the session")
+		requireStillRunning(t, self)
+	})
 }
 
 // Whatever restore frames a hub sends to a node that announced share
@@ -514,7 +514,7 @@ func connectedWithInventories(t *testing.T) (*relaytest.Relay, *harness, ids.Vau
 	first := backuptest.FirstVersionV2(t, parties[:3], backuptest.AnyTwo(parties[:3]))
 	entry := backuptest.Successor(t, first, parties[:2], self, parties[2].ID)
 
-	database := pgtest.New(t, migrationsFromHere)
+	database := pgtest.Clone(t)
 	backuptest.StoreFinalSuccessor(t, database, self, entry)
 
 	announcement, err := entrypoint.ProvideAnnouncement("v1.2.3", entrypoint.ProvideChainSet())
@@ -833,9 +833,9 @@ func TestProofsOnAKeyGenerationManifestAreRefused(t *testing.T) {
 // refuses, beside a valid proof that raises nothing, which is told after the
 // node's stored acceptance; and a request whose proof is of another
 // account. The session stays up, and no try or audit event is stored.
-//
-//nolint:paralleltest // shares the process environment with the other database tests here.
 func TestHostileProofsCostTheirFrameAnErrorFrame(t *testing.T) {
+	t.Parallel()
+
 	world := transfertest.NewWorld(t, backuptest.AnyTwo, transfertest.LayoutTwo)
 	a, b, lost := world.Parties[0], world.Parties[1], world.Parties[2]
 	seat := world.SeatOf(t, lost)

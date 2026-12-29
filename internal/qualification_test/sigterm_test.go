@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vilna-io/vks-signer/internal/entrypoints/api"
@@ -28,8 +26,9 @@ const (
 	processTimeout = 60 * time.Second
 	pollTick       = 50 * time.Millisecond
 
-	// apiLogin is the development login the API's grants are provisioned for.
-	apiLogin = "signer_dev_api"
+	// apiConnections is the width of the API process's pool: the test only
+	// waits for it to be ready and stops it.
+	apiConnections = 4
 )
 
 // TestSigtermStopsAServingAPIWithExitZero sends a real SIGTERM to an API process
@@ -150,18 +149,13 @@ func buildBinary(t *testing.T, name string, tags ...string) string {
 func apiEnv(t *testing.T) []string {
 	t.Helper()
 
-	database := pgtest.New(t, "../../database/postgres/migrations")
+	database := pgtest.Clone(t)
 	dataDir := t.TempDir()
-	seedIdentity(t, pgtest.DSNFor(t, database.AdminDSN, database.Name), dataDir)
-
-	role, err := url.Parse(pgtest.DSNFor(t, database.AdminDSN, database.Name))
-	require.NoError(t, err)
-
-	role.User = url.UserPassword(apiLogin, apiLogin)
+	seedIdentity(t, database, dataDir)
 
 	return []string{
 		"API_AUTH_ALLOWED_ORIGINS=https://signer.example",
-		"API_DATABASE_URL=" + role.String(),
+		"API_DATABASE_URL=" + database.DSN(t, pgtest.API, apiConnections),
 		"SIGNER_DATA_DIR=" + dataDir,
 		"SIGNER_API_ADDRESS=127.0.0.1:0",
 		"METRICS_PORT=0",
@@ -173,20 +167,15 @@ func apiEnv(t *testing.T) []string {
 // seedIdentity does what the signer process does on a clean deployment, and only
 // that: it writes the master key and the encrypted identity singleton, then
 // closes its custody.
-func seedIdentity(t *testing.T, databaseDSN, dataDir string) {
+func seedIdentity(t *testing.T, database *pgtest.Database, dataDir string) {
 	t.Helper()
 
 	// t.TempDir hands back a 0755 directory, and the protector refuses any mode
 	// wider than 0700 for the directory holding the master key.
 	require.NoError(t, os.Chmod(dataDir, 0o700))
 
-	pool, err := pgxpool.New(t.Context(), databaseDSN)
-	require.NoError(t, err)
-
-	defer pool.Close()
-
 	custodian, err := keyprotector.OpenSigner(t.Context(), dataDir,
-		postgres.NewIdentityRepo(postgres.NewHandle(pool)))
+		postgres.NewIdentityRepo(postgres.NewHandle(database.AdminConn(t))))
 	require.NoError(t, err)
 	require.NoError(t, custodian.Close(t.Context()))
 }

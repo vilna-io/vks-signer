@@ -6,8 +6,6 @@ import (
 	"crypto/rand"
 	"fmt"
 	mathrand "math/rand/v2"
-	"net/url"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -17,7 +15,6 @@ import (
 
 	"github.com/gokern/null"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/accessrule"
 	"github.com/vilna-io/vks-core/artifacts"
@@ -175,22 +172,12 @@ type framesStore struct {
 func newFramesStore(t *testing.T) *framesStore {
 	t.Helper()
 
-	database := pgtest.New(t, filepath.Join("..", "..", "..", "database", "postgres", "migrations"))
-	owner := postgres.NewHandle(database.Pool(t))
+	database := pgtest.Clone(t)
+	owner := postgres.NewHandle(database.Pool(t, pgtest.Owner, 3))
 
-	dsn, err := url.Parse(database.DSN)
-	require.NoError(t, err)
-	dsn.User = url.UserPassword("signer_dev_worker", "signer_dev_worker")
-
-	config, err := pgxpool.ParseConfig(dsn.String())
-	require.NoError(t, err)
 	// One lane's worker runs over this pool: four connections, the most
 	// pgtest's bound allows a login role's pool.
-	config.MaxConns = 4
-
-	pool, err := pgxpool.NewWithConfig(t.Context(), config)
-	require.NoError(t, err)
-	t.Cleanup(pool.Close)
+	pool := database.Pool(t, pgtest.Worker, 4)
 
 	self := newFramesHolder(t)
 	sealed := secret.Sealed{

@@ -28,6 +28,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 	"github.com/vilna-io/vks-signer/internal/testutil/backuptest"
+	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
 	"github.com/vilna-io/vks-signer/internal/testutil/transfertest"
 )
 
@@ -116,7 +117,7 @@ func (nd *node) transfersOf(t *testing.T, with seams) *transferservice.Transfers
 func (nd *node) settle(t *testing.T, maxAccounts int) {
 	t.Helper()
 
-	settings := postgres.NewSettingsRepo(postgres.NewHandle(nd.database.Pool(t)))
+	settings := postgres.NewSettingsRepo(postgres.NewHandle(nd.database.Pool(t, pgtest.Owner, 3)))
 
 	name, err := domainsettings.ParseName("signer-01")
 	require.NoError(t, err)
@@ -325,7 +326,7 @@ func (nd *node) holdAccountAs(
 		CreatedAt: value.CreatedAt, UpdatedAt: value.CreatedAt,
 	}
 
-	owner := postgres.NewHandle(nd.database.Pool(t))
+	owner := postgres.NewHandle(nd.database.Fixtures(t))
 	nd.inOwnerUnit(t, func(ctx context.Context) {
 		created, _, createErr := postgres.NewAccountRepo(owner).Create(ctx, value, epoch)
 		require.NoError(t, createErr)
@@ -614,7 +615,7 @@ func TestAnotherAttemptReplacesTheTry(t *testing.T) {
 	requireAnswersNothing(t, admitManifest(t, transfers, first), "")
 
 	// An answer the old try stored, standing in as bytes nothing reads.
-	owner := postgres.NewHandle(made.live.database.Pool(t))
+	owner := postgres.NewHandle(made.live.database.Fixtures(t))
 	made.live.inOwnerUnit(t, func(ctx context.Context) {
 		_, _, err := postgres.NewVaultRepo(owner).GetLockByVaultID(ctx, made.vaultID())
 		require.NoError(t, err)
@@ -1055,7 +1056,7 @@ func TestATryDeletedBeforeTheUnitIsCountedAgain(t *testing.T) {
 	// Another account fills the limit; this one stays counted through its try.
 	made.live.holdAccount(t, made.account.Manifest, made.target.Manifest, account.StateProvisioning)
 
-	owner := postgres.NewHandle(made.live.database.Pool(t))
+	owner := postgres.NewHandle(made.live.database.Fixtures(t))
 	locker := &watchedLocker{
 		VaultLocker: postgres.NewVaultRepo(made.live.worker), once: sync.Once{},
 		before: func() {

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
@@ -35,36 +36,38 @@ import (
 func TestAWorkerAnswerReachesTheHub(t *testing.T) {
 	t.Parallel()
 
-	dialer := alwaysOpens()
-	self := newHarness(t, dialer, nil)
-	self.pairings.appear()
-	self.expectMaybeSessions(t)
+	synctest.Test(t, func(t *testing.T) {
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
+		self.pairings.appear()
+		self.expectMaybeSessions(t)
 
-	self.controls.reply = &pairing.SignerFrame{
-		Kind: pairing.SignerFrameResponse,
-		Response: &pairing.ControlResponse{
-			Class: pairing.ResponseVaultAcceptance,
-			Artifact: pairing.SignedArtifact{
-				Canonical: []byte("the committed acceptance"), IdentitySignature: []byte("the signature"),
+		self.controls.reply = &pairing.SignerFrame{
+			Kind: pairing.SignerFrameResponse,
+			Response: &pairing.ControlResponse{
+				Class: pairing.ResponseVaultAcceptance,
+				Artifact: pairing.SignedArtifact{
+					Canonical: []byte("the committed acceptance"), IdentitySignature: []byte("the signature"),
+				},
+				QuorumSignature: nil,
 			},
-			QuorumSignature: nil,
-		},
-	}
+		}
 
-	self.start(t)
+		self.start(t)
 
-	stream := dialer.stream(t, 0)
-	self.handshake(t, stream)
-	self.awaitStatus(t, announcementresponder.StatusConnected)
+		stream := dialer.stream(t, 0)
+		self.handshake(t, stream)
+		self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	stream.push(t, controlFrame(pairing.ControlVaultInvitation, ids.AttemptID{}))
+		stream.push(t, controlFrame(pairing.ControlVaultInvitation, ids.AttemptID{}))
 
-	answered := awaitFrame(t, stream, func(frame pairing.SignerFrame) bool {
-		return frame.Kind == pairing.SignerFrameResponse
-	}, "a worker's answer never reached the Hub")
+		answered := awaitFrame(t, stream, func(frame pairing.SignerFrame) bool {
+			return frame.Kind == pairing.SignerFrameResponse
+		}, "a worker's answer never reached the Hub")
 
-	require.Equal(t, pairing.ResponseVaultAcceptance, answered.Response.Class)
-	require.Equal(t, []byte("the committed acceptance"), answered.Response.Artifact.Canonical)
+		require.Equal(t, pairing.ResponseVaultAcceptance, answered.Response.Class)
+		require.Equal(t, []byte("the committed acceptance"), answered.Response.Artifact.Canonical)
+	})
 }
 
 // A worker names the announcement it refuses; the SESSION names itself. The
@@ -74,37 +77,39 @@ func TestAWorkerAnswerReachesTheHub(t *testing.T) {
 func TestAWorkerRefusalCarriesThisSessionsIdentity(t *testing.T) {
 	t.Parallel()
 
-	dialer := alwaysOpens()
-	self := newHarness(t, dialer, nil)
-	self.pairings.appear()
-	self.expectMaybeSessions(t)
+	synctest.Test(t, func(t *testing.T) {
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
+		self.pairings.appear()
+		self.expectMaybeSessions(t)
 
-	attempt := ids.AttemptID(uuid.New())
+		attempt := ids.AttemptID(uuid.New())
 
-	self.controls.reply = &pairing.SignerFrame{
-		Kind: pairing.SignerFrameError,
-		Error: &pairing.ProtocolError{
-			Code: pairing.ErrorNativeStateLost, Message: "native state did not survive a restart",
-			AttemptID: attempt,
-		},
-	}
+		self.controls.reply = &pairing.SignerFrame{
+			Kind: pairing.SignerFrameError,
+			Error: &pairing.ProtocolError{
+				Code: pairing.ErrorNativeStateLost, Message: "native state did not survive a restart",
+				AttemptID: attempt,
+			},
+		}
 
-	self.start(t)
+		self.start(t)
 
-	stream := dialer.stream(t, 0)
-	self.handshake(t, stream)
-	self.awaitStatus(t, announcementresponder.StatusConnected)
+		stream := dialer.stream(t, 0)
+		self.handshake(t, stream)
+		self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	stream.push(t, controlFrame(pairing.ControlAccountManifest, attempt))
+		stream.push(t, controlFrame(pairing.ControlAccountManifest, attempt))
 
-	refusal := awaitFrame(t, stream, func(frame pairing.SignerFrame) bool {
-		return frame.Kind == pairing.SignerFrameError && frame.Error.Code == pairing.ErrorNativeStateLost
-	}, "a worker's refusal never reached the Hub")
+		refusal := awaitFrame(t, stream, func(frame pairing.SignerFrame) bool {
+			return frame.Kind == pairing.SignerFrameError && frame.Error.Code == pairing.ErrorNativeStateLost
+		}, "a worker's refusal never reached the Hub")
 
-	require.Equal(t, attempt, refusal.Error.AttemptID, "the refusal lost the attempt the worker named")
-	require.Equal(t, self.identity.meta.SignerID, refusal.Error.SignerID,
-		"the refusal names no signer")
-	require.NotZero(t, refusal.Error.SessionGeneration, "the refusal names no session generation")
+		require.Equal(t, attempt, refusal.Error.AttemptID, "the refusal lost the attempt the worker named")
+		require.Equal(t, self.identity.meta.SignerID, refusal.Error.SignerID,
+			"the refusal names no signer")
+		require.NotZero(t, refusal.Error.SessionGeneration, "the refusal names no session generation")
+	})
 }
 
 // A reaction that reports an error says nothing on the wire: the control stays
@@ -112,44 +117,46 @@ func TestAWorkerRefusalCarriesThisSessionsIdentity(t *testing.T) {
 func TestAFailedReactionAnswersNothing(t *testing.T) {
 	t.Parallel()
 
-	dialer := alwaysOpens()
-	self := newHarness(t, dialer, nil)
-	self.pairings.appear()
-	self.expectMaybeSessions(t)
+	synctest.Test(t, func(t *testing.T) {
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
+		self.pairings.appear()
+		self.expectMaybeSessions(t)
 
-	// A reply AND a failure: a reaction that did not finish must say nothing,
-	// even when it left an answer behind. Without the reply the test would
-	// pass for a reaction that simply had nothing to send.
-	self.controls.reply = &pairing.SignerFrame{
-		Kind: pairing.SignerFrameResponse,
-		Response: &pairing.ControlResponse{
-			Class:           pairing.ResponseVaultAcceptance,
-			Artifact:        pairing.SignedArtifact{Canonical: []byte("unsent"), IdentitySignature: []byte("x")},
-			QuorumSignature: nil,
-		},
-	}
-	self.controls.failing = errDialRefused
-
-	self.start(t)
-
-	stream := dialer.stream(t, 0)
-	self.handshake(t, stream)
-	self.awaitStatus(t, announcementresponder.StatusConnected)
-
-	stream.push(t, controlFrame(pairing.ControlVaultInvitation, ids.AttemptID{}))
-
-	require.Eventually(t, func() bool { return len(self.controls.announced()) == 1 },
-		patience, tick/2, "the announcement never reached the worker")
-
-	require.Never(t, func() bool {
-		for _, frame := range stream.written() {
-			if frame.Kind == pairing.SignerFrameResponse || frame.Kind == pairing.SignerFrameError {
-				return true
-			}
+		// A reply AND a failure: a reaction that did not finish must say nothing,
+		// even when it left an answer behind. Without the reply the test would
+		// pass for a reaction that simply had nothing to send.
+		self.controls.reply = &pairing.SignerFrame{
+			Kind: pairing.SignerFrameResponse,
+			Response: &pairing.ControlResponse{
+				Class:           pairing.ResponseVaultAcceptance,
+				Artifact:        pairing.SignedArtifact{Canonical: []byte("unsent"), IdentitySignature: []byte("x")},
+				QuorumSignature: nil,
+			},
 		}
+		self.controls.failing = errDialRefused
 
-		return false
-	}, 20*tick, tick, "a failed reaction was answered on the wire")
+		self.start(t)
+
+		stream := dialer.stream(t, 0)
+		self.handshake(t, stream)
+		self.awaitStatus(t, announcementresponder.StatusConnected)
+
+		stream.push(t, controlFrame(pairing.ControlVaultInvitation, ids.AttemptID{}))
+
+		synctest.Wait()
+		require.Len(t, self.controls.announced(), 1, "the announcement never reached the worker")
+
+		require.Never(t, func() bool {
+			for _, frame := range stream.written() {
+				if frame.Kind == pairing.SignerFrameResponse || frame.Kind == pairing.SignerFrameError {
+					return true
+				}
+			}
+
+			return false
+		}, 20*tick, tick, "a failed reaction was answered on the wire")
+	})
 }
 
 // Exact duplicates coalesce to ONE call of the worker. The Hub re-announces a
@@ -158,30 +165,32 @@ func TestAFailedReactionAnswersNothing(t *testing.T) {
 func TestExactDuplicatesCoalesceToOneWorkerCall(t *testing.T) {
 	t.Parallel()
 
-	dialer := alwaysOpens()
-	self := newHarness(t, dialer, nil)
-	self.controls.block = make(chan struct{})
-	self.pairings.appear()
-	self.expectMaybeSessions(t)
+	synctest.Test(t, func(t *testing.T) {
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
+		self.controls.block = make(chan struct{})
+		self.pairings.appear()
+		self.expectMaybeSessions(t)
 
-	self.start(t)
+		self.start(t)
 
-	stream := dialer.stream(t, 0)
-	self.handshake(t, stream)
-	self.awaitStatus(t, announcementresponder.StatusConnected)
+		stream := dialer.stream(t, 0)
+		self.handshake(t, stream)
+		self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	attempt := ids.AttemptID(uuid.New())
-	for range 8 {
-		stream.push(t, controlFrame(pairing.ControlAccountManifest, attempt))
-	}
+		attempt := ids.AttemptID(uuid.New())
+		for range 8 {
+			stream.push(t, controlFrame(pairing.ControlAccountManifest, attempt))
+		}
 
-	require.Eventually(t, func() bool { return len(self.controls.announced()) == 1 },
-		patience, tick/2, "the announcement never reached the worker")
+		synctest.Wait()
+		require.Len(t, self.controls.announced(), 1, "the announcement never reached the worker")
 
-	require.Never(t, func() bool { return len(self.controls.announced()) > 1 },
-		20*tick, tick, "one due control was worked more than once")
+		require.Never(t, func() bool { return len(self.controls.announced()) > 1 },
+			20*tick, tick, "one due control was worked more than once")
 
-	close(self.controls.block)
+		close(self.controls.block)
+	})
 }
 
 // A full lane of DISTINCT keys refuses without the worker seeing them at all:
@@ -191,37 +200,39 @@ func TestExactDuplicatesCoalesceToOneWorkerCall(t *testing.T) {
 func TestAFullLaneRefusesWithoutTheWorkerSeeingIt(t *testing.T) {
 	t.Parallel()
 
-	dialer := alwaysOpens()
-	self := newHarness(t, dialer, func(c *announcementresponder.Config) {
-		c.ControlQueueCapacity = 2
+	synctest.Test(t, func(t *testing.T) {
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, func(c *announcementresponder.Config) {
+			c.ControlQueueCapacity = 2
+		})
+		self.controls.block = make(chan struct{})
+		self.pairings.appear()
+		self.expectMaybeSessions(t)
+
+		self.start(t)
+
+		stream := dialer.stream(t, 0)
+		self.handshake(t, stream)
+		self.awaitStatus(t, announcementresponder.StatusConnected)
+
+		const announced = 12
+
+		for range announced {
+			stream.push(t, controlFrame(pairing.ControlAccountManifest, ids.AttemptID(uuid.New())))
+		}
+
+		refusal := awaitFrame(t, stream, func(frame pairing.SignerFrame) bool {
+			return frame.Kind == pairing.SignerFrameError && frame.Error.Code == pairing.ErrorControlOverload
+		}, "a refused control was never answered on the wire")
+		require.Equal(t, pairing.ErrorControlOverload, refusal.Error.Code)
+
+		// Two strands hold one each; the lane holds what its capacity allows. What
+		// must NOT have happened is the worker seeing all twelve.
+		require.Less(t, len(self.controls.announced()), announced,
+			"a full lane handed every announcement to the worker anyway")
+
+		close(self.controls.block)
 	})
-	self.controls.block = make(chan struct{})
-	self.pairings.appear()
-	self.expectMaybeSessions(t)
-
-	self.start(t)
-
-	stream := dialer.stream(t, 0)
-	self.handshake(t, stream)
-	self.awaitStatus(t, announcementresponder.StatusConnected)
-
-	const announced = 12
-
-	for range announced {
-		stream.push(t, controlFrame(pairing.ControlAccountManifest, ids.AttemptID(uuid.New())))
-	}
-
-	refusal := awaitFrame(t, stream, func(frame pairing.SignerFrame) bool {
-		return frame.Kind == pairing.SignerFrameError && frame.Error.Code == pairing.ErrorControlOverload
-	}, "a refused control was never answered on the wire")
-	require.Equal(t, pairing.ErrorControlOverload, refusal.Error.Code)
-
-	// Two strands hold one each; the lane holds what its capacity allows. What
-	// must NOT have happened is the worker seeing all twelve.
-	require.Less(t, len(self.controls.announced()), announced,
-		"a full lane handed every announcement to the worker anyway")
-
-	close(self.controls.block)
 }
 
 // The real worker, wired into the real strands, answering a real session: the
@@ -230,108 +241,112 @@ func TestAFullLaneRefusesWithoutTheWorkerSeeingIt(t *testing.T) {
 func TestTheRealWorkerAnswersAnAnnouncementThroughTheSession(t *testing.T) {
 	t.Parallel()
 
-	stored := artifact.Signed{
-		Canonical: []byte("the committed vault acceptance"), IdentitySignature: []byte("the signature"),
-	}.Encode()
+	synctest.Test(t, func(t *testing.T) {
+		stored := artifact.Signed{
+			Canonical: []byte("the committed vault acceptance"), IdentitySignature: []byte("the signature"),
+		}.Encode()
 
-	manifest := fakevault.Manifest()
+		manifest := fakevault.Manifest()
 
-	decided := &vault.Vault{
-		VaultID: ids.VaultID(manifest.VaultID),
-		State:   vault.StateAccepted,
-		Acceptance: &vault.StoredAcceptance{
-			Source:        vault.DecisionSourceManager,
-			ArtifactBytes: stored, ArtifactHash: artifact.Hash(stored),
-			DecidedAt: time.Now(),
-		},
-	}
+		decided := &vault.Vault{
+			VaultID: ids.VaultID(manifest.VaultID),
+			State:   vault.StateAccepted,
+			Acceptance: &vault.StoredAcceptance{
+				Source:        vault.DecisionSourceManager,
+				ArtifactBytes: stored, ArtifactHash: artifact.Hash(stored),
+				DecidedAt: time.Now(),
+			},
+		}
 
-	worker := workersannouncementresponder.New(workersannouncementresponder.Dependencies{
-		Vaults:       &decidedVaults{value: decided},
-		Ceremonies:   unusedPorts{},
-		Transactions: unusedPorts{},
-		Evidence:     unusedPorts{},
-		Execution:    workersannouncementresponder.UnimplementedExecution{},
-		Now:          time.Now,
+		worker := workersannouncementresponder.New(workersannouncementresponder.Dependencies{
+			Vaults:       &decidedVaults{value: decided},
+			Ceremonies:   unusedPorts{},
+			Transactions: unusedPorts{},
+			Evidence:     unusedPorts{},
+			Execution:    workersannouncementresponder.UnimplementedExecution{},
+			Now:          time.Now,
+		})
+
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
+		self.useControlReactions(worker)
+		self.pairings.appear()
+		self.expectMaybeSessions(t)
+
+		self.start(t)
+
+		stream := dialer.stream(t, 0)
+		self.handshake(t, stream)
+		self.awaitStatus(t, announcementresponder.StatusConnected)
+
+		stream.push(t, vaultAnnouncement(manifest))
+
+		answered := awaitFrame(t, stream, func(frame pairing.SignerFrame) bool {
+			return frame.Kind == pairing.SignerFrameResponse
+		}, "the worker's committed answer never reached the Hub")
+
+		require.Equal(t, pairing.ResponseVaultAcceptance, answered.Response.Class)
+		require.Equal(t, []byte("the committed vault acceptance"), answered.Response.Artifact.Canonical,
+			"the answer is not the bytes the decision was committed as")
+		require.Equal(t, []byte("the signature"), answered.Response.Artifact.IdentitySignature)
 	})
-
-	dialer := alwaysOpens()
-	self := newHarness(t, dialer, nil)
-	self.useControlReactions(worker)
-	self.pairings.appear()
-	self.expectMaybeSessions(t)
-
-	self.start(t)
-
-	stream := dialer.stream(t, 0)
-	self.handshake(t, stream)
-	self.awaitStatus(t, announcementresponder.StatusConnected)
-
-	stream.push(t, vaultAnnouncement(manifest))
-
-	answered := awaitFrame(t, stream, func(frame pairing.SignerFrame) bool {
-		return frame.Kind == pairing.SignerFrameResponse
-	}, "the worker's committed answer never reached the Hub")
-
-	require.Equal(t, pairing.ResponseVaultAcceptance, answered.Response.Class)
-	require.Equal(t, []byte("the committed vault acceptance"), answered.Response.Artifact.Canonical,
-		"the answer is not the bytes the decision was committed as")
-	require.Equal(t, []byte("the signature"), answered.Response.Artifact.IdentitySignature)
 }
 
 // Overload must reject work before the real worker calls application ports.
 func TestAFullLaneRefusesWithoutTheRealWorkerTouchingAnything(t *testing.T) {
 	t.Parallel()
 
-	ports := &blockingVaults{released: make(chan struct{})}
+	synctest.Test(t, func(t *testing.T) {
+		ports := &blockingVaults{released: make(chan struct{})}
 
-	worker := workersannouncementresponder.New(workersannouncementresponder.Dependencies{
-		Vaults:       ports,
-		Ceremonies:   unusedPorts{},
-		Transactions: unusedPorts{},
-		Evidence:     ports,
-		Execution:    workersannouncementresponder.UnimplementedExecution{},
-		Now:          time.Now,
+		worker := workersannouncementresponder.New(workersannouncementresponder.Dependencies{
+			Vaults:       ports,
+			Ceremonies:   unusedPorts{},
+			Transactions: unusedPorts{},
+			Evidence:     ports,
+			Execution:    workersannouncementresponder.UnimplementedExecution{},
+			Now:          time.Now,
+		})
+
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
+		self.useControlReactions(worker)
+		self.pairings.appear()
+		self.expectMaybeSessions(t)
+
+		self.start(t)
+
+		stream := dialer.stream(t, 0)
+		self.handshake(t, stream)
+		self.awaitStatus(t, announcementresponder.StatusConnected)
+
+		// The lane's own capacity, filled with distinct keys while both strands
+		// sit inside a handler that will not return.
+		manifests := make([]*artifacts.VaultManifest, announcementresponder.NormativeControlQueueCapacity)
+		for index := range manifests {
+			manifests[index] = fakevault.Manifest()
+			stream.push(t, vaultAnnouncement(manifests[index]))
+		}
+
+		requireSettled(t, func() bool {
+			return ports.reached() == announcementresponder.NormativeControlConcurrency
+		}, "the strands never reached the real worker")
+
+		// One more distinct key than the lane can hold.
+		refused := fakevault.Manifest()
+		stream.push(t, vaultAnnouncement(refused))
+
+		overload := awaitFrame(t, stream, func(frame pairing.SignerFrame) bool {
+			return frame.Kind == pairing.SignerFrameError && frame.Error.Code == pairing.ErrorControlOverload
+		}, "a control the lane could not admit was never refused on the wire")
+		require.Equal(t, pairing.ErrorControlOverload, overload.Error.Code)
+
+		require.NotContains(t, ports.announced(), refused.Hash(),
+			"a refused control reached the worker and its application port")
+		require.Empty(t, ports.events(), "a refused control wrote audit evidence")
+
+		close(ports.released)
 	})
-
-	dialer := alwaysOpens()
-	self := newHarness(t, dialer, nil)
-	self.useControlReactions(worker)
-	self.pairings.appear()
-	self.expectMaybeSessions(t)
-
-	self.start(t)
-
-	stream := dialer.stream(t, 0)
-	self.handshake(t, stream)
-	self.awaitStatus(t, announcementresponder.StatusConnected)
-
-	// The lane's own capacity, filled with distinct keys while both strands
-	// sit inside a handler that will not return.
-	manifests := make([]*artifacts.VaultManifest, announcementresponder.NormativeControlQueueCapacity)
-	for index := range manifests {
-		manifests[index] = fakevault.Manifest()
-		stream.push(t, vaultAnnouncement(manifests[index]))
-	}
-
-	require.Eventually(t, func() bool {
-		return ports.reached() == announcementresponder.NormativeControlConcurrency
-	}, patience, tick/2, "the strands never reached the real worker")
-
-	// One more distinct key than the lane can hold.
-	refused := fakevault.Manifest()
-	stream.push(t, vaultAnnouncement(refused))
-
-	overload := awaitFrame(t, stream, func(frame pairing.SignerFrame) bool {
-		return frame.Kind == pairing.SignerFrameError && frame.Error.Code == pairing.ErrorControlOverload
-	}, "a control the lane could not admit was never refused on the wire")
-	require.Equal(t, pairing.ErrorControlOverload, overload.Error.Code)
-
-	require.NotContains(t, ports.announced(), refused.Hash(),
-		"a refused control reached the worker and its application port")
-	require.Empty(t, ports.events(), "a refused control wrote audit evidence")
-
-	close(ports.released)
 }
 
 // A deadline extension that arrives while a reaction is running reaches that
@@ -340,38 +355,40 @@ func TestAFullLaneRefusesWithoutTheRealWorkerTouchingAnything(t *testing.T) {
 func TestAnExtensionReachesAReactionThatIsAlreadyRunning(t *testing.T) {
 	t.Parallel()
 
-	dialer := alwaysOpens()
-	self := newHarness(t, dialer, nil)
-	self.controls.block = make(chan struct{})
-	self.pairings.appear()
-	self.expectMaybeSessions(t)
+	synctest.Test(t, func(t *testing.T) {
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
+		self.controls.block = make(chan struct{})
+		self.pairings.appear()
+		self.expectMaybeSessions(t)
 
-	self.start(t)
+		self.start(t)
 
-	stream := dialer.stream(t, 0)
-	self.handshake(t, stream)
-	self.awaitStatus(t, announcementresponder.StatusConnected)
+		stream := dialer.stream(t, 0)
+		self.handshake(t, stream)
+		self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	attempt := ids.AttemptID(uuid.New())
-	firstMs := time.Now().Add(time.Minute).UnixMilli()
-	extendedMs := time.Now().Add(time.Hour).UnixMilli()
+		attempt := ids.AttemptID(uuid.New())
+		firstMs := time.Now().Add(time.Minute).UnixMilli()
+		extendedMs := time.Now().Add(time.Hour).UnixMilli()
 
-	stream.push(t, controlAnnouncement(pairing.ControlAccountManifest, attempt, firstMs))
+		stream.push(t, controlAnnouncement(pairing.ControlAccountManifest, attempt, firstMs))
 
-	require.Eventually(t, func() bool { return len(self.controls.announced()) == 1 },
-		patience, tick/2, "the announcement never reached the worker seam")
+		synctest.Wait()
+		require.Len(t, self.controls.announced(), 1, "the announcement never reached the worker seam")
 
-	// The same due control, restamped: it coalesces into the one being worked
-	// and the lane adopts the later deadline.
-	stream.push(t, controlAnnouncement(pairing.ControlAccountManifest, attempt, extendedMs))
+		// The same due control, restamped: it coalesces into the one being worked
+		// and the lane adopts the later deadline.
+		stream.push(t, controlAnnouncement(pairing.ControlAccountManifest, attempt, extendedMs))
 
-	require.Eventually(t, func() bool {
-		read, ok := self.controls.liveDeadline(0, attempt)
+		requireSettled(t, func() bool {
+			read, ok := self.controls.liveDeadline(0, attempt)
 
-		return ok && read == extendedMs
-	}, patience, tick/2, "the running reaction still reads the deadline it was dispatched with")
+			return ok && read == extendedMs
+		}, "the running reaction still reads the deadline it was dispatched with")
 
-	close(self.controls.block)
+		close(self.controls.block)
+	})
 }
 
 // liveDeadline reads the deadline accessor one recorded reaction was handed,
@@ -573,58 +590,53 @@ func (unusedPorts) Record(context.Context, audit.Subject, audit.EventType, strin
 // requests is taken by the other strand while the run still holds its own.
 //
 // The run is a fake that holds its strand until the test releases it, which
-// it does only after the signing control was taken; the wait for that is
-// the signing control's arrival at the worker seam, bounded by patience.
+// it does only after the signing control was taken, at the test's end.
 // Were a second self-test to take the other strand, the signing control
-// would wait behind runs that end only after that bound.
+// would wait behind runs that are still held once the bubble settled.
 func TestASelfTestLeavesAControlStrandForSigning(t *testing.T) {
 	t.Parallel()
 
-	running, release := make(chan struct{}, 8), make(chan struct{})
-	t.Cleanup(func() { close(release) })
+	synctest.Test(t, func(t *testing.T) {
+		running, release := make(chan struct{}, 8), make(chan struct{})
+		t.Cleanup(func() { close(release) })
 
-	worker := workersannouncementresponder.New(workersannouncementresponder.Dependencies{
-		Ceremonies:       unusedPorts{},
-		Transactions:     unusedPorts{},
-		Evidence:         unusedPorts{},
-		Execution:        heldTrySelfTests{running: running, release: release},
-		TrySelfTests:     &adoptingSelfTests{},
-		Relay:            workersannouncementresponder.NewRelay(nil, nil, time.Now),
-		Now:              time.Now,
-		RestoreAnnounced: true,
-	})
+		worker := workersannouncementresponder.New(workersannouncementresponder.Dependencies{
+			Ceremonies:       unusedPorts{},
+			Transactions:     unusedPorts{},
+			Evidence:         unusedPorts{},
+			Execution:        heldTrySelfTests{running: running, release: release},
+			TrySelfTests:     &adoptingSelfTests{},
+			Relay:            workersannouncementresponder.NewRelay(nil, nil, time.Now),
+			Now:              time.Now,
+			RestoreAnnounced: true,
+		})
 
-	signing := make(chan time.Time, 1)
-	dialer := alwaysOpens()
-	self := newHarness(t, dialer, nil)
-	self.useControlReactions(signingSeam{worker: worker, signing: signing})
-	self.pairings.appear()
-	self.expectMaybeSessions(t)
+		signing := make(chan time.Time, 1)
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
+		self.useControlReactions(signingSeam{worker: worker, signing: signing})
+		self.pairings.appear()
+		self.expectMaybeSessions(t)
 
-	self.start(t)
+		self.start(t)
 
-	stream := dialer.stream(t, 0)
-	self.handshake(t, stream)
-	self.awaitStatus(t, announcementresponder.StatusConnected)
+		stream := dialer.stream(t, 0)
+		self.handshake(t, stream)
+		self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	stream.push(t, trySelfTestRequest(t))
-	waitFor(t, running, "the first self-test never ran")
-
-	for range announcementresponder.NormativeControlConcurrency * 4 {
 		stream.push(t, trySelfTestRequest(t))
-	}
+		waitFor(t, running, "the first self-test never ran")
 
-	sent := time.Now()
-	stream.push(t, controlFrame(pairing.ControlSigningAttempt, ids.AttemptID(uuid.New())))
+		for range announcementresponder.NormativeControlConcurrency * 4 {
+			stream.push(t, trySelfTestRequest(t))
+		}
 
-	select {
-	case taken := <-signing:
-		t.Logf("the signing control was taken %v after it was sent", taken.Sub(sent))
-	case <-time.After(patience):
-		t.Fatal("the signing control waited behind the self-test of a try")
-	}
+		stream.push(t, controlFrame(pairing.ControlSigningAttempt, ids.AttemptID(uuid.New())))
 
-	require.Empty(t, running, "a second self-test of a try ran beside the first")
+		takeSettled(t, signing, "the signing control waited behind the self-test of a try")
+
+		require.Empty(t, running, "a second self-test of a try ran beside the first")
+	})
 }
 
 // trySelfTestRequest is the hub's request of a self-test of a try at key
@@ -650,11 +662,7 @@ func trySelfTestRequest(t *testing.T) pairing.HubFrame {
 func waitFor(t *testing.T, signal <-chan struct{}, message string) {
 	t.Helper()
 
-	select {
-	case <-signal:
-	case <-time.After(patience):
-		t.Fatal(message)
-	}
+	takeSettled(t, signal, message)
 }
 
 // signingSeam hands every control to the real worker but a signing

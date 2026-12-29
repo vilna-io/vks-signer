@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
-	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -52,9 +51,9 @@ import (
 // are asserted together because either alone would be a half-kept promise — a
 // refusal nobody recorded leaves no evidence, and evidence nobody was told
 // about leaves the Hub reannouncing.
-//
-//nolint:paralleltest // one throwaway database with a barrier inside; races must not overlap.
 func TestTheLoserOfAnAdoptionRaceIsRefusedAndRecorded(t *testing.T) {
+	t.Parallel()
+
 	stage := newRaceStage(t)
 	shared := attemptID(t)
 
@@ -103,9 +102,9 @@ func TestTheLoserOfAnAdoptionRaceIsRefusedAndRecorded(t *testing.T) {
 // Hub "this work is over" closed a replacement it was entitled to mint and
 // left the account uncovered. The winner is the only row either way, which is
 // what the assertions below still hold.
-//
-//nolint:paralleltest // one throwaway database with a barrier inside; races must not overlap.
 func TestTheLoserOfARemintRaceIsRefusedWithoutRecordingReuse(t *testing.T) {
+	t.Parallel()
+
 	stage := newRaceStage(t)
 	sample := newFixture(t)
 	stage.seedAccount(t, sample)
@@ -149,9 +148,9 @@ func TestTheLoserOfARemintRaceIsRefusedWithoutRecordingReuse(t *testing.T) {
 //
 // Everything below is the real service: the real admission door, the real
 // ceremony service, the real repositories and a real database.
-//
-//nolint:paralleltest // one throwaway database shared with the races above.
 func TestAReusedAttemptIdentifierAdmitsNoAccountAtAll(t *testing.T) {
+	t.Parallel()
+
 	stage := newRaceStage(t)
 	shared := attemptID(t)
 
@@ -225,8 +224,8 @@ type raceStage struct {
 func newRaceStage(t *testing.T) *raceStage {
 	t.Helper()
 
-	database := pgtest.New(t, filepath.Join("..", "..", "..", "database", "postgres", "migrations"))
-	handle := postgres.NewHandle(database.Pool(t))
+	database := pgtest.Clone(t)
+	handle := postgres.NewHandle(database.Pool(t, pgtest.Owner, 3))
 	self := newRaceSigner(t, handle)
 	seedSettingsRow(t, self, "race-stage")
 

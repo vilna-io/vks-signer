@@ -5,7 +5,6 @@ import (
 	"crypto/ecdh"
 	"crypto/ed25519"
 	"crypto/rand"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -211,8 +210,8 @@ func newLiveTransactions(
 ) *liveTransactions {
 	t.Helper()
 
-	database := pgtest.New(t, filepath.Join("..", "..", "..", "database", "postgres", "migrations"))
-	pool := database.Pool(t)
+	database := pgtest.Clone(t)
+	pool := database.Pool(t, pgtest.Owner, 3)
 	handle := postgres.NewHandle(pool)
 
 	identity := seedLiveIdentity(t, handle)

@@ -16,8 +16,8 @@ import (
 func TestRPCSourcePersistenceAPIOnlyAndRestartBinding(t *testing.T) {
 	t.Parallel()
 	testDB := newTestDatabase(t)
-	apiPool := connectAsRole(t, testDB.adminDSN, testDB.name, apiRole)
-	workerPool := connectAsRole(t, testDB.adminDSN, testDB.name, signerRole)
+	apiPool := connectAsRole(t, testDB, apiRole)
+	workerPool := connectAsRole(t, testDB, signerRole)
 	identityStore := postgres.NewIdentityRepo(postgres.NewHandle(workerPool))
 	dir := t.TempDir()
 	require.NoError(t, os.Chmod(dir, 0o700))

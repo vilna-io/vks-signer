@@ -3,7 +3,6 @@ package announcementresponder_test
 import (
 	"bytes"
 	"context"
-	"net/url"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -11,7 +10,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/chain"
@@ -53,9 +51,9 @@ import (
 //
 // The vault and the account are the shape the product makes them in: a
 // first version that names seats, a certificate of the second layout.
-//
-//nolint:paralleltest // shares the process environment with the other database tests here.
 func TestABackupRoundRunsThroughASession(t *testing.T) {
+	t.Parallel()
+
 	parties := backuptest.NewParties(t, 3)
 	version := backuptest.FirstVersionV2(t, parties, backuptest.AnyTwo(parties))
 
@@ -65,9 +63,9 @@ func TestABackupRoundRunsThroughASession(t *testing.T) {
 
 // The same round for an account an earlier build made: a first-layout
 // first version and a first-layout certificate, as such a node stored them.
-//
-//nolint:paralleltest // shares the process environment with the other database tests here.
 func TestABackupRoundOfAnEarlierBuildsAccountRunsThroughASession(t *testing.T) {
+	t.Parallel()
+
 	parties := backuptest.NewParties(t, 3)
 	version := backuptest.FirstVersion(t, parties, backuptest.AnyTwo(parties))
 
@@ -86,7 +84,7 @@ func backupRoundThroughASession(
 	self := parties[1]
 	vaultID := ids.VaultID(version.VaultID)
 
-	database := pgtest.New(t, migrationsFromHere)
+	database := pgtest.Clone(t)
 	backuptest.StoreNode(t, database, self, version, &certified)
 
 	announcement, err := entrypoint.ProvideAnnouncement("v1.2.3", entrypoint.ProvideChainSet())
@@ -116,6 +114,7 @@ func backupRoundThroughASession(
 		Announcement: announcement,
 	}, nil)
 
+	session.outsideTheBubble()
 	session.start(t)
 	relay.AwaitConnection(t)
 
@@ -235,8 +234,11 @@ func backupRoundThroughASession(
 		VaultHash: start.VaultHash, VaultID: vaultID, KeySetHash: keySet.Hash(), Attestations: attestations,
 	}))
 
-	owner := postgres.NewHandle(database.Pool(t))
+	owner := postgres.NewHandle(database.Pool(t, pgtest.Owner, 3))
 
+	// The result is stored by the product's backup service in PostgreSQL and
+	// answers nothing on the wire, so nothing signals the write: the round is
+	// read until it is confirmed, under the patience of a real database.
 	require.Eventually(t, func() bool {
 		round, found, readErr := storedRound(t.Context(), owner, certified.ID, start.RoundID)
 
@@ -446,19 +448,7 @@ func composedSwitches(
 func workerHandle(t *testing.T, database *pgtest.Database) postgres.Handle {
 	t.Helper()
 
-	dsn, err := url.Parse(database.DSN)
-	require.NoError(t, err)
-	dsn.User = url.UserPassword("signer_dev_worker", "signer_dev_worker")
-
-	config, err := pgxpool.ParseConfig(dsn.String())
-	require.NoError(t, err)
-	config.MaxConns = 4
-
-	pool, err := pgxpool.NewWithConfig(t.Context(), config)
-	require.NoError(t, err)
-	t.Cleanup(pool.Close)
-
-	return postgres.NewHandle(pool)
+	return postgres.NewHandle(database.Pool(t, pgtest.Worker, 4))
 }
 
 // wireWait bounds a wait for a frame on the real wire as a whole: heartbeats

@@ -3,7 +3,6 @@ package hubclient
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -57,8 +56,8 @@ func (a closureAudit) AppendIfLatestDiffers(
 func TestAccountClosedWireFrameRetiresTheStoredAccount(t *testing.T) {
 	t.Parallel()
 
-	database := pgtest.New(t, filepath.Join("..", "..", "..", "database", "postgres", "migrations"))
-	handle := postgres.NewHandle(database.Pool(t))
+	database := pgtest.Clone(t)
+	handle := postgres.NewHandle(database.Pool(t, pgtest.Owner, 3))
 	manager := postgres.NewManager(handle)
 	accounts := postgres.NewAccountRepo(handle)
 	vaults := postgres.NewVaultRepo(handle)

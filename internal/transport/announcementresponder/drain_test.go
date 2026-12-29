@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
@@ -23,23 +24,25 @@ import (
 func TestTheShutdownSequenceRunsEveryStepInOrder(t *testing.T) {
 	t.Parallel()
 
-	steps := &orderRecorder{mu: sync.Mutex{}, seen: nil}
-	supervisor, live := supervisorWithLiveSession(t, steps, time.Second)
+	synctest.Test(t, func(t *testing.T) {
+		steps := &orderRecorder{mu: sync.Mutex{}, seen: nil}
+		supervisor, live := supervisorWithLiveSession(t, steps, time.Second)
 
-	require.True(t, supervisor.adopt(live))
+		require.True(t, supervisor.adopt(live))
 
-	supervisor.drain(func() { steps.record("withdraw-readiness") })
+		supervisor.drain(func() { steps.record("withdraw-readiness") })
 
-	require.Equal(t, []string{
-		"withdraw-readiness",
-		"cancel-session",
-		"close-stream",
-		"refuse-admission",
-		"abort-native-mpc",
-		"quarantine-material",
-	}, steps.recorded())
+		require.Equal(t, []string{
+			"withdraw-readiness",
+			"cancel-session",
+			"close-stream",
+			"refuse-admission",
+			"abort-native-mpc",
+			"quarantine-material",
+		}, steps.recorded())
 
-	require.False(t, live.admits(), "admission was never refused")
+		require.False(t, live.admits(), "admission was never refused")
+	})
 }
 
 // Interrupt functions may run concurrently — the task group says so — and a
@@ -65,14 +68,25 @@ func TestConcurrentInterruptsDrainExactlyOnce(t *testing.T) {
 	// and its process would carry on believing readiness was already down.
 	seen := make(chan []string, callers)
 
+	// Wide enough that a caller racing past the guard would be seen returning
+	// while the withdrawal is still running.
+	const pause = 100 * time.Millisecond
+
+	// Outside a bubble: every caller after the first waits inside drain's
+	// sync.Once, on a mutex, and a bubble whose goroutine waits on a mutex
+	// never counts as blocked, so its clock could not move past the pause.
+	// The wait on seen is real for that reason, and its guard is the
+	// sequence's own ceiling: the pause, then five steps each bounded by
+	// DrainTimeout (the stream close, the admission withdrawal and the three
+	// hooks).
+	guard := time.After(pause + 5*live.config.DrainTimeout)
+
 	for range callers {
 		go func() {
 			<-start
 
 			supervisor.drain(func() {
-				// Wide enough that a caller racing past the guard would be
-				// seen returning while this is still running.
-				time.Sleep(100 * time.Millisecond)
+				time.Sleep(pause)
 				withdrawals.Add(1)
 				steps.record("withdraw-readiness")
 			})
@@ -97,8 +111,8 @@ func TestConcurrentInterruptsDrainExactlyOnce(t *testing.T) {
 		case snapshot := <-seen:
 			require.Equal(t, complete, snapshot,
 				"an interrupt returned before the sequence it shares had finished")
-		case <-time.After(10 * time.Second):
-			t.Fatal("a concurrent interrupt never returned")
+		case <-guard:
+			t.Fatal("a concurrent interrupt did not return within the drain sequence's ceiling")
 		}
 	}
 
@@ -113,27 +127,36 @@ func TestConcurrentInterruptsDrainExactlyOnce(t *testing.T) {
 func TestANonCooperativeShutdownStepIsAbandoned(t *testing.T) {
 	t.Parallel()
 
-	const budget = 200 * time.Millisecond
+	synctest.Test(t, func(t *testing.T) {
+		const budget = 200 * time.Millisecond
 
-	steps := &orderRecorder{mu: sync.Mutex{}, seen: nil}
-	supervisor, live := supervisorWithLiveSession(t, steps, budget)
+		steps := &orderRecorder{mu: sync.Mutex{}, seen: nil}
+		supervisor, live := supervisorWithLiveSession(t, steps, budget)
 
-	// A hook that ignores cancellation entirely, released only at the end of
-	// the test so nothing is left running.
-	release := make(chan struct{})
-	defer close(release)
+		// A hook that ignores cancellation entirely, released only at the end
+		// of the test so nothing is left running in the bubble.
+		release := make(chan struct{})
+		defer close(release)
 
-	supervisor.deps.Drain = &stubbornDrain{into: steps, release: release}
+		supervisor.deps.Drain = &stubbornDrain{into: steps, release: release}
 
-	require.True(t, supervisor.adopt(live))
+		require.True(t, supervisor.adopt(live))
 
-	started := time.Now()
-	supervisor.drain(func() { steps.record("withdraw-readiness") })
-	elapsed := time.Since(started)
+		started := time.Now()
+		supervisor.drain(func() { steps.record("withdraw-readiness") })
 
-	require.Less(t, elapsed, 6*budget, "a step that ignores its context was waited on without a bound")
-	require.Contains(t, steps.recorded(), "quarantine-material",
-		"the sequence stopped at the step that hung instead of abandoning it")
+		// The bubble's clock moves only while every goroutine waits, so the
+		// elapsed time is the sum of the timers the sequence ran out: the
+		// stream close, the admission withdrawal, the ceremony runs and the
+		// quarantine each return at once, and the hung abort costs exactly
+		// one DrainTimeout. A sequence that waited on the hung step would
+		// never return; one under a longer bound would spend more, and one
+		// that skipped the hung step would spend nothing.
+		require.Equal(t, live.config.DrainTimeout, time.Since(started),
+			"the hung step was not abandoned exactly when its budget ran out")
+		require.Contains(t, steps.recorded(), "quarantine-material",
+			"the sequence stopped at the step that hung instead of abandoning it")
+	})
 }
 
 // The same bound covers the stream close, which is what unblocks the reader: a
@@ -142,24 +165,29 @@ func TestANonCooperativeShutdownStepIsAbandoned(t *testing.T) {
 func TestAStreamCloseThatHangsIsAbandoned(t *testing.T) {
 	t.Parallel()
 
-	const budget = 200 * time.Millisecond
+	synctest.Test(t, func(t *testing.T) {
+		const budget = 200 * time.Millisecond
 
-	steps := &orderRecorder{mu: sync.Mutex{}, seen: nil}
-	supervisor, live := supervisorWithLiveSession(t, steps, budget)
+		steps := &orderRecorder{mu: sync.Mutex{}, seen: nil}
+		supervisor, live := supervisorWithLiveSession(t, steps, budget)
 
-	release := make(chan struct{})
-	defer close(release)
+		release := make(chan struct{})
+		defer close(release)
 
-	live.stream = &hangingStream{release: release}
+		live.stream = &hangingStream{release: release}
 
-	require.True(t, supervisor.adopt(live))
+		require.True(t, supervisor.adopt(live))
 
-	started := time.Now()
-	supervisor.drain(func() { steps.record("withdraw-readiness") })
+		started := time.Now()
+		supervisor.drain(func() { steps.record("withdraw-readiness") })
 
-	require.Less(t, time.Since(started), 6*budget, "a hanging stream close was waited on without a bound")
-	require.Contains(t, steps.recorded(), "quarantine-material",
-		"the sequence stopped at the close instead of abandoning it")
+		// The hung close costs exactly one DrainTimeout; the admission
+		// withdrawal and the three drain hooks after it return at once.
+		require.Equal(t, live.config.DrainTimeout, time.Since(started),
+			"the hanging stream close was not abandoned exactly when its budget ran out")
+		require.Contains(t, steps.recorded(), "quarantine-material",
+			"the sequence stopped at the close instead of abandoning it")
+	})
 }
 
 // ── the fixture ──────────────────────────────────────────────────────────
@@ -311,52 +339,59 @@ func supervisorWithLiveSession(t *testing.T, steps *orderRecorder, budget time.D
 
 // Close the stream before acquiring the send lease for withdrawal. Otherwise a
 // peer that stops reading could prevent shutdown from acquiring that lease.
-// Use a drain budget longer than the test bound so the wrong order cannot pass.
+// The drain budget is 30 s, so a shutdown in the wrong order is still waiting
+// for the lease when the bubble settles without its clock having moved.
 func TestTheShutdownClosesTheStreamBeforeItWaitsForTheSendLease(t *testing.T) {
 	t.Parallel()
 
-	const budget = 30 * time.Second
+	synctest.Test(t, func(t *testing.T) {
+		const budget = 30 * time.Second
 
-	steps := &orderRecorder{mu: sync.Mutex{}, seen: nil}
-	supervisor, live := supervisorWithLiveSession(t, steps, budget)
+		steps := &orderRecorder{mu: sync.Mutex{}, seen: nil}
+		supervisor, live := supervisorWithLiveSession(t, steps, budget)
 
-	stream := newGatedStream()
-	live.stream = stream
+		stream := newGatedStream()
+		live.stream = stream
 
-	pump := startWritePump(stream, live.deliverUnderLease)
-	defer pump.stop()
+		pump := startWritePump(stream, live.deliverUnderLease)
+		defer pump.stop()
 
-	receipt := pairing.SignerFrame{
-		Kind:          pairing.SignerFrameRelayAccepted,
-		RelayAccepted: &pairing.RelayReceipt{MessageID: ids.MessageID{}, AttemptID: ids.AttemptID{}},
-	}
+		receipt := pairing.SignerFrame{
+			Kind:          pairing.SignerFrameRelayAccepted,
+			RelayAccepted: &pairing.RelayReceipt{MessageID: ids.MessageID{}, AttemptID: ids.AttemptID{}},
+		}
 
-	// A send stuck in the peer's flow control, holding the lease.
-	pump.offer(outbound{frame: receipt, admission: sessionOpen})
-	<-stream.entered
+		// A send stuck in the peer's flow control, holding the lease.
+		pump.offer(outbound{frame: receipt, admission: sessionOpen})
+		<-stream.entered
 
-	require.True(t, supervisor.adopt(live))
+		require.True(t, supervisor.adopt(live))
 
-	finished := make(chan struct{})
+		finished := make(chan struct{})
 
-	go func() {
-		defer close(finished)
+		go func() {
+			defer close(finished)
 
-		supervisor.drain(func() { steps.record("withdraw-readiness") })
-	}()
+			supervisor.drain(func() { steps.record("withdraw-readiness") })
+		}()
 
-	select {
-	case <-finished:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the shutdown waited for a send its own order should have released")
-	}
+		// Once the bubble settles without its clock moving, a shutdown that
+		// waited for the lease is still inside its 30 s budget.
+		synctest.Wait()
 
-	require.False(t, live.admits(), "admission survived the shutdown")
+		select {
+		case <-finished:
+		default:
+			t.Fatal("the shutdown waited for a send its own order should have released")
+		}
 
-	select {
-	case err := <-pump.results:
-		require.NoError(t, err)
-	case <-time.After(5 * time.Second):
-		t.Fatal("the send the close released never finished")
-	}
+		require.False(t, live.admits(), "admission survived the shutdown")
+
+		select {
+		case err := <-pump.results:
+			require.NoError(t, err)
+		default:
+			t.Fatal("the send the close released never finished")
+		}
+	})
 }

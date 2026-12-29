@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"net"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -41,7 +40,7 @@ func testRegistry(t *testing.T) *prometheus.Registry {
 //
 //nolint:paralleltest // swaps the global zerolog writer; see the restore below.
 func TestNewPoolLogsItsEffectiveConfiguration(t *testing.T) {
-	database := pgtest.New(t, filepath.Join("..", "..", "database", "postgres", "migrations"))
+	dsn := pgtest.Clone(t).DSN(t, pgtest.Owner, 1)
 
 	previous := log.Logger
 
@@ -52,7 +51,7 @@ func TestNewPoolLogsItsEffectiveConfiguration(t *testing.T) {
 
 	pool, err := NewPool(
 		t.Context(),
-		secret.Value(database.DSN),
+		secret.Value(dsn),
 		testPostgresConfig(),
 		testRegistry(t),
 	)
@@ -65,7 +64,7 @@ func TestNewPoolLogsItsEffectiveConfiguration(t *testing.T) {
 	require.Contains(t, line, "\"max_conns\"")
 	require.Contains(t, line, "\"min_conns\"")
 	require.Contains(t, line, "\"connect_timeout_ms\"")
-	require.NotContains(t, line, database.DSN, "the DSN must never reach a log line")
+	require.NotContains(t, line, dsn, "the DSN must never reach a log line")
 }
 
 // closePool must not wait past its own budget for a pool that cannot
@@ -76,11 +75,11 @@ func TestNewPoolLogsItsEffectiveConfiguration(t *testing.T) {
 //
 //nolint:paralleltest // swaps the global zerolog writer; see the restore below.
 func TestClosePoolAbandonsAWedgedCloseWithinItsBudget(t *testing.T) {
-	database := pgtest.New(t, filepath.Join("..", "..", "database", "postgres", "migrations"))
+	database := pgtest.Clone(t)
 
 	pool, err := NewPool(
 		t.Context(),
-		secret.Value(database.DSN),
+		secret.Value(database.DSN(t, pgtest.Owner, 1)),
 		testPostgresConfig(),
 		testRegistry(t),
 	)
@@ -121,11 +120,11 @@ func TestClosePoolAbandonsAWedgedCloseWithinItsBudget(t *testing.T) {
 func TestNewPoolRegistersItsPoolCollector(t *testing.T) {
 	t.Parallel()
 
-	database := pgtest.New(t, filepath.Join("..", "..", "database", "postgres", "migrations"))
+	database := pgtest.Clone(t)
 
 	registry := testRegistry(t)
 
-	pool, err := NewPool(t.Context(), secret.Value(database.DSN), testPostgresConfig(), registry)
+	pool, err := NewPool(t.Context(), secret.Value(database.DSN(t, pgtest.Owner, 1)), testPostgresConfig(), registry)
 	require.NoError(t, err)
 
 	t.Cleanup(pool.Close)
@@ -150,7 +149,7 @@ func TestNewPoolRegistersItsPoolCollector(t *testing.T) {
 
 func TestNewPoolBoundsAcquisitionQueryAndCallerDeadline(t *testing.T) {
 	t.Parallel()
-	database := pgtest.New(t, "../../database/postgres/migrations")
+	database := pgtest.Clone(t)
 	cfg := testPostgresConfig()
 	// The test waits out the acquisition budget once and the query budget once, so
 	// it pays for the values it sets here, not for the deployed 5 s and 35 s (which
@@ -158,7 +157,7 @@ func TestNewPoolBoundsAcquisitionQueryAndCallerDeadline(t *testing.T) {
 	// connection within milliseconds.
 	cfg.AcquireTimeout = time.Second
 	cfg.QueryTimeout = time.Second
-	pool, err := NewPool(t.Context(), secret.Value(database.DSN+"&pool_max_conns=1"), cfg, testRegistry(t))
+	pool, err := NewPool(t.Context(), secret.Value(database.DSN(t, pgtest.Owner, 1)), cfg, testRegistry(t))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	held, err := pool.Acquire(t.Context())

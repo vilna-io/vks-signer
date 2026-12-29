@@ -15,12 +15,14 @@ import (
 
 // history is one history row of the account at the key epoch under the
 // vault, its certificate standing in as bytes the repository does not read.
+// The certificate hash is unique across accounts, so it is the account's own.
 func history(
 	vaultID ids.VaultID, accountID ids.AccountID, keyEpoch uint64, label string, at time.Time,
 ) transfer.History {
 	return transfer.History{
 		AccountID: accountID, KeyEpoch: keyEpoch, VaultID: vaultID, VaultHash: hashOf("version " + label),
-		CertificateHash: hashOf("certificate " + label), File: []byte("certificate file " + label), StoredAt: at,
+		CertificateHash: hashOf("certificate " + accountID.String() + " " + label),
+		File:            []byte("certificate file " + label), StoredAt: at,
 	}
 }
 
@@ -30,7 +32,7 @@ func history(
 func TestTheHistoryKeepsOneCertificatePerAccountAndEpoch(t *testing.T) {
 	t.Parallel()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, newTestDatabaseOnShared(t))
 	accepted := store.acceptedVault(t)
 	repo := postgres.NewHistoryRepo(store.worker)
 	accountID := ids.AccountID(uuid.Must(uuid.NewV7()))
@@ -72,7 +74,7 @@ func TestTheHistoryKeepsOneCertificatePerAccountAndEpoch(t *testing.T) {
 func TestTheHistoryIsFoundByItsCertificateHash(t *testing.T) {
 	t.Parallel()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, newTestDatabaseOnShared(t))
 	accepted := store.acceptedVault(t)
 	repo := postgres.NewHistoryRepo(store.worker)
 	accountID := ids.AccountID(uuid.Must(uuid.NewV7()))
@@ -113,7 +115,7 @@ func TestTheHistoryIsFoundByItsCertificateHash(t *testing.T) {
 func TestTheHistoryStatesAreReadInKeyEpochOrder(t *testing.T) {
 	t.Parallel()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, newTestDatabaseOnShared(t))
 	accepted := store.acceptedVault(t)
 	repo := postgres.NewHistoryRepo(store.worker)
 	accountID := ids.AccountID(uuid.Must(uuid.NewV7()))
