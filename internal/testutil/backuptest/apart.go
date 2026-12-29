@@ -1,36 +1,40 @@
 package backuptest
 
 import (
+	"bytes"
 	"cmp"
 	"fmt"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 )
 
-// RequireMintedSince fails t unless account was certified at or after start,
-// on the millisecond the certificate carries: a test that ran the ceremony
-// itself, and did not get an account a build made before it began.
-func RequireMintedSince(t *testing.T, start time.Time, account Account) {
-	t.Helper()
-
-	require.NotNil(t, account.Certificate, "the account carries no certificate")
-	require.GreaterOrEqual(t, account.Certificate.CreatedAtUnixMs, start.Truncate(time.Millisecond).UnixMilli(),
-		"the account was certified before the test began, so the test did not run its ceremony")
-}
-
-// RequireApart fails t naming the path of every pointer, map, slice or
-// channel reachable from both a and b: two values that share none can be
-// changed one without the other. The walk reads unexported fields and writes
-// nothing. A value of one of the opaque types is compared by its address and
-// not descended into; zero-sized values have no memory of their own and are
-// not compared.
+// RequireApart fails t if a pointer, map, slice or channel reachable from a
+// reaches memory one reachable from b reaches too, naming the two paths of
+// each overlap it finds: two values that share none can be changed one
+// without the other. The walk reads unexported fields and writes nothing. A
+// value of one of the opaque types, which must be pointer types, is compared
+// by its address and not descended into. The walk cannot see, and so does
+// not compare:
+//
+//   - zero-sized values, which have no memory of their own;
+//   - strings, which cannot be changed;
+//   - func values and what a closure captures;
+//   - unsafe.Pointer values and the memory behind them;
+//   - a map's buckets, beyond the map itself and the keys and values it
+//     holds.
 func RequireApart(t *testing.T, a, b any, opaque ...reflect.Type) {
 	t.Helper()
+
+	for _, typ := range opaque {
+		if typ.Kind() != reflect.Pointer {
+			require.FailNow(t, fmt.Sprintf("backuptest: the opaque type %s is no pointer type, "+
+				"so RequireApart could not compare it", typ))
+		}
+	}
 
 	left := newWalk(opaque)
 	left.value(reflect.ValueOf(a), "a")
@@ -58,6 +62,22 @@ func RequireHolds(t *testing.T, v any, banned ...reflect.Type) {
 	}
 }
 
+// RequireNoBytes fails t naming the path of every byte slice, byte array or
+// string reachable from v that contains one of secrets. The walk reads
+// unexported fields and writes nothing, and a failure names paths, never the
+// bytes. It sees what RequireApart sees.
+func RequireNoBytes(t *testing.T, v any, secrets ...[]byte) {
+	t.Helper()
+
+	walk := newWalk(nil)
+	walk.secrets = slices.DeleteFunc(slices.Clone(secrets), func(secret []byte) bool { return len(secret) == 0 })
+	walk.value(reflect.ValueOf(v), "v")
+
+	if len(walk.found) > 0 {
+		require.FailNow(t, "the value holds a secret's bytes", "%s", strings.Join(walk.found, "\n"))
+	}
+}
+
 // span is one piece of memory a walk reached: [start, end) and the path it
 // was reached by.
 type span struct {
@@ -70,6 +90,7 @@ type span struct {
 type walk struct {
 	opaque  []reflect.Type
 	banned  []reflect.Type
+	secrets [][]byte
 	visited map[visit]bool
 	spans   []span
 	found   []string
@@ -84,7 +105,7 @@ type visit struct {
 }
 
 func newWalk(opaque []reflect.Type) *walk {
-	return &walk{opaque: opaque, banned: nil, visited: map[visit]bool{}, spans: nil, found: nil}
+	return &walk{opaque: opaque, banned: nil, secrets: nil, visited: map[visit]bool{}, spans: nil, found: nil}
 }
 
 func (w *walk) value(v reflect.Value, path string) {
@@ -94,6 +115,12 @@ func (w *walk) value(v reflect.Value, path string) {
 
 	if slices.Contains(w.banned, v.Type()) {
 		w.found = append(w.found, fmt.Sprintf("%s is a %s", path, v.Type()))
+	}
+
+	if content, ok := byteContent(v); ok && slices.ContainsFunc(w.secrets, func(secret []byte) bool {
+		return bytes.Contains(content, secret)
+	}) {
+		w.found = append(w.found, path+" contains a secret's bytes")
 	}
 
 	if !slices.Contains(w.opaque, v.Type()) {
@@ -138,6 +165,10 @@ func (w *walk) fields(v reflect.Value, path string) {
 }
 
 func (w *walk) elements(v reflect.Value, path string) {
+	if v.Type().Elem().Kind() == reflect.Uint8 {
+		return
+	}
+
 	for i := range v.Len() {
 		w.value(v.Index(i), fmt.Sprintf("%s[%d]", path, i))
 	}
@@ -182,6 +213,34 @@ func (w *walk) mapping(v reflect.Value, path string) {
 	}
 }
 
+// byteContent is the bytes of a byte slice, byte array or string, or false
+// for any other value.
+func byteContent(v reflect.Value) ([]byte, bool) {
+	switch v.Kind() { //nolint:exhaustive // the default case covers the kinds that hold no bytes.
+	case reflect.String:
+		return []byte(v.String()), true
+	case reflect.Slice:
+		if v.Type().Elem().Kind() != reflect.Uint8 || v.IsNil() {
+			return nil, false
+		}
+
+		return v.Bytes(), true
+	case reflect.Array:
+		if v.Type().Elem().Kind() != reflect.Uint8 {
+			return nil, false
+		}
+
+		content := make([]byte, v.Len())
+		for i := range content {
+			content[i] = byte(v.Index(i).Uint())
+		}
+
+		return content, true
+	default:
+		return nil, false
+	}
+}
+
 // first reports whether the reference is seen for the first time, and marks
 // it seen.
 func (w *walk) first(address uintptr, length int, typ reflect.Type) bool {
@@ -203,8 +262,10 @@ func (w *walk) record(start, size uintptr, path string) {
 	w.spans = append(w.spans, span{start: start, end: start + size, path: path})
 }
 
-// sharedMemory names every span of right that overlaps a span of left, and
-// every span of left that overlaps one of right.
+// sharedMemory names, for every span that starts inside a span of the other
+// side, that span and the furthest-reaching such span of the other side. It
+// returns nothing exactly when no span of left overlaps one of right; it does
+// not name every overlapping pair.
 func sharedMemory(left, right []span) []string {
 	const leftSide, rightSide = 0, 1
 

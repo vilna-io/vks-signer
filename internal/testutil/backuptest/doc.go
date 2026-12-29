@@ -66,5 +66,7 @@
 // test: a test gets each share by unsealing it, the stored node's from its
 // row, and zeroes it when it ends. Two tests of one variant hold the same
 // identities, vault and account, and share no memory and no file
-// (RequireApart).
+// (RequireApart). A test whose subject is a builder's own steps declares
+// pgtest.RealPath, so it is refused a built node instead of silently getting
+// one in place of the ceremony it tests.
 package backuptest

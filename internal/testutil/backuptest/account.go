@@ -30,8 +30,7 @@ const ActivationNonceLen = 32
 // manifest, a transfer's (artifact.TransferMaxWindowMs; key generation bounds
 // none), less the minute its creation is back-dated by. The manifest's window
 // is then exactly that bound, so an account built once per test binary stays
-// admissible for the whole run, and its manifest stays admissible as a
-// transfer's base.
+// admissible for the whole run.
 const accountWindow = time.Duration(artifact.TransferMaxWindowMs)*time.Millisecond - time.Minute
 
 // Account is one account of a vault after its key generation and

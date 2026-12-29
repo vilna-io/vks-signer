@@ -147,6 +147,10 @@ type lanes struct {
 	total     amounts
 	recorders map[uintptr]*recorder
 
+	// realPaths are the tests that declared they build their own state
+	// (RealPath), by their key in the test tree.
+	realPaths map[uintptr]bool
+
 	// build is what the running build holds on the build lane.
 	build amounts
 }
@@ -180,6 +184,7 @@ func newLanes(parallel int) *lanes {
 		kept:      nil,
 		total:     amounts{databases: 0, connections: 0},
 		recorders: map[uintptr]*recorder{},
+		realPaths: map[uintptr]bool{},
 		build:     amounts{databases: 0, connections: 0},
 	}
 }
@@ -577,6 +582,50 @@ func (l *lanes) record(t *testing.T) *recorder {
 	})
 
 	return recorded
+}
+
+// markRealPath records that t builds its own state, until t ends.
+func (l *lanes) markRealPath(t *testing.T) {
+	t.Helper()
+
+	layout, err := testTree()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	key := layout.node(t).key()
+
+	l.mu.Lock()
+	l.realPaths[key] = true
+	l.mu.Unlock()
+
+	t.Cleanup(func() {
+		l.mu.Lock()
+		delete(l.realPaths, key)
+		l.mu.Unlock()
+	})
+}
+
+// onRealPath is the name of t or of its nearest ancestor that declared it
+// builds its own state, or false.
+func (l *lanes) onRealPath(t *testing.T) (string, bool) {
+	t.Helper()
+
+	layout, err := testTree()
+	if err != nil {
+		return "", false
+	}
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	for test, ok := layout.node(t), true; ok; test, ok = test.parent() {
+		if l.realPaths[test.key()] {
+			return test.name(), true
+		}
+	}
+
+	return "", false
 }
 
 // refusal is one failure lanes reported.

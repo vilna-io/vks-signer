@@ -67,5 +67,7 @@
 // test sets up its database before the bubble starts. A build has no testing
 // unit and waits for no test, so the wait for a build is the one wait here;
 // Built is refused inside a synctest bubble, which a build's goroutine would
-// join.
+// join. A test that builds its own state because that state's steps are its
+// subject declares so with RealPath, and Built refuses it and its subtests a
+// built value.
 package pgtest

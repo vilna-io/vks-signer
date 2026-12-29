@@ -48,6 +48,14 @@ func KeyFilesOf(t *testing.T, variant NodeVariant) []string {
 // KeyFileOf is p's master key file.
 func KeyFileOf(p Party) string { return filepath.Join(p.dataDir, masterKeyFile) }
 
+// Invited reports whether p was invited, as a newcomer, to the version with
+// vaultHash.
+func Invited(p Party, vaultHash string) bool {
+	_, ok := p.lineages.invitation(vaultHash)
+
+	return ok
+}
+
 // Knows reports whether p holds the version with vaultHash.
 func Knows(p Party, vaultHash string) bool {
 	_, ok := p.lineages.lineageOf(vaultHash)

@@ -23,7 +23,9 @@ import (
 )
 
 // masterKeyFile is the file keyprotector keeps a signer's master key in,
-// under the signer's data directory.
+// under the signer's data directory: keyprotector's masterKeyFilename, which
+// it does not export. A wrong name here fails every KeptParty.Open, whose
+// custodian then finds no master key.
 const masterKeyFile = "master.key"
 
 // The modes a reopened party's data directory and master key file are

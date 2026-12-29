@@ -1,11 +1,13 @@
 package backuptest_test
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"fmt"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -73,13 +75,14 @@ func TestATemplateNodeIsTheVariantItNames(t *testing.T) {
 				require.Len(t, node.Parties, variant.Parties)
 				require.Len(t, node.Holders, 3)
 				requireVerifiedForEveryHolder(t, node)
-				requireSharesOfTheKey(t, node)
 
 				if variant.Seat == backuptest.SeatHolder {
 					requireStoredShareOpens(t, node)
 				} else {
 					requireJoinedWithoutAccount(t, node)
 				}
+
+				requireSharesOfTheKey(t, node)
 			})
 		}
 	}
@@ -115,9 +118,11 @@ func requireVerifiedForEveryHolder(t *testing.T, node backuptest.Node) {
 	}, chains()))
 }
 
-// requireSharesOfTheKey checks that every holder's share is its share of the
-// account's key: the own public share it attested in the second layout, and
-// in the first the account's key, which a quorum's shares sign under.
+// requireSharesOfTheKey checks that every holder's share is its own share of
+// the account's key: in the second layout the own public share it attested,
+// and in the first a signature of two holders, each with the share under its
+// id, that verifies under the account's key. A share of another key fails
+// the verification, and a share under another holder's id the signing.
 func requireSharesOfTheKey(t *testing.T, node backuptest.Node) {
 	t.Helper()
 
@@ -137,18 +142,13 @@ func requireSharesOfTheKey(t *testing.T, node backuptest.Node) {
 		return
 	}
 
-	for _, holder := range node.Holders {
-		key, err := holder.Backend.PublicKey(t.Context(), suite, node.Account.Shares[holder.ID])
-		require.NoError(t, err)
-		require.Equal(t, certificate.PublicKey, key, "party %s holds a share of another key", holder.ID)
-	}
-
 	digest := sha256.Sum256([]byte(t.Name()))
 	signature := backuptest.SignTogether(t, node.Holders[:2], node.First, suite, node.Account.Shares, digest)
 
 	profile, known := keyprofile.For(suite)
 	require.True(t, known)
-	require.NoError(t, profile.Verify(certificate.PublicKey, digest[:], signature))
+	require.NoError(t, profile.Verify(certificate.PublicKey, digest[:], signature),
+		"the holders' shares sign under another key than the account's")
 }
 
 // requireStoredShareOpens checks that the holder node's active share row
@@ -171,7 +171,9 @@ func requireStoredShareOpens(t *testing.T, node backuptest.Node) {
 	require.NoError(t, err)
 	t.Cleanup(opened.Zero)
 
-	require.Equal(t, node.Account.Shares[node.Self.ID].Bytes(), opened.Bytes())
+	// Compared without printing: a failure must not write a share out.
+	require.True(t, bytes.Equal(node.Account.Shares[node.Self.ID].Bytes(), opened.Bytes()),
+		"the node's account carries another share than its row")
 }
 
 // requireJoinedWithoutAccount checks that the newcomer node's current final
@@ -186,8 +188,8 @@ func requireJoinedWithoutAccount(t *testing.T, node backuptest.Node) {
 	current, found, err := postgres.NewVaultVersionRepo(handle).CurrentFinal(
 		t.Context(), ids.VaultID(node.First.VaultID))
 	require.NoError(t, err)
-	require.True(t, found)
-	require.Equal(t, node.Joining.Manifest.Hash(), current.VaultHash)
+	require.True(t, found, "the newcomer node has no final version")
+	require.Equal(t, node.Joining.Manifest.Hash(), current.VaultHash, "the newcomer node is final at another version")
 
 	for _, table := range []string{"accounts", "key_material"} {
 		var rows int
@@ -208,18 +210,29 @@ func opaque() []reflect.Type {
 	}
 }
 
-// Two nodes of one variant share no memory and no file: what one test does
-// to its node, its shares, certificate, attestations, lineages and master
-// key file included, the other's node and the build's files do not see.
+// Two nodes of one variant share no memory and no file, in either seat: what
+// one test does to its node, its shares, certificate, attestations, lineages,
+// invitations and master key file included, the other's node and the build's
+// files do not see, and a walk of both finds no memory reachable from both.
 func TestTwoNodesOfOneVariantShareNoMemoryAndNoFile(t *testing.T) {
 	t.Parallel()
 
-	a := backuptest.CertifiedNode(t, holderNode())
-	b := backuptest.CertifiedNode(t, holderNode())
+	for name, variant := range map[string]backuptest.NodeVariant{"holder": holderNode(), "newcomer": newcomerNode()} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 
-	backuptest.RequireApart(t, a, b, opaque()...)
+			twoNodesOfOneVariantShareNoMemoryAndNoFile(t, variant)
+		})
+	}
+}
 
-	runFiles := backuptest.KeyFilesOf(t, holderNode())
+func twoNodesOfOneVariantShareNoMemoryAndNoFile(t *testing.T, variant backuptest.NodeVariant) {
+	t.Helper()
+
+	a := backuptest.CertifiedNode(t, variant)
+	b := backuptest.CertifiedNode(t, variant)
+
+	runFiles := backuptest.KeyFilesOf(t, variant)
 	before := fileHashes(t, runFiles)
 
 	for _, share := range a.Account.Shares {
@@ -227,31 +240,46 @@ func TestTwoNodesOfOneVariantShareNoMemoryAndNoFile(t *testing.T) {
 	}
 
 	a.Account.Certificate.Acceptances = a.Account.Certificate.Acceptances[:1]
-	delete(a.Account.Attested, a.Self.ID)
+	delete(a.Account.Attested, a.Holders[0].ID)
 
-	newcomer := backuptest.NewParties(t, 1)[0]
-	later := backuptest.Successor(t, a.First, a.Holders[:2], newcomer, a.Holders[2].ID)
-	require.True(t, backuptest.Knows(a.Holders[0], later.Manifest.Hash()))
+	// The holder node's parties are all holders, so a party of the test's own
+	// takes the seat; the newcomer node is invited again, to the next version.
+	newcomer := a.Self
+	if variant.Seat == backuptest.SeatHolder {
+		newcomer = backuptest.NewParties(t, 1)[0]
+	}
+
+	later := backuptest.Successor(t, a.First, a.Holders[:2], newcomer, a.Holders[2].ID).Manifest.Hash()
+	require.True(t, backuptest.Knows(a.Holders[0], later))
 
 	overwrite := make([]byte, 33)
 	_, err := rand.Read(overwrite)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(backuptest.KeyFileOf(a.Self), overwrite, 0o600))
 
+	// B's full verification needs every acceptance A cut.
 	require.NoError(t, artifact.VerifyFinalCertificate(b.Account.Certificate, artifact.FinalBinding{
 		AccountID: b.Account.ID, Chain: nodeChain(b),
-	}, chains()))
-	require.Len(t, b.Account.Certificate.Acceptances, 3)
-	require.Contains(t, b.Account.Attested, b.Self.ID)
-	require.False(t, backuptest.Knows(b.Holders[0], later.Manifest.Hash()), "node b knows a version node a made")
+	}, chains()), "node b's certificate changed with node a's")
+	require.Contains(t, b.Account.Attested, b.Holders[0].ID, "node b lost the attestation node a deleted")
+
+	if variant.Seat == backuptest.SeatNewcomer {
+		require.False(t, backuptest.Invited(b.Self, later), "node b is invited to a version node a was")
+	}
+
+	require.False(t, backuptest.Knows(b.Holders[0], later), "node b knows a version node a made")
 
 	for id, share := range b.Account.Shares {
-		require.NotEqual(t, make([]byte, len(share.Bytes())), share.Bytes(), "party %s's share is zeroed", id)
+		zeroed := !slices.ContainsFunc(share.Bytes(), func(octet byte) bool { return octet != 0 })
+		require.False(t, zeroed, "party %s's share is zeroed", id)
 	}
+
+	require.Equal(t, before, fileHashes(t, runFiles), "a test changed the build's master key files")
 
 	reopened := b.Self.Reopened(t)
 	require.Equal(t, b.Self.ID, reopened.ID)
-	require.Equal(t, before, fileHashes(t, runFiles), "a test changed the build's master key files")
+
+	backuptest.RequireApart(t, a, b, opaque()...)
 }
 
 func fileHashes(t *testing.T, files []string) [][sha256.Size]byte {
@@ -297,46 +325,102 @@ func aTemplateNodeBuiltTwoHoursAgoIsStillAdmissible(t *testing.T, variant backup
 	require.NoError(t, artifact.VerifyFinalCertificate(node.Account.Certificate, artifact.FinalBinding{
 		AccountID: node.Account.ID, Chain: nodeChain(node),
 	}, chains()))
-	require.LessOrEqual(t, node.Account.Certificate.CreatedAtUnixMs, now.Add(-2*time.Hour).UnixMilli())
 
 	young := now.Add(-110 * time.Minute)
-	stamped := 0
+
+	for name, made := range artifactTimes(node) {
+		require.LessOrEqual(t, made, young.UnixMilli(), "%s is younger than the build", name)
+	}
 
 	// The identity's times are the ones a build cannot set back: keyprotector
-	// stamps an identity it creates with its own clock.
+	// stamps an identity it creates with its own clock, and the node stores
+	// that time.
+	identityMade := time.UnixMilli(node.Self.Identity.CreatedAtUnixMs).UTC()
 	wallClock := map[string]bool{"signer_identity.created_at": true, "signer_identity.updated_at": true}
 
 	for _, column := range timestampColumns(t, node.Database) {
 		name := column.table + "." + column.name
-		if wallClock[name] {
-			continue
+
+		switch {
+		case wallClock[name]:
+			identity := countWhere(t, node.Database, column, "%[2]s <> $1", identityMade)
+			require.Positive(t, identity.rows, "the node stored no identity")
+			require.Zero(t, identity.meeting, "%s is not the identity's own creation time", name)
+		case strings.HasSuffix(column.name, "expires_at"):
+			// A deadline lies ahead of the build: it must still be ahead now.
+			passed := countWhere(t, node.Database, column, "%[2]s <= $1", now)
+			require.Zero(t, passed.meeting, "%s holds a deadline that has passed", name)
+		default:
+			younger := countWhere(t, node.Database, column, "%[2]s > $1", young)
+			require.Zero(t, younger.meeting, "%s holds a time younger than the build", name)
 		}
+	}
+}
 
-		// A deadline lies ahead of the build: it must still be ahead now.
-		deadline := strings.HasSuffix(column.name, "expires_at")
-		bound, condition := young, "%[2]s > $1"
-
-		if deadline {
-			bound, condition = now, "%[2]s <= $1"
-		}
-
-		var rows, wrong int
-
-		query := fmt.Sprintf("SELECT count(%[2]s), count(*) FILTER (WHERE "+condition+") FROM %[1]s",
-			pgx.Identifier{column.table}.Sanitize(), pgx.Identifier{column.name}.Sanitize())
-		require.NoError(t, node.Database.Owner.QueryRow(t.Context(), query, bound).Scan(&rows, &wrong))
-
-		if deadline {
-			require.Zero(t, wrong, "%s holds a deadline that has passed", name)
-
-			continue
-		}
-
-		stamped += rows
-		require.Zero(t, wrong, "%s holds a time younger than the build", name)
+// artifactTimes is every time the node's artifacts carry, by where it is:
+// the manifests', the certificate's and every attestation's and acceptance's
+// in it, and every vault decision's in the lineages.
+func artifactTimes(node backuptest.Node) map[string]int64 {
+	certificate := node.Account.Certificate
+	times := map[string]int64{
+		"the account manifest":  node.Account.Manifest.CreatedAtUnixMs,
+		"the first version":     node.First.CreatedAtUnixMs,
+		"the certificate":       certificate.CreatedAtUnixMs,
+		"the certified version": certificate.VaultManifest.CreatedAtUnixMs,
 	}
 
-	require.Positive(t, stamped, "the node stored no time")
+	for i, attestation := range certificate.KeyAttestations {
+		times[fmt.Sprintf("key attestation %d", i)] = attestation.CreatedAtUnixMs
+	}
+
+	for i, attestation := range certificate.DKGAttestations {
+		times[fmt.Sprintf("key generation attestation %d", i)] = attestation.CreatedAtUnixMs
+	}
+
+	for i, test := range certificate.ActivationTests {
+		for j, attestation := range test.Attestations {
+			times[fmt.Sprintf("activation test %d attestation %d", i, j)] = attestation.CreatedAtUnixMs
+		}
+	}
+
+	for i, acceptance := range certificate.Acceptances {
+		times[fmt.Sprintf("certificate acceptance %d", i)] = acceptance.CreatedAtUnixMs
+	}
+
+	lineage := slices.Clone(certificate.Lineage)
+	if node.Joining != nil {
+		times["the joined version"] = node.Joining.Manifest.CreatedAtUnixMs
+		lineage = append(lineage, *node.Joining)
+	}
+
+	for i, entry := range lineage {
+		for j, decision := range entry.Acceptances {
+			times[fmt.Sprintf("lineage entry %d decision %d", i, j)] = decision.Acceptance.DecidedAtUnixMs
+		}
+	}
+
+	return times
+}
+
+// counted is how many rows of a table hold a value in a column, and how many
+// of those meet a condition.
+type counted struct{ rows, meeting int }
+
+// countWhere is how many rows of column's table hold a value in it, and how
+// many meet condition (a format with the table as %[1]s and the column as
+// %[2]s) at argument.
+func countWhere(
+	t *testing.T, database *pgtest.Database, column timestampColumn, condition string, argument time.Time,
+) counted {
+	t.Helper()
+
+	var count counted
+
+	query := fmt.Sprintf("SELECT count(%[2]s), count(*) FILTER (WHERE "+condition+") FROM %[1]s",
+		pgx.Identifier{column.table}.Sanitize(), pgx.Identifier{column.name}.Sanitize())
+	require.NoError(t, database.Owner.QueryRow(t.Context(), query, argument).Scan(&count.rows, &count.meeting))
+
+	return count
 }
 
 type timestampColumn struct{ table, name string }
@@ -362,7 +446,8 @@ func timestampColumns(t *testing.T, database *pgtest.Database) []timestampColumn
 }
 
 // What a build keeps of a node for the whole binary holds no share in the
-// clear, no custodian, no pool and no backend, whichever seat it stores.
+// clear, no custodian, no pool and no backend, whichever seat it stores, and
+// no bytes of any holder's share or of any party's master key file.
 func TestTheKeptNodeHoldsNoOpenShare(t *testing.T) {
 	t.Parallel()
 
@@ -376,7 +461,25 @@ func TestTheKeptNodeHoldsNoOpenShare(t *testing.T) {
 	}
 
 	for _, variant := range []backuptest.NodeVariant{holderNode(), newcomerNode()} {
-		backuptest.RequireHolds(t, backuptest.KeptNodeOf(t, variant), banned...)
+		kept := backuptest.KeptNodeOf(t, variant)
+		backuptest.RequireHolds(t, kept, banned...)
+
+		node := backuptest.CertifiedNode(t, variant)
+		secrets := make([][]byte, 0, len(node.Account.Shares)+len(node.Parties))
+
+		for _, share := range node.Account.Shares {
+			secrets = append(secrets, share.Bytes())
+		}
+
+		for _, file := range backuptest.KeyFilesOf(t, variant) {
+			key, err := os.ReadFile(file)
+			require.NoError(t, err)
+			t.Cleanup(func() { clear(key) })
+
+			secrets = append(secrets, key)
+		}
+
+		backuptest.RequireNoBytes(t, kept, secrets...)
 	}
 }
 
@@ -393,18 +496,23 @@ func TestTheFixtureWindowsAreTheLongestTheNodeAdmits(t *testing.T) {
 	first := holder.First
 	successor := newcomer.Joining.Manifest
 
-	require.Equal(t, time.Duration(artifact.TransferMaxWindowMs)*time.Millisecond,
-		backuptest.AccountWindow+time.Minute)
-	require.Equal(t, artifact.TransferMaxWindowMs, manifest.ExpiresAtUnixMs-manifest.CreatedAtUnixMs)
-	require.Equal(t, time.Duration(artifacts.RevisionMaxWindowMs)*time.Millisecond,
-		backuptest.VersionWindow+time.Minute)
-	require.Equal(t, artifacts.RevisionMaxWindowMs, first.ExpiresAtUnixMs-first.CreatedAtUnixMs)
-	require.Equal(t, backuptest.VersionWindow.Milliseconds(), successor.ExpiresAtUnixMs-successor.CreatedAtUnixMs)
-	require.NoError(t, artifacts.CheckSuccessor(newcomer.First, successor))
-
+	// Successor checks the successor's window against the product's rule
+	// (artifacts.CheckSuccessor) when it makes it, so a node holds no
+	// successor that rule refuses; what is left to check is its length.
 	for _, at := range []time.Time{time.Now(), time.Now().Add(29 * 24 * time.Hour)} {
 		require.NoError(t, artifact.CheckAccountManifest(manifest, first, at), "at %s", at)
 		require.Less(t, at.UnixMilli(), first.ExpiresAtUnixMs, "the first version is closed at %s", at)
 		require.Less(t, at.UnixMilli(), successor.ExpiresAtUnixMs, "the successor is closed at %s", at)
 	}
+
+	require.Equal(t, time.Duration(artifact.TransferMaxWindowMs)*time.Millisecond,
+		backuptest.AccountWindow+time.Minute, "the account window is not the transfer's bound less a minute")
+	require.Equal(t, artifact.TransferMaxWindowMs, manifest.ExpiresAtUnixMs-manifest.CreatedAtUnixMs,
+		"the account manifest's window is not the transfer's bound")
+	require.Equal(t, time.Duration(artifacts.RevisionMaxWindowMs)*time.Millisecond,
+		backuptest.VersionWindow+time.Minute, "the version window is not the replacement's bound less a minute")
+	require.Equal(t, artifacts.RevisionMaxWindowMs, first.ExpiresAtUnixMs-first.CreatedAtUnixMs,
+		"the first version's window is not the replacement's bound")
+	require.Equal(t, backuptest.VersionWindow.Milliseconds(), successor.ExpiresAtUnixMs-successor.CreatedAtUnixMs,
+		"the successor's window is not the version window")
 }

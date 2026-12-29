@@ -228,6 +228,13 @@ func Built[V any](t *testing.T, key string, build func(*Build) V, options ...Bui
 		return zero
 	}
 
+	if marked, onRealPath := provider.lanes.onRealPath(t); onRealPath {
+		provider.lanes.refuse(t, fmt.Sprintf("pgtest: %s asks for the built state %s, but %s declared that it "+
+			"builds its own state (RealPath); a built value would replace the step it tests", t.Name(), variant, marked))
+
+		return zero
+	}
+
 	entry := provider.builtEntry(variant, chosen.backdate, func(b *Build) any { return build(b) })
 	<-entry.done
 
@@ -246,6 +253,22 @@ func Built[V any](t *testing.T, key string, build func(*Build) V, options ...Bui
 	}
 
 	return value
+}
+
+// RealPath declares that t, and every subtest of it, builds its own state
+// and runs the steps it tests: Built refuses t a built value, naming this
+// rule, so a test of a builder cannot silently get a template in place of the
+// ceremony it is about, whether or not another test built that variant
+// before.
+func RealPath(t *testing.T) {
+	t.Helper()
+
+	provider := active.Load()
+	if provider == nil {
+		t.Fatal(noProviderMessage)
+	}
+
+	provider.lanes.markRealPath(t)
 }
 
 // insideSynctest is why t may not ask for a build, or empty: a goroutine

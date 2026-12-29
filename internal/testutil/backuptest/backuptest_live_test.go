@@ -60,7 +60,8 @@ func newWorld(t *testing.T, parties []backuptest.Party) world {
 func TestTheLayoutOneFixtureCertificatePassesFullVerification(t *testing.T) {
 	t.Parallel()
 
-	start := time.Now()
+	pgtest.RealPath(t)
+
 	parties := backuptest.NewParties(t, 3)
 	version := backuptest.FirstVersion(t, parties, backuptest.AnyTwo(parties))
 	live := world{
@@ -69,7 +70,6 @@ func TestTheLayoutOneFixtureCertificatePassesFullVerification(t *testing.T) {
 	}
 	certificate := live.account.Certificate
 
-	backuptest.RequireMintedSince(t, start, live.account)
 	require.Len(t, certificate.Acceptances, 3)
 	require.Len(t, certificate.DKGAttestations, 3)
 	require.Len(t, certificate.ActivationTests, 3, "two of three has three minimal quorums")
@@ -108,6 +108,8 @@ func chainOf(first artifacts.VaultManifest) []string { return []string{first.Has
 func TestTheLayoutTwoFixtureCertificatePassesFullVerification(t *testing.T) {
 	t.Parallel()
 
+	pgtest.RealPath(t)
+
 	for name, first := range map[string]func(*testing.T, []backuptest.Party) artifacts.VaultManifest{
 		"a first version of the first layout": func(t *testing.T, parties []backuptest.Party) artifacts.VaultManifest {
 			t.Helper()
@@ -123,13 +125,10 @@ func TestTheLayoutTwoFixtureCertificatePassesFullVerification(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			start := time.Now()
 			parties := backuptest.NewParties(t, 3)
 			version := first(t, parties)
 			certified := backuptest.CertifiedAccount(t, parties, version, chains())
 			certificate := certified.Certificate
-
-			backuptest.RequireMintedSince(t, start, certified)
 
 			require.Equal(t, artifacts.AccountCertificateVersion2, certificate.Version)
 			require.Len(t, certificate.KeyAttestations, 3)
@@ -174,11 +173,11 @@ func TestTheLayoutTwoFixtureCertificatePassesFullVerification(t *testing.T) {
 func TestTheFixtureSuccessorIsFinalForEveryParty(t *testing.T) {
 	t.Parallel()
 
-	start := time.Now()
+	pgtest.RealPath(t)
+
 	parties := backuptest.NewParties(t, 4)
 	holders, newcomer := parties[:3], parties[3]
 	live := newWorld(t, holders)
-	backuptest.RequireMintedSince(t, start, live.account)
 	kept, leaving := holders[:2], holders[2]
 
 	entry := backuptest.Successor(t, live.version, kept, newcomer, leaving.ID)
@@ -239,11 +238,11 @@ func TestTheFixtureSuccessorIsFinalForEveryParty(t *testing.T) {
 func TestASeatReplacedTwiceIsFinalForEveryParty(t *testing.T) {
 	t.Parallel()
 
-	start := time.Now()
+	pgtest.RealPath(t)
+
 	parties := backuptest.NewParties(t, 5)
 	holders, first, second := parties[:3], parties[3], parties[4]
 	live := newWorld(t, holders)
-	backuptest.RequireMintedSince(t, start, live.account)
 	kept, leaving := holders[:2], holders[2]
 
 	middle := backuptest.Successor(t, live.version, kept, first, leaving.ID)
@@ -430,13 +429,12 @@ func (n node) requireLineage(t *testing.T, root artifacts.VaultManifest, entries
 func TestEachPartyHasItsOwnBackend(t *testing.T) {
 	t.Parallel()
 
-	start := time.Now().Truncate(time.Millisecond)
+	pgtest.RealPath(t)
+
 	parties := backuptest.NewParties(t, 4)
 
 	for i, party := range parties {
 		require.NotNil(t, party.Backend)
-		require.GreaterOrEqual(t, party.Identity.CreatedAtUnixMs, start.UnixMilli(),
-			"party %s was made before the test began", party.ID)
 
 		for _, other := range parties[i+1:] {
 			require.NotSame(t, party.Backend, other.Backend, "parties %s and %s share a backend", party.ID, other.ID)
@@ -452,9 +450,9 @@ func TestEachPartyHasItsOwnBackend(t *testing.T) {
 func TestAStoredNodeOpensItsShare(t *testing.T) {
 	t.Parallel()
 
-	start := time.Now()
+	pgtest.RealPath(t)
+
 	live := newWorld(t, backuptest.NewParties(t, 3))
-	backuptest.RequireMintedSince(t, start, live.account)
 	self := live.parties[1]
 	db := pgtest.Clone(t)
 

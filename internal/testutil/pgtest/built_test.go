@@ -506,3 +506,44 @@ func TestASetupThatIsNeitherATestNorABuildIsRefused(t *testing.T) {
 	require.Len(t, setup.messages, 1)
 	require.Contains(t, setup.messages[0], "takes a *testing.T or a *pgtest.Build")
 }
+
+// A test that declared it builds its own state is refused a built value, and
+// so is every subtest of it; a test beside it that declared nothing is
+// served.
+func TestATestThatBuildsItsOwnStateIsRefusedABuiltValue(t *testing.T) {
+	t.Parallel()
+
+	key := variant(t)
+	rule := []string{"declared that it builds its own state", "a built value would replace the step it tests"}
+
+	t.Run("declared", func(t *testing.T) {
+		t.Parallel()
+
+		recorder := pgtest.ActiveLanes().RecordFailures(t)
+		pgtest.RealPath(t)
+
+		require.Empty(t, pgtest.Built(t, key, cloneWithRow))
+		requireRefusals(t, recorder, wantRefusal{test: t.Name(), fatal: true, fragments: rule})
+	})
+
+	t.Run("a subtest of a declared test", func(t *testing.T) {
+		t.Parallel()
+
+		pgtest.RealPath(t)
+
+		t.Run("asker", func(t *testing.T) {
+			t.Parallel()
+
+			recorder := pgtest.ActiveLanes().RecordFailures(t)
+
+			require.Empty(t, pgtest.Built(t, key, cloneWithRow))
+			requireRefusals(t, recorder, wantRefusal{test: t.Name(), fatal: true, fragments: rule})
+		})
+	})
+
+	t.Run("a sibling that declared nothing", func(t *testing.T) {
+		t.Parallel()
+
+		require.NotEmpty(t, pgtest.Built(t, key, cloneWithRow))
+	})
+}
