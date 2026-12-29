@@ -461,19 +461,29 @@ func TestTheSharedDatabaseAdmitsTwiceTheMostItsPoolsHadCharged(t *testing.T) {
 		"the closed pool is no longer charged")
 	require.Equal(t, raised, connectionLimit(t, pool), "the limit stays where the most charged put it")
 
-	// The limit admits as many connections as it says, uncounted ones too
-	// once the pool's three are open; the next is refused.
+	// The limit binds: beside the pool's three the test opens uncounted
+	// connections until PostgreSQL refuses one, and counts only its own. A
+	// backend of another test's pool that is still leaving can bring the
+	// refusal sooner, never later, so the claim is that it comes by the limit.
 	for range 3 {
 		conn, err := pool.Acquire(t.Context())
 		require.NoError(t, err)
 		t.Cleanup(conn.Release)
 	}
 
-	for range raised - 3 {
-		require.NoError(t, connectUncounted(t, pool.Config().ConnConfig))
+	own := 3
+	for own <= raised {
+		err := connectUncounted(t, pool.Config().ConnConfig)
+		if err != nil {
+			requireRefusedAtTheLimit(t, err)
+
+			break
+		}
+
+		own++
 	}
 
-	requireRefusedAtTheLimit(t, connectUncounted(t, pool.Config().ConnConfig))
+	require.LessOrEqual(t, own, raised, "the database admitted more of the test's connections than its limit")
 }
 
 // stuckBackend opens a pool of one on the shared database whose backend
@@ -488,6 +498,18 @@ func stuckBackend(t *testing.T, shared *pgtest.SharedDatabase, key int64) {
 	conn, err := shared.Pool(t, pgtest.Owner, 1).Acquire(t.Context())
 	require.NoError(t, err)
 
+	// Registered before anything that can fail, so the connection is released
+	// before its pool's close waits for it.
+	written := false
+
+	t.Cleanup(func() {
+		if written {
+			require.NoError(t, conn.Conn().PgConn().Conn().Close())
+		}
+
+		conn.Release()
+	})
+
 	_, err = conn.Exec(t.Context(), "SET client_connection_check_interval = 0")
 	require.NoError(t, err)
 
@@ -495,10 +517,7 @@ func stuckBackend(t *testing.T, shared *pgtest.SharedDatabase, key int64) {
 	frontend.Send(&pgproto3.Query{String: "SELECT pg_advisory_lock(" + strconv.FormatInt(key, 10) + ")"})
 	require.NoError(t, frontend.Flush())
 
-	t.Cleanup(func() {
-		require.NoError(t, conn.Conn().PgConn().Conn().Close())
-		conn.Release()
-	})
+	written = true
 }
 
 // lockWaiters is how many backends of holder's database wait for a lock, as
