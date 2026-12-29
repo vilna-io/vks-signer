@@ -16,7 +16,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/artifacts"
-	"github.com/vilna-io/vks-core/keyprofile"
 
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
@@ -119,10 +118,11 @@ func requireVerifiedForEveryHolder(t *testing.T, node backuptest.Node) {
 }
 
 // requireSharesOfTheKey checks that every holder's share is its own share of
-// the account's key: in the second layout the own public share it attested,
-// and in the first a signature of two holders, each with the share under its
-// id, that verifies under the account's key. A share of another key fails
-// the verification, and a share under another holder's id the signing.
+// the account's key: in the second layout the own public share it attested;
+// in the first, the account's key read from every holder's share, and a
+// signature of two holders, each with the share under its id. A share of
+// another key fails the first check, and a share under another holder's id
+// the signing.
 func requireSharesOfTheKey(t *testing.T, node backuptest.Node) {
 	t.Helper()
 
@@ -142,13 +142,14 @@ func requireSharesOfTheKey(t *testing.T, node backuptest.Node) {
 		return
 	}
 
-	digest := sha256.Sum256([]byte(t.Name()))
-	signature := backuptest.SignTogether(t, node.Holders[:2], node.First, suite, node.Account.Shares, digest)
+	for _, holder := range node.Holders {
+		key, err := holder.Backend.PublicKey(t.Context(), suite, node.Account.Shares[holder.ID])
+		require.NoError(t, err)
+		require.Equal(t, certificate.PublicKey, key, "party %s holds a share of another key", holder.ID)
+	}
 
-	profile, known := keyprofile.For(suite)
-	require.True(t, known)
-	require.NoError(t, profile.Verify(certificate.PublicKey, digest[:], signature),
-		"the holders' shares sign under another key than the account's")
+	digest := sha256.Sum256([]byte(t.Name()))
+	backuptest.SignTogether(t, node.Holders[:2], node.First, suite, node.Account.Shares, digest)
 }
 
 // requireStoredShareOpens checks that the holder node's active share row

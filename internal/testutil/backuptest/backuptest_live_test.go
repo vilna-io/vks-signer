@@ -1,6 +1,7 @@
 package backuptest_test
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"slices"
@@ -475,7 +476,9 @@ func TestAStoredNodeOpensItsShare(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(opened.Zero)
 
-	require.Equal(t, live.account.Shares[self.ID].Bytes(), opened.Bytes())
+	// Compared without printing: a failure must not write a share out.
+	require.True(t, bytes.Equal(live.account.Shares[self.ID].Bytes(), opened.Bytes()),
+		"the stored share opens to another share than the ceremony's")
 
 	row, found, err := postgres.NewAccountRepo(handle).GetByAccountID(t.Context(), live.account.ID)
 	require.NoError(t, err)

@@ -606,14 +606,16 @@ func (l *lanes) markRealPath(t *testing.T) {
 	})
 }
 
-// onRealPath is the name of t or of its nearest ancestor that declared it
-// builds its own state, or false.
-func (l *lanes) onRealPath(t *testing.T) (string, bool) {
+// realPathRefusal is why t may not have the built state of variant: t or
+// an ancestor declared that it builds its own state, or the test tree cannot
+// be read, so that cannot be ruled out. It is empty when t may have it.
+func (l *lanes) realPathRefusal(t *testing.T, variant string) string {
 	t.Helper()
 
 	layout, err := testTree()
 	if err != nil {
-		return "", false
+		return fmt.Sprintf("pgtest: %s asks for the built state %s, and whether it declared that it builds its "+
+			"own state (RealPath) cannot be told: %v", t.Name(), variant, err)
 	}
 
 	l.mu.Lock()
@@ -621,11 +623,12 @@ func (l *lanes) onRealPath(t *testing.T) (string, bool) {
 
 	for test, ok := layout.node(t), true; ok; test, ok = test.parent() {
 		if l.realPaths[test.key()] {
-			return test.name(), true
+			return fmt.Sprintf("pgtest: %s asks for the built state %s, but %s declared that it builds its own "+
+				"state (RealPath); a built value would replace the step it tests", t.Name(), variant, test.name())
 		}
 	}
 
-	return "", false
+	return ""
 }
 
 // refusal is one failure lanes reported.

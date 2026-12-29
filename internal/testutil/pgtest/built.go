@@ -228,9 +228,9 @@ func Built[V any](t *testing.T, key string, build func(*Build) V, options ...Bui
 		return zero
 	}
 
-	if marked, onRealPath := provider.lanes.onRealPath(t); onRealPath {
-		provider.lanes.refuse(t, fmt.Sprintf("pgtest: %s asks for the built state %s, but %s declared that it "+
-			"builds its own state (RealPath); a built value would replace the step it tests", t.Name(), variant, marked))
+	refusal = provider.lanes.realPathRefusal(t, variant)
+	if refusal != "" {
+		provider.lanes.refuse(t, refusal)
 
 		return zero
 	}

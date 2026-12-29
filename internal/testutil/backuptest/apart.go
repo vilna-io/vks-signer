@@ -205,9 +205,11 @@ func (w *walk) mapping(v reflect.Value, path string) {
 
 	w.record(v.Pointer(), 1, path)
 
+	// A key is named by its type and its place in this walk's iteration,
+	// never by its content, which may be a secret.
 	entries := v.MapRange()
-	for entries.Next() {
-		key := fmt.Sprintf("%s[%v]", path, entries.Key())
+	for index := 0; entries.Next(); index++ {
+		key := fmt.Sprintf("%s[key %d of %s]", path, index, v.Type().Key())
 		w.value(entries.Key(), key+" (key)")
 		w.value(entries.Value(), key)
 	}
