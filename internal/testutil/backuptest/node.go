@@ -148,6 +148,39 @@ func madeIn(shape Shape) (made, bool) {
 	}
 }
 
+// FirstVersion is the first version of a vault parties hold under rule, as
+// s makes it: the builder a node of s is built with, so a vault a test makes
+// itself has the layout of a built node's vault of s. It fails t for no
+// Shape.
+func (s Shape) FirstVersion(t pgtest.Setup, parties []Party, rule accessrule.Rule) artifacts.VaultManifest {
+	t.Helper()
+
+	return s.made(t).first(t, parties, rule)
+}
+
+// Certify is an account parties certify on version under chains, as s
+// certifies one: the builder a node of s is built with, so an account a test
+// certifies itself has the layout of a built node's account of s. It fails t
+// for no Shape.
+func (s Shape) Certify(t pgtest.Setup, parties []Party, version artifacts.VaultManifest, chains chain.Set) Account {
+	t.Helper()
+
+	return s.made(t).certify(t, parties, version, chains)
+}
+
+// made is how s makes a vault and certifies an account, failing t for no
+// Shape.
+func (s Shape) made(t pgtest.Setup) made {
+	t.Helper()
+
+	shaped, ok := madeIn(s)
+	if !ok {
+		require.FailNow(t, fmt.Sprintf("backuptest: no Shape %d", s))
+	}
+
+	return shaped
+}
+
 // nodeChains is the set a node's EVM account is certified under.
 //
 //nolint:exhaustive // the account names one format, so the set carries exactly its family.

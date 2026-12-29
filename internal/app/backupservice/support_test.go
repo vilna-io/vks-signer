@@ -41,8 +41,8 @@ import (
 func chains() chain.Set { return chain.Set{protocol.FamilyEVM: evm.Family{}} }
 
 // shape is how the vaults and accounts a test stores are made: the first
-// version of a vault, and the certificate of an account made on it. built
-// names the same shape among the certified nodes built once per binary.
+// version of a vault, and the certificate of an account made on it, both as
+// the built certified node of the same backuptest.Shape makes them.
 type shape struct {
 	first   func(pgtest.Setup, []backuptest.Party, accessrule.Rule) artifacts.VaultManifest
 	certify func(pgtest.Setup, []backuptest.Party, artifacts.VaultManifest, chain.Set) backuptest.Account
@@ -52,20 +52,25 @@ type shape struct {
 // currentShape is the shape the product makes a new vault and a new account
 // in: a first version that names seats, a certificate of the second layout.
 func currentShape() shape {
-	return shape{first: backuptest.FirstVersionV2, certify: backuptest.CertifiedAccount, built: backuptest.ShapeCurrent}
+	return shapeOf(backuptest.ShapeCurrent)
 }
 
 // earlierShape is the shape an earlier build made them in: a first-layout
 // first version, a certificate of the first layout.
 func earlierShape() shape {
-	return shape{first: backuptest.FirstVersion, certify: backuptest.CertifiedAccountV1, built: backuptest.ShapeEarlier}
+	return shapeOf(backuptest.ShapeEarlier)
 }
 
 // mixedShape is an account this build certifies in a vault an earlier
 // build made: a first-layout first version, a certificate of the second
 // layout.
 func mixedShape() shape {
-	return shape{first: backuptest.FirstVersion, certify: backuptest.CertifiedAccount, built: backuptest.ShapeMixed}
+	return shapeOf(backuptest.ShapeMixed)
+}
+
+// shapeOf is the shape built names, its builders taken from it.
+func shapeOf(built backuptest.Shape) shape {
+	return shape{first: built.FirstVersion, certify: built.Certify, built: built}
 }
 
 // node is one signer's database and the parties around it: self is the

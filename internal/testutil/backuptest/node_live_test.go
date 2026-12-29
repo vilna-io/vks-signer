@@ -60,6 +60,13 @@ func TestATemplateNodeIsTheVariantItNames(t *testing.T) {
 	shapes := map[string]backuptest.Shape{
 		"current": backuptest.ShapeCurrent, "earlier": backuptest.ShapeEarlier, "mixed": backuptest.ShapeMixed,
 	}
+	// The layouts each shape names: its first version's and its
+	// certificate's.
+	layouts := map[backuptest.Shape][2]uint64{
+		backuptest.ShapeCurrent: {artifacts.VaultManifestVersion2, artifacts.AccountCertificateVersion2},
+		backuptest.ShapeEarlier: {artifacts.VaultManifestVersion1, artifacts.AccountCertificateVersion1},
+		backuptest.ShapeMixed:   {artifacts.VaultManifestVersion1, artifacts.AccountCertificateVersion2},
+	}
 	seats := map[string]backuptest.NodeVariant{"holder": holderNode(), "newcomer": newcomerNode()}
 
 	for shapeName, shape := range shapes {
@@ -73,6 +80,9 @@ func TestATemplateNodeIsTheVariantItNames(t *testing.T) {
 
 				require.Len(t, node.Parties, variant.Parties)
 				require.Len(t, node.Holders, 3)
+				made := [2]uint64{node.First.Version, node.Account.Certificate.Version}
+				require.Equal(t, layouts[shape], made,
+					"the %s shape made its first version and certificate in other layouts", shapeName)
 				requireVerifiedForEveryHolder(t, node)
 
 				if variant.Seat == backuptest.SeatHolder {
