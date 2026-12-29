@@ -1,6 +1,7 @@
 package transfertest_test
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"fmt"
@@ -19,7 +20,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
-	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/cbmpc"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
 	"github.com/vilna-io/vks-signer/internal/testutil/backuptest"
@@ -32,11 +32,12 @@ const worldParties = 3
 
 // Two worlds of one variant share no memory and no file: what the build
 // keeps holds no open share, custodian, pool or backend and no bytes of a
-// share or a master key file; what one test does to its world, a replaced
-// holder, a round started, an edited certificate, a changed directory and an
-// overwritten master key file, the other's world and the build's files do
-// not see; the other still runs a round; and a walk of both finds no memory
-// reachable from both.
+// share or a master key file; a walk of both finds no memory reachable from
+// both, before one test changes its world and after; and what that test
+// does, a replaced holder, a round started, an edited certificate, a party's
+// identity key changed in place and an overwritten master key file, the
+// other's world and the build's files do not see, and the other still runs
+// a round.
 func TestTwoWorldsOfOneVariantShareNoMemoryAndNoFile(t *testing.T) {
 	t.Parallel()
 
@@ -46,6 +47,8 @@ func TestTwoWorldsOfOneVariantShareNoMemoryAndNoFile(t *testing.T) {
 	runFiles := transfertest.KeyFilesOfWorld(t, worldParties, backuptest.AnyTwo, transfertest.LayoutTwo)
 	requireKeptWorldHoldsNoSecret(t, a, runFiles)
 
+	requireApart(t, a, b)
+
 	before := fileHashes(t, runFiles)
 	changed := a.Parties[0].ID
 	untouched := stateOf(t, b, changed)
@@ -54,9 +57,7 @@ func TestTwoWorldsOfOneVariantShareNoMemoryAndNoFile(t *testing.T) {
 	a.RoundStart(t)
 
 	a.Account.Certificate.Acceptances = a.Account.Certificate.Acceptances[:1]
-	a.Directory().Answer(pairing.SignerBundle{
-		SignerID: changed, IdentityPublicKey: []byte("another key"), EncryptionPublicKey: nil,
-	})
+	a.Parties[0].Identity.IdentityPublicKey[0] ^= 1
 
 	overwrite := make([]byte, 33)
 	_, err := rand.Read(overwrite)
@@ -68,6 +69,13 @@ func TestTwoWorldsOfOneVariantShareNoMemoryAndNoFile(t *testing.T) {
 	require.Equal(t, untouched, stateOf(t, b, changed), "world b changed with world a")
 
 	b.Round(t)
+	requireApart(t, a, b)
+}
+
+// requireApart walks a and b for memory reachable from both, comparing the
+// databases, pools, custodians and backends each test opens by address.
+func requireApart(t *testing.T, a, b *transfertest.World) {
+	t.Helper()
 
 	backuptest.RequireApart(t, a, b,
 		reflect.TypeFor[*pgtest.Database](),
@@ -80,8 +88,8 @@ func TestTwoWorldsOfOneVariantShareNoMemoryAndNoFile(t *testing.T) {
 
 // worldState is what a test can change of a world: how many parties it
 // made, its current version, its lineage, the time of its last round id,
-// its certificate's acceptances, and the identity key its directory answers
-// for one signer.
+// its certificate's acceptances, and a copy of the identity key its
+// directory answers for one signer, the party's own key.
 type worldState struct {
 	parties     int
 	current     string
@@ -101,7 +109,7 @@ func stateOf(t *testing.T, world *transfertest.World, signer ids.SignerID) world
 	return worldState{
 		parties: len(world.Parties), current: world.Current.Hash(), lineage: transfertest.LineageOf(world),
 		minted: transfertest.MintedOf(world), acceptances: len(world.Account.Certificate.Acceptances),
-		answered: answered[0].IdentityPublicKey,
+		answered: bytes.Clone(answered[0].IdentityPublicKey),
 	}
 }
 
@@ -159,8 +167,9 @@ func fileHashes(t *testing.T, files []string) [][sha256.Size]byte {
 }
 
 // A world reopened from its template holds the state its build made and no
-// transfer: on every party's copy, no try, restored share or self-test, and
-// exactly one backup round of the account, confirmed.
+// transfer: on every party's copy, no try, restored share, self-test or
+// self-test count, which outlives its try, and exactly one backup round of
+// the account, confirmed.
 func TestATemplateWorldHoldsNoTransferState(t *testing.T) {
 	t.Parallel()
 
@@ -173,7 +182,9 @@ func TestATemplateWorldHoldsNoTransferState(t *testing.T) {
 			world := transfertest.NewWorld(t, backuptest.AnyTwo, layout)
 
 			for _, party := range world.Parties {
-				for _, table := range []string{"transfer_tries", "restored_shares", "transfer_self_tests"} {
+				for _, table := range []string{
+					"transfer_tries", "restored_shares", "transfer_self_tests", "transfer_self_test_counts",
+				} {
 					var rows int
 					require.NoError(t, party.Database.Owner.QueryRow(t.Context(),
 						"SELECT count(*) FROM "+pgx.Identifier{table}.Sanitize()).Scan(&rows))

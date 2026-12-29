@@ -18,10 +18,12 @@
 // identity store and lineages are the test's own; every share is opened
 // anew from its holder's row and zeroed when the test ends. The build keeps
 // canonical bytes, identity bundles and key file paths, never an open share.
-// The builders take a pgtest.Setup and every product service composed in the
-// build reads the build's clock (pgtest.Now), so a back-dated build stores
-// rows as old as its artifacts. A test that declares pgtest.RealPath is
-// refused a built world.
+// The builders take a pgtest.Setup, and every artifact and every product
+// service composed in the build run on the build's clock (pgtest.Now), so a
+// back-dated build stores rows as old as its artifacts. The one real time a
+// built world holds is each identity's own creation time, which keyprotector
+// stamps when it creates the identity and which no window applies to. A test
+// that declares pgtest.RealPath is refused a built world.
 //
 // The package composes the live transfer service for tests, which hands the
 // library backend and the restore custodian to the service as its ports.
