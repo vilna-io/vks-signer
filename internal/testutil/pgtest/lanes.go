@@ -48,8 +48,8 @@ const (
 	// such as one whose statement was cancelled or one refused at login.
 	headroom = 2
 
-	// buildLanes is how many builds run at once, each on a lane of the
-	// tests' budget.
+	// buildLanes is how many lanes of the tests' budget the server's limit
+	// keeps for builds (ceiling). The provider runs one build at a time.
 	buildLanes = 1
 )
 

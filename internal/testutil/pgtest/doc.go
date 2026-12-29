@@ -45,7 +45,11 @@
 // temporary directory, which the provider removes when it stops; a binary
 // that ends without its stop (a panic, -timeout, a kill) leaves it behind, as
 // it leaves its tests' temporary directories. A lane holds copies of built
-// templates or pools on the shared database, not both.
+// templates or pools on the shared database, not both. The seal waits until
+// no session is left on the build's databases, with no limit: the build's
+// cleanups have closed its connections, so only a connection the build opened
+// outside Clone, Fixtures and Pool can hold it, and then the binary runs into
+// its -timeout with the build's goroutine waiting in the seal in its dump.
 //
 // Nothing here waits for another test. Every copy and connection is charged
 // to the lane of the test that opens it: the parallel unit of the testing

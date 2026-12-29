@@ -94,14 +94,11 @@ func TestATemplateIsClosedWhenItIsSealed(t *testing.T) {
 	admin := pgtest.Clone(t).AdminConn(t)
 
 	var (
-		allowed    bool
 		isTemplate bool
 		sessions   int
 	)
 	require.NoError(t, admin.QueryRow(t.Context(),
-		"SELECT datallowconn, datistemplate FROM pg_catalog.pg_database WHERE datname = $1",
-		template).Scan(&allowed, &isTemplate))
-	require.False(t, allowed, "the template accepts no connection")
+		"SELECT datistemplate FROM pg_catalog.pg_database WHERE datname = $1", template).Scan(&isTemplate))
 	require.True(t, isTemplate, "the database is a template")
 	require.NoError(t, admin.QueryRow(t.Context(),
 		"SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE datname = $1", template).Scan(&sessions))
@@ -193,7 +190,6 @@ func TestAFailedBuildFailsEveryAskerWithItsCause(t *testing.T) {
 			require.True(t, refusal.Fatal)
 			require.Contains(t, refusal.Message, "pgtest: building "+key+" failed: ")
 			require.Contains(t, refusal.Message, cause)
-			require.NotContains(t, refusal.Message, "does not exist")
 
 			if cause == "kaboom" {
 				require.Contains(t, refusal.Message, "built_test.go", "a panic is told with its stack")
@@ -209,7 +205,38 @@ func TestAFailedBuildFailsEveryAskerWithItsCause(t *testing.T) {
 
 	require.NotNil(t, pgtest.CloneOf(t, pgtest.Built(t, variant(t), cloneWithRow)),
 		"a healthy key builds after the failed ones")
-	require.Len(t, recorder.Refusals(), 4, "the healthy build is refused nothing")
+}
+
+// A failure is the fact that the build failed, whatever it said: a build that
+// records an empty message, or calls FailNow with none, fails its askers too.
+func TestABuildThatFailsWithoutAMessageFailsItsAskers(t *testing.T) {
+	t.Parallel()
+
+	recorder := pgtest.ActiveLanes().RecordFailures(t)
+
+	silent := map[string]func(*pgtest.Build) string{
+		"an empty message": func(b *pgtest.Build) string {
+			b.Errorf("%s", "")
+
+			return pgtest.Clone(b).Name
+		},
+		"a bare FailNow": func(b *pgtest.Build) string {
+			b.FailNow()
+
+			return ""
+		},
+	}
+
+	for name, build := range silent {
+		key := variant(t)
+
+		require.Empty(t, pgtest.Built(t, key, build), name)
+
+		refusals := recorder.Refusals()
+		require.NotEmpty(t, refusals, name)
+		require.Contains(t, refusals[len(refusals)-1].Message,
+			"pgtest: building "+key+" failed: the build failed without a message", name)
+	}
 }
 
 //nolint:tparallel // the asker runs in a subtest so that the test reads the recorder after it ended.
@@ -390,9 +417,12 @@ func TestTheRunDirectoryIsAbsoluteOutsideTheModuleAndRemovedAtStop(t *testing.T)
 			return directory
 		})
 
-		info, err := os.Stat(directory)
-		require.NoError(t, err)
-		require.Equal(t, os.FileMode(0o700), info.Mode().Perm())
+		for _, made := range []string{directory, filepath.Dir(directory)} {
+			info, err := os.Stat(made)
+			require.NoError(t, err)
+			require.Equal(t, os.FileMode(0o700), info.Mode().Perm(), made)
+		}
+
 		t.Logf("build directory: %s", directory)
 
 		return

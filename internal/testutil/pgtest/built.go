@@ -17,7 +17,6 @@ import (
 
 	"github.com/gokern/werr/v2"
 	"github.com/jackc/pgx/v5"
-	"github.com/stretchr/testify/require"
 )
 
 // Setup is what a builder of a test's initial state uses of the test, or of
@@ -47,7 +46,8 @@ const builtPrefix = "signer_built_"
 // which is the build function's or a cleanup's; a panic there fails the build
 // with its stack. The cleanups run when the build function has returned or
 // ended, last registered first, and then every database the build created is
-// sealed as a template, or dropped if the build failed.
+// sealed as a template, or dropped if the build failed. A build uses no
+// *testing.T and asks for no other built value: it holds the one build turn.
 type Build struct {
 	key      string
 	provider *Provider
@@ -152,11 +152,12 @@ func (b *Build) failure() (string, bool) {
 		return "", false
 	}
 
-	if len(b.failures) == 0 {
-		return "FailNow without a message", true
+	message := strings.Join(b.failures, "\n")
+	if strings.TrimSpace(message) == "" {
+		return "the build failed without a message", true
 	}
 
-	return strings.Join(b.failures, "\n"), true
+	return message, true
 }
 
 // BuildOption is a choice of the variant a build makes.
@@ -176,9 +177,11 @@ func Backdated(by time.Duration) BuildOption {
 }
 
 // builtEntry is the memo of one variant: its result once done is closed.
+// failed is whether the build failed, and failure what it recorded.
 type builtEntry struct {
 	done    chan struct{}
 	value   any
+	failed  bool
 	failure string
 }
 
@@ -194,7 +197,10 @@ type builtEntry struct {
 //
 // Builds run one at a time, each on the build lane, which the server's limit
 // counts beside the tests' lanes. A build takes no testing unit, so waiting
-// for it is the one wait in this package, and it waits for no test.
+// for it is the one wait in this package, and it waits for no test. A build
+// function uses only its *Build: it asks for no other built value and uses no
+// *testing.T it captured. It holds the one build turn while it runs, so a
+// Built inside it would wait for a build that cannot start.
 func Built[V any](t *testing.T, key string, build func(*Build) V, options ...BuildOption) V {
 	t.Helper()
 
@@ -225,7 +231,7 @@ func Built[V any](t *testing.T, key string, build func(*Build) V, options ...Bui
 	entry := provider.builtEntry(variant, chosen.backdate, func(b *Build) any { return build(b) })
 	<-entry.done
 
-	if entry.failure != "" {
+	if entry.failed {
 		provider.lanes.refuse(t, "pgtest: building "+variant+" failed: "+entry.failure)
 
 		return zero
@@ -270,7 +276,7 @@ func (p *Provider) builtEntry(key string, backdate time.Duration, build func(*Bu
 		return entry
 	}
 
-	entry := &builtEntry{done: make(chan struct{}), value: nil, failure: ""}
+	entry := &builtEntry{done: make(chan struct{}), value: nil, failed: false, failure: ""}
 	p.built[key] = entry
 
 	p.builds.Go(func() { p.runBuild(entry, key, backdate, build) })
@@ -297,14 +303,14 @@ func (p *Provider) runBuild(entry *builtEntry, key string, backdate time.Duratio
 	b.runCleanups()
 
 	if failure, failed := b.failure(); failed {
-		entry.failure = failure + p.dropBuilt(b)
+		entry.failed, entry.failure = true, failure+p.dropBuilt(b)
 
 		return
 	}
 
 	err := p.seal(b)
 	if err != nil {
-		entry.failure = err.Error() + p.dropBuilt(b)
+		entry.failed, entry.failure = true, err.Error()+p.dropBuilt(b)
 
 		return
 	}
@@ -367,6 +373,14 @@ func (b *Build) runCleanups() {
 // seal makes every database of the build a template: it waits until no
 // session is left on it, closes it to connections and reads the access list
 // its copies take. The build's charges end with it.
+//
+// The wait has no limit but the provider's context. The build's own
+// connections are closed by its cleanups before the seal, and a backend
+// that is leaving goes within moments, so only a connection the build opened
+// outside Clone, Fixtures and Pool can hold it. Such a connection holds the
+// build's turn as well, so the test binary waits until its -timeout, and the
+// goroutine dump it prints then shows this goroutine in awaitNoSessions under
+// seal.
 func (p *Provider) seal(b *Build) error {
 	sealed := make(map[string][]grant, len(b.databases))
 
@@ -491,11 +505,8 @@ func (b *Build) clone() *Database {
 	}
 
 	name := builtPrefix + strconv.FormatInt(p.builtCount.Add(1), 10)
-	quoted := pgx.Identifier{name}.Sanitize()
 
-	_, err := p.admin.Exec(b.ctx, "CREATE DATABASE "+quoted+
-		" TEMPLATE "+pgx.Identifier{templateName}.Sanitize()+" OWNER "+pgx.Identifier{string(Owner)}.Sanitize()+
-		" CONNECTION LIMIT "+strconv.Itoa(headroom*ownerConnections))
+	_, err := p.admin.Exec(b.ctx, createCopySQL(name, templateName))
 	if err != nil {
 		release()
 		b.refuse(fmt.Sprintf("pgtest: creating %s for the build of %s: %v", name, b.key, err))
@@ -505,26 +516,7 @@ func (b *Build) clone() *Database {
 	b.databases = append(b.databases, &builtDatabase{name: name, release: release})
 	b.mu.Unlock()
 
-	_, err = p.admin.Exec(b.ctx, grantsSQL(name, p.grantsOf(templateName)))
-	require.NoError(b, err)
-
-	database := &Database{
-		Name: name, Owner: nil, provider: p, creator: nil, build: b,
-		connections: &connectionLimit{
-			name: name, admin: p.admin,
-			mu: sync.Mutex{}, charged: ownerConnections, limit: headroom * ownerConnections,
-		},
-		fixturesMu: sync.Mutex{}, fixtures: nil, fixturesRelease: nil, dropped: false,
-	}
-	b.Cleanup(database.closeFixtures)
-
-	database.Owner, err = pgx.Connect(b.ctx, database.url(Owner).String())
-	require.NoError(b, err)
-
-	owner := database.Owner
-	b.Cleanup(func() { require.NoError(b, owner.Close(context.WithoutCancel(b.ctx))) })
-
-	return database
+	return p.openCopy(b, name, templateName)
 }
 
 // holdBuild counts conns more connections of the build on the build lane and

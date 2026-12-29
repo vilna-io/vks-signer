@@ -112,9 +112,7 @@ func copyTemplate(t *testing.T, template string, use laneUse) *Database {
 	quoted := pgx.Identifier{name}.Sanitize()
 	cleanupContext := context.WithoutCancel(t.Context())
 
-	_, err := provider.admin.Exec(t.Context(), "CREATE DATABASE "+quoted+
-		" TEMPLATE "+pgx.Identifier{template}.Sanitize()+" OWNER "+pgx.Identifier{string(Owner)}.Sanitize()+
-		" CONNECTION LIMIT "+strconv.Itoa(headroom*ownerConnections))
+	_, err := provider.admin.Exec(t.Context(), createCopySQL(name, template))
 	if err != nil {
 		charge.release()
 		t.Fatalf("pgtest: creating a copy of %s: %v", template, err)
@@ -132,24 +130,58 @@ func copyTemplate(t *testing.T, template string, use laneUse) *Database {
 		charge.end()
 	})
 
-	_, err = provider.admin.Exec(t.Context(), grantsSQL(name, provider.grantsOf(template)))
-	require.NoError(t, err)
+	return provider.openCopy(t, name, template)
+}
+
+// createCopySQL is the statement that creates database name as a copy of
+// template, owned by the owner login, with the CONNECTION LIMIT of its owner
+// connection.
+func createCopySQL(name, template string) string {
+	return "CREATE DATABASE " + pgx.Identifier{name}.Sanitize() +
+		" TEMPLATE " + pgx.Identifier{template}.Sanitize() + " OWNER " + pgx.Identifier{string(Owner)}.Sanitize() +
+		" CONNECTION LIMIT " + strconv.Itoa(headroom*ownerConnections)
+}
+
+// openCopy gives the new copy name the access list of template, which CREATE
+// DATABASE does not copy, and opens its owner's connection; setup's cleanups
+// close the connection and the Fixtures pool. The copy belongs to setup, a
+// test or a build.
+func (p *Provider) openCopy(setup Setup, name, template string) *Database {
+	setup.Helper()
+
+	var (
+		creator *testing.T
+		build   *Build
+	)
+
+	switch owner := setup.(type) {
+	case *testing.T:
+		creator = owner
+	case *Build:
+		build = owner
+	default:
+	}
+
+	_, err := p.admin.Exec(setup.Context(), grantsSQL(name, p.grantsOf(template)))
+	require.NoError(setup, err)
 
 	database := &Database{
-		Name: name, Owner: nil, provider: provider, creator: t, build: nil,
+		Name: name, Owner: nil, provider: p, creator: creator, build: build,
 		connections: &connectionLimit{
-			name: name, admin: provider.admin,
+			name: name, admin: p.admin,
 			mu: sync.Mutex{}, charged: ownerConnections, limit: headroom * ownerConnections,
 		},
 		fixturesMu: sync.Mutex{}, fixtures: nil, fixturesRelease: nil, dropped: false,
 	}
-	t.Cleanup(database.closeFixtures)
+	setup.Cleanup(database.closeFixtures)
 
-	database.Owner, err = pgx.Connect(t.Context(), database.url(Owner).String())
-	require.NoError(t, err)
+	database.Owner, err = pgx.Connect(setup.Context(), database.url(Owner).String())
+	require.NoError(setup, err)
 
 	owner := database.Owner
-	t.Cleanup(func() { require.NoError(t, owner.Close(cleanupContext)) })
+	cleanupContext := context.WithoutCancel(setup.Context())
+
+	setup.Cleanup(func() { require.NoError(setup, owner.Close(cleanupContext)) })
 
 	return database
 }
