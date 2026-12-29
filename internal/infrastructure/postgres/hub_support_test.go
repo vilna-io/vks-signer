@@ -523,14 +523,14 @@ func TestHubSupportMigrationRoundTrips(t *testing.T) {
 	t.Parallel()
 
 	testDB := newTestDatabase(t)
-	testDB.shared.Migrate(t, "goto", "24")
+	testDB.clone.Migrate(t, "goto", "24")
 	tables := publicTables(t, testDB.owner)
 	require.Contains(t, tables, "hub_support")
 
-	testDB.shared.Migrate(t, "down", "1")
+	testDB.clone.Migrate(t, "down", "1")
 	require.Equal(t, slices.DeleteFunc(tables, func(table string) bool { return table == "hub_support" }),
 		publicTables(t, testDB.owner), "the down removed more than its own table")
 
-	testDB.shared.Migrate(t, "up")
+	testDB.clone.Migrate(t, "up")
 	require.Contains(t, publicTables(t, testDB.owner), "hub_support")
 }

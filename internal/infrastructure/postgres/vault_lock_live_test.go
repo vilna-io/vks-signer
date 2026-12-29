@@ -18,7 +18,7 @@ import (
 func TestAnAccountInsertDoesNotWaitOnTheVaultRowLock(t *testing.T) {
 	t.Parallel()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, newTestDatabaseOnShared(t))
 	parent := store.acceptedVault(t)
 
 	holder := store.secondWorker(t)
@@ -52,7 +52,7 @@ func TestAnAccountInsertDoesNotWaitOnTheVaultRowLock(t *testing.T) {
 func TestTwoUnitsTakingTheVaultRowLockSerialise(t *testing.T) {
 	t.Parallel()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, newTestDatabaseOnShared(t))
 	parent := store.acceptedVault(t)
 
 	holder := store.secondWorker(t)

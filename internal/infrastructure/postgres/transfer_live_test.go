@@ -36,10 +36,10 @@ type transferStore struct {
 	vault    *vault.Vault
 }
 
-func newTransferStore(t *testing.T) *transferStore {
+func newTransferStore(t *testing.T, testDB *testDatabase) *transferStore {
 	t.Helper()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, testDB)
 
 	return &transferStore{
 		versionStore: store,
@@ -125,7 +125,7 @@ func newAccountID() ids.AccountID {
 func TestATryIsOnePerAccount(t *testing.T) {
 	t.Parallel()
 
-	store := newTransferStore(t)
+	store := newTransferStore(t, newTestDatabaseOnShared(t))
 	accountID := newAccountID()
 
 	first := store.try(accountID, 1, "first", transfer.RoleNew)
@@ -163,7 +163,7 @@ func TestATryIsOnePerAccount(t *testing.T) {
 func TestDeletingATryTakesItsAnswers(t *testing.T) {
 	t.Parallel()
 
-	store := newTransferStore(t)
+	store := newTransferStore(t, newTestDatabaseOnShared(t))
 	value := store.try(newAccountID(), 1, "deleted", transfer.RoleKept)
 	require.True(t, store.putTry(t, value))
 
@@ -192,7 +192,7 @@ func TestDeletingATryTakesItsAnswers(t *testing.T) {
 func TestAnAnswerOfAReplacedTryIsRefused(t *testing.T) {
 	t.Parallel()
 
-	store := newTransferStore(t)
+	store := newTransferStore(t, newTestDatabaseOnShared(t))
 	accountID := newAccountID()
 	replaced := store.try(accountID, 1, "replaced", transfer.RoleKept)
 	require.True(t, store.putTry(t, replaced))
@@ -250,7 +250,7 @@ func TestAnAnswerOfAReplacedTryIsRefused(t *testing.T) {
 func TestAnAttestationIsWrittenOnceOnANewTry(t *testing.T) {
 	t.Parallel()
 
-	store := newTransferStore(t)
+	store := newTransferStore(t, newTestDatabaseOnShared(t))
 	fresh := store.try(newAccountID(), 1, "new", transfer.RoleNew)
 	kept := store.try(newAccountID(), 1, "kept", transfer.RoleKept)
 	require.True(t, store.putTry(t, fresh))
@@ -287,7 +287,7 @@ func TestAnAttestationIsWrittenOnceOnANewTry(t *testing.T) {
 func TestTheTryShapeIsEnforced(t *testing.T) {
 	t.Parallel()
 
-	store := newTransferStore(t)
+	store := newTransferStore(t, newTestDatabaseOnShared(t))
 
 	refusedBy := func(t *testing.T, constraints []string, fn func(ctx context.Context) error) {
 		t.Helper()
@@ -342,9 +342,14 @@ func TestTheTryShapeIsEnforced(t *testing.T) {
 		return putErr
 	})
 
+	accounts := uuidArray(
+		epochZero.AccountID.UUID(), baseNotBelow.AccountID.UUID(), oversized.AccountID.UUID(), kept.AccountID.UUID(),
+	)
+
 	var rows int
-	require.NoError(t, store.owner.QueryRow(t.Context(),
-		`SELECT (SELECT count(*) FROM transfer_tries) + (SELECT count(*) FROM transfer_answers)`).Scan(&rows))
+	require.NoError(t, store.owner.QueryRow(t.Context(), `
+		SELECT (SELECT count(*) FROM transfer_tries WHERE account_id = ANY($1::uuid[]))
+		     + (SELECT count(*) FROM transfer_answers WHERE account_id = ANY($1::uuid[]))`, accounts).Scan(&rows))
 	require.Equal(t, 1, rows, "a refused row was stored")
 }
 
@@ -352,7 +357,7 @@ func TestTheTryShapeIsEnforced(t *testing.T) {
 func TestTheAPIRoleReadsNoTransferRow(t *testing.T) {
 	t.Parallel()
 
-	store := newTransferStore(t)
+	store := newTransferStore(t, newTestDatabaseOnShared(t))
 	value := store.try(newAccountID(), 1, "hidden", transfer.RoleKept)
 	require.True(t, store.putTry(t, value))
 
@@ -380,7 +385,7 @@ func requirePermissionDenied(t *testing.T, err error, message string) {
 func TestTheOncePerFactTypesAreTheIndexedOnes(t *testing.T) {
 	t.Parallel()
 
-	testDB := newTestDatabase(t)
+	testDB := newTestDatabaseOnShared(t)
 
 	var predicate string
 	require.NoError(t, testDB.owner.QueryRow(t.Context(), `
@@ -485,7 +490,7 @@ func quotedNames(text string) []string {
 func TestTheCountHoldsAnAcceptedAccountWithoutARow(t *testing.T) {
 	t.Parallel()
 
-	store := newTransferStore(t)
+	store := newTransferStore(t, newTestDatabase(t))
 	owner := postgres.NewHandle(store.owner)
 	accounts := postgres.NewAccountRepo(owner)
 
@@ -571,7 +576,7 @@ func heldAccount(t *testing.T, owner postgres.Handle, state account.State) *acco
 func TestAbortDeletesOnlyTheTryItNames(t *testing.T) {
 	t.Parallel()
 
-	store := newTransferStore(t)
+	store := newTransferStore(t, newTestDatabaseOnShared(t))
 	value := store.try(newAccountID(), 1, "aborted", transfer.RoleKept)
 	require.True(t, store.putTry(t, value))
 
@@ -608,7 +613,7 @@ func TestAbortDeletesOnlyTheTryItNames(t *testing.T) {
 func TestExpiredTriesAreSweptOldestFirst(t *testing.T) {
 	t.Parallel()
 
-	store := newTransferStore(t)
+	store := newTransferStore(t, newTestDatabase(t))
 	expiringAt := []time.Duration{-time.Hour, -3 * time.Hour, 0, time.Minute}
 	tries := make([]transfer.Try, len(expiringAt))
 
@@ -648,7 +653,7 @@ func TestExpiredTriesAreSweptOldestFirst(t *testing.T) {
 func TestAPutTryWithAReusedAttemptIdIsRefused(t *testing.T) {
 	t.Parallel()
 
-	store := newTransferStore(t)
+	store := newTransferStore(t, newTestDatabaseOnShared(t))
 	first := store.try(newAccountID(), 1, "first", transfer.RoleKept)
 	require.True(t, store.putTry(t, first))
 
@@ -716,7 +721,7 @@ func (s *transferStore) restored(t *testing.T, accountID ids.AccountID) (*transf
 func TestARestoredShareReplacesTheAccountsPreviousOne(t *testing.T) {
 	t.Parallel()
 
-	store := newTransferStore(t)
+	store := newTransferStore(t, newTestDatabaseOnShared(t))
 	accountID := newAccountID()
 	value := store.try(accountID, 1, "restored", transfer.RoleNew)
 	require.True(t, store.putTry(t, value))
@@ -735,7 +740,8 @@ func TestARestoredShareReplacesTheAccountsPreviousOne(t *testing.T) {
 	require.Equal(t, store.restoredShare(value, 0x22), *stored)
 
 	var rows int
-	require.NoError(t, store.owner.QueryRow(t.Context(), "SELECT count(*) FROM restored_shares").Scan(&rows))
+	require.NoError(t, store.owner.QueryRow(t.Context(),
+		"SELECT count(*) FROM restored_shares WHERE account_id = $1", accountID.UUID()).Scan(&rows))
 	require.Equal(t, 1, rows)
 
 	kept, found := store.storedTry(t, accountID, 1)
@@ -748,7 +754,7 @@ func TestARestoredShareReplacesTheAccountsPreviousOne(t *testing.T) {
 func TestARestoredShareOfNoStoredTryIsRefused(t *testing.T) {
 	t.Parallel()
 
-	store := newTransferStore(t)
+	store := newTransferStore(t, newTestDatabaseOnShared(t))
 	value := store.try(newAccountID(), 1, "stored", transfer.RoleNew)
 	require.True(t, store.putTry(t, value))
 
@@ -768,7 +774,7 @@ func TestARestoredShareOfNoStoredTryIsRefused(t *testing.T) {
 func TestARestoredShareGoesWithItsTry(t *testing.T) {
 	t.Parallel()
 
-	store := newTransferStore(t)
+	store := newTransferStore(t, newTestDatabase(t))
 
 	for name, drop := range map[string]func(t *testing.T, value transfer.Try){
 		"an abort": func(t *testing.T, value transfer.Try) {
@@ -814,7 +820,7 @@ func TestARestoredShareGoesWithItsTry(t *testing.T) {
 func TestTheRestoredSharesDownRefusesWhileAShareExists(t *testing.T) {
 	t.Parallel()
 
-	store := newTransferStore(t)
+	store := newTransferStore(t, newTestDatabase(t))
 	value := store.try(newAccountID(), 1, "held", transfer.RoleNew)
 	require.True(t, store.putTry(t, value))
 	require.NoError(t, store.putRestored(t, store.restoredShare(value, 0x55)))
@@ -863,7 +869,7 @@ func (s *transferStore) keyAttest(
 func TestAKeyAttestationIsStoredOncePerTry(t *testing.T) {
 	t.Parallel()
 
-	store := newTransferStore(t)
+	store := newTransferStore(t, newTestDatabaseOnShared(t))
 	kept := store.try(newAccountID(), 1, "kept", transfer.RoleKept)
 	fresh := store.try(newAccountID(), 1, "new", transfer.RoleNew)
 	require.True(t, store.putTry(t, kept))
@@ -919,7 +925,7 @@ func TestAKeyAttestationIsStoredOncePerTry(t *testing.T) {
 func TestTheKeyAttestationDownRefusesWhileOneIsStored(t *testing.T) {
 	t.Parallel()
 
-	store := newTransferStore(t)
+	store := newTransferStore(t, newTestDatabase(t))
 	value := store.try(newAccountID(), 1, "held", transfer.RoleKept)
 	require.True(t, store.putTry(t, value))
 
@@ -998,7 +1004,7 @@ func (s *transferStore) restoredRow(t *testing.T, accountID ids.AccountID) strin
 func TestADetachedShareOutlivesAbortsReplacementsAndTheSweep(t *testing.T) {
 	t.Parallel()
 
-	store := newTransferStore(t)
+	store := newTransferStore(t, newTestDatabase(t))
 
 	for name, drop := range map[string]func(t *testing.T, value transfer.Try){
 		"an abort": func(t *testing.T, value transfer.Try) {
@@ -1062,7 +1068,7 @@ func TestADetachedShareOutlivesAbortsReplacementsAndTheSweep(t *testing.T) {
 func TestDetachChangesOnlyTheShareOfThatAttempt(t *testing.T) {
 	t.Parallel()
 
-	store := newTransferStore(t)
+	store := newTransferStore(t, newTestDatabaseOnShared(t))
 	value := store.try(newAccountID(), 1, "detached", transfer.RoleNew)
 	require.True(t, store.putTry(t, value))
 	require.NoError(t, store.putRestored(t, store.restoredShare(value, 0x47)))
@@ -1087,7 +1093,7 @@ func TestDetachChangesOnlyTheShareOfThatAttempt(t *testing.T) {
 func TestALaterRestoreDoesNotReplaceAnAttestedShare(t *testing.T) {
 	t.Parallel()
 
-	store := newTransferStore(t)
+	store := newTransferStore(t, newTestDatabaseOnShared(t))
 	accountID := newAccountID()
 	first := store.try(accountID, 1, "attested", transfer.RoleNew)
 	require.True(t, store.putTry(t, first))
@@ -1123,7 +1129,7 @@ func TestALaterRestoreDoesNotReplaceAnAttestedShare(t *testing.T) {
 func TestTheRestoredShareDeleteLeavesADetachedShare(t *testing.T) {
 	t.Parallel()
 
-	store := newTransferStore(t)
+	store := newTransferStore(t, newTestDatabaseOnShared(t))
 	accountID := newAccountID()
 	try := store.try(accountID, 1, "detached", transfer.RoleNew)
 	require.True(t, store.putTry(t, try))
@@ -1150,7 +1156,7 @@ func TestTheRestoredShareDeleteLeavesADetachedShare(t *testing.T) {
 func TestLockRestoredReadsTheShare(t *testing.T) {
 	t.Parallel()
 
-	store := newTransferStore(t)
+	store := newTransferStore(t, newTestDatabaseOnShared(t))
 	value := store.try(newAccountID(), 1, "locked", transfer.RoleNew)
 	require.True(t, store.putTry(t, value))
 

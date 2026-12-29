@@ -25,10 +25,8 @@ type versionSchema struct {
 	now    time.Time
 }
 
-func newVersionSchema(t *testing.T) *versionSchema {
+func newVersionSchema(t *testing.T, testDB *testDatabase) *versionSchema {
 	t.Helper()
-
-	testDB := newTestDatabase(t)
 
 	return &versionSchema{
 		owner:  testDB.owner,
@@ -232,7 +230,7 @@ func execInRollback(t *testing.T, conn *pgx.Conn, statement string, arguments ..
 func TestADecidedInvitationCannotBeDeleted(t *testing.T) {
 	t.Parallel()
 
-	schema := newVersionSchema(t)
+	schema := newVersionSchema(t, newTestDatabaseOnShared(t))
 	vaultID := schema.vault(t, "accepted")
 
 	_, accepted := schema.invitedVersion(t, vaultID)
@@ -268,7 +266,7 @@ func TestADecidedInvitationCannotBeDeleted(t *testing.T) {
 func TestANodeRejectedInvitationCanBeDeletedStructurally(t *testing.T) {
 	t.Parallel()
 
-	schema := newVersionSchema(t)
+	schema := newVersionSchema(t, newTestDatabaseOnShared(t))
 	vaultID := schema.vault(t, "accepted")
 
 	_, rejected := schema.invitedVersion(t, vaultID)
@@ -299,7 +297,7 @@ func TestANodeRejectedInvitationCanBeDeletedStructurally(t *testing.T) {
 func TestAFinalVersionCannotBeDeleted(t *testing.T) {
 	t.Parallel()
 
-	schema := newVersionSchema(t)
+	schema := newVersionSchema(t, newTestDatabaseOnShared(t))
 	vaultID := schema.vault(t, "accepted")
 	final := schema.version(t, vaultID, 1, "final")
 
@@ -328,7 +326,7 @@ func TestAFinalVersionCannotBeDeleted(t *testing.T) {
 func TestATerminalVersionKeepsItsStatusAndAFinalOneItsEntry(t *testing.T) {
 	t.Parallel()
 
-	schema := newVersionSchema(t)
+	schema := newVersionSchema(t, newTestDatabaseOnShared(t))
 	vaultID := schema.vault(t, "accepted")
 	final := schema.version(t, vaultID, 1, "final")
 	withdrawn := schema.version(t, vaultID, 2, "withdrawn")
@@ -380,7 +378,7 @@ func TestATerminalVersionKeepsItsStatusAndAFinalOneItsEntry(t *testing.T) {
 func TestAVaultChainNeverShortens(t *testing.T) {
 	t.Parallel()
 
-	schema := newVersionSchema(t)
+	schema := newVersionSchema(t, newTestDatabaseOnShared(t))
 	vaultID := schema.vault(t, "accepted")
 	_, err := schema.owner.Exec(t.Context(), `UPDATE vaults SET final_sequence = 2 WHERE vault_id = $1`, vaultID)
 	require.NoError(t, err)
@@ -403,7 +401,7 @@ func TestAVaultChainNeverShortens(t *testing.T) {
 func TestAVersionWithADecidedInvitationCannotBeDeleted(t *testing.T) {
 	t.Parallel()
 
-	schema := newVersionSchema(t)
+	schema := newVersionSchema(t, newTestDatabaseOnShared(t))
 	vaultID := schema.vault(t, "accepted")
 	hash, invitationID := schema.invitedVersion(t, vaultID)
 	schema.decide(t, invitationID, "accepted")
@@ -417,7 +415,7 @@ func TestAVersionWithADecidedInvitationCannotBeDeleted(t *testing.T) {
 func TestOnlyAnUndecidedJoiningVaultCanBeDeleted(t *testing.T) {
 	t.Parallel()
 
-	schema := newVersionSchema(t)
+	schema := newVersionSchema(t, newTestDatabaseOnShared(t))
 
 	joiningAccepted := schema.vault(t, "joining")
 	_, accepted := schema.invitedVersion(t, joiningAccepted)
@@ -483,7 +481,7 @@ func TestOnlyAnUndecidedJoiningVaultCanBeDeleted(t *testing.T) {
 func TestNoVaultMovesIntoJoining(t *testing.T) {
 	t.Parallel()
 
-	schema := newVersionSchema(t)
+	schema := newVersionSchema(t, newTestDatabaseOnShared(t))
 
 	for _, state := range []string{"invited", "expired", "joined"} {
 		vaultID := schema.vault(t, state)
@@ -509,7 +507,7 @@ func TestNoVaultMovesIntoJoining(t *testing.T) {
 func TestAJoinedVaultStaysJoined(t *testing.T) {
 	t.Parallel()
 
-	schema := newVersionSchema(t)
+	schema := newVersionSchema(t, newTestDatabaseOnShared(t))
 	vaultID := schema.vault(t, "joined")
 
 	t.Run("the signer cannot expire it", func(t *testing.T) {
@@ -539,7 +537,7 @@ func TestAJoinedVaultStaysJoined(t *testing.T) {
 func TestTheFirstVersionIsImmutable(t *testing.T) {
 	t.Parallel()
 
-	schema := newVersionSchema(t)
+	schema := newVersionSchema(t, newTestDatabaseOnShared(t))
 
 	accepted := schema.vault(t, "accepted")
 	decidedJoining := schema.vault(t, "joining")
@@ -603,7 +601,7 @@ func TestTheFirstVersionIsImmutable(t *testing.T) {
 func TestTheRootEntryIsWrittenOnce(t *testing.T) {
 	t.Parallel()
 
-	schema := newVersionSchema(t)
+	schema := newVersionSchema(t, newTestDatabaseOnShared(t))
 	first, second := []byte("first root entry"), []byte("another root entry")
 
 	withEntry := func(t *testing.T, state string) uuid.UUID {
@@ -713,7 +711,7 @@ func TestTheRootEntryIsWrittenOnce(t *testing.T) {
 func TestAVaultIsJoinedOnlyThroughAnAcceptedProposal(t *testing.T) {
 	t.Parallel()
 
-	schema := newVersionSchema(t)
+	schema := newVersionSchema(t, newTestDatabaseOnShared(t))
 
 	toJoined := `UPDATE vaults SET state = 'joined', final_sequence = 1, updated_at = $2 WHERE vault_id = $1`
 
@@ -799,7 +797,7 @@ func TestAVaultIsJoinedOnlyThroughAnAcceptedProposal(t *testing.T) {
 func TestAJoiningVaultLeavesJoiningOnlyToBecomeJoined(t *testing.T) {
 	t.Parallel()
 
-	schema := newVersionSchema(t)
+	schema := newVersionSchema(t, newTestDatabaseOnShared(t))
 	vaultID := schema.vault(t, "joining")
 
 	for _, state := range []string{"invited", "expired"} {
@@ -840,7 +838,7 @@ func TestAJoiningVaultLeavesJoiningOnlyToBecomeJoined(t *testing.T) {
 func TestTheSignerCreatesOnlyUndecidedVaults(t *testing.T) {
 	t.Parallel()
 
-	schema := newVersionSchema(t)
+	schema := newVersionSchema(t, newTestDatabaseOnShared(t))
 
 	insert := func(t *testing.T, state string) (int64, error) {
 		t.Helper()
@@ -888,7 +886,7 @@ func TestTheSignerCreatesOnlyUndecidedVaults(t *testing.T) {
 func TestADataOnlyRestoreByTheOwnerAdmitsDecidedVaults(t *testing.T) {
 	t.Parallel()
 
-	schema := newVersionSchema(t)
+	schema := newVersionSchema(t, newTestDatabaseOnShared(t))
 
 	err := inRollback(t, schema.owner, func(tx pgx.Tx) error {
 		accepted, joined := uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())
@@ -960,7 +958,7 @@ func TestADataOnlyRestoreByTheOwnerAdmitsDecidedVaults(t *testing.T) {
 func TestTheInvitationStateIsDerived(t *testing.T) {
 	t.Parallel()
 
-	schema := newVersionSchema(t)
+	schema := newVersionSchema(t, newTestDatabaseOnShared(t))
 	vaultID := schema.vault(t, "accepted")
 
 	type columns struct {
@@ -1084,7 +1082,7 @@ func TestTheInvitationStateIsDerived(t *testing.T) {
 func TestOneFinalVersionPerDepth(t *testing.T) {
 	t.Parallel()
 
-	schema := newVersionSchema(t)
+	schema := newVersionSchema(t, newTestDatabaseOnShared(t))
 	vaultID := schema.vault(t, "accepted")
 	schema.version(t, vaultID, 1, "final")
 
@@ -1119,7 +1117,7 @@ func TestOneFinalVersionPerDepth(t *testing.T) {
 func TestTheVaultConstraintsRefuseWhatTheyClaim(t *testing.T) {
 	t.Parallel()
 
-	schema := newVersionSchema(t)
+	schema := newVersionSchema(t, newTestDatabaseOnShared(t))
 	accepted := schema.vault(t, "accepted")
 	invited := schema.vault(t, "invited")
 	joining := schema.vault(t, "joining")
@@ -1166,7 +1164,7 @@ func TestTheVaultConstraintsRefuseWhatTheyClaim(t *testing.T) {
 func TestTheVersionConstraintsRefuseWhatTheyClaim(t *testing.T) {
 	t.Parallel()
 
-	schema := newVersionSchema(t)
+	schema := newVersionSchema(t, newTestDatabaseOnShared(t))
 	vaultID := schema.vault(t, "accepted")
 
 	insert := func(t *testing.T, sequence int, status string, entry []byte, boundTo, cause *string) error {
@@ -1234,7 +1232,7 @@ func TestTheVersionConstraintsRefuseWhatTheyClaim(t *testing.T) {
 func TestEveryNewHashColumnHoldsTheHashFormat(t *testing.T) {
 	t.Parallel()
 
-	schema := newVersionSchema(t)
+	schema := newVersionSchema(t, newTestDatabaseOnShared(t))
 	vaultID := schema.vault(t, "accepted")
 	stored := schema.version(t, vaultID, 1, "pending")
 	uninvited := schema.version(t, vaultID, 1, "pending")
@@ -1375,7 +1373,7 @@ func TestEveryNewHashColumnHoldsTheHashFormat(t *testing.T) {
 func TestASeatGivenUpIsNotTakenBack(t *testing.T) {
 	t.Parallel()
 
-	schema := newVersionSchema(t)
+	schema := newVersionSchema(t, newTestDatabaseOnShared(t))
 	member := schema.vault(t, "accepted")
 	replaced := schema.vault(t, "accepted")
 	_, err := schema.owner.Exec(t.Context(),
@@ -1416,7 +1414,7 @@ func TestASeatGivenUpIsNotTakenBack(t *testing.T) {
 func TestEachInvitationDecisionIsWrittenOnce(t *testing.T) {
 	t.Parallel()
 
-	schema := newVersionSchema(t)
+	schema := newVersionSchema(t, newTestDatabaseOnShared(t))
 	vaultID := schema.vault(t, "accepted")
 
 	_, pending := schema.invitedVersion(t, vaultID)
@@ -1524,7 +1522,7 @@ func TestEachInvitationDecisionIsWrittenOnce(t *testing.T) {
 func TestRowsReferToAVersionOfTheirOwnVault(t *testing.T) {
 	t.Parallel()
 
-	schema := newVersionSchema(t)
+	schema := newVersionSchema(t, newTestDatabaseOnShared(t))
 	own := schema.vault(t, "accepted")
 	other := schema.vault(t, "accepted")
 	hash := schema.version(t, own, 1, "pending")

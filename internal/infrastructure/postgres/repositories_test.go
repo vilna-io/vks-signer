@@ -496,7 +496,7 @@ func TestAccountRepo_CreateBornsAccountAndFirstEpochTogether(t *testing.T) {
 func TestAccountRepo_CreateReportsTheVaultIndexByItsName(t *testing.T) {
 	t.Parallel()
 
-	testDB := newTestDatabase(t)
+	testDB := newTestDatabaseOnShared(t)
 	database := postgres.NewHandle(testDB.owner)
 	repo := postgres.NewAccountRepo(database)
 	manager := postgres.NewManager(database)

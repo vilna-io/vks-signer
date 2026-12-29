@@ -25,10 +25,10 @@ type selfTestStore struct {
 	apiSelfTests *postgres.SelfTestRepo
 }
 
-func newSelfTestStore(t *testing.T) *selfTestStore {
+func newSelfTestStore(t *testing.T, testDB *testDatabase) *selfTestStore {
 	t.Helper()
 
-	store := newTransferStore(t)
+	store := newTransferStore(t, testDB)
 
 	return &selfTestStore{
 		transferStore: store,
@@ -183,7 +183,7 @@ func (s *selfTestStore) storedCount(t *testing.T, accountID ids.AccountID) (stor
 func TestASelfTestReadsBackAsAdopted(t *testing.T) {
 	t.Parallel()
 
-	store := newSelfTestStore(t)
+	store := newSelfTestStore(t, newTestDatabaseOnShared(t))
 	try, value := store.tryWithSelfTest(t, "adopted")
 
 	stored, found, err := store.selfTests.SelfTest(t.Context(), value.AttemptID)
@@ -221,7 +221,7 @@ func TestASelfTestReadsBackAsAdopted(t *testing.T) {
 func TestASelfTestGoesWithItsTry(t *testing.T) {
 	t.Parallel()
 
-	store := newSelfTestStore(t)
+	store := newSelfTestStore(t, newTestDatabaseOnShared(t))
 	try, value := store.tryWithSelfTest(t, "deleted")
 	require.True(t, store.takeCount(t, try.AccountID, try.KeyEpoch, 3, try.ExpiresAt, store.now))
 
@@ -246,7 +246,7 @@ func TestASelfTestGoesWithItsTry(t *testing.T) {
 func TestATryHoldsOneSelfTestPerQuorumAndOneLive(t *testing.T) {
 	t.Parallel()
 
-	store := newSelfTestStore(t)
+	store := newSelfTestStore(t, newTestDatabaseOnShared(t))
 	try, first := store.tryWithSelfTest(t, "quorums")
 
 	stored, err := store.put(t, first)
@@ -299,7 +299,7 @@ func TestATryHoldsOneSelfTestPerQuorumAndOneLive(t *testing.T) {
 func TestASelfTestOfAReplacedTryIsRefused(t *testing.T) {
 	t.Parallel()
 
-	store := newSelfTestStore(t)
+	store := newSelfTestStore(t, newTestDatabaseOnShared(t))
 	accountID := newAccountID()
 	replaced := store.try(accountID, 1, "replaced", transfer.RoleKept)
 	require.True(t, store.putTry(t, replaced))
@@ -329,7 +329,7 @@ func TestASelfTestOfAReplacedTryIsRefused(t *testing.T) {
 func TestTheCountStopsAtItsCap(t *testing.T) {
 	t.Parallel()
 
-	store := newSelfTestStore(t)
+	store := newSelfTestStore(t, newTestDatabaseOnShared(t))
 	accountID := newAccountID()
 	expiresAt := store.now.Add(time.Hour)
 
@@ -351,7 +351,7 @@ func TestTheCountStopsAtItsCap(t *testing.T) {
 func TestTheSelfTestCountIsPerAccount(t *testing.T) {
 	t.Parallel()
 
-	store := newSelfTestStore(t)
+	store := newSelfTestStore(t, newTestDatabaseOnShared(t))
 	accountID := newAccountID()
 	window := store.now.Add(time.Hour)
 
@@ -383,7 +383,7 @@ func TestTheSelfTestCountIsPerAccount(t *testing.T) {
 func TestACountWithoutATryIsRefused(t *testing.T) {
 	t.Parallel()
 
-	store := newSelfTestStore(t)
+	store := newSelfTestStore(t, newTestDatabaseOnShared(t))
 	accountID := newAccountID()
 
 	err := store.do(t, func(ctx context.Context) error {
@@ -402,7 +402,7 @@ func TestACountWithoutATryIsRefused(t *testing.T) {
 func TestAnExpiredCountStartsAgain(t *testing.T) {
 	t.Parallel()
 
-	store := newSelfTestStore(t)
+	store := newSelfTestStore(t, newTestDatabaseOnShared(t))
 	accountID := newAccountID()
 	firstWindow := store.now.Add(time.Hour)
 
@@ -425,7 +425,7 @@ func TestAnExpiredCountStartsAgain(t *testing.T) {
 func TestTheCountReadsAsATakeJudgesIt(t *testing.T) {
 	t.Parallel()
 
-	store := newSelfTestStore(t)
+	store := newSelfTestStore(t, newTestDatabaseOnShared(t))
 	accountID := newAccountID()
 	window := store.now.Add(time.Hour)
 
@@ -450,7 +450,7 @@ func TestTheCountReadsAsATakeJudgesIt(t *testing.T) {
 func TestBeginLeavesARunningSelfTestRunning(t *testing.T) {
 	t.Parallel()
 
-	store := newSelfTestStore(t)
+	store := newSelfTestStore(t, newTestDatabaseOnShared(t))
 	_, value := store.tryWithSelfTest(t, "begun")
 
 	require.True(t, store.begin(t, value.AttemptID, store.now))
@@ -491,7 +491,7 @@ func TestBeginLeavesARunningSelfTestRunning(t *testing.T) {
 func TestExpiredCountsAreSweptOldestFirst(t *testing.T) {
 	t.Parallel()
 
-	store := newSelfTestStore(t)
+	store := newSelfTestStore(t, newTestDatabase(t))
 	expiringAt := []time.Duration{-time.Hour, -3 * time.Hour, 0, time.Minute}
 	accounts := make([]ids.AccountID, len(expiringAt))
 
@@ -531,11 +531,11 @@ func TestExpiredCountsAreSweptOldestFirst(t *testing.T) {
 func TestRestartMarksOnlyLiveSelfTestsLost(t *testing.T) {
 	t.Parallel()
 
-	store := newSelfTestStore(t)
-	_, pending := store.tryWithSelfTest(t, "pending")
-	_, running := store.tryWithSelfTest(t, "running")
-	_, succeeded := store.tryWithSelfTest(t, "succeeded")
-	_, failed := store.tryWithSelfTest(t, "failed")
+	store := newSelfTestStore(t, newTestDatabase(t))
+	pendingTry, pending := store.tryWithSelfTest(t, "pending")
+	runningTry, running := store.tryWithSelfTest(t, "running")
+	succeededTry, succeeded := store.tryWithSelfTest(t, "succeeded")
+	failedTry, failed := store.tryWithSelfTest(t, "failed")
 
 	require.True(t, store.begin(t, running.AttemptID, store.now))
 	require.True(t, store.begin(t, succeeded.AttemptID, store.now))
@@ -582,7 +582,11 @@ func TestRestartMarksOnlyLiveSelfTestsLost(t *testing.T) {
 	}
 
 	var tries int
-	require.NoError(t, store.owner.QueryRow(t.Context(), "SELECT count(*) FROM transfer_tries").Scan(&tries))
+	require.NoError(t, store.owner.QueryRow(t.Context(),
+		"SELECT count(*) FROM transfer_tries WHERE account_id = ANY($1::uuid[])", uuidArray(
+			pendingTry.AccountID.UUID(), runningTry.AccountID.UUID(), succeededTry.AccountID.UUID(),
+			failedTry.AccountID.UUID(), restoredTry.AccountID.UUID(),
+		)).Scan(&tries))
 	require.Equal(t, 5, tries)
 
 	_, found := store.restored(t, restoredTry.AccountID)
@@ -598,7 +602,7 @@ func TestRestartMarksOnlyLiveSelfTestsLost(t *testing.T) {
 func TestTheOwnPublicShareIsCachedOnce(t *testing.T) {
 	t.Parallel()
 
-	store := newSelfTestStore(t)
+	store := newSelfTestStore(t, newTestDatabaseOnShared(t))
 	owner := postgres.NewHandle(store.owner)
 	_, value := repositoryTestSeededAccount(t, owner)
 
@@ -627,7 +631,7 @@ func TestTheOwnPublicShareIsCachedOnce(t *testing.T) {
 func TestTheAPIRoleReadsNoSelfTestRow(t *testing.T) {
 	t.Parallel()
 
-	store := newSelfTestStore(t)
+	store := newSelfTestStore(t, newTestDatabaseOnShared(t))
 	try, value := store.tryWithSelfTest(t, "hidden")
 	require.True(t, store.takeCount(t, try.AccountID, try.KeyEpoch, 3, try.ExpiresAt, store.now))
 
@@ -637,7 +641,8 @@ func TestTheAPIRoleReadsNoSelfTestRow(t *testing.T) {
 	api := connectAsRole(t, store.testDB, apiRole)
 
 	var counts int
-	err = api.QueryRow(t.Context(), "SELECT count(*) FROM transfer_self_test_counts").Scan(&counts)
+	err = api.QueryRow(t.Context(),
+		"SELECT count(*) FROM transfer_self_test_counts WHERE account_id = $1", try.AccountID.UUID()).Scan(&counts)
 	requirePermissionDenied(t, err, "the API process read the counts")
 
 	_, _, err = postgres.NewOwnShareRepo(store.api).Get(t.Context(), try.AccountID, 0)
@@ -650,7 +655,7 @@ func TestTheAPIRoleReadsNoSelfTestRow(t *testing.T) {
 func TestAnOwnPublicShareWithoutMaterialIsRefused(t *testing.T) {
 	t.Parallel()
 
-	store := newSelfTestStore(t)
+	store := newSelfTestStore(t, newTestDatabaseOnShared(t))
 	shares := postgres.NewOwnShareRepo(store.worker)
 	accountID := newAccountID()
 

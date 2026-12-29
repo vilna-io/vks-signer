@@ -23,7 +23,7 @@ const idleTransactionStatus = byte('I')
 func TestDo_RollsBackWhenTheCallbackPanics(t *testing.T) {
 	t.Parallel()
 
-	testDB := newTestDatabase(t)
+	testDB := newTestDatabaseOnShared(t)
 	manager := postgres.NewManager(postgres.NewHandle(testDB.owner))
 
 	require.PanicsWithValue(t, "callback failed", func() {
@@ -38,7 +38,7 @@ func TestDo_RollsBackWhenTheCallbackPanics(t *testing.T) {
 func TestDoConsistentRead_RollsBackWhenTheCallbackPanics(t *testing.T) {
 	t.Parallel()
 
-	testDB := newTestDatabase(t)
+	testDB := newTestDatabaseOnShared(t)
 	manager := postgres.NewManager(postgres.NewHandle(testDB.owner))
 
 	require.PanicsWithValue(t, "callback failed", func() {
@@ -55,7 +55,7 @@ func TestDoConsistentRead_RollsBackWhenTheCallbackPanics(t *testing.T) {
 func TestDo_RollsBackAfterTheRequestIsCancelled(t *testing.T) {
 	t.Parallel()
 
-	testDB := newTestDatabase(t)
+	testDB := newTestDatabaseOnShared(t)
 	manager := postgres.NewManager(postgres.NewHandle(testDB.owner))
 	failure := errors.New("callback failed")
 	ctx, cancel := context.WithCancel(t.Context())
@@ -84,7 +84,7 @@ func TestDoConsistentRead_SelectsBothReadsInOneSnapshot(t *testing.T) {
 	database := postgres.NewHandle(testDB.owner)
 	repo := postgres.NewAuthRepo(database)
 	manager := postgres.NewManager(database)
-	other := testDB.shared.Conn(t, pgtest.Owner)
+	other := testDB.clone.Conn(t, pgtest.Owner)
 
 	var first, second int64
 
@@ -149,7 +149,7 @@ func transactionID(ctx context.Context, t *testing.T, conn *pgx.Conn) int64 {
 func TestDoConsistentRead_AppliesReadOnlyRepeatableRead(t *testing.T) {
 	t.Parallel()
 
-	testDB := newTestDatabase(t)
+	testDB := newTestDatabaseOnShared(t)
 	manager := postgres.NewManager(postgres.NewHandle(testDB.owner))
 
 	require.NoError(t, manager.DoConsistentRead(t.Context(), func(ctx context.Context) error {
@@ -164,7 +164,7 @@ func TestDoConsistentRead_AppliesReadOnlyRepeatableRead(t *testing.T) {
 func TestDoConsistentRead_RejectsWrites(t *testing.T) {
 	t.Parallel()
 
-	testDB := newTestDatabase(t)
+	testDB := newTestDatabaseOnShared(t)
 	manager := postgres.NewManager(postgres.NewHandle(testDB.owner))
 
 	err := manager.DoConsistentRead(t.Context(), func(ctx context.Context) error {
@@ -178,7 +178,7 @@ func TestDoConsistentRead_RejectsWrites(t *testing.T) {
 func TestDo_JoinsOpenUnit(t *testing.T) {
 	t.Parallel()
 
-	testDB := newTestDatabase(t)
+	testDB := newTestDatabaseOnShared(t)
 	manager := postgres.NewManager(postgres.NewHandle(testDB.owner))
 
 	require.NoError(t, manager.Do(t.Context(), func(ctx context.Context) error {
@@ -199,7 +199,7 @@ func TestDo_JoinsOpenUnit(t *testing.T) {
 func TestDoConsistentRead_RefusesOpenDo(t *testing.T) {
 	t.Parallel()
 
-	testDB := newTestDatabase(t)
+	testDB := newTestDatabaseOnShared(t)
 	manager := postgres.NewManager(postgres.NewHandle(testDB.owner))
 
 	require.NoError(t, manager.Do(t.Context(), func(ctx context.Context) error {
@@ -223,7 +223,7 @@ func TestDoConsistentRead_RefusesOpenDo(t *testing.T) {
 func TestDoOutermost_RefusesOpenDo(t *testing.T) {
 	t.Parallel()
 
-	testDB := newTestDatabase(t)
+	testDB := newTestDatabaseOnShared(t)
 	manager := postgres.NewManager(postgres.NewHandle(testDB.owner))
 
 	require.NoError(t, manager.Do(t.Context(), func(ctx context.Context) error {
@@ -246,7 +246,7 @@ func TestDoOutermost_RefusesOpenDo(t *testing.T) {
 func TestDoOutermost_RunsAReadWriteUnit(t *testing.T) {
 	t.Parallel()
 
-	testDB := newTestDatabase(t)
+	testDB := newTestDatabaseOnShared(t)
 	manager := postgres.NewManager(postgres.NewHandle(testDB.owner))
 
 	ran := false
@@ -271,7 +271,7 @@ func TestDoOutermost_RunsAReadWriteUnit(t *testing.T) {
 func TestDo_NamesReadCommittedWhateverTheDefault(t *testing.T) {
 	t.Parallel()
 
-	testDB := newTestDatabase(t)
+	testDB := newTestDatabaseOnShared(t)
 	manager := postgres.NewManager(postgres.NewHandle(testDB.owner))
 
 	_, err := testDB.owner.Exec(t.Context(), "SET default_transaction_isolation = 'repeatable read'")
@@ -292,7 +292,7 @@ func TestDo_NamesReadCommittedWhateverTheDefault(t *testing.T) {
 func TestDoConsistentRead_RefusesOpenConsistentRead(t *testing.T) {
 	t.Parallel()
 
-	testDB := newTestDatabase(t)
+	testDB := newTestDatabaseOnShared(t)
 	manager := postgres.NewManager(postgres.NewHandle(testDB.owner))
 
 	require.NoError(t, manager.DoConsistentRead(t.Context(), func(ctx context.Context) error {
@@ -316,7 +316,7 @@ func TestDoConsistentRead_RefusesOpenConsistentRead(t *testing.T) {
 func TestDo_InsideConsistentReadJoinsAndWriteFails(t *testing.T) {
 	t.Parallel()
 
-	testDB := newTestDatabase(t)
+	testDB := newTestDatabaseOnShared(t)
 	manager := postgres.NewManager(postgres.NewHandle(testDB.owner))
 
 	err := manager.DoConsistentRead(t.Context(), func(ctx context.Context) error {
@@ -336,7 +336,7 @@ func TestDo_InsideConsistentReadJoinsAndWriteFails(t *testing.T) {
 func TestInTransaction(t *testing.T) {
 	t.Parallel()
 
-	testDB := newTestDatabase(t)
+	testDB := newTestDatabaseOnShared(t)
 	manager := postgres.NewManager(postgres.NewHandle(testDB.owner))
 
 	require.False(t, postgres.InTransaction(t.Context()))
@@ -352,7 +352,7 @@ func TestInTransaction(t *testing.T) {
 func TestHandle_TxClientPanicsWithoutUnit(t *testing.T) {
 	t.Parallel()
 
-	testDB := newTestDatabase(t)
+	testDB := newTestDatabaseOnShared(t)
 	handle := postgres.NewHandle(testDB.owner)
 	manager := postgres.NewManager(handle)
 
@@ -370,7 +370,7 @@ func TestHandle_TxClientPanicsWithoutUnit(t *testing.T) {
 func TestHandle_ClientFallsBackToPool(t *testing.T) {
 	t.Parallel()
 
-	testDB := newTestDatabase(t)
+	testDB := newTestDatabaseOnShared(t)
 	handle := postgres.NewHandle(testDB.owner)
 	manager := postgres.NewManager(handle)
 

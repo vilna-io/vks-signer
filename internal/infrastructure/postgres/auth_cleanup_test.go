@@ -97,7 +97,7 @@ func TestAuthCleanupDefersCredentialWriters(t *testing.T) {
 				var cleanupErr error
 				finished := false
 				if releaseBlocked {
-					observer := testDB.shared.Conn(t, pgtest.Owner)
+					observer := testDB.clone.Conn(t, pgtest.Owner)
 					require.Eventually(t, func() bool {
 						select {
 						case cleanupErr = <-done:

@@ -31,10 +31,10 @@ type backupStore struct {
 	apiBackups *postgres.BackupRepo
 }
 
-func newBackupStore(t *testing.T) *backupStore {
+func newBackupStore(t *testing.T, testDB *testDatabase) *backupStore {
 	t.Helper()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, testDB)
 
 	return &backupStore{
 		versionStore: store,
@@ -158,7 +158,7 @@ func (s *backupStore) putSeen(t *testing.T, seen backup.SeenKey) {
 func TestRecoveryKeysRoundTrip(t *testing.T) {
 	t.Parallel()
 
-	store := newBackupStore(t)
+	store := newBackupStore(t, newTestDatabase(t))
 	accepted := store.acceptedVault(t)
 
 	_, found, err := store.keys.Newest(t.Context(), accepted.VaultID)
@@ -202,7 +202,7 @@ func TestRecoveryKeysRoundTrip(t *testing.T) {
 func TestVaultsWithKeyListsEveryVaultOnce(t *testing.T) {
 	t.Parallel()
 
-	store := newBackupStore(t)
+	store := newBackupStore(t, newTestDatabase(t))
 
 	const vaults = 300
 
@@ -240,7 +240,7 @@ func TestVaultsWithKeyListsEveryVaultOnce(t *testing.T) {
 func TestVaultsWithoutKeySkipsRestoredReplacedAndUndecided(t *testing.T) {
 	t.Parallel()
 
-	store := newBackupStore(t)
+	store := newBackupStore(t, newTestDatabase(t))
 
 	due := []ids.VaultID{
 		store.acceptedVault(t).VaultID, store.joinedVault(t).VaultID,
@@ -293,7 +293,7 @@ func TestVaultsWithoutKeySkipsRestoredReplacedAndUndecided(t *testing.T) {
 func TestPutSeenKeepsOneRowPerVaultAndSigner(t *testing.T) {
 	t.Parallel()
 
-	store := newBackupStore(t)
+	store := newBackupStore(t, newTestDatabaseOnShared(t))
 	accepted := store.acceptedVault(t)
 	other := store.acceptedVault(t)
 	signer := ids.NewSignerID()
@@ -316,7 +316,8 @@ func TestPutSeenKeepsOneRowPerVaultAndSigner(t *testing.T) {
 	require.Equal(t, raised, bySigner[signer], "the newer announcement replaced the row")
 	require.Equal(t, uint64(1), bySigner[peer].Issue)
 
-	require.Equal(t, 3, store.countRows(t, `SELECT count(*) FROM recovery_keys_seen`))
+	require.Equal(t, 3, store.countRows(t, `SELECT count(*) FROM recovery_keys_seen WHERE vault_id = ANY($1::uuid[])`,
+		uuidArray(accepted.VaultID.UUID(), other.VaultID.UUID())))
 }
 
 // A conflict is recorded once per vault and signer, and a pin mismatch once
@@ -324,7 +325,7 @@ func TestPutSeenKeepsOneRowPerVaultAndSigner(t *testing.T) {
 func TestMarkConflictAndPinMismatchAnswerOnce(t *testing.T) {
 	t.Parallel()
 
-	store := newBackupStore(t)
+	store := newBackupStore(t, newTestDatabaseOnShared(t))
 	accepted := store.acceptedVault(t)
 	signer := ids.NewSignerID()
 
@@ -382,7 +383,7 @@ func TestMarkConflictAndPinMismatchAnswerOnce(t *testing.T) {
 func TestPutSeenKeepsTheConflictAndRefusesALowerIssue(t *testing.T) {
 	t.Parallel()
 
-	store := newBackupStore(t)
+	store := newBackupStore(t, newTestDatabaseOnShared(t))
 	accepted := store.acceptedVault(t)
 	signer := ids.NewSignerID()
 
@@ -415,7 +416,7 @@ func TestPutSeenKeepsTheConflictAndRefusesALowerIssue(t *testing.T) {
 func TestNothingIsRecordedForAJoiningVault(t *testing.T) {
 	t.Parallel()
 
-	store := newBackupStore(t)
+	store := newBackupStore(t, newTestDatabase(t))
 	minute := func(minutes int) time.Time { return store.now.Add(time.Duration(minutes) * time.Minute) }
 
 	target := store.joiningVault(t, minute(-1))
@@ -463,7 +464,7 @@ func TestNothingIsRecordedForAJoiningVault(t *testing.T) {
 func TestAnUndecodableRowIsToldApartFromAFailedRead(t *testing.T) {
 	t.Parallel()
 
-	store := newBackupStore(t)
+	store := newBackupStore(t, newTestDatabaseOnShared(t))
 	accepted := store.acceptedVault(t)
 	require.True(t, store.insertKey(t, ownKey(accepted.VaultID, 1, store.now)))
 
@@ -509,7 +510,7 @@ func TestAnUndecodableRowIsToldApartFromAFailedRead(t *testing.T) {
 func TestAnOwnKeyIsReadByItsIssue(t *testing.T) {
 	t.Parallel()
 
-	store := newBackupStore(t)
+	store := newBackupStore(t, newTestDatabaseOnShared(t))
 	first := store.acceptedVault(t)
 	second := store.acceptedVault(t)
 	key := ownKey(first.VaultID, 1, store.now)

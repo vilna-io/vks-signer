@@ -238,7 +238,7 @@ func allColumns(t *testing.T, conn *pgx.Conn, table string) []string {
 func TestVaultVersionTablesHoldExactlyTheirGrants(t *testing.T) {
 	t.Parallel()
 
-	testDB := newTestDatabase(t)
+	testDB := newTestDatabaseOnShared(t)
 	owner := testDB.owner
 	all := func(table string) []string { return allColumns(t, owner, table) }
 
@@ -388,10 +388,10 @@ type versionGrantFixture struct {
 	stored     string
 }
 
-func newVersionGrantFixture(t *testing.T) versionGrantFixture {
+func newVersionGrantFixture(t *testing.T, testDB *testDatabase) versionGrantFixture {
 	t.Helper()
 
-	schema := newVersionSchema(t)
+	schema := newVersionSchema(t, testDB)
 	vaultID := schema.vault(t, "accepted")
 	stored, invitationID := schema.invitedVersion(t, vaultID)
 
@@ -466,7 +466,7 @@ func (f versionGrantFixture) invitationInsert() (string, []any) {
 func TestTheSignerCannotStoreAManagerDecision(t *testing.T) {
 	t.Parallel()
 
-	fixture := newVersionGrantFixture(t)
+	fixture := newVersionGrantFixture(t, newTestDatabaseOnShared(t))
 
 	cases := make([]statementCase, 0, 9)
 	cases = append(cases, statementCase{
@@ -507,7 +507,7 @@ func TestTheSignerCannotStoreAManagerDecision(t *testing.T) {
 func TestTheAPICannotStoreTheNodesRejection(t *testing.T) {
 	t.Parallel()
 
-	fixture := newVersionGrantFixture(t)
+	fixture := newVersionGrantFixture(t, newTestDatabaseOnShared(t))
 
 	cases := make([]statementCase, 0, 9)
 	for _, column := range []string{
@@ -540,7 +540,7 @@ func TestTheAPICannotStoreTheNodesRejection(t *testing.T) {
 func TestTheAPICannotDeleteFromAnyNewTable(t *testing.T) {
 	t.Parallel()
 
-	fixture := newVersionGrantFixture(t)
+	fixture := newVersionGrantFixture(t, newTestDatabaseOnShared(t))
 
 	cases := make([]statementCase, 0, len(vaultVersionTables()))
 	for _, table := range vaultVersionTables() {
@@ -561,7 +561,7 @@ func TestTheAPICannotDeleteFromAnyNewTable(t *testing.T) {
 func TestNeitherRoleWritesTheInvitationState(t *testing.T) {
 	t.Parallel()
 
-	fixture := newVersionGrantFixture(t)
+	fixture := newVersionGrantFixture(t, newTestDatabaseOnShared(t))
 
 	for role, conn := range map[string]*pgx.Conn{apiRole: fixture.api, signerRole: fixture.signer, "owner": fixture.owner} {
 		t.Run(role, func(t *testing.T) {
@@ -590,7 +590,7 @@ func TestNeitherRoleWritesTheInvitationState(t *testing.T) {
 func TestVaultVersionGrantsHoldUnderTheRuntimeRoles(t *testing.T) {
 	t.Parallel()
 
-	fixture := newVersionGrantFixture(t)
+	fixture := newVersionGrantFixture(t, newTestDatabase(t))
 
 	insert := func(table string, allowed bool) statementCase {
 		statement, arguments := fixture.participantInsert(t, table)
@@ -723,7 +723,7 @@ func TestVaultVersionGrantsHoldUnderTheRuntimeRoles(t *testing.T) {
 func TestBackupTablesHoldExactlyTheirGrants(t *testing.T) {
 	t.Parallel()
 
-	testDB := newTestDatabase(t)
+	testDB := newTestDatabaseOnShared(t)
 	owner := testDB.owner
 	all := func(table string) []string { return allColumns(t, owner, table) }
 
@@ -793,7 +793,7 @@ func TestBackupTablesHoldExactlyTheirGrants(t *testing.T) {
 func TestTransferTablesHoldExactlyTheirGrants(t *testing.T) {
 	t.Parallel()
 
-	testDB := newTestDatabase(t)
+	testDB := newTestDatabaseOnShared(t)
 	owner := testDB.owner
 
 	requireExactGrants(t, owner, map[string]map[string]grantsOf{
@@ -869,7 +869,7 @@ func TestTransferTablesHoldExactlyTheirGrants(t *testing.T) {
 func TestTheSignerRewritesTheManifestOfItsAccounts(t *testing.T) {
 	t.Parallel()
 
-	testDB := newTestDatabase(t)
+	testDB := newTestDatabaseOnShared(t)
 	owner := testDB.owner
 
 	requireExactGrants(t, owner, map[string]map[string]grantsOf{
@@ -894,7 +894,7 @@ func TestTheSignerRewritesTheManifestOfItsAccounts(t *testing.T) {
 func TestNoRoleUpdatesOrDeletesARecoveryKey(t *testing.T) {
 	t.Parallel()
 
-	fixture := newBackupFixture(t)
+	fixture := newBackupFixture(t, newTestDatabaseOnShared(t))
 	vaultID := fixture.vault(t, "accepted")
 	statement, arguments := fixture.recoveryKeyInsert(t, vaultID, 1)
 

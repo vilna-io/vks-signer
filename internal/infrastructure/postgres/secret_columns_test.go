@@ -77,7 +77,7 @@ func TestIdentityRepo_InsertFailureCarriesNoSecret(t *testing.T) {
 func TestMaterialRepo_InsertFailureCarriesNoSecret(t *testing.T) {
 	t.Parallel()
 
-	testDB := newTestDatabase(t)
+	testDB := newTestDatabaseOnShared(t)
 	database := postgres.NewHandle(testDB.owner)
 	_, owner := repositoryTestSeededAccount(t, database)
 
@@ -180,7 +180,7 @@ func TestRPCSourceRepo_ReplaceFailureCarriesNoCiphertext(t *testing.T) {
 func TestTheAPIRoleCannotReadSealedKeysOrCopyBytes(t *testing.T) {
 	t.Parallel()
 
-	fixture := newBackupFixture(t)
+	fixture := newBackupFixture(t, newTestDatabaseOnShared(t))
 
 	for _, tc := range []struct {
 		table, column string

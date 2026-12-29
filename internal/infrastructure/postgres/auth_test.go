@@ -186,7 +186,7 @@ func TestAuthSchemaLifecycle(t *testing.T) {
 	require.NoError(t, conn.QueryRow(t.Context(), `SELECT count(*) FROM auth_totp WHERE kind='draft'`).Scan(&count))
 	require.Zero(t, count)
 	// Dropping just migration 15 preserves every preceding business table.
-	testDB.shared.Migrate(t, "goto", "14")
+	testDB.clone.Migrate(t, "goto", "14")
 	for _, table := range productTables() {
 		_, err = conn.Exec(t.Context(), "SELECT count(*) FROM "+table+" LIMIT 0")
 		require.NoError(t, err)
@@ -197,7 +197,7 @@ func TestAuthMigrationMarker(t *testing.T) {
 	t.Parallel()
 	testDB := newTestDatabase(t)
 	conn := testDB.owner
-	testDB.shared.Migrate(t, "goto", "14")
+	testDB.clone.Migrate(t, "goto", "14")
 	id := uuid.New()
 	_, err := conn.Exec(
 		t.Context(),
@@ -208,7 +208,7 @@ func TestAuthMigrationMarker(t *testing.T) {
 		time.Now(),
 	)
 	require.NoError(t, err)
-	testDB.shared.Migrate(t, "up")
+	testDB.clone.Migrate(t, "up")
 	var state string
 	require.NoError(t, conn.QueryRow(t.Context(), `SELECT initialization_state FROM auth_settings`).Scan(&state))
 	require.Equal(t, "legacy_pending", state)

@@ -75,7 +75,7 @@ func storedAcceptance(t *testing.T, repo *postgres.AcceptanceRepo, accountID ids
 func TestTheMarkRisesOnlyUpward(t *testing.T) {
 	t.Parallel()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, newTestDatabaseOnShared(t))
 	accepted := store.acceptedVault(t)
 	other := store.acceptedVault(t)
 	repo := postgres.NewAcceptanceRepo(store.worker)
@@ -108,7 +108,7 @@ func TestTheMarkRisesOnlyUpward(t *testing.T) {
 func TestAnAcceptanceRowIsReadAndLockedByItsAccount(t *testing.T) {
 	t.Parallel()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, newTestDatabase(t))
 	accepted := store.acceptedVault(t)
 	repo := postgres.NewAcceptanceRepo(store.worker)
 	accountID := newAccountID()
@@ -144,7 +144,7 @@ func TestAnAcceptanceRowIsReadAndLockedByItsAccount(t *testing.T) {
 	release, first := heldUnit(t, store.worker, lock(store.worker, &held))
 	waiting := unitResult(t, second, lock(second, &waited))
 
-	pgtest.AwaitRowLockWaiters(t, store.testDB.shared, 1, 5*time.Second,
+	pgtest.AwaitRowLockWaiters(t, store.testDB.clone, 1, 5*time.Second,
 		"the second lock must wait on the row the first holds")
 	select {
 	case err := <-waiting:
@@ -178,7 +178,7 @@ func TestAnAcceptanceRowIsReadAndLockedByItsAccount(t *testing.T) {
 func TestAnAcceptanceRowNeedsNoAccountRow(t *testing.T) {
 	t.Parallel()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, newTestDatabaseOnShared(t))
 	accepted := store.acceptedVault(t)
 	joining := store.joiningVault(t, store.now)
 	repo := postgres.NewAcceptanceRepo(store.worker)
@@ -234,7 +234,7 @@ func insertAcceptanceRow(
 func TestTheAcceptanceRowShapeIsEnforced(t *testing.T) {
 	t.Parallel()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, newTestDatabaseOnShared(t))
 	accepted := store.acceptedVault(t)
 	valid := hashOf("certificate")
 	unprefixed := strings.Repeat("f", len(valid))
@@ -287,7 +287,7 @@ func TestTheAcceptanceRowShapeIsEnforced(t *testing.T) {
 func TestAnAcceptanceOfTheBoundIsStored(t *testing.T) {
 	t.Parallel()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, newTestDatabaseOnShared(t))
 	accepted := store.acceptedVault(t)
 	largest := bytes.Repeat([]byte{0x61}, account.MaxAcceptanceBytes)
 
@@ -341,7 +341,7 @@ func takeAcceptanceCount(
 func TestAnAcceptanceCountHoldsItsCapForItsLife(t *testing.T) {
 	t.Parallel()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, newTestDatabaseOnShared(t))
 	repo := postgres.NewAcceptanceRepo(store.worker)
 	accountID := newAccountID()
 

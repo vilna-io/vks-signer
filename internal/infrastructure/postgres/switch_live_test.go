@@ -46,10 +46,10 @@ type switchStore struct {
 	parent       *vault.Vault
 }
 
-func newSwitchStore(t *testing.T) *switchStore {
+func newSwitchStore(t *testing.T, testDB *testDatabase) *switchStore {
 	t.Helper()
 
-	store := newVersionStore(t)
+	store := newVersionStore(t, testDB)
 	owner := postgres.NewHandle(store.owner)
 
 	return &switchStore{
@@ -203,7 +203,7 @@ func (s *switchStore) storedAccount(t *testing.T, accountID ids.AccountID) *acco
 func TestANewHolderRowIsInsertedActiveBeforeItsCertificate(t *testing.T) {
 	t.Parallel()
 
-	store := newSwitchStore(t)
+	store := newSwitchStore(t, newTestDatabaseOnShared(t))
 
 	newHolder := func(t *testing.T, withCertificate bool) (*account.Account, error) {
 		t.Helper()
@@ -278,7 +278,7 @@ func TestANewHolderRowIsInsertedActiveBeforeItsCertificate(t *testing.T) {
 func TestTheSwitchRewritesOnlyTheRowItExpects(t *testing.T) {
 	t.Parallel()
 
-	store := newSwitchStore(t)
+	store := newSwitchStore(t, newTestDatabaseOnShared(t))
 
 	held := store.active(t)
 	stale := held.Clone()
@@ -474,7 +474,7 @@ func (s *switchStore) requireClosed(t *testing.T, value *transactiondomain.Trans
 func TestTransactionsOfOtherEpochsAreClosed(t *testing.T) {
 	t.Parallel()
 
-	store := newSwitchStore(t)
+	store := newSwitchStore(t, newTestDatabaseOnShared(t))
 	value := store.active(t)
 	store.unit(t, func(ctx context.Context) error { return store.stateAt(ctx, t, value.AccountID, 1) })
 
@@ -516,7 +516,7 @@ func TestTransactionsOfOtherEpochsAreClosed(t *testing.T) {
 func TestSigningRowsOfOtherEpochsWithAnEndedAttemptAreClosed(t *testing.T) {
 	t.Parallel()
 
-	store := newSwitchStore(t)
+	store := newSwitchStore(t, newTestDatabase(t))
 	moved := store.active(t)
 	other := store.active(t)
 
@@ -639,7 +639,7 @@ func statementOf(t *testing.T, file, name string) string {
 func TestTheRestartClosureReadsTheLiveAttempts(t *testing.T) {
 	t.Parallel()
 
-	store := newSwitchStore(t)
+	store := newSwitchStore(t, newTestDatabase(t))
 	moved := store.active(t)
 	ended := store.transaction(t, moved.AccountID, 0, transactiondomain.StateSigning, account.AttemptStateFailed)
 	live := store.transaction(t, moved.AccountID, 0, transactiondomain.StateSigning, account.AttemptStateRunning)
@@ -743,7 +743,7 @@ func (n planNode) walk(fn func(planNode)) {
 func TestTheSwitchClosuresReadOnlyTheOpenTransactions(t *testing.T) {
 	t.Parallel()
 
-	store := newSwitchStore(t)
+	store := newSwitchStore(t, newTestDatabase(t))
 	moved := store.active(t)
 	other := store.active(t)
 
@@ -854,7 +854,7 @@ func TestTheSwitchClosuresReadOnlyTheOpenTransactions(t *testing.T) {
 func TestTheSwitchConsumesOnlyTheShareItSealedAgain(t *testing.T) {
 	t.Parallel()
 
-	store := newTransferStore(t)
+	store := newTransferStore(t, newTestDatabaseOnShared(t))
 
 	shareOf := func(t *testing.T, label string, marker byte, detach bool) (transfer.Try, string) {
 		t.Helper()
@@ -913,7 +913,7 @@ func TestTheSwitchConsumesOnlyTheShareItSealedAgain(t *testing.T) {
 func TestTheSwitchsAccountLockLeavesKeyShareFree(t *testing.T) {
 	t.Parallel()
 
-	store := newSwitchStore(t)
+	store := newSwitchStore(t, newTestDatabase(t))
 	value := store.active(t)
 
 	signerID := uuid.Must(uuid.NewV7())
@@ -971,7 +971,7 @@ func TestTheSwitchsAccountLockLeavesKeyShareFree(t *testing.T) {
 		})
 	}()
 
-	pgtest.AwaitRowLockWaiters(t, store.testDB.shared, 2, 5*time.Second,
+	pgtest.AwaitRowLockWaiters(t, store.testDB.clone, 2, 5*time.Second,
 		"FOR UPDATE and FOR SHARE of the account row must wait for the switch's lock")
 
 	release()

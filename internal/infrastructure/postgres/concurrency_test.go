@@ -53,7 +53,7 @@ func TestImmutableCreates_ConcurrentTransactionsConvergeOrReject(t *testing.T) {
 
 			testDB := newTestDatabase(t)
 			fixture := testCase.prepare(t, postgres.NewHandle(testDB.owner))
-			barrier := pgtest.InstallInsertBarrier(t, testDB.shared, fixture.table)
+			barrier := pgtest.InstallInsertBarrier(t, testDB.clone, fixture.table)
 
 			sameResults := runConcurrentInsert(t, testDB, barrier, fixture.sameLeft, fixture.sameRight)
 			require.NoError(t, sameResults[0].err)
@@ -133,7 +133,7 @@ func runConcurrentInsert(
 ) [2]concurrentInsertResult {
 	t.Helper()
 
-	release := pgtest.HoldInsertBarrier(t, testDB.shared, barrier)
+	release := pgtest.HoldInsertBarrier(t, testDB.clone, barrier)
 
 	leftDB := newConcurrentDatabase(t, testDB)
 	rightDB := newConcurrentDatabase(t, testDB)
@@ -153,7 +153,7 @@ func runConcurrentInsert(
 	start(leftDB, left)
 	start(rightDB, right)
 
-	pgtest.AwaitBlockedWriters(t, testDB.shared, 2, 5*time.Second,
+	pgtest.AwaitBlockedWriters(t, testDB.clone, 2, 5*time.Second,
 		"both inserts must reach the deterministic pre-insert barrier")
 
 	release()
@@ -164,7 +164,7 @@ func runConcurrentInsert(
 func newConcurrentDatabase(t *testing.T, testDB *testDatabase) postgres.Handle {
 	t.Helper()
 
-	return postgres.NewHandle(testDB.shared.Conn(t, pgtest.Owner))
+	return postgres.NewHandle(testDB.clone.Conn(t, pgtest.Owner))
 }
 
 // repositoryTestSeededVault inserts one vault as a subject for the fixtures
