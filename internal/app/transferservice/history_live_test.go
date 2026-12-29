@@ -63,20 +63,27 @@ func chains(derived *atomic.Int32) chain.Set {
 }
 
 // shape is how the vaults and accounts a test stores are made: the first
-// version of a vault, and the certificate of an account made on it.
+// version of a vault, and the certificate of an account made on it, both as
+// the built certified node of the same backuptest.Shape makes them.
 type shape struct {
 	first   func(pgtest.Setup, []backuptest.Party, accessrule.Rule) artifacts.VaultManifest
 	certify func(pgtest.Setup, []backuptest.Party, artifacts.VaultManifest, chain.Set) backuptest.Account
+	built   backuptest.Shape
 }
 
 // currentShape is the shape the product makes a new vault and account in.
 func currentShape() shape {
-	return shape{first: backuptest.FirstVersionV2, certify: backuptest.CertifiedAccount}
+	return builtShape(backuptest.ShapeCurrent)
 }
 
 // earlierShape is the shape an earlier build made them in.
 func earlierShape() shape {
-	return shape{first: backuptest.FirstVersion, certify: backuptest.CertifiedAccountV1}
+	return builtShape(backuptest.ShapeEarlier)
+}
+
+// builtShape is the shape built names, its builders taken from it.
+func builtShape(built backuptest.Shape) shape {
+	return shape{first: built.FirstVersion, certify: built.Certify, built: built}
 }
 
 // node is one signer's database and the parties around it: self is the
@@ -91,10 +98,14 @@ type node struct {
 	derived  *atomic.Int32
 }
 
+// partiesOfNode is how many parties there are around a node, the node
+// among them.
+const partiesOfNode = 5
+
 func newNode(t *testing.T, made shape) *node {
 	t.Helper()
 
-	return newNodeOf(t, made, 5)
+	return newNodeOf(t, made, partiesOfNode)
 }
 
 // newNodeOf is newNode among parties parties, the node itself included.
@@ -102,9 +113,16 @@ func newNodeOf(t *testing.T, made shape, parties int) *node {
 	t.Helper()
 
 	all := backuptest.NewParties(t, parties)
-	self := all[1]
 
-	database := pgtest.Clone(t)
+	return nodeOn(t, pgtest.Clone(t), all, all[1], made)
+}
+
+// nodeOn is the node self over database, among all, whose vaults and
+// accounts are made in made.
+func nodeOn(
+	t *testing.T, database *pgtest.Database, all []backuptest.Party, self backuptest.Party, made shape,
+) *node {
+	t.Helper()
 
 	pool := database.Pool(t, pgtest.Worker, 4)
 
@@ -172,6 +190,22 @@ func (nd *node) joined(t *testing.T) vaultOfOthers {
 	backuptest.StoreFinalSuccessor(t, nd.database, nd.self, made.joining)
 
 	return made
+}
+
+// joinedNode is a node that holds one vault of others it joined as a
+// newcomer, the account made in made before it joined, as joined stores
+// it: the certified node built once per test binary, reopened for t.
+func joinedNode(t *testing.T, made shape) (*node, vaultOfOthers) {
+	t.Helper()
+
+	certified := backuptest.CertifiedNode(t, backuptest.NodeVariant{
+		Parties: partiesOfNode, Shape: made.built, Seat: backuptest.SeatNewcomer,
+	})
+	live := nodeOn(t, certified.Database, certified.Parties, certified.Self, made)
+
+	return live, vaultOfOthers{
+		holders: certified.Holders, first: certified.First, account: certified.Account, joining: *certified.Joining,
+	}
 }
 
 func (nd *node) markRestored(t *testing.T, vaultID ids.VaultID) {
@@ -313,8 +347,7 @@ func TestALayoutOneCertificateOfAnEarlierBuildIsKeptAsHistory(t *testing.T) {
 func aFinalCertificateIsKeptAsHistory(t *testing.T, made shape) {
 	t.Helper()
 
-	live := newNode(t, made)
-	vaultMade := live.joined(t)
+	live, vaultMade := joinedNode(t, made)
 	certificate := vaultMade.account.Certificate
 
 	require.Equal(t, transfer.RecordedStored,
@@ -343,8 +376,7 @@ func aFinalCertificateIsKeptAsHistory(t *testing.T, made shape) {
 func TestARepeatedCertificateChangesNothing(t *testing.T) {
 	t.Parallel()
 
-	live := newNode(t, currentShape())
-	vaultMade := live.joined(t)
+	live, vaultMade := joinedNode(t, currentShape())
 	histories := live.histories(t)
 	frame := frameOf(vaultMade.account.Certificate)
 
@@ -417,107 +449,109 @@ func TestHistoryRefusesWhatTheNodeCannotAnchor(t *testing.T) {
 
 	for _, tc := range []struct {
 		name string
-		// prepare stores the node's state and returns the account id and
-		// the frame the hub sends.
-		prepare func(t *testing.T, live *node) (ids.AccountID, pairing.CertificateFrame)
+		// prepare makes the node and its state and returns the account id
+		// and the frame the hub sends.
+		prepare func(t *testing.T) (*node, ids.AccountID, pairing.CertificateFrame)
 	}{
 		{
 			name: "a draft without acceptances",
-			prepare: func(t *testing.T, live *node) (ids.AccountID, pairing.CertificateFrame) {
+			prepare: func(t *testing.T) (*node, ids.AccountID, pairing.CertificateFrame) {
 				t.Helper()
 
-				made := live.joined(t)
+				live, made := joinedNode(t, currentShape())
 				frame := frameOf(made.account.Certificate)
 				frame.Acceptances = nil
 
-				return made.account.ID, frame
+				return live, made.account.ID, frame
 			},
 		},
 		{
 			name: "one acceptance missing",
-			prepare: func(t *testing.T, live *node) (ids.AccountID, pairing.CertificateFrame) {
+			prepare: func(t *testing.T) (*node, ids.AccountID, pairing.CertificateFrame) {
 				t.Helper()
 
-				made := live.joined(t)
+				live, made := joinedNode(t, currentShape())
 				frame := frameOf(made.account.Certificate)
 				frame.Acceptances = frame.Acceptances[1:]
 
-				return made.account.ID, frame
+				return live, made.account.ID, frame
 			},
 		},
 		{
 			name: "an account other than the frame's",
-			prepare: func(t *testing.T, live *node) (ids.AccountID, pairing.CertificateFrame) {
+			prepare: func(t *testing.T) (*node, ids.AccountID, pairing.CertificateFrame) {
 				t.Helper()
 
-				made := live.joined(t)
+				live, made := joinedNode(t, currentShape())
 
-				return ids.AccountID(uuid.Must(uuid.NewV7())), frameOf(made.account.Certificate)
+				return live, ids.AccountID(uuid.Must(uuid.NewV7())), frameOf(made.account.Certificate)
 			},
 		},
 		{
 			name: "a version the node withdrew",
-			prepare: func(t *testing.T, live *node) (ids.AccountID, pairing.CertificateFrame) {
+			prepare: func(t *testing.T) (*node, ids.AccountID, pairing.CertificateFrame) {
 				t.Helper()
 
+				live := newNode(t, currentShape())
 				made := live.joined(t)
 				sibling, account := live.sibling(t, made)
 				live.storeOffChain(t, sibling, vault.VersionStatusWithdrawn)
 
-				return account.ID, frameOf(account.Certificate)
+				return live, account.ID, frameOf(account.Certificate)
 			},
 		},
 		{
 			name: "a version at a depth the node's chain passed",
-			prepare: func(t *testing.T, live *node) (ids.AccountID, pairing.CertificateFrame) {
+			prepare: func(t *testing.T) (*node, ids.AccountID, pairing.CertificateFrame) {
 				t.Helper()
 
+				live := newNode(t, currentShape())
 				made := live.joined(t)
 				sibling, account := live.sibling(t, made)
 				live.storeOffChain(t, sibling, vault.VersionStatusPending)
 
-				return account.ID, frameOf(account.Certificate)
+				return live, account.ID, frameOf(account.Certificate)
 			},
 		},
 		{
 			name: "a node that gave its seat up",
-			prepare: func(t *testing.T, live *node) (ids.AccountID, pairing.CertificateFrame) {
+			prepare: func(t *testing.T) (*node, ids.AccountID, pairing.CertificateFrame) {
 				t.Helper()
 
-				made := live.joined(t)
+				live, made := joinedNode(t, currentShape())
 				removing := backuptest.Successor(t, made.joining.Manifest, made.holders[:2], live.others[3], live.self.ID)
 				backuptest.GiveUpSeat(t, live.database, live.self, removing)
 
-				return made.account.ID, frameOf(made.account.Certificate)
+				return live, made.account.ID, frameOf(made.account.Certificate)
 			},
 		},
 		{
 			name: "a vault restored from a backup",
-			prepare: func(t *testing.T, live *node) (ids.AccountID, pairing.CertificateFrame) {
+			prepare: func(t *testing.T) (*node, ids.AccountID, pairing.CertificateFrame) {
 				t.Helper()
 
-				made := live.joined(t)
+				live, made := joinedNode(t, currentShape())
 				live.markRestored(t, ids.VaultID(made.first.VaultID))
 
-				return made.account.ID, frameOf(made.account.Certificate)
+				return live, made.account.ID, frameOf(made.account.Certificate)
 			},
 		},
 		{
 			name: "a vault the node holds no row of",
-			prepare: func(t *testing.T, live *node) (ids.AccountID, pairing.CertificateFrame) {
+			prepare: func(t *testing.T) (*node, ids.AccountID, pairing.CertificateFrame) {
 				t.Helper()
 
+				live := newNode(t, currentShape())
 				made := live.vaultOfOthers(t)
 
-				return made.account.ID, frameOf(made.account.Certificate)
+				return live, made.account.ID, frameOf(made.account.Certificate)
 			},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			live := newNode(t, currentShape())
-			accountID, frame := tc.prepare(t, live)
+			live, accountID, frame := tc.prepare(t)
 
 			require.Equal(t, transfer.RecordedRefused, record(t, live.histories(t), accountID, frame))
 			require.Empty(t, live.rows(t))
@@ -595,8 +629,7 @@ func TestTheVaultIsJudgedAgainUnderItsLock(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			live := newNode(t, currentShape())
-			made := live.joined(t)
+			live, made := joinedNode(t, currentShape())
 			locker := &watchedLocker{
 				VaultLocker: postgres.NewVaultRepo(live.worker), once: sync.Once{}, before: tc.change(t, live, made),
 			}
@@ -614,8 +647,7 @@ func TestTheVaultIsJudgedAgainUnderItsLock(t *testing.T) {
 func TestADifferentCertificateOfAStoredEpochKeepsTheFirstRow(t *testing.T) {
 	t.Parallel()
 
-	live := newNode(t, currentShape())
-	made := live.joined(t)
+	live, made := joinedNode(t, currentShape())
 	vaultID := ids.VaultID(made.first.VaultID)
 
 	// The row a first certificate of the epoch left, standing in as a
@@ -717,8 +749,7 @@ func acceptedAgain(
 func TestARedeliveredCertificateWritesNoSecondRow(t *testing.T) {
 	t.Parallel()
 
-	live := newNode(t, currentShape())
-	made := live.joined(t)
+	live, made := joinedNode(t, currentShape())
 	histories := live.histories(t)
 
 	require.Equal(t, transfer.RecordedStored,
@@ -765,8 +796,7 @@ func historyOf(later backuptest.Account, version artifacts.VaultManifest) transf
 func TestARepeatIsFoundByItsHashAtAnyEpoch(t *testing.T) {
 	t.Parallel()
 
-	live := newNode(t, currentShape())
-	made := live.joined(t)
+	live, made := joinedNode(t, currentShape())
 	histories := live.histories(t)
 	frame := frameOf(made.account.Certificate)
 
@@ -827,8 +857,7 @@ func TestTheBaseIsTheStateTheNodeWouldTake(t *testing.T) {
 func TestAnAccountRowAppearingMeanwhileStoresItsHistory(t *testing.T) {
 	t.Parallel()
 
-	live := newNode(t, currentShape())
-	made := live.joined(t)
+	live, made := joinedNode(t, currentShape())
 	locker := &watchedLocker{
 		VaultLocker: postgres.NewVaultRepo(live.worker), once: sync.Once{},
 		before: func() {

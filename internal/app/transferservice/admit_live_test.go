@@ -143,8 +143,7 @@ func (w world) vaultID() ids.VaultID { return ids.VaultID(w.first.VaultID) }
 func newHolderWorld(t *testing.T) world {
 	t.Helper()
 
-	live := newNode(t, currentShape())
-	made := live.joined(t)
+	live, made := joinedNode(t, currentShape())
 	require.Equal(t, transfer.RecordedStored,
 		record(t, live.histories(t), made.account.ID, frameOf(made.account.Certificate)))
 	live.settle(t, generousLimit)
@@ -154,15 +153,17 @@ func newHolderWorld(t *testing.T) world {
 
 // keptHolderWorld is a node that holds a seat in a vault's first version
 // and the account made on it, active: the successor gives another holder's
-// seat to a newcomer and is the target.
+// seat to a newcomer and is the target. The node, the vault and the account
+// are the certified holder node built once per test binary, reopened for t;
+// the successor is the test's own.
 func keptHolderWorld(t *testing.T) world {
 	t.Helper()
 
-	live := newNode(t, currentShape())
-	holders := live.all[:3]
-	first := live.shape.first(t, holders, backuptest.AnyTwo(holders))
-	made := live.shape.certify(t, holders, first, chains(new(atomic.Int32)))
-	backuptest.StoreNode(t, live.database, live.self, first, &made)
+	certified := backuptest.CertifiedNode(t, backuptest.NodeVariant{
+		Parties: partiesOfNode, Shape: backuptest.ShapeCurrent, Seat: backuptest.SeatHolder,
+	})
+	live := nodeOn(t, certified.Database, certified.Parties, certified.Self, currentShape())
+	holders, first, made := certified.Holders, certified.First, certified.Account
 
 	successor := backuptest.Successor(t, first, []backuptest.Party{holders[1], holders[2]}, live.all[3], holders[0].ID)
 	backuptest.StoreFinalSuccessor(t, live.database, live.self, successor)
@@ -508,8 +509,7 @@ func TestAManifestBeforeItsBaseOrItsVersionCostsNothing(t *testing.T) {
 	t.Run("before the base's certificate", func(t *testing.T) {
 		t.Parallel()
 
-		live := newNode(t, currentShape())
-		made := live.joined(t)
+		live, made := joinedNode(t, currentShape())
 		live.settle(t, generousLimit)
 		transfers := live.transfers(t)
 		manifest := transferManifest(made.account.Manifest, made.joining.Manifest, 1)
@@ -866,8 +866,7 @@ func refusalCases() []refusalCase {
 			prepare: func(t *testing.T) scenario {
 				t.Helper()
 
-				live := newNode(t, currentShape())
-				made := live.joined(t)
+				live, made := joinedNode(t, currentShape())
 				require.Equal(t, transfer.RecordedStored,
 					record(t, live.histories(t), made.account.ID, frameOf(made.account.Certificate)))
 

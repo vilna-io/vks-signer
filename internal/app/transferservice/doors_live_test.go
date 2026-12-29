@@ -50,8 +50,7 @@ func doorCases() []doorCase {
 			prepare: func(t *testing.T) scenario {
 				t.Helper()
 
-				live := newNode(t, currentShape())
-				made := live.joined(t)
+				live, made := joinedNode(t, currentShape())
 				live.settle(t, generousLimit)
 
 				return scenario{
