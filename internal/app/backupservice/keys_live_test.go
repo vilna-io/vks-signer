@@ -36,6 +36,8 @@ const raceWait = 30 * time.Second
 func TestAKeyIsIssuedOnceForAVaultWithAFinalVersionAndASeat(t *testing.T) {
 	t.Parallel()
 
+	pgtest.RealPath(t)
+
 	for name, made := range map[string]shape{
 		"a first version that names seats": currentShape(),
 		"a first-layout first version":     earlierShape(),
@@ -102,6 +104,8 @@ func issuesOnce(t *testing.T, live *node) {
 func TestTheServiceRefusesEveryVaultWithoutTheConditions(t *testing.T) {
 	t.Parallel()
 
+	pgtest.RealPath(t)
+
 	live := newNode(t)
 
 	held := live.joined(t)
@@ -147,6 +151,8 @@ func TestTheServiceRefusesEveryVaultWithoutTheConditions(t *testing.T) {
 func TestAVaultThatChangesBeforeTheUnitIsRefusedUnderTheLock(t *testing.T) {
 	t.Parallel()
 
+	pgtest.RealPath(t)
+
 	live := newNode(t)
 	restored := live.joined(t)
 	leaving := live.joined(t)
@@ -178,6 +184,8 @@ func TestAVaultThatChangesBeforeTheUnitIsRefusedUnderTheLock(t *testing.T) {
 func TestAKeyIsIssuedForAFirstVersionThatNeverBecomesActive(t *testing.T) {
 	t.Parallel()
 
+	pgtest.RealPath(t)
+
 	live := newNode(t)
 	vaultID := live.firstVersion(t, backuptest.StoreAccepted)
 	keys := live.keys(t)
@@ -199,6 +207,8 @@ func TestAKeyIsIssuedForAFirstVersionThatNeverBecomesActive(t *testing.T) {
 // restored from a backup.
 func TestNewestSkipsRestoredAndReplacedVaults(t *testing.T) {
 	t.Parallel()
+
+	pgtest.RealPath(t)
 
 	live := newNode(t)
 	kept := live.joined(t)
@@ -226,6 +236,8 @@ func TestNewestSkipsRestoredAndReplacedVaults(t *testing.T) {
 // the service holds a unit or a consistent read open.
 func TestIssuingSignsAndSealsOutsideTheUnit(t *testing.T) {
 	t.Parallel()
+
+	pgtest.RealPath(t)
 
 	live := newNode(t)
 	live.joined(t)
@@ -260,6 +272,8 @@ func TestIssuingSignsAndSealsOutsideTheUnit(t *testing.T) {
 // is written.
 func TestTwoPassesRacingIssueOneKey(t *testing.T) {
 	t.Parallel()
+
+	pgtest.RealPath(t)
 
 	live := newNode(t)
 	vaultID := ids.VaultID(live.joined(t).Manifest.VaultID)
@@ -310,6 +324,8 @@ func TestTwoPassesRacingIssueOneKey(t *testing.T) {
 func TestAPassIssuesAtMostItsLimit(t *testing.T) {
 	t.Parallel()
 
+	pgtest.RealPath(t)
+
 	live := newNode(t)
 
 	for range 20 {
@@ -336,6 +352,8 @@ func TestAPassIssuesAtMostItsLimit(t *testing.T) {
 // short page sends the next pass back to the first vault.
 func TestAPassHandlesAtMostItsLimitOfVaults(t *testing.T) {
 	t.Parallel()
+
+	pgtest.RealPath(t)
 
 	const vaults = 2*backup.KeyPassBatch + 3
 
@@ -407,6 +425,8 @@ func TestAPassHandlesAtMostItsLimitOfVaults(t *testing.T) {
 func TestNewestSkipsAVaultItCannotRead(t *testing.T) {
 	t.Parallel()
 
+	pgtest.RealPath(t)
+
 	live := newNode(t)
 	vaultIDs := live.keyedVaults(t, 4)
 	keyRow, memoryRow := vaultIDs[0], vaultIDs[2]
@@ -433,6 +453,8 @@ func TestNewestSkipsAVaultItCannotRead(t *testing.T) {
 // no key, and no later vault is read.
 func TestNewestStopsOnAFailureThatIsNotOneVaults(t *testing.T) {
 	t.Parallel()
+
+	pgtest.RealPath(t)
 
 	live := newNode(t)
 	vaultIDs := live.keyedVaults(t, 3)
@@ -503,6 +525,8 @@ func vaultsOf(keys []backup.OwnKey) []ids.VaultID {
 // zeroed before the announcement is signed.
 func TestTheRecoveryPrivateKeyIsZeroedOnEveryPath(t *testing.T) {
 	t.Parallel()
+
+	pgtest.RealPath(t)
 
 	live := newNode(t)
 	live.joined(t)

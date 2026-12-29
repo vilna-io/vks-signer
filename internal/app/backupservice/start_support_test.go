@@ -168,25 +168,26 @@ func newWorld(t *testing.T) *world {
 }
 
 // newWorldIn is newWorld's node with the vault and the account made in
-// made.
+// made. The parties, the vault and the account come from the certified
+// node built once per test binary; the node's recovery key and the other
+// holders' announcements are the test's own.
 func newWorldIn(t *testing.T, made shape) *world {
 	t.Helper()
 
-	base := newNodeIn(t, made)
-	holders := base.all[:3]
-	first := made.first(t, holders, backuptest.AnyTwo(holders))
-	certified := made.certify(t, holders, first, chains())
-
-	backuptest.StoreNode(t, base.database, base.self, first, &certified)
+	certified := backuptest.CertifiedNode(t, backuptest.NodeVariant{
+		Parties: partiesOfNode, Shape: made.built, Seat: backuptest.SeatHolder,
+	})
+	base := nodeOn(t, certified.Database, certified.Parties, certified.Self, made)
 
 	built := &world{
-		node: base, clock: newClock(), first: first, account: certified, vaultID: ids.VaultID(first.VaultID),
-		current: first, members: slices.Clone(holders), announced: map[ids.SignerID]pairing.SignedArtifact{},
+		node: base, clock: newClock(), first: certified.First, account: certified.Account,
+		vaultID: ids.VaultID(certified.First.VaultID), current: certified.First,
+		members: slices.Clone(certified.Holders), announced: map[ids.SignerID]pairing.SignedArtifact{},
 	}
 
 	built.own = built.issueOwnKey(t)
 
-	for _, party := range holders {
+	for _, party := range certified.Holders {
 		if party.ID != base.self.ID {
 			built.announced[party.ID] = built.announce(t, party, built.vaultID, 1,
 				backuptest.RecoveryPublicKey(t, party))
@@ -207,23 +208,23 @@ func newNewcomerWorld(t *testing.T) *world {
 }
 
 // newNewcomerWorldIn is newNewcomerWorld's node with the vault and the
-// account made in made.
+// account made in made, from the certified node built once per test binary
+// as newWorldIn's is.
 func newNewcomerWorldIn(t *testing.T, made shape) *world {
 	t.Helper()
 
-	base := newNodeIn(t, made)
-	holders := base.others[:3]
-	first := made.first(t, holders, backuptest.AnyTwo(holders))
-	certified := made.certify(t, holders, first, chains())
-	entry := backuptest.Successor(t, first, holders[:2], base.self, holders[2].ID)
-
-	backuptest.StoreFinalSuccessor(t, base.database, base.self, entry)
+	certified := backuptest.CertifiedNode(t, backuptest.NodeVariant{
+		Parties: partiesOfNode, Shape: made.built, Seat: backuptest.SeatNewcomer,
+	})
+	base := nodeOn(t, certified.Database, certified.Parties, certified.Self, made)
+	holders := certified.Holders
 
 	built := &world{
-		node: base, clock: newClock(), first: first, account: certified, vaultID: ids.VaultID(first.VaultID),
-		current: entry.Manifest, members: []backuptest.Party{holders[0], holders[1], base.self},
+		node: base, clock: newClock(), first: certified.First, account: certified.Account,
+		vaultID: ids.VaultID(certified.First.VaultID), current: certified.Joining.Manifest,
+		members:     []backuptest.Party{holders[0], holders[1], base.self},
 		announced:   map[ids.SignerID]pairing.SignedArtifact{},
-		certificate: certificateFrame(certified.Certificate),
+		certificate: certificateFrame(certified.Account.Certificate),
 	}
 
 	built.own = built.issueOwnKey(t)

@@ -21,6 +21,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 	"github.com/vilna-io/vks-signer/internal/testutil/backuptest"
+	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
 )
 
 // An inventory names the copies the node holds of the asked account in the
@@ -130,6 +131,8 @@ func TestANonMemberGetsNoInventory(t *testing.T) {
 // there either: copies are stored only under a vault's final version.)
 func TestANodeWithOnlyAPendingVersionGetsNoInventory(t *testing.T) {
 	t.Parallel()
+
+	pgtest.RealPath(t)
 
 	live := newNode(t)
 

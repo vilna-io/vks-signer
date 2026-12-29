@@ -41,29 +41,31 @@ import (
 func chains() chain.Set { return chain.Set{protocol.FamilyEVM: evm.Family{}} }
 
 // shape is how the vaults and accounts a test stores are made: the first
-// version of a vault, and the certificate of an account made on it.
+// version of a vault, and the certificate of an account made on it. built
+// names the same shape among the certified nodes built once per binary.
 type shape struct {
 	first   func(pgtest.Setup, []backuptest.Party, accessrule.Rule) artifacts.VaultManifest
 	certify func(pgtest.Setup, []backuptest.Party, artifacts.VaultManifest, chain.Set) backuptest.Account
+	built   backuptest.Shape
 }
 
 // currentShape is the shape the product makes a new vault and a new account
 // in: a first version that names seats, a certificate of the second layout.
 func currentShape() shape {
-	return shape{first: backuptest.FirstVersionV2, certify: backuptest.CertifiedAccount}
+	return shape{first: backuptest.FirstVersionV2, certify: backuptest.CertifiedAccount, built: backuptest.ShapeCurrent}
 }
 
 // earlierShape is the shape an earlier build made them in: a first-layout
 // first version, a certificate of the first layout.
 func earlierShape() shape {
-	return shape{first: backuptest.FirstVersion, certify: backuptest.CertifiedAccountV1}
+	return shape{first: backuptest.FirstVersion, certify: backuptest.CertifiedAccountV1, built: backuptest.ShapeEarlier}
 }
 
 // mixedShape is an account this build certifies in a vault an earlier
 // build made: a first-layout first version, a certificate of the second
 // layout.
 func mixedShape() shape {
-	return shape{first: backuptest.FirstVersion, certify: backuptest.CertifiedAccount}
+	return shape{first: backuptest.FirstVersion, certify: backuptest.CertifiedAccount, built: backuptest.ShapeMixed}
 }
 
 // node is one signer's database and the parties around it: self is the
@@ -87,14 +89,26 @@ func newNode(t *testing.T) *node {
 	return newNodeIn(t, currentShape())
 }
 
+// partiesOfNode is how many parties there are around a node, the node
+// among them.
+const partiesOfNode = 5
+
 // newNodeIn is a node whose vaults and accounts are made in made.
 func newNodeIn(t *testing.T, made shape) *node {
 	t.Helper()
 
-	all := backuptest.NewParties(t, 5)
-	self := all[1]
+	all := backuptest.NewParties(t, partiesOfNode)
 
-	database := pgtest.Clone(t)
+	return nodeOn(t, pgtest.Clone(t), all, all[1], made)
+}
+
+// nodeOn is the node self over database, among all, whose vaults and
+// accounts are made in made.
+func nodeOn(
+	t *testing.T, database *pgtest.Database, all []backuptest.Party, self backuptest.Party, made shape,
+) *node {
+	t.Helper()
+
 	owner := postgres.NewHandle(database.Pool(t, pgtest.Owner, 3))
 
 	pool := database.Pool(t, pgtest.Worker, 4)
