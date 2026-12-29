@@ -9,6 +9,7 @@ import (
 	"github.com/vilna-io/vks-core/artifacts"
 
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
+	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
 )
 
 // A kept holder is no newcomer: without its node stored it is refused with
@@ -84,7 +85,7 @@ func aReplacedNodeTakesNoLaterVersion(t *testing.T, firstVersion firstVersionBui
 
 // firstVersionBuilder makes a vault's first version for the parties under
 // the rule.
-type firstVersionBuilder func(*testing.T, []Party, accessrule.Rule) artifacts.VaultManifest
+type firstVersionBuilder func(pgtest.Setup, []Party, accessrule.Rule) artifacts.VaultManifest
 
 // forEachFirstVersion runs check once for a first version of either
 // layout: one of the first layout and a created one that names seats.

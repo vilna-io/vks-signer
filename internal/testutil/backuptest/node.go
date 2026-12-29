@@ -138,11 +138,11 @@ type made struct {
 func madeIn(shape Shape) (made, bool) {
 	switch shape {
 	case ShapeCurrent:
-		return made{first: makeFirstVersionV2, certify: certify}, true
+		return made{first: FirstVersionV2, certify: CertifiedAccount}, true
 	case ShapeEarlier:
-		return made{first: makeFirstVersion, certify: certifyV1}, true
+		return made{first: FirstVersion, certify: CertifiedAccountV1}, true
 	case ShapeMixed:
-		return made{first: makeFirstVersion, certify: certify}, true
+		return made{first: FirstVersion, certify: CertifiedAccount}, true
 	default:
 		return made{first: nil, certify: nil}, false
 	}

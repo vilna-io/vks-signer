@@ -43,8 +43,8 @@ func chains() chain.Set { return chain.Set{protocol.FamilyEVM: evm.Family{}} }
 // shape is how the vaults and accounts a test stores are made: the first
 // version of a vault, and the certificate of an account made on it.
 type shape struct {
-	first   func(*testing.T, []backuptest.Party, accessrule.Rule) artifacts.VaultManifest
-	certify func(*testing.T, []backuptest.Party, artifacts.VaultManifest, chain.Set) backuptest.Account
+	first   func(pgtest.Setup, []backuptest.Party, accessrule.Rule) artifacts.VaultManifest
+	certify func(pgtest.Setup, []backuptest.Party, artifacts.VaultManifest, chain.Set) backuptest.Account
 }
 
 // currentShape is the shape the product makes a new vault and a new account

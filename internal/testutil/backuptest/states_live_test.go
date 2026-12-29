@@ -273,7 +273,7 @@ func readNodeIdentity(t *testing.T, database *pgtest.Database, self ids.SignerID
 
 // firstVersionBuilder makes a vault's first version for the parties under
 // the rule.
-type firstVersionBuilder func(*testing.T, []backuptest.Party, accessrule.Rule) artifacts.VaultManifest
+type firstVersionBuilder func(pgtest.Setup, []backuptest.Party, accessrule.Rule) artifacts.VaultManifest
 
 // forEachFirstVersion runs check once for a first version of either
 // layout: one of the first layout and a created one that names seats.

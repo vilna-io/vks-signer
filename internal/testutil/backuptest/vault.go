@@ -1,7 +1,6 @@
 package backuptest
 
 import (
-	"testing"
 	"time"
 
 	"github.com/google/uuid"
@@ -35,14 +34,7 @@ const (
 //	accessrule.Rule{Optional: []accessrule.SignerID{a, b, c}, Threshold: anyTwo}
 //
 // The parties must be sorted by signer id, as NewParties returns them.
-func FirstVersion(t *testing.T, parties []Party, rule accessrule.Rule) artifacts.VaultManifest {
-	t.Helper()
-
-	return makeFirstVersion(t, parties, rule)
-}
-
-// makeFirstVersion is FirstVersion for any Setup, a build's included.
-func makeFirstVersion(t pgtest.Setup, parties []Party, rule accessrule.Rule) artifacts.VaultManifest {
+func FirstVersion(t pgtest.Setup, parties []Party, rule accessrule.Rule) artifacts.VaultManifest {
 	t.Helper()
 
 	instant := now(t)
@@ -81,14 +73,7 @@ func makeFirstVersion(t pgtest.Setup, parties []Party, rule accessrule.Rule) art
 // lineage that verifies.
 //
 // The parties must be sorted by signer id, as NewParties returns them.
-func FirstVersionV2(t *testing.T, parties []Party, rule accessrule.Rule) artifacts.VaultManifest {
-	t.Helper()
-
-	return makeFirstVersionV2(t, parties, rule)
-}
-
-// makeFirstVersionV2 is FirstVersionV2 for any Setup, a build's included.
-func makeFirstVersionV2(t pgtest.Setup, parties []Party, rule accessrule.Rule) artifacts.VaultManifest {
+func FirstVersionV2(t pgtest.Setup, parties []Party, rule accessrule.Rule) artifacts.VaultManifest {
 	t.Helper()
 
 	instant := now(t)

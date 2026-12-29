@@ -1283,8 +1283,8 @@ func TestAnInvitationCoversAccountsKnownOnlyFromConfirmedRounds(t *testing.T) {
 	t.Parallel()
 
 	for name, made := range map[string]struct {
-		first   func(*testing.T, []backuptest.Party, accessrule.Rule) artifacts.VaultManifest
-		certify func(*testing.T, []backuptest.Party, artifacts.VaultManifest, chain.Set) backuptest.Account
+		first   func(pgtest.Setup, []backuptest.Party, accessrule.Rule) artifacts.VaultManifest
+		certify func(pgtest.Setup, []backuptest.Party, artifacts.VaultManifest, chain.Set) backuptest.Account
 	}{
 		"a second-layout certificate": {backuptest.FirstVersionV2, backuptest.CertifiedAccount},
 		"a first-layout certificate":  {backuptest.FirstVersion, backuptest.CertifiedAccountV1},
@@ -1299,8 +1299,8 @@ func TestAnInvitationCoversAccountsKnownOnlyFromConfirmedRounds(t *testing.T) {
 
 func accountsKnownOnlyFromConfirmedRounds(
 	t *testing.T,
-	makeFirst func(*testing.T, []backuptest.Party, accessrule.Rule) artifacts.VaultManifest,
-	certify func(*testing.T, []backuptest.Party, artifacts.VaultManifest, chain.Set) backuptest.Account,
+	makeFirst func(pgtest.Setup, []backuptest.Party, accessrule.Rule) artifacts.VaultManifest,
+	certify func(pgtest.Setup, []backuptest.Party, artifacts.VaultManifest, chain.Set) backuptest.Account,
 ) {
 	t.Helper()
 
@@ -1337,8 +1337,8 @@ type knownFromRounds struct {
 
 func newKnownFromRounds(
 	t *testing.T,
-	makeFirst func(*testing.T, []backuptest.Party, accessrule.Rule) artifacts.VaultManifest,
-	certify func(*testing.T, []backuptest.Party, artifacts.VaultManifest, chain.Set) backuptest.Account,
+	makeFirst func(pgtest.Setup, []backuptest.Party, accessrule.Rule) artifacts.VaultManifest,
+	certify func(pgtest.Setup, []backuptest.Party, artifacts.VaultManifest, chain.Set) backuptest.Account,
 ) *knownFromRounds {
 	t.Helper()
 

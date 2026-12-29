@@ -66,15 +66,6 @@ type Account struct {
 // its own local view, and artifact.VerifyFinalCertificate for any node that
 // verified version.
 func CertifiedAccountV1(
-	t *testing.T, parties []Party, version artifacts.VaultManifest, chains chain.Set,
-) Account {
-	t.Helper()
-
-	return certifyV1(t, parties, version, chains)
-}
-
-// certifyV1 is CertifiedAccountV1 for any Setup, a build's included.
-func certifyV1(
 	t pgtest.Setup, parties []Party, version artifacts.VaultManifest, chains chain.Set,
 ) Account {
 	t.Helper()
@@ -163,15 +154,6 @@ func certifyV1(
 // included, and artifact.VerifyFinalCertificate for a node whose chain is
 // the lineage or continues it.
 func CertifiedAccount(
-	t *testing.T, parties []Party, version artifacts.VaultManifest, chains chain.Set,
-) Account {
-	t.Helper()
-
-	return certifiedAt(t, parties, version, chains, 0, "")
-}
-
-// certify is CertifiedAccount for any Setup, a build's included.
-func certify(
 	t pgtest.Setup, parties []Party, version artifacts.VaultManifest, chains chain.Set,
 ) Account {
 	t.Helper()
@@ -198,9 +180,9 @@ func ContinuingAccount(
 	return certifiedAt(t, parties, version, chains, keyEpoch, previous)
 }
 
-// certifiedAt is CertifiedAccount at keyEpoch, naming previous, for any
-// Setup, a build's included: the account's first certificate at key epoch 0
-// with no previous certificate, or a later one.
+// certifiedAt is CertifiedAccount at keyEpoch, naming previous: the
+// account's first certificate at key epoch 0 with no previous certificate,
+// or a later one.
 func certifiedAt(
 	t pgtest.Setup, parties []Party, version artifacts.VaultManifest, chains chain.Set,
 	keyEpoch uint64, previous string,
