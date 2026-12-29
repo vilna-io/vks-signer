@@ -94,7 +94,7 @@ func TestTwoUnitsTakingTheVaultRowLockSerialise(t *testing.T) {
 	select {
 	case blocked = <-secondBackend:
 	case err := <-waiting:
-		require.Failf(t, "the second unit ended before it asked for the lock", "result: %v", err)
+		require.Failf(t, "the second unit ended without being blocked by the first", "result: %v", err)
 	case <-time.After(5 * time.Second):
 		require.Fail(t, "the second unit never started")
 	}

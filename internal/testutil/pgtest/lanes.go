@@ -250,8 +250,8 @@ func (l *lanes) admit(t, owner *testing.T, need amounts) (*claim, string) {
 // It looks at every parallel test among the asker and its ancestors and at
 // the lane of that test's parent, so it sees a holder of that lane that is not
 // an ancestor, such as a sibling started by Run from another goroutine. When
-// that lane is the one of the sequential tests, the holder broke the rule
-// about creating databases after t.Parallel(), and the refusal says so.
+// that lane is the one of the sequential tests, the refusal names both rules
+// the holder may have broken.
 func (l *lanes) parallelUnderHolder(asker treeNode) string {
 	for test := asker; ; {
 		parent, ok := test.parent()
@@ -271,13 +271,14 @@ func (l *lanes) parallelUnderHolder(asker treeNode) string {
 }
 
 // holderRefusal words the refusal of a parallel test under a holder: as the
-// rule about creating databases after t.Parallel() when the holder is a test of
-// the sequential phase, as the rule about subtests when it is a parallel test.
+// two rules a test of the sequential phase can break while it holds, which
+// the lane cannot tell apart, or as the rule about subtests when the holder is
+// a parallel test.
 func holderRefusal(asker, head string, holder *lane) string {
 	if head == "" {
 		return fmt.Sprintf("pgtest: %s runs in parallel while a test of the sequential phase holds %s; "+
-			"a test of the sequential phase holds a database; a test creates its databases after t.Parallel(). "+
-			"Held: %s", asker, holder.held, holder.holders())
+			"a test creates its databases after t.Parallel(), and a test that holds a database "+
+			"runs its subtests in sequence. Held: %s", asker, holder.held, holder.holders())
 	}
 
 	return fmt.Sprintf("pgtest: %s runs in parallel under the lane of %s, which still holds %s; "+

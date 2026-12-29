@@ -187,8 +187,9 @@ func TestAParallelTestUnderAHolderIsRefusedAtCreation(t *testing.T) {
 }
 
 // A top-level test is in the sequential phase: a database it holds is held
-// while every parallel test of the package runs, so the refusal names that
-// rule, not the one about subtests.
+// while every parallel test of the package runs. Here the holder runs a
+// parallel subtest of its own; the refusal cannot tell that from a database
+// created before t.Parallel(), so it names both rules.
 //
 //nolint:tparallel // the holder is a sequential top-level test with a parallel subtest: that is the property.
 func TestAParallelTestUnderAHolderOfTheSequentialPhaseIsRefusedAsSuch(t *testing.T) {
@@ -207,7 +208,7 @@ func TestAParallelTestUnderAHolderOfTheSequentialPhaseIsRefusedAsSuch(t *testing
 		require.True(t, containsRefusal(got, wantRefusal{
 			test: t.Name() + "/descendant", fatal: true,
 			fragments: []string{
-				"a test of the sequential phase holds a database; a test creates its databases after t.Parallel()",
+				"a test creates its databases after t.Parallel(), and a test that holds a database runs its subtests in sequence",
 				t.Name() + " 1 databases",
 			},
 		}), "%+v", got)
