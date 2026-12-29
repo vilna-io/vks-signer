@@ -53,7 +53,7 @@ var (
 // databases it builds once: signer_template_empty, with the logins and the
 // provisioning of build/provision-postgres.sql only, and signer_template, the
 // same with every committed migration applied. A test database is a copy of
-// one of them.
+// one of them, or of a template a build sealed (Built).
 type Provider struct {
 	migrationsFromHere string
 
@@ -64,8 +64,28 @@ type Provider struct {
 	server     *pgservertest.Server
 	serverURL  *url.URL
 	admin      *pgxpool.Pool
-	grants     map[string][]grant
 	lanes      *lanes
+
+	// templatesMu guards grants, which every copy reads, and the sealed
+	// built templates, which a build adds while tests run.
+	templatesMu    sync.Mutex
+	grants         map[string][]grant
+	builtTemplates map[string]string
+
+	// builtMu guards the memo of the builds by key; buildMu is held by the
+	// one build that runs. buildContext is the builds' context, which stop
+	// cancels before it waits for builds.
+	builtMu      sync.Mutex
+	built        map[string]*builtEntry
+	buildMu      sync.Mutex
+	builds       sync.WaitGroup
+	builtCount   atomic.Int64
+	buildContext context.Context //nolint:containedctx // the builds outlive every call; stop cancels it.
+	cancelBuilds context.CancelFunc
+
+	// runDir is the directory of the builds' files, made on first use.
+	runMu  sync.Mutex
+	runDir string
 
 	withShared bool
 	shared     *SharedDatabase
@@ -98,8 +118,19 @@ func Postgres(migrationsFromHere string, options ...Option) *Provider {
 		server:             nil,
 		serverURL:          nil,
 		admin:              nil,
-		grants:             nil,
 		lanes:              nil,
+		templatesMu:        sync.Mutex{},
+		grants:             nil,
+		builtTemplates:     map[string]string{},
+		builtMu:            sync.Mutex{},
+		built:              map[string]*builtEntry{},
+		buildMu:            sync.Mutex{},
+		builds:             sync.WaitGroup{},
+		builtCount:         atomic.Int64{},
+		buildContext:       nil,
+		cancelBuilds:       nil,
+		runMu:              sync.Mutex{},
+		runDir:             "",
 		withShared:         false,
 		shared:             nil,
 	}
@@ -159,6 +190,7 @@ func (p *Provider) Start(ctx context.Context) (func(context.Context) error, erro
 	}
 
 	p.server = server
+	p.buildContext, p.cancelBuilds = context.WithCancel(context.WithoutCancel(ctx))
 
 	p.serverURL, err = url.Parse(server.AdminURL())
 	if err != nil {
@@ -226,20 +258,41 @@ func (p *Provider) checkLimits(ctx context.Context, maxConnections int) error {
 	return nil
 }
 
-// stop closes the administrator pool and removes the container.
+// stop cancels a build still running and waits for it, closes the
+// administrator pool, removes the container and the run directory.
 func (p *Provider) stop(ctx context.Context) error {
 	defer active.CompareAndSwap(p, nil)
+
+	p.cancelBuilds()
+	p.builds.Wait()
 
 	if p.admin != nil {
 		p.admin.Close()
 	}
 
+	var errs []error
+
 	err := p.server.Stop(ctx)
 	if err != nil {
-		return werr.Wrapf(err, "stop the PostgreSQL container")
+		errs = append(errs, werr.Wrapf(err, "stop the PostgreSQL container"))
 	}
 
-	return nil
+	p.runMu.Lock()
+	defer p.runMu.Unlock()
+
+	if p.runDir != "" {
+		//nolint:forbidigo // the test harness's run directory in the system's temporary directory.
+		err = os.RemoveAll(p.runDir)
+		if err != nil {
+			errs = append(errs, werr.Wrapf(err, "remove the run directory"))
+		}
+	}
+
+	if len(errs) == 0 {
+		return nil
+	}
+
+	return werr.Wrap(errors.Join(errs...))
 }
 
 // build creates the logins and both templates, migrates signer_template once,
@@ -279,7 +332,7 @@ func (p *Provider) build(ctx context.Context) error {
 		return werr.Wrapf(err, "migrate %s:\n%s", templateName, output)
 	}
 
-	err = p.awaitNoSessions(ctx)
+	err = p.awaitNoSessions(ctx, emptyTemplateName, templateName)
 	if err != nil {
 		return err
 	}
@@ -308,7 +361,7 @@ func (p *Provider) openAdmin(ctx context.Context) error {
 // DATABASE copy them at once, and reads the access list each copy takes.
 func (p *Provider) closeTemplates(ctx context.Context) error {
 	templates := []string{emptyTemplateName, templateName}
-	p.grants = make(map[string][]grant, len(templates))
+	grants := make(map[string][]grant, len(templates))
 
 	for _, template := range templates {
 		_, err := p.admin.Exec(ctx,
@@ -317,13 +370,25 @@ func (p *Provider) closeTemplates(ctx context.Context) error {
 			return werr.Wrapf(err, "close %s to connections", template)
 		}
 
-		p.grants[template], err = p.readGrants(ctx, template)
+		grants[template], err = p.readGrants(ctx, template)
 		if err != nil {
 			return err
 		}
 	}
 
+	p.templatesMu.Lock()
+	p.grants = grants
+	p.templatesMu.Unlock()
+
 	return nil
+}
+
+// grantsOf is the access list a copy of template takes.
+func (p *Provider) grantsOf(template string) []grant {
+	p.templatesMu.Lock()
+	defer p.templatesMu.Unlock()
+
+	return p.grants[template]
 }
 
 // createProvisioned creates database name owned by the owner login, copied
@@ -359,11 +424,11 @@ func (p *Provider) createProvisioned(ctx context.Context, name, template string)
 	return nil
 }
 
-// awaitNoSessions waits until no session is on either template. A client
-// that closed its connection, the migrate process included, leaves a backend
-// that exits a moment later, and a session on a template makes CREATE
+// awaitNoSessions waits until no session is on any of the databases. A
+// client that closed its connection, the migrate process included, leaves a
+// backend that exits a moment later, and a session on a template makes CREATE
 // DATABASE wait for it.
-func (p *Provider) awaitNoSessions(ctx context.Context) error {
+func (p *Provider) awaitNoSessions(ctx context.Context, databases ...string) error {
 	ticker := time.NewTicker(sessionPollInterval)
 	defer ticker.Stop()
 
@@ -372,9 +437,9 @@ func (p *Provider) awaitNoSessions(ctx context.Context) error {
 
 		err := p.admin.QueryRow(ctx,
 			"SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE datname = ANY($1)",
-			[]string{emptyTemplateName, templateName}).Scan(&sessions)
+			databases).Scan(&sessions)
 		if err != nil {
-			return werr.Wrapf(err, "count the sessions on the templates")
+			return werr.Wrapf(err, "count the sessions on %v", databases)
 		}
 
 		if sessions == 0 {
@@ -383,7 +448,7 @@ func (p *Provider) awaitNoSessions(ctx context.Context) error {
 
 		select {
 		case <-ctx.Done():
-			return werr.Wrapf(ctx.Err(), "waiting for %d sessions to leave the templates", sessions)
+			return werr.Wrapf(ctx.Err(), "waiting for %d sessions to leave %v", sessions, databases)
 		case <-ticker.C:
 		}
 	}

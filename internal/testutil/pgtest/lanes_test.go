@@ -381,8 +381,8 @@ func TestTheTestTreeIsReadable(t *testing.T) {
 func TestTheServerAdmitsEveryLaneTwiceOver(t *testing.T) {
 	t.Parallel()
 
-	require.Equal(t, 1031, pgtest.ServerCeiling(4))
-	require.Equal(t, 4615, pgtest.ServerCeiling(18))
+	require.Equal(t, 1287, pgtest.ServerCeiling(4))
+	require.Equal(t, 4871, pgtest.ServerCeiling(18))
 
 	parallel, err := strconv.Atoi(flag.Lookup("test.parallel").Value.String())
 	require.NoError(t, err)

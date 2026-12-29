@@ -2,6 +2,7 @@ package pgtest
 
 import (
 	"context"
+	"fmt"
 	"net/url"
 	"strconv"
 	"strings"
@@ -47,21 +48,37 @@ type Database struct {
 	Owner *pgx.Conn
 
 	provider *Provider
-	creator  *testing.T
+
+	// creator is the test that created the database, or nil for a database
+	// of build, which a test never connects to: it copies its template.
+	creator *testing.T
+	build   *Build
 
 	connections *connectionLimit
 
-	fixturesMu     sync.Mutex
-	fixtures       *pgxpool.Pool
-	fixturesCharge *claim
-	dropped        bool
+	fixturesMu      sync.Mutex
+	fixtures        *pgxpool.Pool
+	fixturesRelease func()
+	dropped         bool
 }
 
-// Clone creates a copy of the migrated template for t and drops it at cleanup.
-func Clone(t *testing.T) *Database {
-	t.Helper()
+// Clone creates a copy of the migrated template for s and drops it when s
+// ends. For a test it is charged to the test's lane until then. For a build
+// it is a database of the build, charged to the build lane, which the build
+// seals as a template when its function returns.
+func Clone(setup Setup) *Database {
+	setup.Helper()
 
-	return copyTemplate(t, templateName)
+	switch caller := setup.(type) {
+	case *testing.T:
+		return copyTemplate(caller, templateName, useNone)
+	case *Build:
+		return caller.clone()
+	default:
+		refuseSetup(setup, "Clone")
+
+		return nil
+	}
 }
 
 // Empty creates a copy of the template without migrations for t and drops it
@@ -70,14 +87,15 @@ func Clone(t *testing.T) *Database {
 func Empty(t *testing.T) *Database {
 	t.Helper()
 
-	return copyTemplate(t, emptyTemplateName)
+	return copyTemplate(t, emptyTemplateName, useNone)
 }
 
 // copyTemplate copies template under a fresh name, gives the copy the template's
 // access list, which CREATE DATABASE does not copy, and opens its owner's
-// connection. The copy and its owner connection are charged to t's lane until
-// the copy is dropped; a copy that cannot be dropped keeps its charge.
-func copyTemplate(t *testing.T, template string) *Database {
+// connection. The copy and its owner connection are charged to t's lane, as a
+// use of the lane, until the copy is dropped; a copy that cannot be dropped
+// keeps its charge.
+func copyTemplate(t *testing.T, template string, use laneUse) *Database {
 	t.Helper()
 
 	provider := active.Load()
@@ -85,7 +103,7 @@ func copyTemplate(t *testing.T, template string) *Database {
 		t.Fatal(noProviderMessage)
 	}
 
-	charge := provider.lanes.take(t, t, amounts{databases: 1, connections: ownerConnections})
+	charge := provider.lanes.take(t, t, amounts{databases: 1, connections: ownerConnections}, use)
 	if charge == nil {
 		return nil
 	}
@@ -114,16 +132,16 @@ func copyTemplate(t *testing.T, template string) *Database {
 		charge.end()
 	})
 
-	_, err = provider.admin.Exec(t.Context(), grantsSQL(name, provider.grants[template]))
+	_, err = provider.admin.Exec(t.Context(), grantsSQL(name, provider.grantsOf(template)))
 	require.NoError(t, err)
 
 	database := &Database{
-		Name: name, Owner: nil, provider: provider, creator: t,
+		Name: name, Owner: nil, provider: provider, creator: t, build: nil,
 		connections: &connectionLimit{
 			name: name, admin: provider.admin,
 			mu: sync.Mutex{}, charged: ownerConnections, limit: headroom * ownerConnections,
 		},
-		fixturesMu: sync.Mutex{}, fixtures: nil, fixturesCharge: nil, dropped: false,
+		fixturesMu: sync.Mutex{}, fixtures: nil, fixturesRelease: nil, dropped: false,
 	}
 	t.Cleanup(database.closeFixtures)
 
@@ -162,63 +180,55 @@ func (d *Database) Migrate(t *testing.T, args ...string) {
 // the database; it stays open until the database is dropped, so a helper that
 // gets it with a subtest's t leaves it open for the rest of the test, and
 // every call answers the same pool. Helpers may call it at once from several
-// goroutines. A call after the database was dropped fails.
-func (d *Database) Fixtures(t *testing.T) *pgxpool.Pool {
-	t.Helper()
+// goroutines. A call after the database was dropped fails. On a database of a
+// build it is charged to the build lane and closed by the build's cleanups.
+func (d *Database) Fixtures(setup Setup) *pgxpool.Pool {
+	setup.Helper()
 
-	d.fixturesMu.Lock()
-	defer d.fixturesMu.Unlock()
-
-	if d.dropped {
-		d.provider.lanes.refuse(t, "pgtest: "+d.Name+" is dropped; its Fixtures pool was closed with it")
-
-		return nil
-	}
-
-	if d.fixtures != nil {
-		return d.fixtures
-	}
-
-	config, err := pgxpool.ParseConfig(d.poolURL(Owner, fixtureConnections))
-	require.NoError(t, err)
-
-	pool, err := pgxpool.NewWithConfig(context.WithoutCancel(t.Context()), config)
-	require.NoError(t, err)
-
-	// A refused charge returns nil, and a failed limit change ends the test
-	// inside hold; either way the pool is closed on the way out.
-	defer func() {
-		if d.fixtures != pool {
-			pool.Close()
+	switch caller := setup.(type) {
+	case *testing.T:
+		if !d.ofTest(caller) {
+			return nil
 		}
-	}()
 
-	charge := d.hold(t, d.creator, fixtureConnections)
-	if charge == nil {
+		return d.openFixtures(caller, func() func() {
+			charge := d.hold(caller, d.creator, fixtureConnections)
+			if charge == nil {
+				return nil
+			}
+
+			return func() {
+				d.connections.release(fixtureConnections)
+				charge.end()
+			}
+		})
+	case *Build:
+		return d.openFixtures(caller, func() func() { return d.holdBuild(caller, fixtureConnections) })
+	default:
+		refuseSetup(setup, "Fixtures")
+
 		return nil
 	}
-
-	d.fixtures = pool
-	d.fixturesCharge = charge
-
-	return d.fixtures
 }
 
 // Pool opens a pool of at most conns connections as login and closes it at
 // cleanup. A test about two callers racing each other needs two connections:
 // everything sharing one *pgx.Conn is serialized by the wire protocol before
-// it reaches PostgreSQL.
-func (d *Database) Pool(t *testing.T, login Login, conns int32) *pgxpool.Pool {
-	t.Helper()
+// it reaches PostgreSQL. A build's pool is charged to the build lane and
+// closed by the build's cleanups.
+func (d *Database) Pool(setup Setup, login Login, conns int32) *pgxpool.Pool {
+	setup.Helper()
 
-	config, err := pgxpool.ParseConfig(d.DSN(t, login, conns))
-	require.NoError(t, err)
+	switch caller := setup.(type) {
+	case *testing.T:
+		return d.testPool(caller, login, conns)
+	case *Build:
+		return d.buildPool(caller, login, conns)
+	default:
+		refuseSetup(setup, "Pool")
 
-	pool, err := pgxpool.NewWithConfig(t.Context(), config)
-	require.NoError(t, err)
-	t.Cleanup(pool.Close)
-
-	return pool
+		return nil
+	}
 }
 
 // Conn opens one connection as login and closes it at cleanup.
@@ -268,6 +278,128 @@ func (d *Database) AdminConn(t *testing.T) *pgx.Conn {
 	return connect(t, dsn.String())
 }
 
+// openFixtures opens the Fixtures pool once, charged by hold, which returns
+// the charge's release or nil after it failed s.
+func (d *Database) openFixtures(setup Setup, hold func() func()) *pgxpool.Pool {
+	setup.Helper()
+
+	d.fixturesMu.Lock()
+	defer d.fixturesMu.Unlock()
+
+	if d.dropped {
+		d.refuse(setup, "pgtest: "+d.Name+" is dropped; its Fixtures pool was closed with it")
+
+		return nil
+	}
+
+	if d.fixtures != nil {
+		return d.fixtures
+	}
+
+	config, err := pgxpool.ParseConfig(d.poolURL(Owner, fixtureConnections))
+	require.NoError(setup, err)
+
+	pool, err := pgxpool.NewWithConfig(context.WithoutCancel(setup.Context()), config)
+	require.NoError(setup, err)
+
+	// A refused charge returns nil, and a failed limit change ends the test
+	// or the build inside hold; either way the pool is closed on the way out.
+	defer func() {
+		if d.fixtures != pool {
+			pool.Close()
+		}
+	}()
+
+	release := hold()
+	if release == nil {
+		return nil
+	}
+
+	d.fixtures = pool
+	d.fixturesRelease = release
+
+	return d.fixtures
+}
+
+// ofTest reports whether t may connect to the database: a database of a
+// build is the build's alone, and a test takes a copy of its template.
+func (d *Database) ofTest(t *testing.T) bool {
+	t.Helper()
+
+	if d.build == nil {
+		return true
+	}
+
+	d.provider.lanes.refuse(t, fmt.Sprintf("pgtest: %s asks for a connection to %s, a database of the build of %s; "+
+		"a test copies a built template with CloneOf and connects to its copy", t.Name(), d.Name, d.build.key))
+
+	return false
+}
+
+// refuse fails s with message: through the limiter for a test, so that a
+// recorder sees it, or as the build's failure.
+func (d *Database) refuse(setup Setup, message string) {
+	setup.Helper()
+
+	if t, ok := setup.(*testing.T); ok {
+		d.provider.lanes.refuse(t, message)
+
+		return
+	}
+
+	setup.Errorf("%s", message)
+	setup.FailNow()
+}
+
+// testPool is Pool for a test: its DSN, charged to t until it ends.
+func (d *Database) testPool(t *testing.T, login Login, conns int32) *pgxpool.Pool {
+	t.Helper()
+
+	dsn := d.DSN(t, login, conns)
+	if dsn == "" {
+		return nil
+	}
+
+	config, err := pgxpool.ParseConfig(dsn)
+	require.NoError(t, err)
+
+	pool, err := pgxpool.NewWithConfig(t.Context(), config)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+
+	return pool
+}
+
+// buildPool is Pool for a build: charged to the build lane and closed by the
+// build's cleanups.
+func (d *Database) buildPool(b *Build, login Login, conns int32) *pgxpool.Pool {
+	if conns < 1 {
+		b.refuse(fmt.Sprintf("pgtest: a pool of %s declares %d connections; it needs at least one",
+			d.Name, conns))
+	}
+
+	release := d.holdBuild(b, conns)
+
+	config, err := pgxpool.ParseConfig(d.poolURL(login, conns))
+	if err != nil {
+		release()
+		require.NoError(b, err)
+	}
+
+	pool, err := pgxpool.NewWithConfig(b.Context(), config)
+	if err != nil {
+		release()
+		require.NoError(b, err)
+	}
+
+	b.Cleanup(func() {
+		pool.Close()
+		release()
+	})
+
+	return pool
+}
+
 // connect opens one connection and closes it at cleanup.
 func connect(t *testing.T, dsn string) *pgx.Conn {
 	t.Helper()
@@ -294,8 +426,7 @@ func (d *Database) closeFixtures() {
 	}
 
 	d.fixtures.Close()
-	d.connections.release(fixtureConnections)
-	d.fixturesCharge.end()
+	d.fixturesRelease()
 }
 
 // poolURL is the database's URL for login with pool_max_conns=conns.
@@ -343,7 +474,11 @@ func (d *Database) charge(t *testing.T, conns int32) bool {
 func (d *Database) hold(t, owner *testing.T, conns int32) *claim {
 	t.Helper()
 
-	charge := d.provider.lanes.take(t, owner, amounts{databases: 0, connections: int(conns)})
+	if !d.ofTest(t) {
+		return nil
+	}
+
+	charge := d.provider.lanes.take(t, owner, amounts{databases: 0, connections: int(conns)}, useNone)
 	if charge == nil {
 		return nil
 	}

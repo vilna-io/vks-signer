@@ -103,7 +103,7 @@ func (p *Provider) createShared(ctx context.Context) error {
 		return werr.Wrapf(err, "create %s", sharedName)
 	}
 
-	_, err = p.admin.Exec(ctx, grantsSQL(sharedName, p.grants[templateName]))
+	_, err = p.admin.Exec(ctx, grantsSQL(sharedName, p.grantsOf(templateName)))
 	if err != nil {
 		return werr.Wrapf(err, "grant access to %s", sharedName)
 	}
@@ -117,7 +117,9 @@ func (p *Provider) createShared(ctx context.Context) error {
 }
 
 // Pool opens a pool of at most conns connections as login on the shared
-// database for t, charged to t's lane until t's cleanup closes it.
+// database for t, charged to t's lane until t's cleanup closes it. A lane
+// holds pools on the shared database or copies of built templates, never
+// both.
 func (s *SharedDatabase) Pool(t *testing.T, login Login, conns int32) *pgxpool.Pool {
 	t.Helper()
 
@@ -125,7 +127,7 @@ func (s *SharedDatabase) Pool(t *testing.T, login Login, conns int32) *pgxpool.P
 		t.Fatalf("pgtest: a pool on %s declares %d connections; it needs at least one", s.Name, conns)
 	}
 
-	charge := s.provider.lanes.take(t, t, amounts{databases: 0, connections: int(conns)})
+	charge := s.provider.lanes.take(t, t, amounts{databases: 0, connections: int(conns)}, useShared)
 	if charge == nil {
 		return nil
 	}

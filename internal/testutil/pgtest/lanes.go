@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -23,6 +24,10 @@ import (
 // database counts as no lane's database: the provider makes it before any
 // test runs and it lives as long as the server. Its pools are charged to the
 // lanes of their tests like any connection, so the ceiling covers them.
+//
+// Beside the tests' lanes there is the build lane, with the same budget: what
+// the one build running at a time holds (Built). It is no test's lane, so it
+// takes nothing from the -test.parallel lanes, and the ceiling counts it.
 const (
 	// laneConnections is the connection capacity one lane may hold at once.
 	laneConnections = 128
@@ -42,6 +47,10 @@ const (
 	// charged: room for backends that outlive their clients for a moment,
 	// such as one whose statement was cancelled or one refused at login.
 	headroom = 2
+
+	// buildLanes is how many builds run at once, each on a lane of the
+	// tests' budget.
+	buildLanes = 1
 )
 
 // sequentialLane names the lane of the tests that run before any parallel
@@ -49,10 +58,35 @@ const (
 const sequentialLane = "the sequential tests"
 
 // ceiling is max_connections of the server of a test binary run with
-// -test.parallel=parallel: every lane at its budget, twice, the
-// administrator pool and the superusers' reserve.
+// -test.parallel=parallel: every lane at its budget, the build lane's
+// included, twice, the administrator pool and the superusers' reserve.
 func ceiling(parallel int) int {
-	return headroom*parallel*laneConnections + adminConnections + superuserReserve
+	return headroom*(parallel+buildLanes)*laneConnections + adminConnections + superuserReserve
+}
+
+// laneUse is what a charge uses a lane for, where one use excludes another.
+type laneUse int
+
+const (
+	// useNone is a charge any lane may hold beside any other.
+	useNone laneUse = iota
+	// useBuilt is a copy of a built template.
+	useBuilt
+	// useShared is a pool on the shared database.
+	useShared
+)
+
+func (u laneUse) String() string {
+	switch u {
+	case useBuilt:
+		return "a copy of a built template"
+	case useShared:
+		return "a pool on the shared database"
+	case useNone:
+		return "a database or a connection"
+	default:
+		return "lane use " + strconv.Itoa(int(u))
+	}
 }
 
 // resourceKind is what a charge counts.
@@ -112,6 +146,9 @@ type lanes struct {
 	kept      []*claim
 	total     amounts
 	recorders map[uintptr]*recorder
+
+	// build is what the running build holds on the build lane.
+	build amounts
 }
 
 // lane is what the tests of one lane hold.
@@ -129,6 +166,7 @@ type claim struct {
 	creator *testing.T
 	name    string
 	need    amounts
+	use     laneUse
 
 	// parallel is whether creator was parallel when the charge was made.
 	parallel bool
@@ -142,6 +180,7 @@ func newLanes(parallel int) *lanes {
 		kept:      nil,
 		total:     amounts{databases: 0, connections: 0},
 		recorders: map[uintptr]*recorder{},
+		build:     amounts{databases: 0, connections: 0},
 	}
 }
 
@@ -155,7 +194,7 @@ func (l *lanes) charge(t *testing.T, kind resourceKind, amount int) func() {
 		need = amounts{databases: amount, connections: 0}
 	}
 
-	held := l.take(t, t, need)
+	held := l.take(t, t, need, useNone)
 	if held == nil {
 		return nil
 	}
@@ -165,11 +204,12 @@ func (l *lanes) charge(t *testing.T, kind resourceKind, amount int) func() {
 
 // take charges need to the lane of owner, which a resource that t creates
 // for owner belongs to; t is the test that asked and the one that fails if
-// the charge is refused. It returns nil after it failed t.
-func (l *lanes) take(t, owner *testing.T, need amounts) *claim {
+// the charge is refused. A charge of one use is refused in a lane that holds
+// one of the other (laneUse). It returns nil after it failed t.
+func (l *lanes) take(t, owner *testing.T, need amounts, use laneUse) *claim {
 	t.Helper()
 
-	held, refusal := l.admit(t, owner, need)
+	held, refusal := l.admit(t, owner, need, use)
 	if refusal != "" {
 		l.refuse(t, refusal)
 
@@ -180,7 +220,7 @@ func (l *lanes) take(t, owner *testing.T, need amounts) *claim {
 }
 
 // admit records the charge, or returns why it is refused.
-func (l *lanes) admit(t, owner *testing.T, need amounts) (*claim, string) {
+func (l *lanes) admit(t, owner *testing.T, need amounts, use laneUse) (*claim, string) {
 	t.Helper()
 
 	layout, err := testTree()
@@ -207,15 +247,9 @@ func (l *lanes) admit(t, owner *testing.T, need amounts) (*claim, string) {
 
 	current := l.heads[key]
 
-	held := amounts{databases: 0, connections: 0}
-	if current != nil {
-		held = current.held
-	}
-
-	if after := held.add(need); after.databases > laneDatabases || after.connections > laneConnections {
-		return nil, fmt.Sprintf("pgtest: %s asks for %s in the lane of %s, which holds %s; "+
-			"a lane holds at most %d databases and %d connections. Held: %s",
-			asker.name(), need, laneName(head), held, laneDatabases, laneConnections, current.holders())
+	refusal = current.refuses(asker.name(), head, need, use)
+	if refusal != "" {
+		return nil, refusal
 	}
 
 	if after := l.total.add(need); after.databases > l.parallel*laneDatabases ||
@@ -233,7 +267,7 @@ func (l *lanes) admit(t, owner *testing.T, need amounts) (*claim, string) {
 	}
 
 	made := &claim{
-		lanes: l, lane: current, key: key, creator: owner, name: creator.name(), need: need,
+		lanes: l, lane: current, key: key, creator: owner, name: creator.name(), need: need, use: use,
 		parallel: creator.parallel(),
 	}
 	current.held = current.held.add(need)
@@ -241,6 +275,74 @@ func (l *lanes) admit(t, owner *testing.T, need amounts) (*claim, string) {
 	l.total = l.total.add(need)
 
 	return made, ""
+}
+
+// refuses is why the lane of head, nil while it holds nothing, refuses need
+// of use, or empty: the use it holds (excludes), or its budget.
+func (ln *lane) refuses(asker, head string, need amounts, use laneUse) string {
+	held := amounts{databases: 0, connections: 0}
+	if ln != nil {
+		held = ln.held
+
+		if excluded := ln.excludes(asker, use); excluded != "" {
+			return excluded
+		}
+	}
+
+	if after := held.add(need); after.databases > laneDatabases || after.connections > laneConnections {
+		return fmt.Sprintf("pgtest: %s asks for %s in the lane of %s, which holds %s; "+
+			"a lane holds at most %d databases and %d connections. Held: %s",
+			asker, need, laneName(head), held, laneDatabases, laneConnections, ln.holders())
+	}
+
+	return ""
+}
+
+// excludes is why the lane refuses a charge of use, or empty. A lane holds
+// copies of built templates or pools on the shared database, not both: a
+// built template is one state for every test that copies it, and the shared
+// database is where two tests of a package meet, so a test with both could
+// meet another test's identities.
+func (ln *lane) excludes(asker string, use laneUse) string {
+	if use == useNone {
+		return ""
+	}
+
+	for held := range ln.claims {
+		if held.use != useNone && held.use != use {
+			return fmt.Sprintf("pgtest: %s asks for %s in the lane of %s, which holds %s (%s); "+
+				"a lane holds copies of built templates or pools on the shared database, not both",
+				asker, use, laneName(ln.head), held.use, laneName(held.name))
+		}
+	}
+
+	return ""
+}
+
+// takeBuild charges need to the build lane, for the build of key, until the
+// release it returns; or it returns why the charge is refused.
+func (l *lanes) takeBuild(key string, need amounts) (func(), string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	if after := l.build.add(need); after.databases > laneDatabases || after.connections > laneConnections {
+		return nil, fmt.Sprintf("pgtest: the build of %s asks for %s on the build lane, which holds %s; "+
+			"the build lane holds at most %d databases and %d connections",
+			key, need, l.build, laneDatabases, laneConnections)
+	}
+
+	l.build = l.build.add(need)
+
+	var once sync.Once
+
+	return func() {
+		once.Do(func() {
+			l.mu.Lock()
+			defer l.mu.Unlock()
+
+			l.build = l.build.sub(need)
+		})
+	}, ""
 }
 
 // parallelUnderHolder refuses a charge by a test that runs in parallel under a

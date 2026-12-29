@@ -128,3 +128,11 @@ func ReadTree(t *testing.T) (Tree, error) {
 func SharedOf(provider *Provider) (*SharedDatabase, error) {
 	return provider.sharedDatabase()
 }
+
+// BuildLaneHeld is what the running build holds on the build lane.
+func (l *lanes) BuildLaneHeld() Holding {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	return Holding{Databases: l.build.databases, Connections: l.build.connections}
+}
