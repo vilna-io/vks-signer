@@ -59,8 +59,7 @@ func (c *poolCollector) Describe(descs chan<- *prometheus.Desc) {
 }
 
 // Collect implements prometheus.Collector, reading pool.Stat() once per
-// scrape -- the same live counters WarnIfPoolUndersized/WarnIfPoolUnreachable
-// compare against at boot, now visible over the life of the process.
+// scrape, so the pool's saturation is visible over the life of the process.
 func (c *poolCollector) Collect(metrics chan<- prometheus.Metric) {
 	stat := c.pool.Stat()
 

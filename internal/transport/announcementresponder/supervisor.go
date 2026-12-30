@@ -76,12 +76,13 @@ const (
 	NormativePairingPollInterval  = time.Second
 	NormativeControlQueueCapacity = 64
 	NormativeControlConcurrency   = 2
-	// NormativeMPCConcurrency fixes native MPC execution to one strand and lets
-	// the composition root compare total concurrency with the database pool.
+	// NormativeMPCConcurrency fixes native MPC execution to one strand:
+	// envelopes and stored receipts share it, so a receipt cannot overtake the
+	// envelope it acknowledges.
 	NormativeMPCConcurrency = 1
 	// NormativeBackupConcurrency fixes share backup work to one strand per
-	// session, for the same comparison: a hub cannot make the node spend more
-	// than one strand's CPU and database connection on backups.
+	// session: a hub cannot make the node spend more than one strand's CPU and
+	// database connection on backups.
 	NormativeBackupConcurrency = 1
 )
 

@@ -186,16 +186,6 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 	}
 	defer bootstrap.ShutdownPostgres(pool)
 
-	// Warn when the pool cannot serve every declared control, MPC and backup
-	// strand. Each strand may hold a connection for an entire unit of work.
-	bootstrap.WarnIfPoolUndersized(
-		"SIGNER_DATABASE_URL",
-		int(pool.Config().MaxConns),
-		announcementresponder.NormativeControlConcurrency+announcementresponder.NormativeMPCConcurrency+
-			announcementresponder.NormativeBackupConcurrency,
-		"signer_session",
-	)
-
 	// The signer is the sole first-boot initializer: this call
 	// creates the master key and the identity when neither exists, and fails
 	// closed rather than minting a replacement when either is unusable.

@@ -148,13 +148,6 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 	}
 	defer bootstrap.ShutdownPostgres(pool)
 
-	// the request-serving counterpart of the signer's own
-	// WarnIfPoolUndersized -- a pool larger than the admission cap has
-	// connections nothing can ever reach.
-	bootstrap.WarnIfPoolUnreachable(
-		"API_DATABASE_URL", int(pool.Config().MaxConns), cfg.HTTP.MaxInFlight, "api_request",
-	)
-
 	// API never creates or replaces signer identity: it loads
 	// what the signer process durably wrote, and refuses to start otherwise.
 	repo := postgres.NewIdentityRepo(postgres.NewHandle(pool))
