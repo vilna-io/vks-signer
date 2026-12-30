@@ -390,6 +390,45 @@ Where the bundled update script is not used, upgrade to migrations 000033 to
 000042 the same way: stop the API and the signer, apply the migrations,
 start the signer, then the API.
 
+Migrations 000043 to 000047 change indexes and constraints only; no row is
+written. Migration 000043 adds `audit_events_account_sequence_idx`, a
+partial index over the account and sequence of the events that name an
+account, and 000044 comments it. It serves the read of an account's newest
+event, which the audit chain makes under its lock before an append that may
+repeat that event. Migration 000045 drops `audit_events_canonical_hash_key`:
+no statement reads an event by its canonical hash, and the canonical bytes
+carry the event's identifier, signer and sequence, which the primary key
+and `audit_events_signer_sequence_key` keep unique. Migration 000046 drops
+`account_certificates_hash_key`: a certificate row is found by its account
+and key epoch, and the account's active certificate references
+`account_certificates_identity_key`. Migration 000047 drops
+`account_epochs_account_fkey_idx`, whose column leads `account_epochs_pkey`,
+which serves the same reads and the checks of `account_epochs_account_fkey`.
+Each down restores its object.
+
+Migration 000043 builds its index with `CREATE INDEX CONCURRENTLY`, alone in
+its file, because a concurrent build cannot run inside a transaction block.
+Writers are not blocked while it runs, but it waits for the transactions
+open when it starts, and its time grows with the audit chain. It runs
+without the statement bound the other migrations set. golang-migrate adds
+no timeout of its own unless the migration URL carries
+`x-statement-timeout`; a `statement_timeout` set on the migration LOGIN, its
+database or the server still applies, so leave room for the build or apply
+000043 with none. If the build fails, times out or is interrupted, migrate
+reports the error, the ledger reads `43 (dirty)`, and PostgreSQL leaves the
+index behind marked invalid: it serves no read but every write still
+maintains it. Running the migration again does not repair it, since the
+name is taken. With the API and the signer stopped, drop the invalid index
+as the migration LOGIN, record the version the schema holds and apply the
+migrations again:
+
+```sql
+DROP INDEX CONCURRENTLY IF EXISTS public.audit_events_account_sequence_idx;
+```
+
+then `mise run migrate -- force 42` and `mise run migrate -- up`, or
+`/app/migrate` with the same `force 42` and `up` from the image.
+
 Owners use `GET /v1/settings/rpc-sources` and full replacement/idempotent deletion
 at `/v1/settings/rpc-sources/{chain_gid}`. Any valid CAIP-2 identifier is accepted,
 without enabling signing support. Endpoint and headers are write-only, encrypted
@@ -433,11 +472,23 @@ CREATE DATABASE customer_signer OWNER customer_schema;
 ```
 
 Set independent passwords with `psql \password` or your secret provisioning system.
-Connect as the operator to the new database, revoke PUBLIC database creation and
-connection rights as appropriate, grant CONNECT to the three LOGINs, and give the
-migration LOGIN CREATE/ownership on the target schema. Migration DDL and native
-permission errors describe missing access; there is no admission validator.
-For example:
+
+The capability roles `vks_signer_api` and `vks_signer_signer` have fixed
+names, and PostgreSQL roles belong to the cluster, not to a database: every
+signer database on one cluster grants its objects to the same two roles.
+Membership in a capability grants nothing beyond the privileges each
+database gives it on its own objects, so what separates two installations
+on one cluster is `CONNECT`. Revoking `CONNECT` from `PUBLIC` on each signer
+database and granting it only to that installation's LOGINs is required.
+Otherwise a LOGIN of another installation that is a member of a capability
+role can connect to this database and use everything the capability may do
+there.
+
+Connect as the operator to the new database, revoke the rights of `PUBLIC`
+on it, grant `CONNECT` to the three LOGINs, and give the migration LOGIN
+CREATE/ownership on the target schema. Migration DDL and native permission
+errors describe missing access; there is no admission validator. For
+example:
 
 ```sql
 REVOKE ALL ON DATABASE customer_signer FROM PUBLIC;
@@ -595,10 +646,13 @@ and check the retained migration ledger before starting the worker and then API.
 Do not create a replacement master key or initialize a new identity over restored
 encrypted material. Reapply migrations only through the supported upgrade path;
 a dirty ledger requires investigation rather than forcing a version. The
-exceptions are a down step that refused and an up of 000042 that did not
-finish: the ledger is forced to the version the schema still holds, as the
-release notes for [share restore](release.md#upgrading-to-share-restore) and
-[completed transfers](release.md#upgrading-to-completed-transfers) describe.
+exceptions are a down step that refused, an up of 000042 that did not
+finish and an interrupted build of 000043: the ledger is forced to the
+version the schema still holds. The release notes for [share
+restore](release.md#upgrading-to-share-restore) and [completed
+transfers](release.md#upgrading-to-completed-transfers) describe the first
+two; the description of migration 000043 above gives the steps for the
+third, which begin with dropping the invalid index.
 
 Keep the original installation fenced during recovery so two copies cannot run
 with the same identity. Validate readiness and authenticated management access

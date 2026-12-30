@@ -135,7 +135,6 @@ Table "account_epochs" {
 
   Indexes {
     (account_id, key_epoch) [pk, type: btree, name: "account_epochs_pkey"]
-    account_id [type: btree, name: "account_epochs_account_fkey_idx"]
   }
 }
 
@@ -160,7 +159,7 @@ Table "account_certificates" {
   "account_id" uuid [not null]
   "key_epoch" int8 [not null]
   "certificate_bytes" bytea [not null, check: `octet_length(certificate_bytes) > 0`]
-  "certificate_hash" text [unique, not null, check: `(char_length(certificate_hash) = 71) AND ("left"(certificate_hash, 7) = 'sha256:'::text)`]
+  "certificate_hash" text [not null, check: `(char_length(certificate_hash) = 71) AND ("left"(certificate_hash, 7) = 'sha256:'::text)`]
   "acceptance_bytes" bytea [not null, check: `octet_length(acceptance_bytes) > 0`]
   "acceptance_hash" text [not null, check: `(char_length(acceptance_hash) = 71) AND ("left"(acceptance_hash, 7) = 'sha256:'::text)`]
   "created_at" timestamptz [not null]
@@ -252,7 +251,7 @@ Table "audit_events" {
   "event_type" text [not null, check: `char_length(event_type) > 0`]
   "event_payload_hash" text [not null, check: `(event_payload_hash = ''::text) OR (event_payload_hash ~ '^sha256:[0-9a-f]{64}$'::text)`]
   "canonical_bytes" bytea [not null, check: `octet_length(canonical_bytes) > 0`]
-  "canonical_hash" text [unique, not null, check: `(char_length(canonical_hash) = 71) AND ("left"(canonical_hash, 7) = 'sha256:'::text)`]
+  "canonical_hash" text [not null, check: `(char_length(canonical_hash) = 71) AND ("left"(canonical_hash, 7) = 'sha256:'::text)`]
   "identity_signature" bytea [not null, check: `octet_length(identity_signature) > 0`]
   "created_at" timestamptz [not null]
   "updated_at" timestamptz [not null]
@@ -267,6 +266,7 @@ Table "audit_events" {
 
   Indexes {
     (signer_id, sequence) [type: btree, unique, name: "audit_events_signer_sequence_key"]
+    (account_id, sequence) [type: btree, name: "audit_events_account_sequence_idx"]
     (event_type, event_payload_hash) [type: btree, name: "audit_events_once_fact_idx"]
     (created_at, event_id) [type: btree, name: "audit_events_page_idx"]
   }

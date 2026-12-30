@@ -1,0 +1,15 @@
+-- The audit chain finds the newest event of an account, under the chain
+-- lock, before it appends one that may repeat it. The index holds the
+-- events that name an account, by account and sequence, so that the read
+-- takes the first entry of one account instead of reading the whole chain
+-- and sorting it.
+--
+-- The build runs CONCURRENTLY, so the table stays writable while it reads
+-- the chain, and alone in its file: a concurrent build cannot run inside a
+-- transaction block, and a file of several statements is one. It therefore
+-- carries no SET LOCAL preamble and runs under no statement timeout but the
+-- one the migration login or the server sets. An interrupted build leaves
+-- the index invalid, and this file does not replace it: drop it before the
+-- migration runs again (docs/postgres.md). The next migration comments the
+-- index.
+CREATE INDEX CONCURRENTLY audit_events_account_sequence_idx ON public.audit_events USING btree (account_id, sequence) WHERE (account_id IS NOT NULL);
