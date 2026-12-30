@@ -404,10 +404,7 @@ and key epoch, and the account's active certificate references
 `account_certificates_identity_key`. Migration 000047 drops
 `account_epochs_account_fkey_idx`, whose column leads `account_epochs_pkey`,
 which serves the same reads and the checks of `account_epochs_account_fkey`.
-Each down restores its object. The downs of 000045 and 000046 build their
-unique index again within the 60 seconds a migration allows a statement; on
-a long audit chain the down of 000045 can take longer, and then it is
-rolled back and the ledger reads `44 (dirty)`.
+Each down restores its object.
 
 Migration 000043 builds its index with `CREATE INDEX CONCURRENTLY`, alone in
 its file, because a concurrent build cannot run inside a transaction block.
@@ -507,12 +504,6 @@ not on the NOLOGIN capability (role settings do not inherit). For example:
 ALTER ROLE customer_manager IN DATABASE customer_signer SET statement_timeout = '30s';
 ALTER ROLE customer_signing IN DATABASE customer_signer SET statement_timeout = '30s';
 ```
-
-Leave `plan_cache_mode` at its default for the runtime LOGINs; do not set it
-to `force_generic_plan`. The manager lists take their sort order as a
-statement parameter and rely on the plan PostgreSQL builds for each
-request's values. A generic plan cannot choose the sort, so it sorts the
-whole table for every page.
 
 The node names its isolation level itself: each read-write unit begins at READ
 COMMITTED and each consistent read at REPEATABLE READ, whatever a LOGIN's
@@ -655,10 +646,12 @@ and check the retained migration ledger before starting the worker and then API.
 Do not create a replacement master key or initialize a new identity over restored
 encrypted material. Reapply migrations only through the supported upgrade path;
 a dirty ledger requires investigation rather than forcing a version. The
-exceptions are a down step that refused and an up of 000042 that did not
-finish: the ledger is forced to the version the schema still holds, as the
-release notes for [share restore](release.md#upgrading-to-share-restore) and
-[completed transfers](release.md#upgrading-to-completed-transfers) describe.
+exceptions are a down step that refused, an up of 000042 that did not
+finish and an interrupted build of 000043: the ledger is forced to the
+version the schema still holds, as the release notes for [share
+restore](release.md#upgrading-to-share-restore) and [completed
+transfers](release.md#upgrading-to-completed-transfers) describe, and for
+000043 its description above gives, once the invalid index is dropped.
 
 Keep the original installation fenced during recovery so two copies cannot run
 with the same identity. Validate readiness and authenticated management access
