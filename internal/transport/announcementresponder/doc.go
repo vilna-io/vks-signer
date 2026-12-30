@@ -29,7 +29,8 @@
 // exactly one MPC strand (envelopes and stored receipts share it so a receipt
 // cannot overtake the envelope it acknowledges), one retry strand and one
 // backup strand (backup frames one at a time, from a bounded queue that serves
-// vaults in turn). The fleet ceiling is the database pool: the entrypoint
-// compares it with the strands that may each hold a connection for a whole unit
-// of work and warns at boot when it is smaller.
+// vaults in turn). Each of these strands may hold a connection of the
+// SIGNER_DATABASE_URL pool for a whole unit of work. The pool is sized in that
+// URL. A pool with fewer connections than strands makes them wait for one,
+// and the pool metrics show whether they do.
 package announcementresponder
