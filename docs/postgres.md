@@ -648,10 +648,11 @@ encrypted material. Reapply migrations only through the supported upgrade path;
 a dirty ledger requires investigation rather than forcing a version. The
 exceptions are a down step that refused, an up of 000042 that did not
 finish and an interrupted build of 000043: the ledger is forced to the
-version the schema still holds, as the release notes for [share
+version the schema still holds. The release notes for [share
 restore](release.md#upgrading-to-share-restore) and [completed
-transfers](release.md#upgrading-to-completed-transfers) describe, and for
-000043 its description above gives, once the invalid index is dropped.
+transfers](release.md#upgrading-to-completed-transfers) describe the first
+two; the description of migration 000043 above gives the steps for the
+third, which begin with dropping the invalid index.
 
 Keep the original installation fenced during recovery so two copies cannot run
 with the same identity. Validate readiness and authenticated management access
