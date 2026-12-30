@@ -3464,9 +3464,9 @@ func TestAuditActorDownRefusesRecordedActorsAndKeepsHistoricalRows(t *testing.T)
 }
 
 // schemaSnapshot renders what the migrations define in the public schema:
-// columns, constraints, indexes, triggers, functions and every table and
-// column grant, each sorted so that the order objects were created in does
-// not matter.
+// columns, constraints, indexes and their comments, triggers, functions and
+// every table and column grant, each sorted so that the order objects were
+// created in does not matter.
 func schemaSnapshot(t *testing.T, conn *pgx.Conn) string {
 	t.Helper()
 
@@ -3485,6 +3485,11 @@ func schemaSnapshot(t *testing.T, conn *pgx.Conn) string {
 			 WHERE n.nspname = 'public'),
 			(SELECT string_agg(i.indexdef, E'\n' ORDER BY i.indexname)
 			 FROM pg_catalog.pg_indexes i WHERE i.schemaname = 'public'),
+			(SELECT string_agg(format('%s %s', x.relname, obj_description(x.oid, 'pg_class')),
+				E'\n' ORDER BY x.relname)
+			 FROM pg_catalog.pg_class x
+			 JOIN pg_catalog.pg_namespace n ON n.oid = x.relnamespace
+			 WHERE n.nspname = 'public' AND x.relkind = 'i' AND obj_description(x.oid, 'pg_class') IS NOT NULL),
 			(SELECT string_agg(pg_get_triggerdef(g.oid), E'\n' ORDER BY g.tgname)
 			 FROM pg_catalog.pg_trigger g
 			 JOIN pg_catalog.pg_class r ON r.oid = g.tgrelid
@@ -4705,6 +4710,15 @@ func TestTheSwitchMigrationRoundTripsTheSchema(t *testing.T) {
 	t.Parallel()
 
 	requireMigrationsRoundTrip(t, 41, 42)
+}
+
+// The migrations that index an account's newest audit event go down on an
+// empty database to exactly the schema before them, and come back up to
+// exactly the schema they make.
+func TestTheAccountEventIndexMigrationsRoundTripTheSchema(t *testing.T) {
+	t.Parallel()
+
+	requireMigrationsRoundTrip(t, 42, 44)
 }
 
 // lifecycleBranches reads transactions_lifecycle_shape_check and splits it

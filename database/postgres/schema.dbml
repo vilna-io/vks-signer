@@ -267,6 +267,7 @@ Table "audit_events" {
 
   Indexes {
     (signer_id, sequence) [type: btree, unique, name: "audit_events_signer_sequence_key"]
+    (account_id, sequence) [type: btree, name: "audit_events_account_sequence_idx"]
     (event_type, event_payload_hash) [type: btree, name: "audit_events_once_fact_idx"]
     (created_at, event_id) [type: btree, name: "audit_events_page_idx"]
   }
