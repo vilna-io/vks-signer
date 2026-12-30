@@ -511,7 +511,6 @@ func TestFreshSchema(t *testing.T) {
 		"key_material_pkey",
 		"account_certificates_pkey",
 		"account_certificates_identity_key",
-		"account_certificates_hash_key",
 		"ceremony_attempts_adoption_identity_key",
 		"ceremony_attempts_lifecycle_shape_check",
 		"transactions_lifecycle_shape_check",
@@ -4712,13 +4711,97 @@ func TestTheSwitchMigrationRoundTripsTheSchema(t *testing.T) {
 	requireMigrationsRoundTrip(t, 41, 42)
 }
 
-// The migrations that index an account's newest audit event go down on an
-// empty database to exactly the schema before them, and come back up to
-// exactly the schema they make.
+// The migrations that index an account's newest audit event and drop the
+// three objects nothing reads go down on an empty database to exactly the
+// schema before them, and come back up to exactly the schema they make.
 func TestTheAccountEventIndexMigrationsRoundTripTheSchema(t *testing.T) {
 	t.Parallel()
 
-	requireMigrationsRoundTrip(t, 42, 44)
+	requireMigrationsRoundTrip(t, 42, 47)
+}
+
+// A database at 000042 that holds audit events, with and without an
+// account, account epochs and certificates takes 000043 to 000047 with a
+// valid index over the events, and goes down to 000042 again with every row
+// in place and the two unique constraints and the index back.
+func TestTheAccountEventIndexMigrationsKeepStoredRows(t *testing.T) {
+	t.Parallel()
+
+	testDB := newTestDatabase(t)
+	testDB.clone.Migrate(t, "goto", "42")
+
+	now := repositoryTestTime()
+	signerID := uuid.New()
+	repositoryTestSignerIdentity(t, testDB.owner, signerID, now)
+
+	accounts := make([]uuid.UUID, 0, 2)
+
+	// A vault admits one provisioning account, so each account has its own.
+	for index, fill := range []byte{'b', 'c'} {
+		accountID, err := insertAccount(t, testDB.owner, freshVault(t, testDB.owner, now), now)
+		require.NoError(t, err)
+
+		accounts = append(accounts, accountID)
+
+		_, err = testDB.owner.Exec(t.Context(), `
+			INSERT INTO account_certificates (
+				account_id, key_epoch, certificate_bytes, certificate_hash,
+				acceptance_bytes, acceptance_hash, created_at, updated_at
+			) VALUES ($1, 0, $2, $3, $4, $5, $6, $6)`,
+			accountID, []byte("certificate"), hashValue(fill), []byte("acceptance"), hashValue('1'+byte(index)), now)
+		require.NoError(t, err)
+	}
+
+	previous := ""
+
+	for sequence, accountID := range []*uuid.UUID{nil, &accounts[0], &accounts[1], &accounts[0]} {
+		hash := hashValue('d' + byte(sequence))
+
+		var previousHash *string
+		if previous != "" {
+			previousHash = &previous
+		}
+
+		_, err := testDB.owner.Exec(t.Context(), `
+			INSERT INTO audit_events (
+				event_id, signer_id, account_id, sequence, previous_event_hash, event_type,
+				event_payload_hash, canonical_bytes, canonical_hash, identity_signature,
+				actor_kind, created_at, updated_at
+			) VALUES ($1, $2, $3, $4, $5, 'hub_paired', '', 'canonical', $6, 'signature', 'system', $7, $7)`,
+			uuid.New(), signerID, accountID, sequence, previousHash, hash, now)
+		require.NoError(t, err)
+
+		previous = hash
+	}
+
+	rows := func() string {
+		var counted string
+		require.NoError(t, testDB.owner.QueryRow(t.Context(), `
+			SELECT format('%s events, %s epochs, %s certificates',
+				(SELECT count(*) FROM audit_events),
+				(SELECT count(*) FROM account_epochs),
+				(SELECT count(*) FROM account_certificates))`).Scan(&counted))
+
+		return counted
+	}
+
+	stored := rows()
+	require.Equal(t, "4 events, 2 epochs, 2 certificates", stored)
+
+	testDB.clone.Migrate(t, "goto", "47")
+	require.Equal(t, stored, rows())
+
+	var valid bool
+	require.NoError(t, testDB.owner.QueryRow(t.Context(), `
+		SELECT indisvalid FROM pg_catalog.pg_index
+		WHERE indexrelid = 'public.audit_events_account_sequence_idx'::regclass`).Scan(&valid))
+	require.True(t, valid, "the concurrent build left an invalid index")
+
+	testDB.clone.Migrate(t, "goto", "42")
+	require.Equal(t, stored, rows())
+	assertConstraintExists(t, testDB.owner, "audit_events_canonical_hash_key")
+	assertConstraintExists(t, testDB.owner, "account_certificates_hash_key")
+	assertIndexExists(t, testDB.owner, "account_epochs_account_fkey_idx")
 }
 
 // lifecycleBranches reads transactions_lifecycle_shape_check and splits it
