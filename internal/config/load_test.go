@@ -2,10 +2,14 @@
 package config
 
 import (
+	"bytes"
+	"maps"
 	"reflect"
 	"testing"
 
 	"github.com/caarlos0/env/v11"
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/require"
 )
 
@@ -248,4 +252,64 @@ func TestLoadNamesSizeBoundsByWhatTheyCount(t *testing.T) {
 		_, err := LoadWithOptions[sizeEnv](env.Options{Environment: map[string]string{tc.name: tc.value}})
 		require.ErrorContains(t, err, tc.want)
 	}
+}
+
+// apiEnvironment is the least an API process needs to load, plus extra.
+func apiEnvironment(extra map[string]string) map[string]string {
+	environment := map[string]string{
+		"API_AUTH_ALLOWED_ORIGINS": "https://signer.example",
+		"API_DATABASE_URL":         "postgres://api@localhost/vks",
+		"SIGNER_DATA_DIR":          "/var/lib/vks-signer",
+	}
+
+	maps.Copy(environment, extra)
+
+	return environment
+}
+
+// API_HTTP_MAX_IN_FLIGHT was renamed to API_HTTP_CONCURRENCY. Deployments that
+// still set the old name keep their limit and are told, once, what to set
+// instead. The test swaps the process-wide logger to read that warning, so it
+// is not parallel.
+//
+//nolint:paralleltest // swaps the process-wide logger
+func TestTheRenamedRequestLimitIsStillRead(t *testing.T) {
+	t.Run("the old name alone sets the limit and warns", func(t *testing.T) {
+		var logs bytes.Buffer
+
+		previous := log.Logger
+		log.Logger = zerolog.New(zerolog.SyncWriter(&logs))
+
+		t.Cleanup(func() { log.Logger = previous })
+
+		got, err := LoadWithOptions[APIEnv](env.Options{
+			Environment: apiEnvironment(map[string]string{"API_HTTP_MAX_IN_FLIGHT": "17"}),
+		})
+
+		require.NoError(t, err)
+		require.Equal(t, 17, got.HTTP.MaxInFlight)
+		require.Equal(t, 1, bytes.Count(logs.Bytes(), []byte("API_HTTP_MAX_IN_FLIGHT")),
+			"exactly one warning names the old name")
+		require.Contains(t, logs.String(), "API_HTTP_CONCURRENCY", "the warning names the new name")
+	})
+
+	t.Run("the new name wins when both are set", func(t *testing.T) {
+		got, err := LoadWithOptions[APIEnv](env.Options{
+			Environment: apiEnvironment(map[string]string{
+				"API_HTTP_MAX_IN_FLIGHT": "17",
+				"API_HTTP_CONCURRENCY":   "33",
+			}),
+		})
+
+		require.NoError(t, err)
+		require.Equal(t, 33, got.HTTP.MaxInFlight)
+	})
+
+	t.Run("the signer process does not read the old name", func(t *testing.T) {
+		got, err := resolveRetired(retiredNames, map[string]string{"API_HTTP_MAX_IN_FLIGHT": "17"},
+			reflect.TypeFor[SignerEnv]())
+
+		require.NoError(t, err)
+		require.NotContains(t, got, "API_HTTP_CONCURRENCY")
+	})
 }

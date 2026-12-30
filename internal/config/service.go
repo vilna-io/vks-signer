@@ -31,11 +31,18 @@ var validators = []Rule{
 const listenAddressTag = "listen_address"
 
 // retiredNames lists the variables this service renamed and still has to know
-// about. It is empty because nothing here has been renamed; the mechanism is
-// tested with its own table.
+// about. An Accepted entry keeps the old name working, with a warning, for
+// deployments that have not been updated yet.
 //
 //nolint:gochecknoglobals // read-only table, read once per Load
-var retiredNames = []RetiredName{}
+var retiredNames = []RetiredName{
+	{
+		Old:      "API_HTTP_MAX_IN_FLIGHT",
+		New:      "API_HTTP_CONCURRENCY",
+		State:    Accepted,
+		Binaries: []reflect.Type{reflect.TypeFor[APIEnv]()},
+	},
+}
 
 // validateHubSession checks the two relations that are wrong rather than merely
 // unusual: a heartbeat deadline at or below the beat interval ends every
@@ -144,8 +151,11 @@ type APIHTTPConfig struct {
 	// Bootstrap warns if the configured graceful drain is shorter.
 	RequestTimeout time.Duration `env:"API_HTTP_REQUEST_TIMEOUT" envDefault:"10s" validate:"gt=0"`
 	// MaxInFlight caps concurrent requests; excess requests receive 503
-	// immediately instead of waiting for an admission slot.
-	MaxInFlight int `env:"API_HTTP_MAX_IN_FLIGHT" envDefault:"256" validate:"gte=1"`
+	// immediately instead of waiting for an admission slot. A request holds a
+	// connection of the API_DATABASE_URL pool only while it queries, so the pool
+	// is sized in that URL on its own and may be smaller than this number.
+	// The former name, API_HTTP_MAX_IN_FLIGHT, is still read, with a warning.
+	MaxInFlight int `env:"API_HTTP_CONCURRENCY" envDefault:"256" validate:"gte=1"`
 }
 
 // SignerHealthConfig is the same listener for the signer process, on its own
