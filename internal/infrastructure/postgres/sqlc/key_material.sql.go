@@ -68,7 +68,7 @@ SELECT account_id, key_epoch, state, sealed_bytes, sealed_hash, public_key, suit
 FROM key_material
 WHERE account_id = $1
   AND key_epoch = $2
-FOR UPDATE
+FOR NO KEY UPDATE
 `
 
 type KeyMaterialGetLockByAccountIDAndKeyEpochParams struct {
@@ -76,6 +76,10 @@ type KeyMaterialGetLockByAccountIDAndKeyEpochParams struct {
 	KeyEpoch  int64     `db:"key_epoch"`
 }
 
+// FOR NO KEY UPDATE, as the account row lock (accounts.sql): no update of
+// the row changes its key, and the cache of the node's own public share,
+// written in a unit that holds no other row, takes a FOR KEY SHARE of the
+// material row this mode leaves free.
 func (q *Queries) KeyMaterialGetLockByAccountIDAndKeyEpoch(ctx context.Context, db DBTX, arg KeyMaterialGetLockByAccountIDAndKeyEpochParams) (KeyMaterial, error) {
 	row := db.QueryRow(ctx, keyMaterialGetLockByAccountIDAndKeyEpoch, arg.AccountID, arg.KeyEpoch)
 	var i KeyMaterial

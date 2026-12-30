@@ -70,10 +70,6 @@ func TestRepos_UnitBoundMethodsPanicOutsideAUnit(t *testing.T) {
 			func(ctx context.Context) { _, _, _ = accounts.GetLockByAccountID(ctx, accountID) },
 		},
 		{"AccountRepo.UpdateProjection", func(ctx context.Context) { _, _ = accounts.UpdateProjection(ctx, subject) }},
-		{
-			"AccountRepo.GetNoKeyLock",
-			func(ctx context.Context) { _, _, _ = accounts.GetNoKeyLock(ctx, accountID) },
-		},
 		{"AccountRepo.InsertActive", func(ctx context.Context) { _, _ = accounts.InsertActive(ctx, subject) }},
 		{"AccountRepo.Switch", func(ctx context.Context) {
 			_, _ = accounts.Switch(ctx, subject, 0, account.StateActive)

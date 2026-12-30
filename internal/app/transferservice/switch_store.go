@@ -81,7 +81,7 @@ func (s *Switches) lockRows(ctx context.Context, look switchLook) (lockedRows, e
 
 	var rows lockedRows
 
-	held, found, err := s.accounts.GetNoKeyLock(ctx, accountID)
+	held, found, err := s.accounts.GetLockByAccountID(ctx, accountID)
 	if err != nil {
 		return lockedRows{}, werr.Wrapf(err, "locking the account row")
 	}

@@ -68,7 +68,7 @@ SELECT account_id, key_epoch, state, failure_code, failure_detail, created_at, u
 FROM account_epochs
 WHERE account_id = $1
   AND key_epoch = $2
-FOR UPDATE
+FOR NO KEY UPDATE
 `
 
 type AccountEpochGetLockByAccountIDAndKeyEpochParams struct {
@@ -76,6 +76,10 @@ type AccountEpochGetLockByAccountIDAndKeyEpochParams struct {
 	KeyEpoch  int64     `db:"key_epoch"`
 }
 
+// FOR NO KEY UPDATE, as the account row lock (accounts.sql): no update of
+// the row changes its key, and the insert of a row that references the epoch
+// (a transaction the announcement store receives, a signing attempt) takes a
+// FOR KEY SHARE this mode leaves free.
 func (q *Queries) AccountEpochGetLockByAccountIDAndKeyEpoch(ctx context.Context, db DBTX, arg AccountEpochGetLockByAccountIDAndKeyEpochParams) (AccountEpoch, error) {
 	row := db.QueryRow(ctx, accountEpochGetLockByAccountIDAndKeyEpoch, arg.AccountID, arg.KeyEpoch)
 	var i AccountEpoch

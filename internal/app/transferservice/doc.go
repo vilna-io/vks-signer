@@ -74,11 +74,12 @@
 // unit, and its unit locks the vault row and then the try row and judges the
 // try, the node's standing and the base again before it stores. Of this
 // package's units only the switch locks the account row: after the vault row,
-// and the settings row when it may insert the row, and before the try row, FOR
-// NO KEY UPDATE. A unit of the transaction service holds its transaction row
-// and the audit chain when its audit event, filed under the account, takes a
-// key share of the account row; FOR UPDATE would make that unit wait for the
-// switch while the switch waits for its transaction row to close it. The unit
+// and the settings row when it may insert the row, and before the try row,
+// FOR NO KEY UPDATE, the lock the account service's units take as well. A
+// unit of the transaction service holds its transaction row and the audit
+// chain when its audit event, filed under the account, takes a key share of
+// the account row; FOR UPDATE would make that unit wait for the switch while
+// the switch waits for its transaction row to close it. The unit
 // of the transaction service that ends a signing attempt takes the account row
 // FOR SHARE before its transaction row, so it waits for the switch holding
 // nothing, and closes a transaction the switch left to its live attempt. The

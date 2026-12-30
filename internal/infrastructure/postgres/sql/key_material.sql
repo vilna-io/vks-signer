@@ -38,12 +38,16 @@ SET state = 'abandoned',
 WHERE account_id = sqlc.arg('account_id')
   AND state = 'pending';
 
+-- FOR NO KEY UPDATE, as the account row lock (accounts.sql): no update of
+-- the row changes its key, and the cache of the node's own public share,
+-- written in a unit that holds no other row, takes a FOR KEY SHARE of the
+-- material row this mode leaves free.
 -- name: KeyMaterialGetLockByAccountIDAndKeyEpoch :one
 SELECT *
 FROM key_material
 WHERE account_id = sqlc.arg('account_id')
   AND key_epoch = sqlc.arg('key_epoch')
-FOR UPDATE;
+FOR NO KEY UPDATE;
 
 -- name: KeyMaterialUpdateState :execrows
 UPDATE key_material

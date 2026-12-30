@@ -32,7 +32,7 @@ type steppedSwitchAccounts struct {
 	asked  atomic.Bool
 }
 
-func (s *steppedSwitchAccounts) GetNoKeyLock(
+func (s *steppedSwitchAccounts) GetLockByAccountID(
 	ctx context.Context, accountID ids.AccountID,
 ) (*account.Account, bool, error) {
 	s.asked.Store(true)
@@ -41,7 +41,7 @@ func (s *steppedSwitchAccounts) GetNoKeyLock(
 		return nil, false, werr.Wrapf(ctx.Err(), "waiting for the other unit")
 	}
 
-	locked, found, err := s.AccountSwitcher.GetNoKeyLock(ctx, accountID)
+	locked, found, err := s.AccountSwitcher.GetLockByAccountID(ctx, accountID)
 	if err == nil && s.held != nil && !s.held(ctx) {
 		return nil, false, werr.Wrapf(ctx.Err(), "waiting for the other units")
 	}
