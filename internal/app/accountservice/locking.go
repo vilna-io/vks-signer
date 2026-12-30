@@ -31,10 +31,12 @@ import (
 //
 // One exception to the audit chain coming last: the units that persist or
 // activate key material append their audit event and take the epoch row
-// lock afterwards. This adds no cycle: only a holder of the account row
-// lock takes the epoch row lock, so no other unit can hold that epoch row
-// while this one holds the account row, and an insert that references the
-// epoch takes a key share the lock leaves free.
+// lock afterwards. This adds no cycle, because no unit waits for the audit
+// chain while it holds a lock on an epoch row that this one would wait for:
+// only a holder of the account row lock takes the epoch row lock, the
+// quarantine at shutdown updates epoch rows without the account row but
+// takes no audit chain, and an insert that references the epoch takes a key
+// share the lock leaves free.
 
 // accountIsLive is the row-locking gate shared by every ceremony door. It is
 // taken before an attempt insert, so adoption and Close serialize under READ
