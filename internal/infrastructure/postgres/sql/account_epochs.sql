@@ -21,12 +21,16 @@ FROM account_epochs
 WHERE account_id = sqlc.arg('account_id')
   AND key_epoch = sqlc.arg('key_epoch');
 
+-- FOR NO KEY UPDATE, as the account row lock (accounts.sql): no update of
+-- the row changes its key, and the insert of a row that references the epoch
+-- (a transaction the announcement store receives, a signing attempt) takes a
+-- FOR KEY SHARE this mode leaves free.
 -- name: AccountEpochGetLockByAccountIDAndKeyEpoch :one
 SELECT *
 FROM account_epochs
 WHERE account_id = sqlc.arg('account_id')
   AND key_epoch = sqlc.arg('key_epoch')
-FOR UPDATE;
+FOR NO KEY UPDATE;
 
 -- name: AccountEpochUpdateState :execrows
 UPDATE account_epochs

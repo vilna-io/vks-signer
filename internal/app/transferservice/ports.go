@@ -62,9 +62,10 @@ type AccountReader interface {
 }
 
 // AccountSwitcher reads and writes the account row the switch moves.
-// GetNoKeyLock locks the row FOR NO KEY UPDATE for the rest of the caller's
-// unit, after the vault row lock and, when the caller may insert the row,
-// the settings row lock; false when there is none, and nothing is locked.
+// GetLockByAccountID locks the row FOR NO KEY UPDATE for the rest of the
+// caller's unit, after the vault row lock and, when the caller may insert the
+// row, the settings row lock; false when there is none, and nothing is
+// locked.
 // InsertActive inserts a seat's new holder's row active, and reports false
 // when a row of the account exists. Switch rewrites the row to the state the
 // account holds from the key epoch and state the caller judged under its
@@ -74,7 +75,7 @@ type AccountReader interface {
 // Implemented by internal/infrastructure/postgres.AccountRepo.
 type AccountSwitcher interface {
 	GetByAccountID(ctx context.Context, accountID ids.AccountID) (*account.Account, bool, error)
-	GetNoKeyLock(ctx context.Context, accountID ids.AccountID) (*account.Account, bool, error)
+	GetLockByAccountID(ctx context.Context, accountID ids.AccountID) (*account.Account, bool, error)
 	InsertActive(ctx context.Context, value *account.Account) (bool, error)
 	Switch(
 		ctx context.Context, value *account.Account, expectedKeyEpoch int64, expectedState account.State,

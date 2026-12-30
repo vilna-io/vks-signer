@@ -22,9 +22,19 @@ import (
 // vault row: it does so before the account row, and no unit here takes the
 // vault row after an account row. The switch of an account to a later
 // certificate (transferservice.Switches) takes the vault row, then the
-// settings row when it may insert the account row, before the account row,
-// which it locks FOR NO KEY UPDATE; the units here lock it FOR UPDATE, so
-// the two run one after the other.
+// settings row when it may insert the account row, before the account row.
+// The switch and the units here take the account row through the same lock,
+// FOR NO KEY UPDATE, so they run one after the other, while an insert that
+// references the account, the epoch or the key material, such as an audit
+// event another unit files under the account while it holds the audit
+// chain, does not wait for them.
+//
+// One exception to the audit chain coming last: the units that persist or
+// activate key material append their audit event and take the epoch row
+// lock afterwards. This adds no cycle: only a holder of the account row
+// lock takes the epoch row lock, so no other unit can hold that epoch row
+// while this one holds the account row, and an insert that references the
+// epoch takes a key share the lock leaves free.
 
 // accountIsLive is the row-locking gate shared by every ceremony door. It is
 // taken before an attempt insert, so adoption and Close serialize under READ

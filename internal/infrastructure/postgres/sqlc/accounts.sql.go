@@ -108,48 +108,23 @@ const accountGetLockByAccountID = `-- name: AccountGetLockByAccountID :one
 SELECT account_id, vault_id, address_format, chain_family, suite, key_epoch, state, manifest_canonical, account_manifest_hash, public_key, address, active_certificate_hash, failure_code, created_at, updated_at
 FROM accounts
 WHERE account_id = $1
-FOR UPDATE
-`
-
-func (q *Queries) AccountGetLockByAccountID(ctx context.Context, db DBTX, accountID uuid.UUID) (Account, error) {
-	row := db.QueryRow(ctx, accountGetLockByAccountID, accountID)
-	var i Account
-	err := row.Scan(
-		&i.AccountID,
-		&i.VaultID,
-		&i.AddressFormat,
-		&i.ChainFamily,
-		&i.Suite,
-		&i.KeyEpoch,
-		&i.State,
-		&i.ManifestCanonical,
-		&i.AccountManifestHash,
-		&i.PublicKey,
-		&i.Address,
-		&i.ActiveCertificateHash,
-		&i.FailureCode,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
-}
-
-const accountGetNoKeyLockByAccountID = `-- name: AccountGetNoKeyLockByAccountID :one
-SELECT account_id, vault_id, address_format, chain_family, suite, key_epoch, state, manifest_canonical, account_manifest_hash, public_key, address, active_certificate_hash, failure_code, created_at, updated_at
-FROM accounts
-WHERE account_id = $1
 FOR NO KEY UPDATE
 `
 
-// The switch's lock of the account row. FOR NO KEY UPDATE conflicts with
-// every other row lock a unit takes on the row (the account service's FOR
-// UPDATE, the FOR SHARE of the unit that ends a signing attempt) and leaves
-// free the FOR KEY SHARE that an insert referencing the account takes: a
-// transaction unit holds its transaction row and the audit chain when its
-// audit event's foreign key takes that key share, so a FOR UPDATE here would
-// close a cycle with it.
-func (q *Queries) AccountGetNoKeyLockByAccountID(ctx context.Context, db DBTX, accountID uuid.UUID) (Account, error) {
-	row := db.QueryRow(ctx, accountGetNoKeyLockByAccountID, accountID)
+// The account row lock, taken by the account service's units and by the
+// switch. A parent row is locked FOR NO KEY UPDATE unless the unit must hold
+// back inserts of rows that reference it or changes one of its keys; no unit
+// does either to the account, epoch or key material rows. FOR NO KEY UPDATE
+// conflicts with every other row lock a unit takes on the row (itself, the
+// FOR SHARE of the unit that ends a signing attempt) and leaves free the FOR
+// KEY SHARE that an insert referencing the account takes through its foreign
+// key. Units that hold the audit chain file audit events under an account
+// without holding its row (a manager's decision, an announcement store, a
+// signing result, a backup confirmation), while a unit that holds this lock
+// takes the audit chain last; under FOR UPDATE the two would wait for each
+// other in a cycle.
+func (q *Queries) AccountGetLockByAccountID(ctx context.Context, db DBTX, accountID uuid.UUID) (Account, error) {
+	row := db.QueryRow(ctx, accountGetLockByAccountID, accountID)
 	var i Account
 	err := row.Scan(
 		&i.AccountID,
@@ -186,7 +161,7 @@ FOR SHARE
 // switch commit after the read and leave the transaction signing. FOR SHARE
 // does not conflict with itself, so two units that end attempts of one
 // account do not wait for each other, as they would under FOR NO KEY UPDATE.
-// Like every mode but FOR UPDATE, it leaves free the FOR KEY SHARE that a
+// Like the account row lock, it leaves free the FOR KEY SHARE that a
 // row referencing the account takes through its foreign key, which a
 // transaction unit's audit event takes while that unit holds its
 // transaction row.

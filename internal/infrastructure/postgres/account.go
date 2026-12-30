@@ -101,6 +101,10 @@ func (r *AccountRepo) GetByAccountID(ctx context.Context, accountID ids.AccountI
 	return stored, true, nil
 }
 
+// GetLockByAccountID reads the account row and locks it FOR NO KEY UPDATE
+// for the rest of the caller's unit: the lock of the account service's units
+// and of the switch, which leaves free the key share an insert referencing
+// the account takes; false when there is no row.
 func (r *AccountRepo) GetLockByAccountID(
 	ctx context.Context,
 	accountID ids.AccountID,
@@ -110,28 +114,6 @@ func (r *AccountRepo) GetLockByAccountID(
 	if err != nil {
 		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "locking account")
 	}
-	if !found {
-		return nil, false, nil
-	}
-
-	stored, err := r.decoder.Account(row)
-	if err != nil {
-		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding account")
-	}
-
-	return stored, true, nil
-}
-
-// GetNoKeyLock reads the account row and locks it FOR NO KEY UPDATE for the
-// rest of the caller's unit: the switch's lock, which leaves free the key
-// share an insert referencing the account takes; false when there is no
-// row.
-func (r *AccountRepo) GetNoKeyLock(ctx context.Context, accountID ids.AccountID) (*account.Account, bool, error) {
-	row, found, err := lookup(r.sql.AccountGetNoKeyLockByAccountID(ctx, r.TxClient(ctx), accountID.UUID()))
-	if err != nil {
-		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "locking account")
-	}
-
 	if !found {
 		return nil, false, nil
 	}

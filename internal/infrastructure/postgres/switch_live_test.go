@@ -1017,7 +1017,7 @@ func TestTheSwitchConsumesOnlyTheShareItSealedAgain(t *testing.T) {
 
 // The switch holds the account row FOR NO KEY UPDATE: the key share an audit
 // insert under the account takes is free while it holds the row, and the
-// account service's FOR UPDATE and the FOR SHARE of the unit that ends a
+// account row lock of another unit and the FOR SHARE of the unit that ends a
 // signing attempt wait for it.
 func TestTheSwitchsAccountLockLeavesKeyShareFree(t *testing.T) {
 	t.Parallel()
@@ -1029,7 +1029,7 @@ func TestTheSwitchsAccountLockLeavesKeyShareFree(t *testing.T) {
 	repositoryTestSignerIdentity(t, store.owner, signerID, repositoryTestTime())
 
 	release, holder := heldUnit(t, store.worker, func(ctx context.Context) error {
-		locked, found, err := store.accounts.GetNoKeyLock(ctx, value.AccountID)
+		locked, found, err := store.accounts.GetLockByAccountID(ctx, value.AccountID)
 		require.True(t, found)
 		require.Equal(t, value, locked)
 
@@ -1081,7 +1081,7 @@ func TestTheSwitchsAccountLockLeavesKeyShareFree(t *testing.T) {
 	}()
 
 	pgtest.AwaitRowLockWaiters(t, store.testDB.clone, 2, 5*time.Second,
-		"FOR UPDATE and FOR SHARE of the account row must wait for the switch's lock")
+		"the account row lock and FOR SHARE of the account row must wait for the switch's lock")
 
 	release()
 	require.NoError(t, <-holder)
