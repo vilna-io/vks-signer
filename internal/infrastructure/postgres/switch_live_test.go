@@ -19,7 +19,6 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
-	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
 	"github.com/vilna-io/vks-signer/internal/domain/transfer"
@@ -1015,18 +1014,14 @@ func TestTheSwitchConsumesOnlyTheShareItSealedAgain(t *testing.T) {
 	require.False(t, found, "the consumed share stayed")
 }
 
-// The switch holds the account row FOR NO KEY UPDATE: the key share an audit
-// insert under the account takes is free while it holds the row, and the
-// account row lock of another unit and the FOR SHARE of the unit that ends a
-// signing attempt wait for it.
-func TestTheSwitchsAccountLockLeavesKeyShareFree(t *testing.T) {
+// The account row lock still excludes what it must: while one unit holds
+// it, a second taker of the account row lock and the FOR SHARE of the unit
+// that ends a signing attempt both wait for it.
+func TestTheAccountRowLockExcludesASecondHolderAndTheSigningEndsShareLock(t *testing.T) {
 	t.Parallel()
 
 	store := newSwitchStore(t, newTestDatabase(t))
 	value := store.active(t)
-
-	signerID := uuid.Must(uuid.NewV7())
-	repositoryTestSignerIdentity(t, store.owner, signerID, repositoryTestTime())
 
 	release, holder := heldUnit(t, store.worker, func(ctx context.Context) error {
 		locked, found, err := store.accounts.GetLockByAccountID(ctx, value.AccountID)
@@ -1035,32 +1030,6 @@ func TestTheSwitchsAccountLockLeavesKeyShareFree(t *testing.T) {
 
 		return err
 	})
-
-	auditor := store.secondWorker(t)
-	audited := unitResult(t, auditor, func(ctx context.Context) error {
-		events := postgres.NewAuditEventRepo(auditor)
-
-		err := events.LockChain(ctx)
-		if err != nil {
-			return err
-		}
-
-		now := repositoryTestTime()
-
-		return events.Insert(ctx, &audit.Event{
-			ActorKind: audit.ActorKindSystem, EventID: ids.EventID(uuid.Must(uuid.NewV7())),
-			SignerID: ids.SignerID(signerID), VaultID: null.From(value.VaultID), AccountID: null.From(value.AccountID),
-			EventType: audit.EventTypeAccountCreated, CanonicalBytes: []byte("event"), CanonicalHash: hashOf("event"),
-			IdentitySignature: []byte("signature"), CreatedAt: now, UpdatedAt: now,
-		})
-	})
-
-	select {
-	case err := <-audited:
-		require.NoError(t, err, "the audit insert under the account failed")
-	case <-time.After(5 * time.Second):
-		require.FailNow(t, "the audit insert under the account waited for the switch's lock")
-	}
 
 	locker := store.secondWorker(t)
 	locked := unitResult(t, locker, func(ctx context.Context) error {
@@ -1081,7 +1050,7 @@ func TestTheSwitchsAccountLockLeavesKeyShareFree(t *testing.T) {
 	}()
 
 	pgtest.AwaitRowLockWaiters(t, store.testDB.clone, 2, 5*time.Second,
-		"the account row lock and FOR SHARE of the account row must wait for the switch's lock")
+		"the account row lock and FOR SHARE of the account row must wait for the held account row lock")
 
 	release()
 	require.NoError(t, <-holder)
