@@ -188,9 +188,8 @@ func TestControlAccountCertificateRefusesAnUnknownAccount(t *testing.T) {
 
 		frame := self.announce(t, sample.certificateControl(certificate, acceptances))
 
-		refusal := requireRefusal(t, frame, pairing.ErrorStaleAttempt)
-		require.Equal(t, "this signer never admitted the account this certificate names", refusal.Message,
-			"complete %v", complete)
+		refusal := requireRefused(t, frame, pairing.RefusalReasonCheckFailed)
+		requireSubject(t, refusal, certificateSubjectOf(t, certificate))
 		require.Empty(t, self.evidence.recorded, "complete %v: evidence was recorded", complete)
 		// No Accept expectation is armed: an unexpected call fails the test by
 		// name.
@@ -247,7 +246,7 @@ func TestCertificateWithMutatedVaultManifestIsNotPreaccepted(t *testing.T) {
 
 	frame := self.announce(t, sample.certificateControl(certificate, nil))
 
-	requireRefusal(t, frame, pairing.ErrorStaleAttempt)
+	requireRefused(t, frame, pairing.RefusalReasonCheckFailed)
 	// No Accept expectation is armed: an unexpected call fails the test by
 	// name — "a certificate whose vault manifest was mutated was preaccepted".
 }
@@ -265,16 +264,12 @@ func TestControlAccountCertificateRefusesAConflictingCertificate(t *testing.T) {
 
 	frame := self.announce(t, sample.certificateControl(certificate, nil))
 
-	refusal := requireRefusal(t, frame, pairing.ErrorStaleAttempt)
+	refusal := requireRefused(t, frame, pairing.RefusalReasonCheckFailed)
 	require.Equal(t, []audit.EventType{audit.EventTypeMismatchDetected}, self.evidence.recorded)
 
-	// The certificate frame declares no correlation of its own, so the artifact
-	// supplies all four — the DKG attempt included. An account whose
-	// certificate this signer refuses cannot become active on that key
-	// generation, so a Hub still holding it open has exactly this refusal as
-	// its reason to close it; on one already terminal, naming it is a no-op.
-	requireCorrelation(t, refusal, sample.accountAxes().
-		withAttempt(ids.AttemptID(sample.dkgAttemptID())))
+	// The certificate frame carries nothing outside its artifact, so the
+	// answer names the certificate: its account, key epoch and hash.
+	requireSubject(t, refusal, certificateSubjectOf(t, certificate))
 }
 
 // A complete certificate whose activation races AccountClosed receives the
@@ -297,7 +292,7 @@ func TestCertificateActivationRefusesTerminatedAccount(t *testing.T) {
 	first := self.announce(t, control)
 	second := self.announce(t, control)
 
-	requireRefusal(t, first, pairing.ErrorAccountStateInvalid)
+	requireRefused(t, first, pairing.RefusalReasonCheckFailed)
 	require.Equal(t, first, second)
 	require.Empty(t, self.evidence.recorded)
 }
@@ -408,7 +403,7 @@ func TestACertificateThatIsNotThisSignersOwnIsRefused(t *testing.T) {
 
 			frame := self.announce(t, sample.certificateControl(certificate, nil))
 
-			requireRefusal(t, frame, pairing.ErrorStaleAttempt)
+			requireRefused(t, frame, pairing.RefusalReasonCheckFailed)
 			// No Accept expectation is armed: an unexpected call fails the
 			// test by name, which is how the mock spells "an acceptance was
 			// signed".
@@ -424,24 +419,24 @@ func TestARefusedCompleteCertificateIsAnsweredWithItsRefusal(t *testing.T) {
 
 	for _, tc := range []struct {
 		name    string
-		code    pairing.ErrorCode
+		reason  pairing.RefusalReason
 		prepare func(t *testing.T, self *harness, acceptances []pairing.SignedArtifact) []pairing.SignedArtifact
 	}{
-		{name: "it fails verification", code: pairing.ErrorStaleAttempt,
+		{name: "it fails verification", reason: pairing.RefusalReasonCheckFailed,
 			prepare: func(_ *testing.T, _ *harness, acceptances []pairing.SignedArtifact) []pairing.SignedArtifact {
 				altered := slices.Clone(acceptances)
 				altered[0].Canonical = []byte("not an acceptance")
 
 				return altered
 			}},
-		{name: "it conflicts with the stored certificate", code: pairing.ErrorStaleAttempt,
+		{name: "it conflicts with the stored certificate", reason: pairing.RefusalReasonCheckFailed,
 			prepare: func(t *testing.T, self *harness, acceptances []pairing.SignedArtifact) []pairing.SignedArtifact {
 				t.Helper()
 				self.acceptCertificate(t, nil, errWrap(errorz.AccountCertificateConflict))
 
 				return acceptances
 			}},
-		{name: "its account turned terminal", code: pairing.ErrorAccountStateInvalid,
+		{name: "its account turned terminal", reason: pairing.RefusalReasonCheckFailed,
 			prepare: func(t *testing.T, self *harness, acceptances []pairing.SignedArtifact) []pairing.SignedArtifact {
 				t.Helper()
 				self.acceptCertificate(t, &account.Certificate{
@@ -461,7 +456,8 @@ func TestARefusedCompleteCertificateIsAnsweredWithItsRefusal(t *testing.T) {
 
 			frame := self.announce(t, sample.certificateControl(certificate, acceptances))
 
-			requireRefusal(t, frame, tc.code)
+			refusal := requireRefused(t, frame, tc.reason)
+			requireSubject(t, refusal, certificateSubjectOf(t, certificate))
 		})
 	}
 }
@@ -496,7 +492,7 @@ func TestACertificateAboveKeyEpochZeroIsRefusedAndStoresNothing(t *testing.T) {
 
 			frame := self.announce(t, sample.certificateControl(certificate, acceptances))
 
-			requireRefusal(t, frame, pairing.ErrorStaleAttempt)
+			requireRefused(t, frame, pairing.RefusalReasonCheckFailed)
 			require.Empty(t, self.evidence.recorded, "held %v, complete %v: evidence was recorded", held, complete)
 		}
 	}

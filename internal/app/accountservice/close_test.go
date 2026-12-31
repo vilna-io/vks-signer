@@ -2,7 +2,6 @@ package accountservice_test
 
 import (
 	"context"
-	"strings"
 	"testing"
 	"time"
 
@@ -124,7 +123,7 @@ func TestCloseIsIdempotentOnFailed(t *testing.T) {
 	harness := newCloseHarness(stored)
 
 	closed, err := harness.service.Close(
-		t.Context(), stored.AccountID, account.PrefixedHash(stored.AccountManifestHash), "ignored")
+		t.Context(), stored.AccountID, account.PrefixedHash(stored.AccountManifestHash))
 	require.NoError(t, err)
 	require.Equal(t, accountservice.ClosureAlreadyTerminal, closed.Outcome)
 	require.Equal(t, stored, closed.Account)
@@ -142,7 +141,7 @@ func TestCloseRefusesActiveAccount(t *testing.T) {
 	harness := newCloseHarness(stored)
 
 	_, err := harness.service.Close(
-		t.Context(), stored.AccountID, account.PrefixedHash(stored.AccountManifestHash), "aborted")
+		t.Context(), stored.AccountID, account.PrefixedHash(stored.AccountManifestHash))
 	require.ErrorIs(t, err, errorz.AccountStateInvalid)
 	require.Equal(t, account.StateActive, harness.accounts.stored.State)
 	require.Zero(t, harness.accounts.updates)
@@ -156,7 +155,7 @@ func TestCloseIgnoresUnknownAccount(t *testing.T) {
 	harness := newCloseHarness(nil)
 	accountID := ids.AccountID(uuid.Must(uuid.NewV7()))
 
-	closed, err := harness.service.Close(t.Context(), accountID, "manifest", "aborted")
+	closed, err := harness.service.Close(t.Context(), accountID, "manifest")
 	require.NoError(t, err)
 	require.Equal(t, accountservice.ClosureUnknown, closed.Outcome)
 	require.Nil(t, closed.Account)
@@ -171,7 +170,7 @@ func TestCloseRefusesManifestHashMismatch(t *testing.T) {
 	harness := newCloseHarness(stored)
 
 	_, err := harness.service.Close(
-		t.Context(), stored.AccountID, "sha256:"+repeatedDigit('0'), "aborted")
+		t.Context(), stored.AccountID, "sha256:"+repeatedDigit('0'))
 	require.ErrorIs(t, err, errorz.AccountStateInvalid)
 	require.ErrorContains(t, err, "another manifest")
 	require.Equal(t, account.StateProvisioning, harness.accounts.stored.State)
@@ -180,49 +179,18 @@ func TestCloseRefusesManifestHashMismatch(t *testing.T) {
 	require.Equal(t, audit.EventTypeAccountCloseRefused, harness.auditor.events[0].eventType)
 }
 
-func TestCloseRefusesInvalidReasonBeforePersistence(t *testing.T) {
-	t.Parallel()
-
-	tests := map[string]string{
-		"empty":         "",
-		"NUL":           "account\x00closed",
-		"control":       "account\nclosed",
-		"format":        "account\u200eclosed",
-		"invalid UTF-8": string([]byte{0xff}),
-		"four MiB":      strings.Repeat("x", 4<<20),
-	}
-
-	for name, reason := range tests {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-
-			stored := closeableAccount(t)
-			harness := newCloseHarness(stored)
-
-			_, err := harness.service.Close(
-				t.Context(), stored.AccountID, account.PrefixedHash(stored.AccountManifestHash), reason)
-			require.ErrorIs(t, err, errorz.AccountStateInvalid)
-			require.ErrorContains(t, err, "closure reason is malformed")
-			require.Zero(t, harness.accounts.updates)
-			require.Zero(t, harness.materials.calls)
-			require.Zero(t, harness.epochs.calls)
-			require.Len(t, harness.auditor.events, 1, "an invalid reason was not audited exactly once")
-			require.Equal(t, audit.EventTypeAccountCloseRefused, harness.auditor.events[0].eventType)
-		})
-	}
-}
-
-func TestCloseAcceptsAndPreservesAReasonOf256Bytes(t *testing.T) {
+// The statement carries no reason, so the account and its key epoch are
+// closed under the node's own.
+func TestCloseRecordsTheNodesOwnReason(t *testing.T) {
 	t.Parallel()
 
 	stored := closeableAccount(t)
 	harness := newCloseHarness(stored)
-	reason := strings.Repeat("x", 256)
 
 	closed, err := harness.service.Close(
-		t.Context(), stored.AccountID, account.PrefixedHash(stored.AccountManifestHash), reason)
+		t.Context(), stored.AccountID, account.PrefixedHash(stored.AccountManifestHash))
 	require.NoError(t, err)
 	require.Equal(t, accountservice.ClosureRetired, closed.Outcome)
-	require.Equal(t, reason, harness.accounts.stored.FailureCode.Val)
-	require.Equal(t, reason, harness.epochs.reason)
+	require.Equal(t, account.ReasonAccountClosed, harness.accounts.stored.FailureCode.Val)
+	require.Equal(t, account.ReasonAccountClosed, harness.epochs.reason)
 }

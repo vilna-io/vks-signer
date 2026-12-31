@@ -154,7 +154,7 @@ func (f *successorFixture) newShare(t *testing.T) []byte {
 	return share
 }
 
-// draftOf is the successor's draft of the try, continuing the certificate
+// draftOf is the successor's draft of the change, continuing the certificate
 // with hash previous with attestations: no acceptances. Each call carries
 // copies of the attestations and tests.
 func (f *successorFixture) draftOf(
@@ -199,7 +199,7 @@ func (f *successorFixture) final(t *testing.T) *artifacts.AccountCertificate {
 	return certificate
 }
 
-// own is this signer's key attestation of the try.
+// own is this signer's key attestation of the change.
 func (f *successorFixture) own() *artifacts.KeyAttestation {
 	index := slices.IndexFunc(f.attestations, func(attestation *artifacts.KeyAttestation) bool {
 		return attestation.SignerID == f.parties[0].signerID
@@ -208,7 +208,7 @@ func (f *successorFixture) own() *artifacts.KeyAttestation {
 	return f.attestations[index]
 }
 
-// successorLocal is this signer's view of the try: its seat and key
+// successorLocal is this signer's view of the change: its seat and key
 // attestation and its chain up to the target.
 func (f *successorFixture) successorLocal() artifact.SuccessorLocal {
 	own := f.own()
@@ -244,7 +244,7 @@ func (f *successorFixture) successorBinding() artifact.SuccessorBinding {
 	}
 }
 
-// The honest draft passes against this signer's view of the try.
+// The honest draft passes against this signer's view of the change.
 func TestAnHonestDraftPasses(t *testing.T) {
 	t.Parallel()
 
@@ -298,7 +298,7 @@ func TestADraftIsRefusedForEachLocalMismatch(t *testing.T) {
 			is: artifact.ErrManifestMismatch, names: "other than the try's target",
 		},
 		{
-			name: "a predecessor other than the try's base",
+			name: "a predecessor other than the change's base",
 			change: func(t *testing.T, fixture *successorFixture, j *judged) {
 				t.Helper()
 
@@ -585,12 +585,12 @@ func TestAFinalIsRefusedForEachBindingMismatch(t *testing.T) {
 }
 
 // A certificate that continues another is verified on its own where the
-// node holds no file it continues: the history of an account the node does
+// node holds no file it continues: a certificate of an account the node does
 // not hold. Above key epoch 0 it names the certificate it continues; at key
 // epoch 0 it names none. A shape outside that rule is refused before any core
 // check runs. One of another certificate version fails the core's first
 // check.
-func TestAContinuingCertificateIsVerifiedOnItsOwnForTheHistory(t *testing.T) {
+func TestAContinuingCertificateOfAnAccountTheNodeDoesNotHoldIsVerifiedOnItsOwn(t *testing.T) {
 	t.Parallel()
 
 	fixture := newSuccessorFixture(t)

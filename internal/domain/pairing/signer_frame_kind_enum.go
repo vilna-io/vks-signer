@@ -31,6 +31,8 @@ const (
 	SignerFrameVaultLineageRequest SignerFrameKind = "vault_lineage_request"
 	// SignerFrameVaultConflictReport is a SignerFrameKind of type vault_conflict_report.
 	SignerFrameVaultConflictReport SignerFrameKind = "vault_conflict_report"
+	// SignerFrameAnswer is a SignerFrameKind of type answer.
+	SignerFrameAnswer SignerFrameKind = "answer"
 )
 
 var ErrInvalidSignerFrameKind = errors.New("not a valid SignerFrameKind")
@@ -48,6 +50,7 @@ func SignerFrameKindValues() []SignerFrameKind {
 		SignerFrameDirectoryRequest,
 		SignerFrameVaultLineageRequest,
 		SignerFrameVaultConflictReport,
+		SignerFrameAnswer,
 	}
 }
 
@@ -74,6 +77,7 @@ var _SignerFrameKindValue = map[string]SignerFrameKind{
 	"directory_request":     SignerFrameDirectoryRequest,
 	"vault_lineage_request": SignerFrameVaultLineageRequest,
 	"vault_conflict_report": SignerFrameVaultConflictReport,
+	"answer":                SignerFrameAnswer,
 }
 
 // ParseSignerFrameKind attempts to convert a string to a SignerFrameKind.

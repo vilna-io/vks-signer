@@ -89,7 +89,7 @@ var ErrApprovalUnverified = errors.New("this transaction's stored approval does 
 // the product's wrapper for those failures.
 //
 // Announcement persistence, relay responses and terminal-attempt recording
-// share this predicate so they agree on INTENT_INVALID, including when another
+// share this predicate so they agree on an invalid intent, including when another
 // error classification wraps the underlying cause.
 func InvalidIntent(err error) bool {
 	return errors.Is(err, chain.ErrInputForeign) ||
@@ -137,7 +137,7 @@ func InvalidIntentClass(err error) string {
 // InvalidIntentClass's own comment names the %q -- so a chain that carries
 // the cause verbatim prints Hub-chosen bytes wherever it is logged.
 // Error reports the class; Unwrap preserves the sentinel checks
-// (InvalidIntent, protocolCode) that run over this chain today.
+// (InvalidIntent) that run over this chain.
 type WithheldCauseError struct{ Cause error }
 
 func (e *WithheldCauseError) Error() string {

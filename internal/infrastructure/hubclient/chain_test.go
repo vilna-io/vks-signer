@@ -153,8 +153,7 @@ func TestARefusalForAnUndecodableFrameCarriesNoKeyEpochToTheHub(t *testing.T) {
 	require.NoError(t, err)
 
 	stream := newStream(connection, wire, func() {}, []pairing.BackendDescriptor{{
-		Suite: protocol.SuiteCBMPCEcdsaMPACv1, Curve: protocol.CurveSecp256k1,
-		Backend: "cb-mpc-go", Version: "test",
+		Suite: protocol.SuiteCBMPCEcdsaMPACv1, Backend: "cb-mpc-go", Version: "test",
 	}})
 
 	supervisor := announcementresponder.NewSupervisor(announcementresponder.Dependencies{
@@ -198,9 +197,9 @@ func TestARefusalForAnUndecodableFrameCarriesNoKeyEpochToTheHub(t *testing.T) {
 		return supervisor.Status() == announcementresponder.StatusConnected
 	}, 10*time.Second, 5*time.Millisecond, "the session never established")
 
-	// A relay envelope whose message id is not a UUID: the routing fields
-	// survive the failure, the signed header is never read, and the class the
-	// decoder preserves is what makes an attempt-scoped answer possible at all.
+	// A relay envelope whose message id is not a UUID: the signed header is
+	// never read, and the class the decoder preserves is what makes an answer
+	// about the envelope possible at all.
 	attemptID, accountID := uuid.New(), uuid.New()
 	bad := &relayv1.HubFrame{}
 	bad.SetMpcRelay(relayv1.RelayEnvelope_builder{
@@ -223,13 +222,13 @@ func TestARefusalForAnUndecodableFrameCarriesNoKeyEpochToTheHub(t *testing.T) {
 
 	refusal := refusals[0]
 	require.Equal(t, relayv1.ProtocolErrorCode_PROTOCOL_ERROR_CODE_INVALID_ENVELOPE, refusal.GetCode())
-	require.False(t, refusal.HasKeyEpoch(),
-		"a frame this signer could not read was reported to the Hub as naming an epoch")
 
-	// The labels the Hub needs to find its own frame are still there, which is
-	// what makes the absence a decision rather than an empty answer.
-	require.Equal(t, attemptID[:], refusal.GetAttemptId())
-	require.Equal(t, accountID[:], refusal.GetAccountId())
+	// An envelope this signer could not read names no attempt: the attempt id
+	// beside it is a label nobody signed. Its message id did not decode
+	// either, so the error names no message.
+	require.Empty(t, refusal.GetAttemptId(), "an unread envelope's attempt label was answered")
+	require.Empty(t, refusal.GetMessageId())
+	require.True(t, refusal.HasSessionGeneration(), "the session did not stamp its generation")
 }
 
 // unusedRelayPlane is the relay plane for a test that drives no attempt: an

@@ -37,10 +37,9 @@ func (w *Worker) vaultInvitation(ctx context.Context, frame announcement) (*pair
 		return w.laterVersion(ctx, *manifest)
 	}
 
-	// The frame carries no correlation axis at all: an invitation names no
-	// account, no epoch and no attempt. The vault the artifact names is the
-	// whole of what a refusal about it may say.
-	control := frame.forVault(manifest.VaultID)
+	// The frame carries nothing outside its artifact: the answer names the
+	// vault version the manifest is.
+	control := frame.forVault(manifest)
 
 	value, err := w.vaults.Announce(ctx, *manifest)
 	if err != nil {
@@ -80,9 +79,7 @@ func (w *Worker) refuseVault(
 		return nil, werr.Wrapf(err, "recording the vault conflict")
 	}
 
-	// Resolve the matched immutable-mismatch sentinel to STALE_ATTEMPT rather
-	// than resolving a potentially different outer cause.
-	return refuse(protocolCode(errorz.VaultImmutableMismatch),
+	return refuse(pairing.RefusalReasonCheckFailed,
 		"this vault was already announced with different manifest bytes", control), nil
 }
 

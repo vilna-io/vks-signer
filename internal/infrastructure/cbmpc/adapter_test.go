@@ -198,12 +198,9 @@ func seatsOf(members []uuid.UUID) []string {
 func TestDescriptorsListsExactlyTheBuiltSuites(t *testing.T) {
 	t.Parallel()
 
-	// Every field here is what an account manifest's protocol block carries,
-	// so a value that drifts from the manifest makes every attestation this
-	// build produces unverifiable.
-	//
-	// Version carries the backend's stable compatibility identity unchanged.
-	// Its historical spelling is independent of the actual native build pins.
+	// The suite and scheme are what an account manifest names and admission
+	// checks; Version is the build description of the linked library and
+	// wrapper, information for the operator that decides nothing.
 	want := []cbmpc.Descriptor{{
 		Suite:   builtSuite,
 		Scheme:  protocol.SchemeECDSAMPC,

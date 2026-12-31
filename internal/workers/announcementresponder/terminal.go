@@ -80,58 +80,39 @@ func releaseAttempt(release func()) {
 	}
 }
 
-// An attempt-terminal condition has three sources and ONE consequence, and
-// this file is where they meet: whatever ended the attempt, the native
-// computation stops, its volatile state is destroyed, and the row records the
-// reason with the V1 code's own spelling.
+// An attempt-terminal condition has two sources and ONE consequence, and this
+// file is where they meet: whatever ended the attempt, the native computation
+// stops, its volatile state is destroyed, and the row records the node's own
+// failure (account.AttemptFailure), from which the answer the hub hears is
+// derived (answers.go).
 //
-// The three sources are the refusal this signer produced about a live attempt,
-// the refusal the Hub reported about one, and the failure of the native work
-// itself. Leaving any of them out is what leaves a RUNNING row the Hub
-// re-announces until its deadline.
+// The two sources are the refusal this node produced about a live attempt and
+// the failure of the native work itself. Leaving either out is what leaves a
+// RUNNING row the hub re-announces until its deadline.
 
-// terminalOutcome is what one attempt-terminal condition means to the row and
-// to the Hub: the state to record, the reason to record it under, and the code
-// the Hub is told.
+// terminalOutcome is what one attempt-terminal condition means to the row:
+// the state to record and the failure to record it under.
 type terminalOutcome struct {
-	state  account.AttemptState
-	reason string
-	code   pairing.ErrorCode
+	state   account.AttemptState
+	failure account.AttemptFailure
 }
 
-// terminalFor maps a protocol terminal code to durable attempt state.
-// Only ATTEMPT_EXPIRED and NATIVE_STATE_LOST permit replacement; security and
-// protocol failures must not silently fall back to a remintable state.
-//
-//nolint:exhaustive // the default arm is the answer for every non-terminal code.
-func terminalFor(code pairing.ErrorCode) (terminalOutcome, bool) {
-	switch code {
-	case pairing.ErrorAttemptExpired:
-		return terminalOutcome{
-			state: account.AttemptStateExpired, reason: account.ReasonAttemptExpired, code: code,
-		}, true
-	case pairing.ErrorNativeStateLost:
-		return terminalOutcome{
-			state: account.AttemptStateNativeStateLost, reason: account.ReasonNativeStateLost, code: code,
-		}, true
-	case pairing.ErrorEnvelopeReplay, pairing.ErrorInvalidEnvelope,
-		pairing.ErrorPublicKeyMismatch, pairing.ErrorStaleAttempt, pairing.ErrorIntentInvalid:
-		// Every one of these is a failure the Hub may not remint from, and the
-		// row records the code's own spelling so the frame and the row say the
-		// same word.
-		return terminalOutcome{state: account.AttemptStateFailed, reason: code.String(), code: code}, true
-	default:
-		//nolint:exhaustruct_v5 // not an attempt-terminal code: the caller does nothing.
-		return terminalOutcome{}, false
-	}
+// nativeStateLost is the outcome of a run whose live state this node
+// destroyed: no process can resume it.
+func nativeStateLost() terminalOutcome {
+	return terminalOutcome{state: account.AttemptStateNativeStateLost, failure: account.AttemptFailureNativeStateLost}
 }
 
-// classifyExecution converts native execution outcomes into persisted terminal
-// reasons and relay replies. Identity/key mismatches become PUBLIC_KEY_MISMATCH;
-// permanently invalid intent bytes become INTENT_INVALID. Unsupported manifest,
-// suite or material becomes attempt-terminal STALE_ATTEMPT, never the
-// session-terminal UNSUPPORTED_PROTOCOL. Other completed native failures become
-// NATIVE_STATE_LOST, permitting replacement within the parent's window.
+// failed is the outcome of a run that ended under failure.
+func failed(failure account.AttemptFailure) terminalOutcome {
+	return terminalOutcome{state: account.AttemptStateFailed, failure: failure}
+}
+
+// classifyExecution converts a native execution failure into the failure the
+// row records. An untrusted roster is roster_untrusted and a key that does not
+// match is public_key_mismatch; work this node can never do -- an unsupported
+// suite, manifest or material, an invalid access rule or intent -- is
+// library_failed. Every other completed native failure is native_state_lost.
 //
 // Leave the row unchanged when execution has not produced a terminal outcome:
 //   - ErrJobBusy: the same attempt already runs locally.
@@ -142,48 +123,39 @@ func terminalFor(code pairing.ErrorCode) (terminalOutcome, bool) {
 //   - ErrAttemptRowSettled: another reaction already persisted the outcome.
 //
 // Use domain sentinels rather than importing concrete infrastructure adapters.
-// Permanent manifest/material shape failures have their own classifications
-// and must not be mistaken for transient storage failures.
 func classifyExecution(cause error) (terminalOutcome, bool) {
-	if errors.Is(cause, ErrJobBusy) || errors.Is(cause, ErrRelayStopped) ||
-		errors.Is(cause, errorz.StorageFailure) || errors.Is(cause, ErrNoHubSession) ||
-		errors.Is(cause, pairing.ErrDirectoryUnreachable) || errors.Is(cause, ErrAttemptRowSettled) {
+	if leavesLive(cause) {
 		//nolint:exhaustruct_v5 // left live on purpose; the caller leaves the control due.
 		return terminalOutcome{}, false
 	}
 
-	if errors.Is(cause, errorz.CeremonyPublicKeyMismatch) {
-		return terminalFor(pairing.ErrorPublicKeyMismatch)
+	switch {
+	case errors.Is(cause, pairing.ErrRosterUntrusted):
+		return failed(account.AttemptFailureRosterUntrusted), true
+	case errors.Is(cause, errorz.CeremonyPublicKeyMismatch):
+		return failed(account.AttemptFailurePublicKeyMismatch), true
+	case transactiondomain.InvalidIntent(cause), unrunnable(cause):
+		return failed(account.AttemptFailureLibraryFailed), true
+	default:
+		return nativeStateLost(), true
 	}
-
-	// Before stale(): the invalid-intent class is more specific than the
-	// general "work this signer can never do", and the wire code says so.
-	// The class is the domain's, judged by the one predicate the announce
-	// path and the relay resolver also run: the attempt that met such an
-	// intent is over for good -- the intent is immutable -- and the wire code
-	// is the one that says the INTENT, not the signer, failed.
-	if transactiondomain.InvalidIntent(cause) {
-		return terminalFor(pairing.ErrorIntentInvalid)
-	}
-
-	if stale(cause) {
-		return terminalFor(pairing.ErrorStaleAttempt)
-	}
-
-	return terminalFor(pairing.ErrorNativeStateLost)
 }
 
-// stale reports whether a failure describes work this signer can never do,
-// rather than work whose native state was lost. The invalid-intent class is
-// judged beside it (transaction.InvalidIntent) rather than here, because the
-// two answer with different wire codes.
+// leavesLive reports whether a failure leaves the attempt as it is: the list
+// classifyExecution's own doc gives.
+func leavesLive(cause error) bool {
+	return errors.Is(cause, ErrJobBusy) || errors.Is(cause, ErrRelayStopped) ||
+		errors.Is(cause, errorz.StorageFailure) || errors.Is(cause, ErrNoHubSession) ||
+		errors.Is(cause, pairing.ErrDirectoryUnreachable) || errors.Is(cause, ErrAttemptRowSettled)
+}
+
+// unrunnable reports whether a failure describes work this node can never
+// do, rather than work whose native state was lost.
 //
 // A fixed set of checks rather than a switch over the whole vocabulary: what
 // belongs here is the small set of permanent local refusals, and every other
-// cause — present or added later — is treated as a lost computation, which is
-// the answer that lets the Hub try again rather than the one that ends the
-// work for good.
-func stale(cause error) bool {
+// cause -- present or added later -- is treated as a lost computation.
+func unrunnable(cause error) bool {
 	return errors.Is(cause, transactiondomain.ErrUnsupportedProtocol) ||
 		errors.Is(cause, mpc.ErrSuiteUnsupported) ||
 		errors.Is(cause, mpc.ErrManifestMismatch) ||
@@ -193,29 +165,20 @@ func stale(cause error) bool {
 		errors.Is(cause, errorz.CeremonyAttestationInvalid)
 }
 
-// terminate ends one attempt this process is running: the native computation
+// endAttempt ends one attempt this process is running: the native computation
 // is aborted, its volatile state destroyed, and the row moved terminal in one
 // transaction through the service that owns its kind.
 //
 // An attempt this process is NOT running is left alone, and that is not a
 // silent failure: the row is already terminal, or it belongs to another
 // process's lifetime, and either way there is nothing here to end.
-// It reports two things the caller acts on: whether a live attempt of this
-// process was ended at all, and whether THIS call is the one that recorded the
-// terminal transition. The second is what keeps one attempt to one
-// attempt-terminal frame — the caller that lost the race has nothing left to
-// say, because the winner already said it with the reason the row now holds.
-func (w *Worker) endAttempt(
-	ctx context.Context, attemptID ids.AttemptID, outcome terminalOutcome,
-) (localEnd, error) {
-	var none localEnd
-
+func (w *Worker) endAttempt(ctx context.Context, attemptID ids.AttemptID, outcome terminalOutcome) error {
 	aborted := w.relay.Abort(attemptID)
 	if aborted == nil {
-		return none, nil
+		return nil
 	}
 
-	log.Warn().Str("attempt_id", attemptID.String()).Str("reason", outcome.reason).
+	log.Warn().Str("attempt_id", attemptID.String()).Str("failure", outcome.failure.String()).
 		Msg("ending a live native attempt")
 
 	// Abort removes the registry entry, but the original execution may still
@@ -225,21 +188,16 @@ func (w *Worker) endAttempt(
 	writeCtx, cancel := terminalContext(ctx)
 	defer cancel()
 
-	recorded, err := w.failNative(writeCtx, rowOf(aborted), outcome.state, outcome.reason)
-	if err != nil {
-		return none, err
-	}
+	_, err := w.failNative(writeCtx, rowOf(aborted), outcome.state, outcome.failure)
 
-	//nolint:exhaustruct_v5 // terminal is the caller's: this half knows the registry, not the vocabulary.
-	return localEnd{ended: true, recorded: recorded, code: outcome.code}, nil
+	return err
 }
 
 // refuseExecution answers a failure of the native work: the row goes terminal
-// with the exact reason, and the Hub is told with the code whose action the V1
-// table fixes.
+// with the node's failure, and the hub is told the verdict that failure earns.
 //
 // Without it a roster mismatch, an unrunnable manifest or a native failure
-// would leave a RUNNING row and an unanswered control — which the Hub
+// would leave a RUNNING row and an unanswered control -- which the hub
 // re-announces every reconciliation pass, running the whole ceremony again
 // until the deadline, while the operator sees one log line.
 //
@@ -254,8 +212,8 @@ func (w *Worker) refuseExecution(
 ) (*pairing.SignerFrame, error) {
 	outcome, classified := classifyExecution(cause)
 	if !classified {
-		// No terminal write is coming for this failure — the row is left
-		// exactly as Begin left it, for the Hub's next announcement to run
+		// No terminal write is coming for this failure -- the row is left
+		// exactly as Begin left it, for the hub's next announcement to run
 		// again (classifyExecution's own doc). Nothing to release here
 		// either: the caller's own defer (releaseAttempt's doc) already
 		// covers this branch, at the moment it returns, and does so whether
@@ -264,7 +222,7 @@ func (w *Worker) refuseExecution(
 	}
 
 	log.Warn().Err(cause).Str("attempt_id", attempt.AttemptID.String()).
-		Str("code", outcome.code.String()).Msg("the native work of an attempt failed")
+		Str("failure", outcome.failure.String()).Msg("the native work of an attempt failed")
 
 	writeCtx, cancel := terminalContext(ctx)
 	defer cancel()
@@ -272,20 +230,20 @@ func (w *Worker) refuseExecution(
 	// The WRITE is what decides whether there is anything to say, and it says
 	// so from inside the transaction that took the row's lock. Reading the row
 	// first and answering on what it showed would leave the window this whole
-	// method exists to close: a refusal this signer sent about the same
-	// attempt, or a shutdown, can commit between that read and this write, and
-	// the Hub would then be told two different stories about one attempt.
+	// method exists to close: a refusal this node sent about the same attempt,
+	// or a shutdown, can commit between that read and this write, and the hub
+	// would then be told two different stories about one attempt.
 	recorded, err := w.failNative(writeCtx, attemptRow{attemptID: attempt.AttemptID, kind: attempt.Kind},
-		outcome.state, outcome.reason)
+		outcome.state, outcome.failure)
 	if err != nil {
 		return nil, err
 	}
 
 	if !recorded {
 		// Something already ended it, and that answer went out with its own
-		// reason. One attempt-terminal frame per attempt.
+		// failure. One answer per attempt end.
 		return nil, nil //nolint:nilnil // already terminal, already answered.
 	}
 
-	return refuse(outcome.code, "the native work of this attempt did not finish", control), nil
+	return answerFrame(control.subject, failureVerdict(outcome.failure)), nil
 }

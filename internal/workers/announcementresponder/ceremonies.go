@@ -40,10 +40,9 @@ func (w *Worker) accountManifest(
 		return refusal, nil
 	}
 
-	// The frame's own axes and the manifest's agree from here on, so the
-	// correlation is taken from the ARTIFACT, which also names the manifest
-	// hash the frame has no field for.
-	control := frame.forAccount(manifest.AccountID, manifest.Hash(), manifest.KeyEpoch)
+	// The frame's own axes and the manifest's agree from here on; the answer
+	// names the session the frame names.
+	control := frame
 
 	accepted, err := w.vaultManifestOf(ctx, manifest.VaultHash)
 	if err != nil {
@@ -75,24 +74,20 @@ func (w *Worker) accountManifest(
 // announcement this signer cannot correlate is one it cannot answer for.
 //
 // It runs FIRST, before the accepted vault is even read, so a contradictory
-// frame touches nothing at all — and it still answers with every correlation
-// value known at the failure site, which for a contradiction is a shorter list
-// than usual: the frame's own account and attempt (the Hub's correlation for
-// the announcement it must terminate), the hash of the bytes that arrived
-// (the one value neither side disputes), and no epoch at all.
+// frame touches nothing at all. The refusal names the session the FRAME
+// names: that is the subject the hub delivered, whatever the manifest inside
+// it says.
 func checkAnnouncedBinding(
 	manifest artifacts.AccountManifest, frame announcement,
 ) *pairing.SignerFrame {
-	about := frame.contradicted(manifest.Hash())
-
 	if frame.AccountID != ids.AccountID(manifest.AccountID) {
-		return refuse(pairing.ErrorStaleAttempt,
-			"this announcement names an account other than the manifest it carries", about)
+		return refuse(pairing.RefusalReasonCheckFailed,
+			"this announcement names an account other than the manifest it carries", frame)
 	}
 
 	if frame.KeyEpoch != manifest.KeyEpoch {
-		return refuse(pairing.ErrorStaleAttempt,
-			"this announcement names a key epoch other than the manifest it carries", about)
+		return refuse(pairing.RefusalReasonCheckFailed,
+			"this announcement names a key epoch other than the manifest it carries", frame)
 	}
 
 	return nil
@@ -108,7 +103,7 @@ func checkAccountManifest(
 	manifest artifacts.AccountManifest, accepted *vault.Version, control announcement, now time.Time,
 ) *pairing.SignerFrame {
 	if accepted == nil {
-		return refuse(pairing.ErrorStaleAttempt,
+		return refuse(pairing.RefusalReasonCheckFailed,
 			"this account manifest does not name a vault this signer has accepted", control)
 	}
 
@@ -118,15 +113,15 @@ func checkAccountManifest(
 	}
 
 	if errors.Is(err, artifact.ErrManifestExpired) {
-		return refuse(pairing.ErrorAttemptExpired,
+		return refuse(pairing.RefusalReasonAttemptFailed,
 			"this account manifest's window has elapsed", control)
 	}
 
 	if errors.Is(err, artifact.ErrKeyEpochUnsupported) {
-		return refuse(pairing.ErrorStaleAttempt, "this account manifest cannot be admitted", control)
+		return refuse(pairing.RefusalReasonCheckFailed, "this account manifest cannot be admitted", control)
 	}
 
-	return refuse(pairing.ErrorStaleAttempt,
+	return refuse(pairing.RefusalReasonCheckFailed,
 		"this account manifest does not name a vault this signer has accepted", control)
 }
 
@@ -170,7 +165,7 @@ func (w *Worker) refuseStart(
 
 		// Resolve the matched Conflict sentinel, not an outer storage failure that
 		// could incorrectly turn this permanent refusal into a retryable response.
-		return refuse(protocolCode(errorz.AccountImmutableMismatch),
+		return refuse(pairing.RefusalReasonCheckFailed,
 			"this account identifier was already admitted under a different manifest", control), nil
 	}
 
@@ -186,16 +181,18 @@ func (w *Worker) answerAdmissionFailure(
 		// control strand. Keep this control due with the admission guard in force.
 		return nil, werr.Wrapf(cause, "waiting for the vault's preceding account")
 	case errors.Is(cause, errorz.AccountStateInvalid):
-		return refuse(pairing.ErrorAccountStateInvalid,
+		return refuse(pairing.RefusalReasonCheckFailed,
 			"this account is terminal and accepts no further ceremony work", control), nil
+	case errors.Is(cause, errorz.SignerMaxAccountsReached):
+		return refuse(pairing.RefusalReasonAccountLimit,
+			"admitting this account would exceed this signer's limit of accounts", control), nil
 	case errors.Is(cause, errorz.VaultStateInvalid),
 		errors.Is(cause, errorz.VaultNotFound),
 		errors.Is(cause, errorz.AccountSuiteUnsupported),
 		errors.Is(cause, errorz.AccountAddressFormatUnsupported),
-		errors.Is(cause, errorz.SignerMaxAccountsReached),
 		errors.Is(cause, errorz.SignerNotFound),
 		errors.Is(cause, errorz.AccountManifestInvalid):
-		return refuse(pairing.ErrorStaleAttempt, "this account manifest cannot be admitted", control), nil
+		return refuse(pairing.RefusalReasonCheckFailed, "this account manifest cannot be admitted", control), nil
 	default:
 		// Not a refusal at all, or the (nil, nil) defect: neither records
 		// anything, so neither needs a subject the chain can hold.
@@ -367,8 +364,8 @@ func (w *Worker) activationRequest(
 	}
 
 	// The frame names the attempt and nothing else; the challenge names the
-	// account, the manifest it binds and the epoch it runs under.
-	control := frame.forAccount(challenge.AccountID, challenge.AccountManifestHash, challenge.KeyEpoch)
+	// account it runs for.
+	control := frame.forAttempt(challenge.AccountID)
 
 	return w.accountSelfTest(ctx, challenge, control, live)
 }
@@ -389,7 +386,7 @@ func (w *Worker) accountSelfTest(
 	}
 
 	if !admitted {
-		return refuse(pairing.ErrorStaleAttempt,
+		return refuse(pairing.RefusalReasonCheckFailed,
 			"this signer never admitted the account this activation names", control), nil
 	}
 
@@ -404,14 +401,14 @@ func (w *Worker) accountSelfTest(
 	}
 
 	if !hasEpoch {
-		return refuse(pairing.ErrorStaleAttempt,
+		return refuse(pairing.RefusalReasonCheckFailed,
 			"this signer holds no epoch to activate for this account", control), nil
 	}
 
 	parentExpiry := time.UnixMilli(existing.Manifest.ExpiresAtUnixMs).UTC()
 
 	if !w.now().Before(parentExpiry) {
-		return refuse(pairing.ErrorAttemptExpired,
+		return refuse(pairing.RefusalReasonAttemptFailed,
 			"the account manifest this activation runs under has expired", control), nil
 	}
 
@@ -443,7 +440,7 @@ func checkActivationChallenge(
 ) *pairing.SignerFrame {
 	profile, ok := keyprofile.For(existing.Suite)
 	if !ok {
-		return refuse(pairing.ErrorStaleAttempt,
+		return refuse(pairing.RefusalReasonCheckFailed,
 			"this build has no key profile for the account's suite", control)
 	}
 
@@ -451,18 +448,18 @@ func checkActivationChallenge(
 	if err != nil {
 		// Validate does no I/O; any error is a fact about the untrusted
 		// challenge bytes, never a storage fault this signer should leave due for a retry.
-		return refuse(pairing.ErrorStaleAttempt,
+		return refuse(pairing.RefusalReasonCheckFailed,
 			"the announced activation challenge is malformed", control)
 	}
 
 	if challenge.AttemptID != control.AttemptID.UUID() {
-		return refuse(pairing.ErrorStaleAttempt,
+		return refuse(pairing.RefusalReasonCheckFailed,
 			"the announced challenge names another attempt than the request does", control)
 	}
 
 	if challenge.AccountManifestHash != account.PrefixedHash(existing.AccountManifestHash) ||
 		challenge.KeyEpoch != uint64(existing.KeyEpoch) {
-		return refuse(pairing.ErrorStaleAttempt,
+		return refuse(pairing.RefusalReasonCheckFailed,
 			"this activation names a manifest or key epoch this signer did not admit", control)
 	}
 
@@ -537,8 +534,8 @@ func (w *Worker) runActivation(
 // adoptionRefusal records identifier reuse with changed bytes as a hash-only
 // security event. An inadmissible replacement is a refusal, not a new native run.
 //
-// A still-live sibling yields retryable CONTROL_OVERLOAD; a non-remintable
-// terminal sibling yields STALE_ATTEMPT. Keeping those answers distinct avoids
+// A still-live sibling yields the retryable CONTROL_OVERLOAD; a non-remintable
+// terminal sibling is refused check_failed. Keeping those answers distinct avoids
 // permanently rejecting work blocked only by a sibling still finishing.
 // Other failures remain available to the runtime's retry path.
 func (w *Worker) adoptionRefusal(
@@ -550,7 +547,7 @@ func (w *Worker) adoptionRefusal(
 ) (*pairing.SignerFrame, error) {
 	switch {
 	case errors.Is(cause, errorz.AccountStateInvalid):
-		return refuse(pairing.ErrorAccountStateInvalid,
+		return refuse(pairing.RefusalReasonCheckFailed,
 			"this account is terminal and accepts no further attempt", control), nil
 	case errors.Is(cause, account.ErrAttemptConflict):
 		err := w.evidence.Record(ctx, subject, audit.EventTypeMismatchDetected, requestHash, w.now())
@@ -558,21 +555,15 @@ func (w *Worker) adoptionRefusal(
 			return nil, werr.Wrapf(err, "recording the attempt conflict")
 		}
 
-		// STALE_ATTEMPT stays explicit: the guard names a DOMAIN sentinel,
-		// and whether its chain also carries an errorz classification is the
-		// service's choice, not something this layer can derive a code from.
-		return refuse(pairing.ErrorStaleAttempt,
+		return refuse(pairing.RefusalReasonCheckFailed,
 			"this attempt identifier was already adopted for different input", control), nil
 	case errors.Is(cause, account.ErrAttemptStillLive):
 		// Before ErrAttemptNotRemintable, which this cause also carries: the
 		// narrower sentinel is the one that names a condition that ends by
 		// itself.
-		return refuse(pairing.ErrorControlOverload,
-			"this account epoch's previous attempt is still finishing; retry this control", control), nil
+		return overloaded("this account epoch's previous attempt is still finishing; retry this control", control), nil
 	case errors.Is(cause, account.ErrAttemptNotRemintable):
-		// Explicit STALE_ATTEMPT, for the domain-sentinel reason beside the
-		// ErrAttemptConflict arm above.
-		return refuse(pairing.ErrorStaleAttempt,
+		return refuse(pairing.RefusalReasonCheckFailed,
 			"this account epoch's attempt cannot be replaced by a fresh identifier", control), nil
 	case cause == nil:
 		// The adoption port answered (nil, nil): no attempt and no reason.
@@ -629,18 +620,18 @@ func (w *Worker) settleLive(
 	}
 
 	recorded, err := w.failNative(ctx, attemptRow{attemptID: attempt.AttemptID, kind: attempt.Kind},
-		account.AttemptStateExpired, account.ReasonAttemptExpired)
+		account.AttemptStateExpired, account.AttemptFailureDeadlinePassed)
 	if err != nil {
 		return nil, false, werr.Wrapf(err, "expiring the attempt whose deadline passed")
 	}
 
 	if !recorded {
 		// A relay refusal or the shutdown moved this row terminal between the
-		// read above and this write, and answered with the reason it recorded.
-		// Answering ATTEMPT_EXPIRED as well would tell the Hub two stories
-		// about one attempt.
+		// read above and this write, and answered with the failure it
+		// recorded. Answering as well would tell the Hub two stories about
+		// one attempt.
 		return nil, false, nil
 	}
 
-	return refuse(pairing.ErrorAttemptExpired, "this attempt's deadline has passed", control), false, nil
+	return refuse(pairing.RefusalReasonAttemptFailed, "this attempt's deadline has passed", control), false, nil
 }

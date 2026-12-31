@@ -712,8 +712,8 @@ func (_c *MockCeremonies_Epoch_Call) RunAndReturn(run func(ctx context.Context, 
 }
 
 // Fail provides a mock function for the type MockCeremonies
-func (_mock *MockCeremonies) Fail(ctx context.Context, attemptID ids.AttemptID, state account.AttemptState, code string) (bool, error) {
-	ret := _mock.Called(ctx, attemptID, state, code)
+func (_mock *MockCeremonies) Fail(ctx context.Context, attemptID ids.AttemptID, state account.AttemptState, failure account.AttemptFailure) (bool, error) {
+	ret := _mock.Called(ctx, attemptID, state, failure)
 
 	if len(ret) == 0 {
 		panic("no return value specified for Fail")
@@ -721,16 +721,16 @@ func (_mock *MockCeremonies) Fail(ctx context.Context, attemptID ids.AttemptID, 
 
 	var r0 bool
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, ids.AttemptID, account.AttemptState, string) (bool, error)); ok {
-		return returnFunc(ctx, attemptID, state, code)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, ids.AttemptID, account.AttemptState, account.AttemptFailure) (bool, error)); ok {
+		return returnFunc(ctx, attemptID, state, failure)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, ids.AttemptID, account.AttemptState, string) bool); ok {
-		r0 = returnFunc(ctx, attemptID, state, code)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, ids.AttemptID, account.AttemptState, account.AttemptFailure) bool); ok {
+		r0 = returnFunc(ctx, attemptID, state, failure)
 	} else {
 		r0 = ret.Get(0).(bool)
 	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, ids.AttemptID, account.AttemptState, string) error); ok {
-		r1 = returnFunc(ctx, attemptID, state, code)
+	if returnFunc, ok := ret.Get(1).(func(context.Context, ids.AttemptID, account.AttemptState, account.AttemptFailure) error); ok {
+		r1 = returnFunc(ctx, attemptID, state, failure)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -746,12 +746,12 @@ type MockCeremonies_Fail_Call struct {
 //   - ctx context.Context
 //   - attemptID ids.AttemptID
 //   - state account.AttemptState
-//   - code string
-func (_e *MockCeremonies_Expecter) Fail(ctx any, attemptID any, state any, code any) *MockCeremonies_Fail_Call {
-	return &MockCeremonies_Fail_Call{Call: _e.mock.On("Fail", ctx, attemptID, state, code)}
+//   - failure account.AttemptFailure
+func (_e *MockCeremonies_Expecter) Fail(ctx any, attemptID any, state any, failure any) *MockCeremonies_Fail_Call {
+	return &MockCeremonies_Fail_Call{Call: _e.mock.On("Fail", ctx, attemptID, state, failure)}
 }
 
-func (_c *MockCeremonies_Fail_Call) Run(run func(ctx context.Context, attemptID ids.AttemptID, state account.AttemptState, code string)) *MockCeremonies_Fail_Call {
+func (_c *MockCeremonies_Fail_Call) Run(run func(ctx context.Context, attemptID ids.AttemptID, state account.AttemptState, failure account.AttemptFailure)) *MockCeremonies_Fail_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -765,9 +765,9 @@ func (_c *MockCeremonies_Fail_Call) Run(run func(ctx context.Context, attemptID 
 		if args[2] != nil {
 			arg2 = args[2].(account.AttemptState)
 		}
-		var arg3 string
+		var arg3 account.AttemptFailure
 		if args[3] != nil {
-			arg3 = args[3].(string)
+			arg3 = args[3].(account.AttemptFailure)
 		}
 		run(
 			arg0,
@@ -784,7 +784,7 @@ func (_c *MockCeremonies_Fail_Call) Return(b bool, err error) *MockCeremonies_Fa
 	return _c
 }
 
-func (_c *MockCeremonies_Fail_Call) RunAndReturn(run func(ctx context.Context, attemptID ids.AttemptID, state account.AttemptState, code string) (bool, error)) *MockCeremonies_Fail_Call {
+func (_c *MockCeremonies_Fail_Call) RunAndReturn(run func(ctx context.Context, attemptID ids.AttemptID, state account.AttemptState, failure account.AttemptFailure) (bool, error)) *MockCeremonies_Fail_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -1258,8 +1258,8 @@ func (_c *MockTransactions_CompleteSigning_Call) RunAndReturn(run func(ctx conte
 }
 
 // FailSigning provides a mock function for the type MockTransactions
-func (_mock *MockTransactions) FailSigning(ctx context.Context, attemptID ids.AttemptID, state account.AttemptState, code string) (bool, error) {
-	ret := _mock.Called(ctx, attemptID, state, code)
+func (_mock *MockTransactions) FailSigning(ctx context.Context, attemptID ids.AttemptID, state account.AttemptState, failure account.AttemptFailure) (bool, error) {
+	ret := _mock.Called(ctx, attemptID, state, failure)
 
 	if len(ret) == 0 {
 		panic("no return value specified for FailSigning")
@@ -1267,16 +1267,16 @@ func (_mock *MockTransactions) FailSigning(ctx context.Context, attemptID ids.At
 
 	var r0 bool
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, ids.AttemptID, account.AttemptState, string) (bool, error)); ok {
-		return returnFunc(ctx, attemptID, state, code)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, ids.AttemptID, account.AttemptState, account.AttemptFailure) (bool, error)); ok {
+		return returnFunc(ctx, attemptID, state, failure)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, ids.AttemptID, account.AttemptState, string) bool); ok {
-		r0 = returnFunc(ctx, attemptID, state, code)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, ids.AttemptID, account.AttemptState, account.AttemptFailure) bool); ok {
+		r0 = returnFunc(ctx, attemptID, state, failure)
 	} else {
 		r0 = ret.Get(0).(bool)
 	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, ids.AttemptID, account.AttemptState, string) error); ok {
-		r1 = returnFunc(ctx, attemptID, state, code)
+	if returnFunc, ok := ret.Get(1).(func(context.Context, ids.AttemptID, account.AttemptState, account.AttemptFailure) error); ok {
+		r1 = returnFunc(ctx, attemptID, state, failure)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -1292,12 +1292,12 @@ type MockTransactions_FailSigning_Call struct {
 //   - ctx context.Context
 //   - attemptID ids.AttemptID
 //   - state account.AttemptState
-//   - code string
-func (_e *MockTransactions_Expecter) FailSigning(ctx any, attemptID any, state any, code any) *MockTransactions_FailSigning_Call {
-	return &MockTransactions_FailSigning_Call{Call: _e.mock.On("FailSigning", ctx, attemptID, state, code)}
+//   - failure account.AttemptFailure
+func (_e *MockTransactions_Expecter) FailSigning(ctx any, attemptID any, state any, failure any) *MockTransactions_FailSigning_Call {
+	return &MockTransactions_FailSigning_Call{Call: _e.mock.On("FailSigning", ctx, attemptID, state, failure)}
 }
 
-func (_c *MockTransactions_FailSigning_Call) Run(run func(ctx context.Context, attemptID ids.AttemptID, state account.AttemptState, code string)) *MockTransactions_FailSigning_Call {
+func (_c *MockTransactions_FailSigning_Call) Run(run func(ctx context.Context, attemptID ids.AttemptID, state account.AttemptState, failure account.AttemptFailure)) *MockTransactions_FailSigning_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -1311,9 +1311,9 @@ func (_c *MockTransactions_FailSigning_Call) Run(run func(ctx context.Context, a
 		if args[2] != nil {
 			arg2 = args[2].(account.AttemptState)
 		}
-		var arg3 string
+		var arg3 account.AttemptFailure
 		if args[3] != nil {
-			arg3 = args[3].(string)
+			arg3 = args[3].(account.AttemptFailure)
 		}
 		run(
 			arg0,
@@ -1330,7 +1330,7 @@ func (_c *MockTransactions_FailSigning_Call) Return(b bool, err error) *MockTran
 	return _c
 }
 
-func (_c *MockTransactions_FailSigning_Call) RunAndReturn(run func(ctx context.Context, attemptID ids.AttemptID, state account.AttemptState, code string) (bool, error)) *MockTransactions_FailSigning_Call {
+func (_c *MockTransactions_FailSigning_Call) RunAndReturn(run func(ctx context.Context, attemptID ids.AttemptID, state account.AttemptState, failure account.AttemptFailure) (bool, error)) *MockTransactions_FailSigning_Call {
 	_c.Call.Return(run)
 	return _c
 }

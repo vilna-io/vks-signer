@@ -94,8 +94,8 @@ func (e *Execution) quorumUnder(
 //
 // The order is the safety property: nothing is registered — and so no envelope
 // can be sealed to anyone — until the roster has passed VerifyRoster. A
-// refusal there is attempt-terminal and carries PUBLIC_KEY_MISMATCH, which the
-// Worker turns into the frame the Hub acts on.
+// refusal there is attempt-terminal and carries pairing.ErrRosterUntrusted,
+// which the Worker records as the attempt's failure and answers.
 //
 // The OpenedAttempt it returns carries the RUN's own context, not the one
 // this method was called with: the caller's native call and the writes that
@@ -151,7 +151,7 @@ func (e *Execution) attempt(
 // removed, before its share is opened, any peer resolved or any frame sent.
 //
 // Both are refused exactly as a signer the account's vault version never
-// named is (expectedParticipants): PUBLIC_KEY_MISMATCH, with nothing in the
+// named is (expectedParticipants): an untrusted roster, with nothing in the
 // answer saying which participant it was or why. A removed participant still
 // holds a working share of every account created before its removal, and so
 // does this signer when it is the one removed; these refusals, on every node
@@ -225,7 +225,7 @@ func (e *Execution) resolve(
 
 // expectedParticipants narrows the accepted vault manifest to one attempt's
 // signers. Unknown quorum members have no pinned fingerprint and must be
-// refused with PUBLIC_KEY_MISMATCH before resolving their keys.
+// refused as an untrusted roster before resolving their keys.
 func expectedParticipants(
 	manifest artifacts.VaultManifest, participants []ids.SignerID,
 ) ([]artifacts.Participant, error) {

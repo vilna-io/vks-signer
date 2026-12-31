@@ -56,6 +56,9 @@ type SignerFrame struct {
 	DirectoryRequest *SignerDirectoryRequest
 	LineageRequest   *VaultLineageRequest
 	ConflictReport   *VaultConflictReport
+	// Answer is this node's answer to work the hub delivered: a verdict, or
+	// the statement that it stored a final certificate.
+	Answer *Answer
 	// Follow is a second frame the session sends after this one, on the
 	// same session and stamped the same way; nil for none. It is never nested: a follower
 	// with a follower of its own is a defect of the node, and the session

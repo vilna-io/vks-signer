@@ -113,17 +113,14 @@ type ControlReactions interface {
 //
 // Deliver validates one envelope against the live attempt it names and admits
 // it; what comes back is the frame that outcome earns — the recipient
-// acknowledgement, or the attempt-scoped protocol error the V1 table fixes.
+// acknowledgement, the stream error the envelope itself earns, or the answer
+// an attempt already over earns.
 // A nil frame is the deliberate silence of a saturated queue or an attempt
 // that closed underneath the delivery: nothing is acknowledged and the Hub
 // redelivers while the attempt is inside its deadline.
 //
 // Stored is the sender-side receipt telling this signer the Hub durably holds
 // an envelope it sent, which is what lets the in-memory copy go.
-//
-// Terminate applies an attempt-terminal condition the HUB reported. It shares
-// the strand with the other two so it cannot overtake an envelope of the very
-// attempt it ends, and a report that names no attempt is informational only.
 //
 // Attach publishes ONE session to the relay plane, offers the first bounded
 // retransmission pass and returns the attachment: the retry strand drives every
@@ -144,8 +141,8 @@ type ControlReactions interface {
 // It travels this lane rather than the control one for the same reason
 // ExtendLease does: an abort must reach a run that can be holding the
 // control strand for the whole of a multi-round ceremony, and this is the
-// lane already built to carry an attempt-scoped instruction past that
-// (Terminate's own path). What comes back is only an error to log: the frame
+// lane already built to carry an attempt-scoped instruction past that. What
+// comes back is only an error to log: the frame
 // carries no reason and earns no answer of its own — the Hub already knows
 // the attempt is over, and a reply would be this signer answering a
 // statement, not a question.
@@ -159,7 +156,6 @@ type MPCReactions interface {
 	Deliver(ctx context.Context, envelope pairing.Envelope) (*pairing.SignerFrame, error)
 	Stored(ctx context.Context, receipt pairing.RelayReceipt) error
 	Attach(link workersannouncementresponder.Link) workersannouncementresponder.Attachment
-	Terminate(ctx context.Context, reported pairing.ProtocolError) error
 	ExtendLease(ctx context.Context, attemptID ids.AttemptID, announcedUnixMs int64) error
 	Abort(ctx context.Context, abort pairing.CeremonyAbort) error
 }

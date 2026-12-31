@@ -53,9 +53,9 @@ func ProvideControlReactions(worker *workersannouncementresponder.Worker) Contro
 }
 
 // ProvideMPCReactions binds the relay plane to the WORKER rather than to the
-// registry: applying an attempt-terminal condition needs both the live
-// computation and the attempt row, and the worker is the one thing that has
-// both.
+// registry: ending an attempt over a refused envelope or a ceremony abort
+// needs both the live computation and the attempt row, and the worker is the
+// one thing that has both.
 func ProvideMPCReactions(worker *workersannouncementresponder.Worker) MPCReactions { return worker }
 
 // ProvideSessionDrain aborts native computations and terminates their attempts

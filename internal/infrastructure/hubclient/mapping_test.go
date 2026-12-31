@@ -42,7 +42,6 @@ import (
 func testBackends() []pairing.BackendDescriptor {
 	return []pairing.BackendDescriptor{{
 		Suite:   protocol.SuiteCBMPCEcdsaMPACv1,
-		Curve:   protocol.CurveSecp256k1,
 		Backend: "cb-mpc-go",
 		Version: "cb-mpc/v0.0.0+cb-mpc-go/v0.0.0",
 	}}
@@ -350,7 +349,6 @@ func TestEveryInboundClassIsMapped(t *testing.T) {
 				frame.SetAccountClosed(relayv1.AccountClosed_builder{
 					AccountId:           id[:],
 					AccountManifestHash: []byte("sha256:abcd"),
-					Reason:              new("hub_refused"),
 				}.Build())
 
 				return frame
@@ -573,7 +571,7 @@ func TestAnUndecodablePayloadKeepsItsClassAndItsCorrelation(t *testing.T) {
 			build: func() *relayv1.HubFrame {
 				frame := &relayv1.HubFrame{}
 				frame.SetAccountClosed(relayv1.AccountClosed_builder{
-					AccountId: []byte{0x00}, Reason: new("hub_refused"),
+					AccountId: []byte{0x00},
 				}.Build())
 
 				return frame
@@ -596,7 +594,7 @@ func TestAnUndecodablePayloadKeepsItsClassAndItsCorrelation(t *testing.T) {
 				frame := &relayv1.HubFrame{}
 				frame.SetProtocolError(relayv1.ProtocolError_builder{
 					Code:      relayv1.ProtocolErrorCode_PROTOCOL_ERROR_CODE_CONTROL_OVERLOAD.Enum(),
-					AttemptId: id[:15], AccountId: id[:],
+					AttemptId: id[:15], MessageId: id[:],
 				}.Build())
 
 				return frame
@@ -679,8 +677,9 @@ func TestAnAbsentIdentifierReadsAsZero(t *testing.T) {
 	decoded, err := decodeHubFrame(frame)
 
 	require.NoError(t, err)
-	require.True(t, decoded.Error.AccountID.IsZero())
+	require.True(t, decoded.Error.MessageID.IsZero())
 	require.True(t, decoded.Error.AttemptID.IsZero())
+	require.Nil(t, decoded.Error.SessionGeneration, "an absent session generation read as generation zero")
 }
 
 // Every code round-trips through one table, so a code cannot be mapped one way
@@ -775,13 +774,11 @@ func TestHelloAnnouncesEveryDescriptor(t *testing.T) {
 	announced := []pairing.BackendDescriptor{
 		{
 			Suite:   protocol.SuiteCBMPCEcdsaMPACv1,
-			Curve:   protocol.CurveSecp256k1,
 			Backend: "cb-mpc-go",
 			Version: "cb-mpc/v0.2.1+cb-mpc-go/v0.1.0-beta",
 		},
 		{
 			Suite:   protocol.SuiteCBMPCEddsaMPACv1,
-			Curve:   protocol.CurveEd25519,
 			Backend: "cb-mpc-go",
 			Version: "cb-mpc/v0.2.1+cb-mpc-go/v0.1.0-beta",
 		},
@@ -795,10 +792,33 @@ func TestHelloAnnouncesEveryDescriptor(t *testing.T) {
 
 	for index, want := range announced {
 		require.Equal(t, string(want.Suite), reported[index].GetSuite())
-		require.Equal(t, string(want.Curve), reported[index].GetCurve())
 		require.Equal(t, want.Backend, reported[index].GetBackend())
 		require.Equal(t, want.Version, reported[index].GetVersion())
 	}
+}
+
+// A descriptor carries the suite and the two informational texts and nothing
+// else: the hub derives the curve from the suite, so no field of the encoded
+// descriptor says one, known or unknown to the schema.
+func TestADescriptorCarriesNoCurve(t *testing.T) {
+	t.Parallel()
+
+	frame, err := encodeSignerFrame(helloFrame(), testBackends())
+	require.NoError(t, err)
+
+	reported := frame.GetSignerHello().GetBackendDescriptors()
+	require.Len(t, reported, 1)
+
+	var set []string
+
+	reported[0].ProtoReflect().Range(func(field protoreflect.FieldDescriptor, _ protoreflect.Value) bool {
+		set = append(set, string(field.Name()))
+
+		return true
+	})
+
+	require.ElementsMatch(t, []string{"suite", "backend", "version"}, set)
+	require.Empty(t, reported[0].ProtoReflect().GetUnknown())
 }
 
 // An incomplete descriptor is dropped from the array, and a hello left with an
@@ -812,12 +832,9 @@ func TestAnIncompleteBackendDescriptorIsNotAnnounced(t *testing.T) {
 	t.Parallel()
 
 	usable := pairing.BackendDescriptor{
-		Suite: protocol.SuiteCBMPCEcdsaMPACv1, Curve: protocol.CurveSecp256k1,
-		Backend: "cb-mpc-go", Version: "cb-mpc/v0.2.1+cb-mpc-go/v0.1.0-beta",
+		Suite: protocol.SuiteCBMPCEcdsaMPACv1, Backend: "cb-mpc-go", Version: "cb-mpc/v0.2.1+cb-mpc-go/v0.1.0-beta",
 	}
-	halfFilled := pairing.BackendDescriptor{
-		Suite: protocol.SuiteCBMPCEddsaMPACv1, Curve: protocol.CurveEd25519, Backend: "cb-mpc-go",
-	}
+	halfFilled := pairing.BackendDescriptor{Suite: protocol.SuiteCBMPCEddsaMPACv1, Backend: "cb-mpc-go"}
 
 	frame, err := encodeSignerFrame(helloFrame(), []pairing.BackendDescriptor{usable, halfFilled})
 	require.NoError(t, err)
@@ -847,25 +864,19 @@ func helloFrame() pairing.SignerFrame {
 	}
 }
 
-// A refusal that names no key epoch is encoded as a frame that names no key
-// epoch, and one that names epoch ZERO is encoded as naming it.
-//
-// The two are different statements and the wire has room for both: epoch zero
-// is the real epoch of every initial key generation, so a mapping that always
-// wrote a present value would report "this signer read epoch 0" for a frame it
-// could not read at all — and the Hub would correlate the refusal to work that
-// has nothing to do with it.
-func TestAnAbsentKeyEpochStaysAbsentOnTheWire(t *testing.T) {
+// A stream error that names no session generation is encoded as naming none,
+// and one that names generation ZERO as naming it: generation zero is a real
+// generation, and the wire has room for both statements.
+func TestAnAbsentSessionGenerationStaysAbsentOnTheWire(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {
-		name    string
-		epoch   *uint64
-		present bool
+		name       string
+		generation *uint64
 	}{
-		{name: "a refusal that read no header", epoch: nil, present: false},
-		{name: "a refusal about the initial epoch", epoch: new(uint64(0)), present: true},
-		{name: "a refusal about a later epoch", epoch: new(uint64(4)), present: true},
+		{name: "an error the session did not stamp", generation: nil},
+		{name: "an error of generation zero", generation: new(uint64(0))},
+		{name: "an error of a later generation", generation: new(uint64(4))},
 	}
 
 	for _, tc := range cases {
@@ -875,49 +886,27 @@ func TestAnAbsentKeyEpochStaysAbsentOnTheWire(t *testing.T) {
 			frame, err := encodeSignerFrame(pairing.SignerFrame{
 				Kind: pairing.SignerFrameError,
 				Error: &pairing.ProtocolError{
-					Code: pairing.ErrorInvalidEnvelope, KeyEpoch: tc.epoch,
+					Code: pairing.ErrorInvalidEnvelope, SessionGeneration: tc.generation,
 				},
 			}, testBackends())
 			require.NoError(t, err)
 
-			require.Equal(t, tc.present, frame.GetProtocolError().HasKeyEpoch())
+			wire := frame.GetProtocolError()
+			require.Equal(t, tc.generation != nil, wire.HasSessionGeneration())
 
-			if tc.present {
-				require.Equal(t, *tc.epoch, frame.GetProtocolError().GetKeyEpoch())
+			if tc.generation != nil {
+				require.Equal(t, *tc.generation, wire.GetSessionGeneration())
 			}
+
+			back := &relayv1.HubFrame{}
+			back.SetProtocolError(wire)
+
+			decoded, err := decodeHubFrame(back)
+			require.NoError(t, err)
+			require.Equal(t, tc.generation, decoded.Error.SessionGeneration,
+				"the session generation did not survive the inbound direction")
 		})
 	}
-}
-
-// The same absence survives the inbound direction: a Hub refusal that names no
-// epoch is not read as naming the first one.
-func TestAReportedRefusalKeepsTheEpochItDidNotName(t *testing.T) {
-	t.Parallel()
-
-	id := uuid.New()
-
-	build := func(epoch *uint64) *relayv1.HubFrame {
-		wire := &relayv1.HubFrame{}
-		wire.SetProtocolError(relayv1.ProtocolError_builder{
-			Code:      relayv1.ProtocolErrorCode_PROTOCOL_ERROR_CODE_INVALID_ENVELOPE.Enum(),
-			AccountId: id[:],
-			AttemptId: id[:],
-			SignerId:  id[:],
-			MessageId: id[:],
-			KeyEpoch:  epoch,
-		}.Build())
-
-		return wire
-	}
-
-	absent, err := decodeHubFrame(build(nil))
-	require.NoError(t, err)
-	require.Nil(t, absent.Error.KeyEpoch, "an unnamed epoch was read as the initial one")
-
-	named, err := decodeHubFrame(build(new(uint64(0))))
-	require.NoError(t, err)
-	require.NotNil(t, named.Error.KeyEpoch, "an epoch the Hub did name was dropped")
-	require.Equal(t, uint64(0), *named.Error.KeyEpoch)
 }
 
 // The name rides the hello the way the backend descriptor does: beside the
@@ -1318,13 +1307,9 @@ func roundTripErrorOut(t *testing.T) {
 
 	refusal := &pairing.ProtocolError{
 		Code: pairing.ErrorInvalidEnvelope, Message: "the relay envelope did not decode",
-		ControlResourceID: []byte("resource"),
-		AccountID:         ids.AccountID(uuid.New()),
-		KeyEpoch:          new(uint64(3)),
 		AttemptID:         ids.AttemptID(uuid.New()),
 		MessageID:         ids.MessageID(uuid.New()),
-		SignerID:          ids.SignerID(uuid.New()),
-		SessionGeneration: 5,
+		SessionGeneration: new(uint64(5)),
 	}
 
 	frame, err := encodeSignerFrame(
@@ -1333,13 +1318,9 @@ func roundTripErrorOut(t *testing.T) {
 
 	wire := frame.GetProtocolError()
 	require.Equal(t, refusal.Message, wire.GetMessage())
-	require.Equal(t, refusal.ControlResourceID, wire.GetControlResourceId())
-	require.Equal(t, refusal.AccountID.UUID(), mustUUIDBytes(t, wire.GetAccountId()))
-	require.Equal(t, *refusal.KeyEpoch, wire.GetKeyEpoch())
 	require.Equal(t, refusal.AttemptID.UUID(), mustUUIDBytes(t, wire.GetAttemptId()))
 	require.Equal(t, refusal.MessageID.UUID(), mustUUIDBytes(t, wire.GetMessageId()))
-	require.Equal(t, refusal.SignerID.UUID(), mustUUIDBytes(t, wire.GetSignerId()))
-	require.Equal(t, refusal.SessionGeneration, wire.GetSessionGeneration())
+	require.Equal(t, *refusal.SessionGeneration, wire.GetSessionGeneration())
 }
 
 func roundTripHubHello(t *testing.T) {
@@ -1536,7 +1517,6 @@ func roundTripAccountClosed(t *testing.T) {
 	frame.SetAccountClosed(relayv1.AccountClosed_builder{
 		AccountId:           accountID[:],
 		AccountManifestHash: []byte("sha256:01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"),
-		Reason:              new("hub_retired_the_account"),
 	}.Build())
 
 	control := decodedControl(t, frame, pairing.ControlAccountClosed)
@@ -1547,7 +1527,6 @@ func roundTripAccountClosed(t *testing.T) {
 	require.Equal(t,
 		"sha256:01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b",
 		control.AccountManifestHash)
-	require.Equal(t, "hub_retired_the_account", control.Reason)
 }
 
 // roundTripCeremonyAbort proves both halves of the frame's own routing: it
@@ -1653,30 +1632,24 @@ func roundTripRelayStored(t *testing.T) {
 func roundTripErrorIn(t *testing.T) {
 	t.Helper()
 
-	accountID, attemptID := uuid.New(), uuid.New()
-	messageID, signerID := uuid.New(), uuid.New()
+	attemptID, messageID := uuid.New(), uuid.New()
 
 	frame := &relayv1.HubFrame{}
 	frame.SetProtocolError(relayv1.ProtocolError_builder{
-		Code:    relayv1.ProtocolErrorCode_PROTOCOL_ERROR_CODE_STALE_ATTEMPT.Enum(),
-		Message: new("PEER-CONTROLLED-TEXT"), ControlResourceId: []byte("resource"),
-		AccountId: accountID[:], AttemptId: attemptID[:], MessageId: messageID[:],
-		SignerId: signerID[:], KeyEpoch: new(uint64(2)), SessionGeneration: new(uint64(6)),
+		Code:      relayv1.ProtocolErrorCode_PROTOCOL_ERROR_CODE_ENVELOPE_REPLAY.Enum(),
+		Message:   new("PEER-CONTROLLED-TEXT"),
+		AttemptId: attemptID[:], MessageId: messageID[:], SessionGeneration: new(uint64(6)),
 	}.Build())
 
 	decoded, err := decodeHubFrame(frame)
 	require.NoError(t, err)
 	require.Equal(t, pairing.HubFrameError, decoded.Kind)
 
-	require.Equal(t, pairing.ErrorStaleAttempt, decoded.Error.Code)
+	require.Equal(t, pairing.ErrorEnvelopeReplay, decoded.Error.Code)
 	require.Empty(t, decoded.Error.Message, "the peer's own words must not travel inland")
-	require.Equal(t, []byte("resource"), decoded.Error.ControlResourceID)
-	require.Equal(t, accountID, decoded.Error.AccountID.UUID())
 	require.Equal(t, attemptID, decoded.Error.AttemptID.UUID())
 	require.Equal(t, messageID, decoded.Error.MessageID.UUID())
-	require.Equal(t, signerID, decoded.Error.SignerID.UUID())
-	require.Equal(t, uint64(2), *decoded.Error.KeyEpoch)
-	require.Equal(t, uint64(6), decoded.Error.SessionGeneration)
+	require.Equal(t, uint64(6), *decoded.Error.SessionGeneration)
 }
 
 // decodedControl decodes one control announcement and checks its class before

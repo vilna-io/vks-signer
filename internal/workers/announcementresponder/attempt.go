@@ -23,7 +23,7 @@ import (
 // sequence per sender, and the bounded admitted queue each sender's messages
 // wait in. It exists only while the attempt is live and is destroyed with it.
 // It is neither a generic inbox nor restart state: a process that restarts has
-// none of it, which is exactly what NATIVE_STATE_LOST reports.
+// none of it, which is exactly what native_state_lost records.
 
 const (
 	// inboxCapacity bounds one sender's admitted queue. The MPC protocols push
@@ -431,8 +431,9 @@ func (a *liveAttempt) recordMismatchOnce() bool {
 // signature does not prove that its header belongs to this attempt.
 //
 // The local deadline is checked first because its expiry cancels the decryption
-// context. It still produces an attempt-less shape refusal: unauthenticated input
-// cannot drive a terminal transition, even when the local deadline has elapsed.
+// context. It still produces a shape refusal about the message alone:
+// unauthenticated input cannot drive a terminal transition, even when the
+// local deadline has elapsed.
 //
 // Advance sequence state only after queue admission so dropped messages remain
 // eligible for redelivery.
@@ -442,12 +443,9 @@ func (a *liveAttempt) admit(
 	about := signedCorrelation(header)
 
 	if deadline := a.deadline(); deadline > 0 && deadline <= now.UnixMilli() {
-		// Preserve message correlation, but do not name an attempt before
-		// authentication or let this response terminate its execution.
-		shapeAbout := about
-		shapeAbout.AttemptID = ids.AttemptID{}
-
-		return shapeAnswer(refuseRelay(pairing.ErrorAttemptExpired, "this attempt's deadline has passed", shapeAbout))
+		// Name the message, but not the attempt before authentication, and do
+		// not let this answer end its execution.
+		return shapeAnswer(refuseShape("this attempt's deadline has passed", about.MessageID))
 	}
 
 	peer, member := a.roster[ids.SignerID(header.SenderSignerID)]
@@ -455,7 +453,7 @@ func (a *liveAttempt) admit(
 		// No key to check it against, so nothing here is anybody's word.
 
 		return shapeAnswer(refuseShape(
-			"the relay envelope names a sender this attempt did not resolve", about))
+			"the relay envelope names a sender this attempt did not resolve", about.MessageID))
 	}
 
 	// Quiesce can cancel the run while its registry slot is retained for commit.
@@ -472,13 +470,13 @@ func (a *liveAttempt) admit(
 		SenderSignature: env.SenderSignature,
 	}, peer.IdentityPublicKey)
 	if err != nil {
-		// One refusal for both halves of Open. The V1 vocabulary has no code
-		// for "decrypted badly" distinct from "did not verify", and the action
+		// One refusal for both halves of Open. The stream codes have none for
+		// "decrypted badly" distinct from "did not verify", and the action
 		// is the same either way: nobody this attempt trusts wrote this. The
 		// cause is never put on the wire.
 
 		return shapeAnswer(refuseShape(
-			"the relay envelope did not verify or did not decrypt", about))
+			"the relay envelope did not verify or did not decrypt", about.MessageID))
 	}
 
 	refusal := a.agrees(header, about, now)
@@ -504,7 +502,7 @@ func (a *liveAttempt) admit(
 
 func (a *liveAttempt) agrees(
 	header envelope.Header,
-	about pairing.EnvelopeCorrelation,
+	about relayAbout,
 	now time.Time,
 ) *pairing.SignerFrame {
 	refusal := a.bound(header, about)
@@ -517,7 +515,7 @@ func (a *liveAttempt) agrees(
 
 // bound checks authenticated account, manifest, epoch, suite, and recipient
 // fields against the attempt. admit already resolved and authenticated the sender.
-func (a *liveAttempt) bound(header envelope.Header, about pairing.EnvelopeCorrelation) *pairing.SignerFrame {
+func (a *liveAttempt) bound(header envelope.Header, about relayAbout) *pairing.SignerFrame {
 	invalid := func(message string) *pairing.SignerFrame {
 		return refuseRelay(pairing.ErrorInvalidEnvelope, message, about)
 	}
@@ -558,8 +556,9 @@ func (a *liveAttempt) bound(header envelope.Header, about pairing.EnvelopeCorrel
 	return nil
 }
 
-// current is the timing half: an envelope whose own window has closed is
-// expired rather than invalid — the Hub's action for the two differs.
+// current is the timing half: an envelope signed with an impossible window
+// ends its attempt, while one whose own window has merely closed is refused
+// alone -- a late delivery says nothing against the attempt.
 //
 // A free function, not a method: it reads nothing of the attempt's own. The
 // attempt's own deadline is judged by admit before OpenEnvelope, ahead of
@@ -567,7 +566,7 @@ func (a *liveAttempt) bound(header envelope.Header, about pairing.EnvelopeCorrel
 // that answer for a window narrower than OpenEnvelope's own latency — one the
 // attempt's multi-second lease granularity does not try to close.
 func current(
-	header envelope.Header, about pairing.EnvelopeCorrelation, now time.Time,
+	header envelope.Header, about relayAbout, now time.Time,
 ) *pairing.SignerFrame {
 	if header.CreatedAtUnixMs >= header.ExpiresAtUnixMs {
 		return refuseRelay(pairing.ErrorInvalidEnvelope,
@@ -580,7 +579,9 @@ func current(
 	}
 
 	if header.ExpiresAtUnixMs <= now.UnixMilli() {
-		return refuseRelay(pairing.ErrorAttemptExpired, "the relay envelope's own window has closed", about)
+		// The envelope's own window, not the attempt's: the message is refused
+		// and the attempt is neither named nor ended over it.
+		return refuseShape("the relay envelope's own window has closed", about.MessageID)
 	}
 
 	return nil
@@ -589,7 +590,7 @@ func current(
 // place is the ordering and dedupe half, under one lock: what is already here,
 // what comes next, and whether the queue took it.
 func (a *liveAttempt) place(
-	env pairing.Envelope, header envelope.Header, plaintext []byte, about pairing.EnvelopeCorrelation,
+	env pairing.Envelope, header envelope.Header, plaintext []byte, about relayAbout,
 ) (admitted, *pairing.SignerFrame) {
 	sender := ids.SignerID(header.SenderSignerID)
 	hash := wireHash(env)

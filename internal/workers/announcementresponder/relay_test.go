@@ -394,7 +394,7 @@ func TestEveryHostileEnvelopeIsRefusedByItsOwnCode(t *testing.T) {
 		{
 			name:   "an envelope from a signer this attempt did not resolve",
 			reason: "a sender this attempt did not resolve",
-			code:   pairing.ErrorStaleAttempt,
+			code:   pairing.ErrorInvalidEnvelope,
 			path:   relayShape,
 			bend: func(t *testing.T, fixture *relayFixture) pairing.Envelope {
 				t.Helper()
@@ -413,7 +413,7 @@ func TestEveryHostileEnvelopeIsRefusedByItsOwnCode(t *testing.T) {
 		{
 			name:   "an envelope whose own window has closed",
 			reason: "own window has closed",
-			code:   pairing.ErrorAttemptExpired,
+			code:   pairing.ErrorInvalidEnvelope,
 			path:   relayLive,
 			bend: func(t *testing.T, fixture *relayFixture) pairing.Envelope {
 				t.Helper()
@@ -443,7 +443,7 @@ func TestEveryHostileEnvelopeIsRefusedByItsOwnCode(t *testing.T) {
 		{
 			name:   "an envelope with one ciphertext byte flipped",
 			reason: "did not verify or did not decrypt",
-			code:   pairing.ErrorStaleAttempt,
+			code:   pairing.ErrorInvalidEnvelope,
 			path:   relayShape,
 			bend: func(t *testing.T, fixture *relayFixture) pairing.Envelope {
 				t.Helper()
@@ -457,7 +457,7 @@ func TestEveryHostileEnvelopeIsRefusedByItsOwnCode(t *testing.T) {
 		{
 			name:   "an envelope whose routing fields disagree with its header",
 			reason: "disagree with its signed header",
-			code:   pairing.ErrorStaleAttempt,
+			code:   pairing.ErrorInvalidEnvelope,
 			path:   relayShape,
 			bend: func(t *testing.T, fixture *relayFixture) pairing.Envelope {
 				t.Helper()
@@ -522,7 +522,7 @@ func TestEveryHostileEnvelopeIsRefusedByItsOwnCode(t *testing.T) {
 		{
 			name:   "an envelope whose signature alone was replaced",
 			reason: "did not verify or did not decrypt",
-			code:   pairing.ErrorStaleAttempt,
+			code:   pairing.ErrorInvalidEnvelope,
 			path:   relayShape,
 			bend: func(t *testing.T, fixture *relayFixture) pairing.Envelope {
 				t.Helper()
@@ -545,7 +545,7 @@ func TestEveryHostileEnvelopeIsRefusedByItsOwnCode(t *testing.T) {
 		{
 			name:   "an envelope a stranger signed over a header that names another key epoch",
 			reason: "did not verify or did not decrypt",
-			code:   pairing.ErrorStaleAttempt,
+			code:   pairing.ErrorInvalidEnvelope,
 			path:   relayShape,
 			bend: func(t *testing.T, fixture *relayFixture) pairing.Envelope {
 				t.Helper()
@@ -598,7 +598,7 @@ func TestEveryHostileEnvelopeIsRefusedByItsOwnCode(t *testing.T) {
 		{
 			name:   "an envelope arriving after its attempt's own deadline",
 			reason: "this attempt's deadline has passed",
-			code:   pairing.ErrorAttemptExpired,
+			code:   pairing.ErrorInvalidEnvelope,
 			// Local expiry precedes authentication, so it must not become an
 			// attempt-terminal response to unauthenticated input.
 			path: relayShape,
@@ -617,7 +617,7 @@ func TestEveryHostileEnvelopeIsRefusedByItsOwnCode(t *testing.T) {
 		{
 			name:   "an envelope whose header does not decode at all",
 			reason: "header did not decode",
-			code:   pairing.ErrorStaleAttempt,
+			code:   pairing.ErrorInvalidEnvelope,
 			path:   relayShape,
 			bend: func(t *testing.T, fixture *relayFixture) pairing.Envelope {
 				t.Helper()
@@ -674,33 +674,25 @@ func TestARelayRefusalIsCorrelatedFromTheSignedHeader(t *testing.T) {
 	env.AttemptID = stranger
 
 	answer := fixture.fromShape(t, env)
-	require.Equal(t, pairing.ErrorStaleAttempt, answer.Error.Code)
+	require.Equal(t, pairing.ErrorInvalidEnvelope, answer.Error.Code)
 
-	// It names NO attempt at all, which is the strongest form of
-	// the property this test exists for: a peer that bends a projection
-	// cannot make this signer name work for the Hub to terminate — not the
-	// attempt it claimed, and not the one the sender signed either.
+	// It names NO attempt at all, which is the strongest form of the property
+	// this test exists for: a peer that bends a projection cannot make this
+	// signer name work -- not the attempt it claimed, and not the one the
+	// sender signed either.
 	require.True(t, answer.Error.AttemptID.IsZero(),
 		"an unsigned projection made this signer name an attempt")
 	require.NotEqual(t, stranger, answer.Error.AttemptID)
 
-	// Everything else still comes from the SIGNED header rather than from the
-	// projections beside it.
+	// The message still comes from the SIGNED header rather than from the
+	// projection beside it.
 	require.Equal(t, ids.MessageID(header.MessageID), answer.Error.MessageID)
-	require.Equal(t, ids.AccountID(header.AccountID), answer.Error.AccountID)
-	require.Equal(t, []byte(header.AccountManifestHash), answer.Error.AccountManifestHash)
-
-	require.NotNil(t, answer.Error.KeyEpoch, "a signed header names an epoch, and this refusal dropped it")
-	require.Equal(t, header.KeyEpoch, *answer.Error.KeyEpoch)
 }
 
-// A refusal for a header this signer could not read names NO key epoch, and
-// the absence is carried rather than filled in.
-//
-// Epoch zero is the real epoch of every initial key generation, so a present
-// zero here would tell the Hub this signer read something it never read — the
-// same reason the routing projections are labels rather than assertions.
-func TestARefusalForAnUndecodableHeaderClaimsNoKeyEpoch(t *testing.T) {
+// A refusal for a header this signer could not read names the message by its
+// routing label and nothing else: the attempt beside it is a label nobody
+// signed.
+func TestAShapeRefusedEnvelopeIsAnInvalidEnvelope(t *testing.T) {
 	t.Parallel()
 
 	fixture := newRelayFixture(t)
@@ -709,9 +701,7 @@ func TestARefusalForAnUndecodableHeaderClaimsNoKeyEpoch(t *testing.T) {
 	bad.HeaderCanonical = bad.HeaderCanonical[:len(bad.HeaderCanonical)/2]
 
 	answer := fixture.fromShape(t, bad)
-	require.Equal(t, pairing.ErrorStaleAttempt, answer.Error.Code)
-	require.Nil(t, answer.Error.KeyEpoch,
-		"a frame this signer could not read was reported as naming an epoch")
+	require.Equal(t, pairing.ErrorInvalidEnvelope, answer.Error.Code)
 
 	// The label the Hub needs to find its own frame is still there; the
 	// attempt is not, because nothing here was signed.
@@ -825,10 +815,9 @@ func TestASequenceGapIsHeldUntilTheMissingEnvelopeArrives(t *testing.T) {
 	require.Len(t, fixture.live.inbox[fixture.peer.signerID], 2, "the held envelope never arrived")
 }
 
-// An attempt a restart destroyed says so, and says it distinctly: only
-// NATIVE_STATE_LOST lets the Hub mint a replacement under the parent's own
-// window, so answering STALE_ATTEMPT here would strand the ceremony.
-func TestAnEnvelopeForARestartedAttemptSaysTheNativeStateIsLost(t *testing.T) {
+// An attempt a restart destroyed is refused attempt_failed about the session
+// the signed header names: a new run is needed.
+func TestAnEnvelopeForARestartedAttemptIsRefusedAttemptFailed(t *testing.T) {
 	t.Parallel()
 
 	lost := ids.AttemptID(uuid.New())
@@ -840,8 +829,10 @@ func TestAnEnvelopeForARestartedAttemptSaysTheNativeStateIsLost(t *testing.T) {
 	header.AttemptID = lost.UUID()
 
 	answer := fixture.fromRow(t, fixture.sealed(t, header, []byte("after a restart")))
-	require.Equal(t, pairing.ErrorNativeStateLost, answer.Error.Code)
-	require.Equal(t, lost, answer.Error.AttemptID)
+	require.Equal(t, pairing.SignerFrameAnswer, answer.Kind)
+	require.Equal(t, pairing.Refused(pairing.RefusalReasonAttemptFailed), answer.Answer.Verdict)
+	require.Equal(t, lost, answer.Answer.Subject.AttemptID)
+	require.Equal(t, ids.AccountID(header.AccountID), answer.Answer.Subject.AccountID)
 }
 
 // hash32 is a canonical hash string over one repeated byte.
@@ -934,10 +925,10 @@ func TestTheOldestMessageIDIsStillRefusedAfterAFullAttempt(t *testing.T) {
 // What this signer says about an attempt it is NOT running comes from the row,
 // and the two silences are the load-bearing entries.
 //
-// An attempt-terminal code is an INSTRUCTION to the Hub, not a description of
-// this process's memory: answering one for an attempt that succeeded — or for
-// one whose volatile state was released a moment before its outcome committed
-// — closes a ceremony that had just finished.
+// A refusal is about the run, not a description of this process's memory:
+// answering one for an attempt that succeeded -- or for one whose volatile
+// state was released a moment before its outcome committed -- would tell the
+// hub a ceremony that had just finished needs a new run.
 func TestWhatAnUnknownAttemptIsAnsweredComesFromItsRow(t *testing.T) {
 	t.Parallel()
 
@@ -945,15 +936,14 @@ func TestWhatAnUnknownAttemptIsAnsweredComesFromItsRow(t *testing.T) {
 		name   string
 		state  account.AttemptState
 		silent bool
-		code   pairing.ErrorCode
 	}{
 		{name: "a succeeded attempt", state: account.AttemptStateSucceeded, silent: true},
 		{name: "an attempt this signer has no row for", state: "", silent: true},
 		{name: "an attempt still running", state: account.AttemptStateRunning, silent: true},
 		{name: "an attempt not yet begun", state: account.AttemptStatePending, silent: true},
-		{name: "a lost attempt", state: account.AttemptStateNativeStateLost, code: pairing.ErrorNativeStateLost},
-		{name: "an expired attempt", state: account.AttemptStateExpired, code: pairing.ErrorAttemptExpired},
-		{name: "a failed attempt", state: account.AttemptStateFailed, code: pairing.ErrorStaleAttempt},
+		{name: "a lost attempt", state: account.AttemptStateNativeStateLost},
+		{name: "an expired attempt", state: account.AttemptStateExpired},
+		{name: "a failed attempt", state: account.AttemptStateFailed},
 	}
 
 	for _, tc := range cases {
@@ -983,7 +973,7 @@ func TestWhatAnUnknownAttemptIsAnsweredComesFromItsRow(t *testing.T) {
 			}
 
 			require.NotNil(t, answer)
-			require.Equal(t, tc.code, answer.Error.Code)
+			require.Equal(t, pairing.Refused(pairing.RefusalReasonAttemptFailed), answer.Answer.Verdict)
 		})
 	}
 }

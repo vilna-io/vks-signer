@@ -40,16 +40,9 @@ func (w *Worker) certificate(ctx context.Context, frame announcement) (*pairing.
 
 	accountID := ids.AccountID(certificate.AccountID)
 
-	// The certificate frame carries no correlation axis of its own; the
-	// artifact names all four, the DKG attempt included. session.proto states
-	// the rule this obeys — "ProtocolError carries every correlation value
-	// known at the failure site" — and the attempt is one of them: an account
-	// whose certificate this signer refuses cannot become active on that key
-	// generation, so a Hub still holding it open has exactly this refusal as
-	// its reason to close it and mint a replacement.
-	control := frame.
-		forAccount(certificate.AccountID, certificate.AccountManifestHash, certificate.KeyEpoch).
-		forAttempt(ids.AttemptID(certificate.DKGAttemptID))
+	// The certificate frame carries nothing outside its artifact; the answer
+	// names the certificate: its account, key epoch and hash.
+	control := frame.forCertificate(certificate)
 
 	existing, admitted, err := w.accounts.Account(ctx, accountID)
 	if err != nil {
@@ -57,7 +50,7 @@ func (w *Worker) certificate(ctx context.Context, frame announcement) (*pairing.
 	}
 
 	if !admitted {
-		return refuse(pairing.ErrorStaleAttempt, unknownAccountRefusal, control), nil
+		return refuse(pairing.RefusalReasonCheckFailed, unknownAccountRefusal, control), nil
 	}
 
 	return w.ceremonyCertificate(ctx, accountID, existing, certificate, control)
@@ -127,7 +120,7 @@ func (w *Worker) resolveCertificateLocal(
 	local, err := w.localCertificate(ctx, existing, certificate)
 	if err != nil {
 		if errors.Is(err, artifact.ErrLocalIncomplete) {
-			return none, refuse(pairing.ErrorStaleAttempt,
+			return none, refuse(pairing.RefusalReasonCheckFailed,
 				"this signer cannot build a local view of the account this certificate names", control), nil
 		}
 
@@ -262,7 +255,7 @@ func verifyCertificate(
 	if len(control.Acceptances) == 0 {
 		err := artifact.VerifyDraftCertificate(certificate, local, chains)
 		if err != nil {
-			return false, refuse(pairing.ErrorStaleAttempt,
+			return false, refuse(pairing.RefusalReasonCheckFailed,
 				"this certificate failed draft verification", control)
 		}
 
@@ -274,7 +267,7 @@ func verifyCertificate(
 	for _, announced := range control.Acceptances {
 		acceptance, err := artifacts.DecodeCertificateAcceptance(announced.Canonical)
 		if err != nil {
-			return true, refuse(pairing.ErrorStaleAttempt,
+			return true, refuse(pairing.RefusalReasonCheckFailed,
 				"one of this certificate's acceptances did not decode", control)
 		}
 
@@ -286,7 +279,7 @@ func verifyCertificate(
 
 	err := artifact.VerifyCertificate(certificate, local, chains)
 	if err != nil {
-		return true, refuse(pairing.ErrorStaleAttempt, "this certificate failed verification", control)
+		return true, refuse(pairing.RefusalReasonCheckFailed, "this certificate failed verification", control)
 	}
 
 	return true, nil
@@ -307,7 +300,7 @@ func (w *Worker) refuseCertificate(
 	cause error,
 ) (*pairing.SignerFrame, error) {
 	if errors.Is(cause, errorz.AccountStateInvalid) {
-		return refuse(pairing.ErrorAccountStateInvalid,
+		return refuse(pairing.RefusalReasonCheckFailed,
 			"this account is terminal and accepts no certificate publication", control), nil
 	}
 
@@ -320,9 +313,7 @@ func (w *Worker) refuseCertificate(
 		return nil, werr.Wrapf(err, "recording the certificate conflict")
 	}
 
-	// Resolve the matched certificate-conflict sentinel to STALE_ATTEMPT rather
-	// than resolving a potentially different outer cause.
-	return refuse(protocolCode(errorz.AccountCertificateConflict),
+	return refuse(pairing.RefusalReasonCheckFailed,
 		"this account epoch already carries a different certificate", control), nil
 }
 

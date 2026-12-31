@@ -26,7 +26,6 @@ func descriptorsForPairing(backend *cbmpc.Backend) []pairing.BackendDescriptor {
 	for _, descriptor := range linked {
 		reported = append(reported, pairing.BackendDescriptor{
 			Suite:   descriptor.Suite,
-			Curve:   descriptor.Curve,
 			Backend: descriptor.Backend,
 			Version: descriptor.Version,
 		})

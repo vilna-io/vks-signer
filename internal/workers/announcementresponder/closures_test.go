@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/gokern/werr/v2"
-	"github.com/google/uuid"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/require"
@@ -18,24 +17,21 @@ import (
 
 // AccountClosed delegates state changes to the account service. Successful
 // closure, an already-terminal account and an unknown account need no response.
-// A conflicting manifest hash returns ACCOUNT_STATE_INVALID rather than treating
+// A conflicting manifest hash is refused check_failed rather than treating
 // the announcement as consent to close different work.
 
 // accountClosedControl is the Hub's terminal statement about this fixture's
-// own account, over the manifest hash a test names. The reason is the one
-// word every test puts in the Hub's mouth: a hub retiring an account.
+// own account, over the manifest hash a test names.
 func (f *fixture) accountClosedControl(manifestHash string) pairing.Control {
 	return pairing.Control{
 		Class:               pairing.ControlAccountClosed,
 		AccountID:           ids.AccountID(f.accountID),
 		AccountManifestHash: manifestHash,
-		Reason:              "hub_retired_the_account",
 	}
 }
 
-// The statement reaches the service whole: the account the frame names, the
-// manifest hash it binds the closure to and the Hub's own reason, unaltered --
-// the reason is the Hub's word for why, and this signer has no better one.
+// The statement reaches the service whole: the account the frame names and
+// the manifest hash it binds the closure to, unaltered.
 func TestAnAccountClosedAnnouncementClosesTheAccountTheFrameNames(t *testing.T) {
 	t.Parallel()
 
@@ -49,7 +45,6 @@ func TestAnAccountClosedAnnouncementClosesTheAccountTheFrameNames(t *testing.T) 
 	require.Equal(t, []closureCall{{
 		accountID:    ids.AccountID(closure.accountID),
 		manifestHash: hash,
-		reason:       "hub_retired_the_account",
 	}}, h.closer.calls)
 }
 
@@ -111,15 +106,10 @@ func TestAnUnknownClosureAnswersNothingAndSaysSoAtDebug(t *testing.T) {
 }
 
 // The one contradiction the Hub hears about: the closure names a manifest
-// hash — or a state — this signer cannot close under, and the answer is the
-// code whose action is "this closure does not apply", correlated to the
-// account and nothing else.
-//
-// The absence of every other axis is asserted as hard as the account's
-// presence: the frame's own manifest hash is the Hub's claim, echoing it back
-// would label the refusal with a value this signer did not verify, and the
-// ProtocolError field's own rule is that only an envelope refusal fills it.
-func TestAClosureTheServiceRefusesIsAnsweredWithAccountStateInvalid(t *testing.T) {
+// hash — or a state — this signer cannot close under, and the answer is
+// check_failed about the account the frame names and nothing else: the
+// frame's own manifest hash is the Hub's claim, and no answer carries it.
+func TestAClosureTheServiceRefusesIsRefusedCheckFailed(t *testing.T) {
 	t.Parallel()
 
 	closure := newFixture(t)
@@ -128,13 +118,11 @@ func TestAClosureTheServiceRefusesIsAnsweredWithAccountStateInvalid(t *testing.T
 
 	frame := h.announce(t, closure.accountClosedControl("sha256:another"))
 
-	refusal := requireRefusal(t, frame, pairing.ErrorAccountStateInvalid)
+	refusal := requireRefused(t, frame, pairing.RefusalReasonCheckFailed)
 
-	requireCorrelation(t, refusal, wireCorrelation{
-		accountID:  closure.accountID,
-		attemptID:  ids.AttemptID{},
-		resourceID: uuid.Nil,
-	})
+	accountSubject, err := pairing.AccountSubject(ids.AccountID(closure.accountID))
+	require.NoError(t, err)
+	requireSubject(t, refusal, accountSubject)
 }
 
 // Any other failure of the service — a storage fault above all — is not an

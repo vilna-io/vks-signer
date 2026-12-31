@@ -16,23 +16,64 @@ import (
 	relayv1 "github.com/vilna-io/vks-proto/vks/relay/v1"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 )
 
 // accountManifestFrame is an account manifest announcement carrying
-// manifest and naming baseKeyEpoch as the base of a transfer.
+// manifest and naming baseKeyEpoch as the base of a transfer, run by a set T
+// of one holder.
 func accountManifestFrame(manifest []byte, baseKeyEpoch uint64) *relayv1.HubFrame {
-	accountID, attemptID := uuid.New(), uuid.New()
+	accountID, attemptID, holder := uuid.New(), uuid.New(), uuid.New()
 
 	frame := &relayv1.HubFrame{}
 	frame.SetAccountManifest(relayv1.AccountManifest_builder{
 		AccountId: accountID[:], AttemptId: attemptID[:],
 		StartsAtUnixMs: new(int64(100)), ManifestCanonical: manifest,
 		KeyEpoch: new(uint64(4)), AttemptDeadlineUnixMs: new(int64(900)),
-		BaseKeyEpoch: new(baseKeyEpoch),
+		BaseKeyEpoch: new(baseKeyEpoch), QuorumSignerIds: [][]byte{holder[:]},
 	}.Build())
 
 	return frame
+}
+
+// A change of access names the set T it is run by, and the node reads it in
+// the hub's order without judging it: the reaction checks the order and the
+// set against its own records. An id of another length, a T for a key
+// generation and a change without one are refused at decode, keeping the
+// frame's class and the attempt it names.
+func TestAChangeManifestCarriesItsQuorum(t *testing.T) {
+	t.Parallel()
+
+	first, second := uuid.New(), uuid.New()
+	frame := accountManifestFrame([]byte("account-manifest"), 1)
+	frame.GetAccountManifest().SetQuorumSignerIds([][]byte{second[:], first[:]})
+
+	control := decodedControl(t, frame, pairing.ControlAccountManifest)
+	require.Equal(t, []ids.SignerID{ids.SignerID(second), ids.SignerID(first)}, control.QuorumSignerIDs,
+		"T was not read in the hub's order")
+
+	refused := map[string]func(*relayv1.AccountManifest){
+		"a fifteen-byte id": func(wire *relayv1.AccountManifest) {
+			wire.SetQuorumSignerIds([][]byte{first[:15]})
+		},
+		"a change without T": func(wire *relayv1.AccountManifest) { wire.SetQuorumSignerIds(nil) },
+		"a key generation with T": func(wire *relayv1.AccountManifest) {
+			wire.SetKeyEpoch(0)
+			wire.SetBaseKeyEpoch(0)
+		},
+	}
+
+	for name, bend := range refused {
+		bent := accountManifestFrame([]byte("account-manifest"), 1)
+		bend(bent.GetAccountManifest())
+
+		decoded, err := decodeHubFrame(bent)
+		require.ErrorIs(t, err, pairing.ErrUndecodableFrame, name)
+		require.NotErrorIs(t, err, pairing.ErrUnmappableFrame, name)
+		require.Equal(t, pairing.ControlAccountManifest, decoded.Control.Class, name)
+		require.False(t, decoded.Control.AttemptID.IsZero(), "%s: the refusal lost the attempt it names", name)
+	}
 }
 
 // The base key epoch a transfer's manifest names reaches the worker beside
@@ -300,7 +341,7 @@ func TestAFrameWithAFollowerIsNotEncoded(t *testing.T) {
 
 	refusal := &pairing.SignerFrame{
 		Kind:  pairing.SignerFrameError,
-		Error: &pairing.ProtocolError{Code: pairing.ErrorStaleAttempt, Message: "refused"},
+		Error: &pairing.ProtocolError{Code: pairing.ErrorInvalidEnvelope, Message: "refused"},
 	}
 
 	_, err := encodeSignerFrame(*refusal, testBackends())

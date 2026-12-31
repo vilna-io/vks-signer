@@ -15,13 +15,44 @@ import (
 	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
 )
 
-// errorAnswers returns every error frame of the given code the stream has
-// recorded so far.
-func errorAnswers(stream *fakeStream, code pairing.ErrorCode) []pairing.SignerFrame {
+// frameMatch selects the frames a test counts.
+type frameMatch func(pairing.SignerFrame) bool
+
+// withCode matches a stream error of the given code.
+func withCode(code pairing.ErrorCode) frameMatch {
+	return func(frame pairing.SignerFrame) bool {
+		return frame.Kind == pairing.SignerFrameError && frame.Error != nil && frame.Error.Code == code
+	}
+}
+
+// refusedWith matches an answer refusing its subject for the given reason.
+func refusedWith(reason pairing.RefusalReason) frameMatch {
+	return func(frame pairing.SignerFrame) bool {
+		return frame.Kind == pairing.SignerFrameAnswer && frame.Answer != nil &&
+			frame.Answer.Verdict == pairing.Refused(reason)
+	}
+}
+
+// intentRefusal is a worker's answer refusing an intent for the given reason.
+func intentRefusal(reason pairing.RefusalReason) *pairing.SignerFrame {
+	subject, err := pairing.IntentSubject(ids.AccountID(uuid.New()), ids.IntentID(uuid.New()))
+	if err != nil {
+		panic(err)
+	}
+
+	return &pairing.SignerFrame{
+		Kind:   pairing.SignerFrameAnswer,
+		Answer: &pairing.Answer{Subject: subject, Verdict: pairing.Refused(reason), Stored: nil},
+	}
+}
+
+// framesMatching returns every frame the stream has recorded so far that
+// match selects.
+func framesMatching(stream *fakeStream, match frameMatch) []pairing.SignerFrame {
 	var found []pairing.SignerFrame
 
 	for _, frame := range stream.written() {
-		if frame.Kind == pairing.SignerFrameError && frame.Error != nil && frame.Error.Code == code {
+		if match(frame) {
 			found = append(found, frame)
 		}
 	}
@@ -29,26 +60,26 @@ func errorAnswers(stream *fakeStream, code pairing.ErrorCode) []pairing.SignerFr
 	return found
 }
 
-// awaitErrorAnswers waits until stream has recorded count error frames with
-// the given code. Like awaitFrame, it asserts on frames that eventually
-// appear on the writer's record rather than on positions, which would be an
-// assertion about scheduling.
-func awaitErrorAnswers(
+// awaitMatching waits until stream has recorded count frames match selects.
+// Like awaitFrame, it asserts on frames that eventually appear on the
+// writer's record rather than on positions, which would be an assertion about
+// scheduling.
+func awaitMatching(
 	t *testing.T,
 	stream *fakeStream,
 	count int,
-	code pairing.ErrorCode,
+	match frameMatch,
 	message string,
 ) {
 	t.Helper()
 
 	requireSettled(t, func() bool {
-		return len(errorAnswers(stream, code)) >= count
+		return len(framesMatching(stream, match)) >= count
 	}, message)
 }
 
 // reoffer offers control again once the bubble has settled, and returns every
-// answer of that code once it settled again.
+// frame match selects once it settled again.
 //
 // The answer to a delivery being on the wire is NOT the lane's done: the
 // strand writes the answer and only then releases the key, so an offer made
@@ -61,7 +92,7 @@ func reoffer(
 	stream *fakeStream,
 	control pairing.HubFrame,
 	count int,
-	code pairing.ErrorCode,
+	match frameMatch,
 	message string,
 ) []pairing.SignerFrame {
 	t.Helper()
@@ -70,7 +101,7 @@ func reoffer(
 	stream.push(t, control)
 	synctest.Wait()
 
-	answers := errorAnswers(stream, code)
+	answers := framesMatching(stream, match)
 	require.Len(t, answers, count, message)
 
 	return answers
@@ -87,12 +118,7 @@ func TestARedeliveredControlIsAnsweredFromMemory(t *testing.T) {
 		self.pairings.appear()
 		self.expectMaybeSessions(t)
 
-		self.controls.reply = &pairing.SignerFrame{
-			Kind: pairing.SignerFrameError,
-			Error: &pairing.ProtocolError{
-				Code: pairing.ErrorIntentInvalid, Message: "the announced intent did not decode",
-			},
-		}
+		self.controls.reply = intentRefusal(pairing.RefusalReasonCheckFailed)
 
 		self.start(t)
 
@@ -103,11 +129,11 @@ func TestARedeliveredControlIsAnsweredFromMemory(t *testing.T) {
 		control := controlFrame(pairing.ControlSigningAttempt, ids.AttemptID(uuid.New()))
 
 		stream.push(t, control)
-		awaitErrorAnswers(t, stream, 1, pairing.ErrorIntentInvalid, "the first refusal never reached the Hub")
+		invalid := refusedWith(pairing.RefusalReasonCheckFailed)
+		awaitMatching(t, stream, 1, invalid, "the first refusal never reached the Hub")
 
-		reoffer(t, stream, control, 2, pairing.ErrorIntentInvalid, "the first redelivery was never answered")
-		answers := reoffer(t, stream, control, 3, pairing.ErrorIntentInvalid,
-			"the second redelivery was never answered")
+		reoffer(t, stream, control, 2, invalid, "the first redelivery was never answered")
+		answers := reoffer(t, stream, control, 3, invalid, "the second redelivery was never answered")
 
 		// Three deliveries, three answers, and the property under test is the
 		// reaction side: whatever the Hub pushed at this session, the reaction
@@ -116,12 +142,12 @@ func TestARedeliveredControlIsAnsweredFromMemory(t *testing.T) {
 		require.Len(t, self.controls.announced(), 1,
 			"a redelivered control re-ran its reaction instead of being answered from memory")
 
-		// Replay identity, the whole protocol error and not merely its code, over
+		// Replay identity, the whole answer and not merely its verdict, over
 		// EVERY answer on the wire: the replayed answer must be the refusal this
-		// session already gave -- same words, same correlation -- or a replay that
-		// lost either would pass a code-only comparison.
+		// session already gave -- same subject, same verdict -- or a replay that
+		// lost either would pass a verdict-only comparison.
 		for _, replayed := range answers {
-			require.Equal(t, answers[0].Error, replayed.Error,
+			require.Equal(t, answers[0].Answer, replayed.Answer,
 				"a redelivery was not answered with the refusal this session had already given")
 		}
 	})
@@ -155,9 +181,10 @@ func TestControlOverloadIsNotRemembered(t *testing.T) {
 		control := controlFrame(pairing.ControlAccountManifest, ids.AttemptID(uuid.New()))
 
 		stream.push(t, control)
-		awaitErrorAnswers(t, stream, 1, pairing.ErrorControlOverload, "the first overload never reached the Hub")
+		awaitMatching(t, stream, 1, withCode(pairing.ErrorControlOverload), "the first overload never reached the Hub")
 
-		reoffer(t, stream, control, 2, pairing.ErrorControlOverload, "the redelivered overload was never answered")
+		reoffer(t, stream, control, 2, withCode(pairing.ErrorControlOverload),
+			"the redelivered overload was never answered")
 
 		// The not-remembered property: the one retry reached the REACTION
 		// again. CONTROL_OVERLOAD asks the Hub to retry, so a reaction per
@@ -170,7 +197,7 @@ func TestControlOverloadIsNotRemembered(t *testing.T) {
 
 // A refusal of local, MUTABLE state is retryable, and the memory must not
 // keep it. A decision announced while this participant's local activation is
-// still queued can be refused STALE_ATTEMPT ("not activated") -- a fact about
+// still queued is refused not_participant ("not activated") -- a fact about
 // this signer's state, not about the announced bytes. A memory that
 // remembered that answer would replay it on every later redelivery: the
 // transaction would never reach this signer's manager, no approval would be
@@ -186,12 +213,7 @@ func TestAStateDependentRefusalReachesTheReactionAgainOnceTheStateMoved(t *testi
 		self.pairings.appear()
 		self.expectMaybeSessions(t)
 
-		self.controls.reply = &pairing.SignerFrame{
-			Kind: pairing.SignerFrameError,
-			Error: &pairing.ProtocolError{
-				Code: pairing.ErrorStaleAttempt, Message: "the account is not activated yet",
-			},
-		}
+		self.controls.reply = intentRefusal(pairing.RefusalReasonNotParticipant)
 
 		self.start(t)
 
@@ -202,7 +224,8 @@ func TestAStateDependentRefusalReachesTheReactionAgainOnceTheStateMoved(t *testi
 		control := controlFrame(pairing.ControlTransactionDecision, ids.AttemptID(uuid.New()))
 
 		stream.push(t, control)
-		awaitErrorAnswers(t, stream, 1, pairing.ErrorStaleAttempt, "the stale refusal never reached the Hub")
+		awaitMatching(t, stream, 1, refusedWith(pairing.RefusalReasonNotParticipant),
+			"the state-dependent refusal never reached the Hub")
 
 		// The state the refusal described has moved; the Hub reconciles and
 		// redelivers the same control, and the reaction now succeeds.
@@ -269,7 +292,7 @@ func followedAcceptance(attemptID ids.AttemptID, follow *pairing.SignerFrame) *p
 		Follow: &pairing.SignerFrame{
 			Kind: pairing.SignerFrameError,
 			Error: &pairing.ProtocolError{
-				Code: pairing.ErrorStaleAttempt, Message: "the key epoch is refused", AttemptID: attemptID,
+				Code: pairing.ErrorControlOverload, Message: "retry the attempt", AttemptID: attemptID,
 			},
 			Follow: follow,
 		},
@@ -326,7 +349,7 @@ func TestAFollowingFrameIsSentAfterTheFirst(t *testing.T) {
 			control := controlFrame(pairing.ControlAccountManifest, attemptID)
 			stream.push(t, control)
 			synctest.Wait()
-			require.Len(t, errorAnswers(stream, pairing.ErrorStaleAttempt), 1,
+			require.Len(t, framesMatching(stream, withCode(pairing.ErrorControlOverload)), 1,
 				"%s: the follower never reached the Hub", name)
 
 			// A marker the lane sends only after the first reaction settled: the
@@ -370,9 +393,8 @@ func TestAFollowingFrameIsSentAfterTheFirst(t *testing.T) {
 			require.Nil(t, answers[0].Follow, "%s: the first frame was sent with its follower", name)
 			require.Equal(t, pairing.SignerFrameError, answers[1].Kind, name)
 			require.Nil(t, answers[1].Follow, "%s: the follower was sent with a follower", name)
-			require.Equal(t, self.identity.meta.SignerID, answers[1].Error.SignerID,
-				"%s: the follower is unstamped", name)
-			require.Equal(t, uint64(self.pairings.generation), answers[1].Error.SessionGeneration, name)
+			require.NotNil(t, answers[1].Error.SessionGeneration, "%s: the follower is unstamped", name)
+			require.Equal(t, uint64(self.pairings.generation), *answers[1].Error.SessionGeneration, name)
 			require.Equal(t, attemptID, answers[1].Error.AttemptID, name)
 
 			mu.Lock()

@@ -45,7 +45,7 @@ type Roster map[ids.SignerID]Peer
 // selected signing quorum. This signer's keys come from local custody.
 //
 // Unexpected, duplicate, or missing peers and either fingerprint mismatch
-// refuse the attempt with PUBLIC_KEY_MISMATCH before any MPC frame is sent.
+// refuse the attempt as an untrusted roster before any MPC frame is sent.
 // Both fingerprints matter: identity keys authenticate senders, while encryption
 // keys determine who can read outgoing messages.
 func VerifyRoster(

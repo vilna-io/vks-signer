@@ -347,63 +347,6 @@ func (_c *MockMPCReactions_Stored_Call) RunAndReturn(run func(ctx context.Contex
 	return _c
 }
 
-// Terminate provides a mock function for the type MockMPCReactions
-func (_mock *MockMPCReactions) Terminate(ctx context.Context, reported pairing.ProtocolError) error {
-	ret := _mock.Called(ctx, reported)
-
-	if len(ret) == 0 {
-		panic("no return value specified for Terminate")
-	}
-
-	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, pairing.ProtocolError) error); ok {
-		r0 = returnFunc(ctx, reported)
-	} else {
-		r0 = ret.Error(0)
-	}
-	return r0
-}
-
-// MockMPCReactions_Terminate_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Terminate'
-type MockMPCReactions_Terminate_Call struct {
-	*mock.Call
-}
-
-// Terminate is a helper method to define mock.On call
-//   - ctx context.Context
-//   - reported pairing.ProtocolError
-func (_e *MockMPCReactions_Expecter) Terminate(ctx any, reported any) *MockMPCReactions_Terminate_Call {
-	return &MockMPCReactions_Terminate_Call{Call: _e.mock.On("Terminate", ctx, reported)}
-}
-
-func (_c *MockMPCReactions_Terminate_Call) Run(run func(ctx context.Context, reported pairing.ProtocolError)) *MockMPCReactions_Terminate_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 context.Context
-		if args[0] != nil {
-			arg0 = args[0].(context.Context)
-		}
-		var arg1 pairing.ProtocolError
-		if args[1] != nil {
-			arg1 = args[1].(pairing.ProtocolError)
-		}
-		run(
-			arg0,
-			arg1,
-		)
-	})
-	return _c
-}
-
-func (_c *MockMPCReactions_Terminate_Call) Return(err error) *MockMPCReactions_Terminate_Call {
-	_c.Call.Return(err)
-	return _c
-}
-
-func (_c *MockMPCReactions_Terminate_Call) RunAndReturn(run func(ctx context.Context, reported pairing.ProtocolError) error) *MockMPCReactions_Terminate_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
 // NewMockVaultSessions creates a new instance of MockVaultSessions. It also registers a testing interface on the mock and a cleanup function to assert the mocks expectations.
 // The first argument is typically a *testing.T value.
 func NewMockVaultSessions(t interface {

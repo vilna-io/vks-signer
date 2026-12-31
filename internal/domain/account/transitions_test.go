@@ -141,7 +141,7 @@ func TestAttemptCommandsWalkTheWholeTable(t *testing.T) {
 			return a.Succeed(nil, "", transitionInstant())
 		}},
 		{"Fail", account.AttemptStateFailed, func(a *account.Attempt) error {
-			return a.Fail("INVALID_ENVELOPE", transitionInstant())
+			return a.Fail(account.AttemptFailureLibraryFailed, transitionInstant())
 		}},
 		{"Expire", account.AttemptStateExpired, func(a *account.Attempt) error {
 			return a.Expire(transitionInstant())
@@ -192,7 +192,11 @@ func TestNoCommandRestartsATerminalAttempt(t *testing.T) {
 		require.True(t, value.State.Terminal())
 		require.ErrorIs(t, value.Run(transitionInstant()), transition.ErrForbidden)
 		require.ErrorIs(t, value.Succeed([]byte("late"), "hash", transitionInstant()), transition.ErrForbidden)
-		require.ErrorIs(t, value.Fail("late", transitionInstant()), transition.ErrForbidden)
+		require.ErrorIs(
+			t,
+			value.Fail(account.AttemptFailureLibraryFailed, transitionInstant()),
+			transition.ErrForbidden,
+		)
 		require.ErrorIs(t, value.Expire(transitionInstant()), transition.ErrForbidden)
 		require.ErrorIs(t, value.LoseNativeState(transitionInstant()), transition.ErrForbidden)
 
@@ -211,7 +215,7 @@ func TestExpiredIsRecordedOnlyByExpireUnderItsOwnReason(t *testing.T) {
 
 		require.Equal(t, account.AttemptStateExpired, value.State)
 		require.True(t, value.ErrorCode.Valid)
-		require.Equal(t, account.ReasonAttemptExpired, value.ErrorCode.Val,
+		require.Equal(t, account.AttemptFailureDeadlinePassed.String(), value.ErrorCode.Val,
 			"expired is recorded under the one reason the remint rule reads")
 		require.False(t, value.StartedAt.Valid,
 			"an attempt that expired before it ever started has no start instant to invent")
@@ -273,7 +277,7 @@ func TestAttemptTerminalShapesCarryTheirReasonsAndInstants(t *testing.T) {
 		t.Parallel()
 
 		value := attemptIn(account.AttemptStatePending)
-		require.NoError(t, value.Fail("INVALID_ENVELOPE", transitionInstant()))
+		require.NoError(t, value.Fail(account.AttemptFailureLibraryFailed, transitionInstant()))
 		require.Equal(t, transitionInstant(), value.StartedAt.Val)
 	})
 
@@ -282,7 +286,7 @@ func TestAttemptTerminalShapesCarryTheirReasonsAndInstants(t *testing.T) {
 
 		value := attemptIn(account.AttemptStateRunning)
 		value.StartedAt = null.From(started)
-		require.NoError(t, value.Fail("INVALID_ENVELOPE", transitionInstant()))
+		require.NoError(t, value.Fail(account.AttemptFailureLibraryFailed, transitionInstant()))
 		require.Equal(t, started, value.StartedAt.Val)
 	})
 
@@ -290,8 +294,8 @@ func TestAttemptTerminalShapesCarryTheirReasonsAndInstants(t *testing.T) {
 		t.Parallel()
 
 		value := attemptIn(account.AttemptStatePending)
-		require.NoError(t, value.Fail("INVALID_ENVELOPE", transitionInstant()))
-		require.Equal(t, "INVALID_ENVELOPE", value.ErrorCode.Val)
+		require.NoError(t, value.Fail(account.AttemptFailureLibraryFailed, transitionInstant()))
+		require.Equal(t, account.AttemptFailureLibraryFailed.String(), value.ErrorCode.Val)
 	})
 
 	t.Run("LoseNativeState records its own reason", func(t *testing.T) {
@@ -299,7 +303,7 @@ func TestAttemptTerminalShapesCarryTheirReasonsAndInstants(t *testing.T) {
 
 		value := attemptIn(account.AttemptStatePending)
 		require.NoError(t, value.LoseNativeState(transitionInstant()))
-		require.Equal(t, account.ReasonNativeStateLost, value.ErrorCode.Val)
+		require.Equal(t, account.AttemptFailureNativeStateLost.String(), value.ErrorCode.Val)
 		require.Equal(t, transitionInstant(), value.StartedAt.Val)
 	})
 
@@ -319,7 +323,7 @@ func TestAttemptTerminalShapesCarryTheirReasonsAndInstants(t *testing.T) {
 			value := attemptIn(account.AttemptStatePending)
 			switch code {
 			case "Fail":
-				require.NoError(t, value.Fail("x", transitionInstant()))
+				require.NoError(t, value.Fail(account.AttemptFailureLibraryFailed, transitionInstant()))
 			case "Expire":
 				require.NoError(t, value.Expire(transitionInstant()))
 			default:
@@ -335,7 +339,7 @@ func TestAttemptTerminalShapesCarryTheirReasonsAndInstants(t *testing.T) {
 
 // Terminate is the mapping both recording paths share -- the ceremony
 // attempt's and the signing attempt's -- so the state a worker classified
-// reaches the command that owns its reason. Expire records attempt_expired
+// reaches the command that owns its reason. Expire records deadline_passed
 // and invents no start instant, LoseNativeState records its own reason, and
 // every other state records the code it was given.
 func TestTerminateDispatchesToTheCommandThatOwnsEachShape(t *testing.T) {
@@ -343,12 +347,12 @@ func TestTerminateDispatchesToTheCommandThatOwnsEachShape(t *testing.T) {
 
 	cases := []struct {
 		state  account.AttemptState
-		reason string
+		reason account.AttemptFailure
 		starts bool
 	}{
-		{account.AttemptStateExpired, account.ReasonAttemptExpired, false},
-		{account.AttemptStateNativeStateLost, account.ReasonNativeStateLost, true},
-		{account.AttemptStateFailed, "INVALID_ENVELOPE", true},
+		{account.AttemptStateExpired, account.AttemptFailureDeadlinePassed, false},
+		{account.AttemptStateNativeStateLost, account.AttemptFailureNativeStateLost, true},
+		{account.AttemptStateFailed, account.AttemptFailureLibraryFailed, true},
 	}
 
 	for _, want := range cases {
@@ -359,7 +363,7 @@ func TestTerminateDispatchesToTheCommandThatOwnsEachShape(t *testing.T) {
 
 			require.NoError(t, value.Terminate(want.state, want.reason, transitionInstant()))
 			require.Equal(t, want.state, value.State)
-			require.Equal(t, want.reason, value.ErrorCode.Val)
+			require.Equal(t, want.reason.String(), value.ErrorCode.Val)
 
 			if want.starts {
 				require.Equal(t, transitionInstant(), value.StartedAt.Val)
@@ -381,10 +385,10 @@ func TestTerminateRefusesAReasonThatIsNotTheStatesOwn(t *testing.T) {
 
 	cases := []struct {
 		state  account.AttemptState
-		pinned string
+		pinned account.AttemptFailure
 	}{
-		{account.AttemptStateExpired, account.ReasonAttemptExpired},
-		{account.AttemptStateNativeStateLost, account.ReasonNativeStateLost},
+		{account.AttemptStateExpired, account.AttemptFailureDeadlinePassed},
+		{account.AttemptStateNativeStateLost, account.AttemptFailureNativeStateLost},
 	}
 
 	for _, want := range cases {
@@ -393,16 +397,29 @@ func TestTerminateRefusesAReasonThatIsNotTheStatesOwn(t *testing.T) {
 
 			value := attemptIn(account.AttemptStatePending)
 
-			err := value.Terminate(want.state, "INVALID_ENVELOPE", transitionInstant())
+			err := value.Terminate(want.state, account.AttemptFailureLibraryFailed, transitionInstant())
 
 			require.ErrorIs(t, err, account.ErrReasonMismatch)
-			require.Contains(t, err.Error(), want.pinned,
+			require.Contains(t, err.Error(), want.pinned.String(),
 				"the refusal does not name the reason this state does record")
 			require.Equal(t, account.AttemptStatePending, value.State,
 				"a refused terminal reason moved the row anyway")
 			require.False(t, value.ErrorCode.Valid)
 		})
 	}
+}
+
+// A failure the node does not declare is refused before anything moves: the
+// row's error code is spelled only by account.AttemptFailure.
+func TestFailRefusesAnUndeclaredFailure(t *testing.T) {
+	t.Parallel()
+
+	value := attemptIn(account.AttemptStateRunning)
+
+	require.ErrorIs(t, value.Fail(account.AttemptFailure("INVALID_ENVELOPE"), transitionInstant()),
+		account.ErrReasonMismatch)
+	require.Equal(t, account.AttemptStateRunning, value.State)
+	require.False(t, value.ErrorCode.Valid)
 }
 
 // A terminal row refuses Terminate the way it refuses every command behind
@@ -413,7 +430,7 @@ func TestTerminateRefusesATerminalAttempt(t *testing.T) {
 	value := attemptIn(account.AttemptStateSucceeded)
 
 	require.ErrorIs(t,
-		value.Terminate(account.AttemptStateFailed, "INVALID_ENVELOPE", transitionInstant()),
+		value.Terminate(account.AttemptStateFailed, account.AttemptFailureLibraryFailed, transitionInstant()),
 		transition.ErrForbidden)
 	require.Equal(t, account.AttemptStateSucceeded, value.State)
 }
@@ -624,7 +641,7 @@ func TestAnUndeclaredStateAllowsNoCommand(t *testing.T) {
 	require.ErrorIs(t, accountIn("bogus").Close("r", now), transition.ErrForbidden)
 
 	require.ErrorIs(t, attemptIn("bogus").Run(now), transition.ErrForbidden)
-	require.ErrorIs(t, attemptIn("bogus").Fail("c", now), transition.ErrForbidden)
+	require.ErrorIs(t, attemptIn("bogus").Fail(account.AttemptFailureLibraryFailed, now), transition.ErrForbidden)
 
 	moved, err := (&account.Epoch{State: "bogus"}).Advance(account.EpochStateActive, now)
 	require.ErrorIs(t, err, transition.ErrForbidden)

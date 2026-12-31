@@ -25,6 +25,27 @@ type AttemptKind string
 // ENUM(pending, running, succeeded, failed, expired, native_state_lost)
 type AttemptState string
 
+// AttemptFailure is why an attempt ended without a result, in this node's own
+// words: the only spellings an attempt row records as its error code.
+//
+//   - replaced: the hub declared the session over (a ceremony abort), so that
+//     a new run can take its place.
+//   - superseded: the account the attempt ran for was closed under it.
+//   - version_left: the node left the vault version the attempt ran under for
+//     a later final one.
+//   - public_key_mismatch: a key the run produced or read disagrees with the
+//     one it must equal.
+//   - roster_untrusted: the signer bundles the hub resolved do not match the
+//     vault version the attempt runs under.
+//   - library_failed: the work is one this node can never do: the suite,
+//     manifest, material, access rule or intent is unusable.
+//   - deadline_passed: the attempt's deadline passed before it finished.
+//   - native_state_lost: the run's live native state is gone and no process
+//     can resume it.
+//
+// ENUM(replaced, superseded, version_left, public_key_mismatch, roster_untrusted, library_failed, deadline_passed, native_state_lost)
+type AttemptFailure string
+
 // Attempt is one Hub-minted ceremony attempt this signer adopted, on the
 // (account, key epoch) axis the attempt runs over. The Hub mints the
 // identifier and this signer adopts it: one id on

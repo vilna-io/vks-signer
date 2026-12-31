@@ -247,7 +247,7 @@ func announcedUnder(request mpc.DKGRequest, committed commitment) error {
 //
 // Native computation, sealing and attestation use the attempt's context, not the
 // announcement's. Lease expiry after computation still aborts sealing; the share
-// is zeroed and the attempt reports NATIVE_STATE_LOST.
+// is zeroed and the attempt records native_state_lost.
 //
 // Quiesce runs before this method returns. Release is returned to the caller so
 // the registry slot remains reserved during outcome handling. It is nil only

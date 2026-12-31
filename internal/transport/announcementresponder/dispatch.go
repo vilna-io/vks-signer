@@ -258,11 +258,6 @@ func (q *controlQueue) held() int {
 type mpcItem struct {
 	envelope *pairing.Envelope
 	receipt  *pairing.RelayReceipt
-	// terminal is an attempt-terminal condition the Hub reported. It travels
-	// this lane rather than the reader's own goroutine because applying it is
-	// database work, and because it must not overtake an envelope belonging to
-	// the attempt it ends.
-	terminal *pairing.ProtocolError
 	// Lease extensions share the FIFO relay lane because they require database
 	// work and must reach attempts occupying the control strand. A queued
 	// extension does not take priority: an earlier envelope can still observe

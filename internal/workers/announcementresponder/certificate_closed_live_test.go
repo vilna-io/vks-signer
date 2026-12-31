@@ -102,14 +102,13 @@ func TestDelayedDraftCertificateForClosedAccountIsRefusedWithoutAcceptance(t *te
 		Now:            testNow,
 	})
 
-	_, err := accountService.Close(
-		t.Context(), ids.AccountID(sample.accountID), sample.accountM.Hash(), "aborted")
+	_, err := accountService.Close(t.Context(), ids.AccountID(sample.accountID), sample.accountM.Hash())
 	require.NoError(t, err)
 
 	frame, err := worker.Announce(
 		t.Context(), sample.certificateControl(sample.certificate(t), nil), nil)
 	require.NoError(t, err)
-	requireRefusal(t, frame, pairing.ErrorAccountStateInvalid)
+	requireRefused(t, frame, pairing.RefusalReasonCheckFailed)
 	require.Zero(t, identity.signCalls, "the closed account's draft was signed")
 
 	_, found, err := certificates.GetByAccountIDAndKeyEpoch(

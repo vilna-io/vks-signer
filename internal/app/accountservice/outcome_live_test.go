@@ -63,7 +63,7 @@ func TestFailingAnAlreadyTerminalAttemptRecordsNothingAndSaysSo(t *testing.T) {
 	id := live.seedAttempt(t, seeded, account.AttemptKindDKG, account.AttemptStateRunning)
 
 	first, err := live.ceremonies.Fail(
-		t.Context(), id, account.AttemptStateNativeStateLost, account.ReasonNativeStateLost)
+		t.Context(), id, account.AttemptStateNativeStateLost, account.AttemptFailureNativeStateLost)
 	require.NoError(t, err)
 	require.True(t, first, "the first terminal condition did not record its own transition")
 
@@ -76,7 +76,12 @@ func TestFailingAnAlreadyTerminalAttemptRecordsNothingAndSaysSo(t *testing.T) {
 	stored, _, err := live.ceremonies.Attempt(t.Context(), id)
 	require.NoError(t, err)
 	require.Equal(t, account.AttemptStateNativeStateLost, stored.State)
-	require.Equal(t, account.ReasonNativeStateLost, stored.ErrorCode.Val, "the loser overwrote the winner")
+	require.Equal(
+		t,
+		account.AttemptFailureNativeStateLost.String(),
+		stored.ErrorCode.Val,
+		"the loser overwrote the winner",
+	)
 	require.Equal(t, events, live.auditEvents(t), "the loser appended an audit event of its own")
 }
 
@@ -95,7 +100,7 @@ func TestFailingAnAttemptThisSignerNeverAdoptedIsAnError(t *testing.T) {
 	stranger := ids.AttemptID(uuid.Must(uuid.NewV7()))
 
 	recorded, err := live.ceremonies.Fail(
-		t.Context(), stranger, account.AttemptStateNativeStateLost, account.ReasonNativeStateLost)
+		t.Context(), stranger, account.AttemptStateNativeStateLost, account.AttemptFailureNativeStateLost)
 	require.ErrorIs(t, err, account.ErrAttemptNotFound,
 		"an attempt identifier this signer never adopted was reported as somebody else's write")
 	require.False(t, recorded)
@@ -108,7 +113,7 @@ func TestRecordOutcomeRefusesTerminatedAccount(t *testing.T) {
 	seeded := live.seedAccount(t)
 	attemptID := live.seedAttempt(t, seeded, account.AttemptKindDKG, account.AttemptStateRunning)
 	_, err := closeLiveService(live).Close(
-		t.Context(), seeded.accountID, seeded.manifest.Hash(), "aborted")
+		t.Context(), seeded.accountID, seeded.manifest.Hash())
 	require.NoError(t, err)
 
 	committed, err := live.ceremonies.Succeed(t.Context(), accountservice.Outcome{
@@ -122,7 +127,7 @@ func TestRecordOutcomeRefusesTerminatedAccount(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, account.AttemptStateFailed, committed.State)
-	require.Equal(t, account.ReasonAccountClosed, committed.ErrorCode.Val)
+	require.Equal(t, account.AttemptFailureSuperseded.String(), committed.ErrorCode.Val)
 	require.Empty(t, committed.ResponseBytes)
 
 	material, _, err := live.ceremonies.Material(t.Context(), seeded.accountID, 0)
@@ -132,5 +137,5 @@ func TestRecordOutcomeRefusesTerminatedAccount(t *testing.T) {
 	epoch, _, err := live.ceremonies.Epoch(t.Context(), seeded.accountID, 0)
 	require.NoError(t, err)
 	require.Equal(t, account.EpochStateFailed, epoch.State)
-	require.Equal(t, "aborted", epoch.FailureCode.Val)
+	require.Equal(t, account.ReasonAccountClosed, epoch.FailureCode.Val)
 }

@@ -5,8 +5,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/gokern/werr/v2"
 
@@ -16,14 +14,10 @@ import (
 	"github.com/vilna-io/vks-signer/internal/errorz"
 )
 
-const maxClosureReasonBytes = 256
-
-// The two refusal texts of a control that names no valid account closure. They
-// are recorded as the refusal reason, so they are plain text, not errors.
-const (
-	refusalManifestHashMalformed = "the manifest hash is malformed"
-	refusalReasonMalformed       = "the closure reason is malformed"
-)
+// refusalManifestHashMalformed is the refusal text of a control that names no
+// valid manifest hash. It is recorded as the refusal reason, so it is plain
+// text, not an error.
+const refusalManifestHashMalformed = "the manifest hash is malformed"
 
 // ClosureOutcome is the local result of applying an AccountClosed control.
 type ClosureOutcome uint8
@@ -43,15 +37,15 @@ type Closure struct {
 
 // Close applies the Hub's explicit terminal statement under the account row
 // lock. A live ceremony may finish native work, but every persistence door
-// rechecks this state before committing its outcome.
+// rechecks this state before committing its outcome. The statement carries no
+// reason: the account and its key epoch are closed under the node's own,
+// account.ReasonAccountClosed.
 func (s *Lifecycle) Close(
 	ctx context.Context,
 	accountID ids.AccountID,
 	manifestHash string,
-	reason string,
 ) (Closure, error) {
 	manifestHashRefusal := closureManifestHashRefusal(manifestHash)
-	reasonRefusal := closureReasonRefusal(reason)
 
 	var (
 		result     Closure
@@ -60,7 +54,7 @@ func (s *Lifecycle) Close(
 
 	err := s.manager.Do(ctx, func(ctx context.Context) error {
 		var closeErr error
-		result, closeErr = s.closeLocked(ctx, accountID, manifestHash, manifestHashRefusal, reason, reasonRefusal)
+		result, closeErr = s.closeLocked(ctx, accountID, manifestHash, manifestHashRefusal)
 		if errors.Is(closeErr, errorz.AccountStateInvalid) {
 			refusalErr = closeErr
 
@@ -84,8 +78,6 @@ func (s *Lifecycle) closeLocked(
 	accountID ids.AccountID,
 	manifestHash string,
 	manifestHashRefusal string,
-	reason string,
-	reasonRefusal string,
 ) (Closure, error) {
 	locked, found, err := s.accounts.GetLockByAccountID(ctx, accountID)
 	if err != nil {
@@ -98,9 +90,6 @@ func (s *Lifecycle) closeLocked(
 
 	if manifestHashRefusal != "" {
 		return Closure{}, s.refuseClose(ctx, locked, manifestHashRefusal)
-	}
-	if reasonRefusal != "" {
-		return Closure{}, s.refuseClose(ctx, locked, reasonRefusal)
 	}
 
 	if locked.State.Active() {
@@ -115,7 +104,7 @@ func (s *Lifecycle) closeLocked(
 		return Closure{Outcome: ClosureAlreadyTerminal, Account: locked}, nil
 	}
 
-	err = s.retire(ctx, locked, reason)
+	err = s.retire(ctx, locked)
 	if err != nil {
 		return Closure{}, err
 	}
@@ -123,9 +112,9 @@ func (s *Lifecycle) closeLocked(
 	return Closure{Outcome: ClosureRetired, Account: locked}, nil
 }
 
-func (s *Lifecycle) retire(ctx context.Context, locked *account.Account, reason string) error {
+func (s *Lifecycle) retire(ctx context.Context, locked *account.Account) error {
 	now := s.now()
-	closeErr := locked.Close(reason, now)
+	closeErr := locked.Close(account.ReasonAccountClosed, now)
 	if closeErr != nil {
 		return werr.Wrapf(closeErr, "retiring the account projection")
 	}
@@ -143,7 +132,7 @@ func (s *Lifecycle) retire(ctx context.Context, locked *account.Account, reason 
 		return werr.Wrapf(err, "abandoning the account's pending material")
 	}
 
-	_, err = s.epochs.Close(ctx, locked.AccountID, reason, now)
+	_, err = s.epochs.Close(ctx, locked.AccountID, account.ReasonAccountClosed, now)
 	if err != nil {
 		return werr.Wrapf(err, "closing the account epoch")
 	}
@@ -201,25 +190,6 @@ func closureManifestHashRefusal(value string) string {
 	for _, digit := range value[len(prefix):] {
 		if (digit < '0' || digit > '9') && (digit < 'a' || digit > 'f') {
 			return refusalManifestHashMalformed
-		}
-	}
-
-	return ""
-}
-
-// closureReasonRefusal protects the SQL and API boundary from Hub-controlled
-// free text. The 256-byte ceiling is intentionally small: this is a stable
-// failure code, not a diagnostic field, and valid values are preserved byte
-// for byte. It is empty for an acceptable reason and the refusal text
-// otherwise.
-func closureReasonRefusal(value string) string {
-	if value == "" || len(value) > maxClosureReasonBytes || !utf8.ValidString(value) {
-		return refusalReasonMalformed
-	}
-
-	for _, character := range value {
-		if unicode.IsControl(character) || unicode.In(character, unicode.Cf) {
-			return refusalReasonMalformed
 		}
 	}
 

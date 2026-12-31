@@ -22,17 +22,16 @@ import (
 	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
 )
 
-// The native-execution classification table (terminal.go's stale/
+// The native-execution classification table (terminal.go's
 // classifyExecution), exercised through the real DKG handler rather than
-// called directly: what matters is that the WIRE code and the ROW reason a
-// failed attempt earns are the ones the V1 table fixes, not that some
-// internal function returns the right enum value in isolation.
+// called directly: what matters is that the ANSWER and the ROW failure a
+// failed attempt earns are the ones the table fixes, not that some internal
+// function returns the right enum value in isolation.
 
 // A permanent local refusal -- a suite this build cannot run, a manifest
-// mismatch, unusable material -- is answered STALE_ATTEMPT and the row is
-// FAILED under the sentinel's own name: the Hub may never mint a replacement
-// for it.
-func TestPermanentExecutionFailuresAreClassifiedStaleAttempt(t *testing.T) {
+// mismatch, unusable material -- is refused attempt_failed and the row is
+// FAILED under library_failed: this node may never take a replacement for it.
+func TestPermanentExecutionFailuresAreALibraryFailure(t *testing.T) {
 	t.Parallel()
 
 	cases := map[string]error{
@@ -59,17 +58,17 @@ func TestPermanentExecutionFailuresAreClassifiedStaleAttempt(t *testing.T) {
 
 			frame := self.announce(t, sample.accountManifestControl(attempt))
 
-			requireRefusal(t, frame, pairing.ErrorStaleAttempt)
+			requireRefused(t, frame, pairing.RefusalReasonAttemptFailed)
 			waittest.Within(t, begin, recordWait, "the attempt was never begun")
 			row := waittest.Within(t, failed, recordWait, "the failure was never recorded")
 			require.Equal(t, account.AttemptStateFailed, row.state)
+			require.Equal(t, account.AttemptFailureLibraryFailed, row.failure)
 		})
 	}
 }
 
-// A roster or challenge key that misses its pinned fingerprint is classified
-// as PUBLIC_KEY_MISMATCH.
-func TestARosterMismatchDuringExecutionIsClassifiedPublicKeyMismatch(t *testing.T) {
+// A key that disagrees with the one it must equal is public_key_mismatch.
+func TestAKeyMismatchDuringExecutionIsAPublicKeyMismatch(t *testing.T) {
 	t.Parallel()
 
 	self := newHarness(t)
@@ -85,16 +84,42 @@ func TestARosterMismatchDuringExecutionIsClassifiedPublicKeyMismatch(t *testing.
 
 	frame := self.announce(t, sample.accountManifestControl(attempt))
 
-	requireRefusal(t, frame, pairing.ErrorPublicKeyMismatch)
+	requireRefused(t, frame, pairing.RefusalReasonAttemptFailed)
 	waittest.Within(t, begin, recordWait, "the attempt was never begun")
 	row := waittest.Within(t, failed, recordWait, "the failure was never recorded")
 	require.Equal(t, account.AttemptStateFailed, row.state)
-	require.Equal(t, "PUBLIC_KEY_MISMATCH", row.code)
+	require.Equal(t, account.AttemptFailurePublicKeyMismatch, row.failure)
+}
+
+// Signer bundles that do not match the vault version the attempt runs under
+// are roster_untrusted, whichever other classification travels beside them.
+func TestAnUntrustedRosterDuringExecutionIsRosterUntrusted(t *testing.T) {
+	t.Parallel()
+
+	self := newHarness(t)
+	sample := newFixture(t)
+	withAcceptedVault(self, sample)
+
+	attempt := attemptID(t)
+	self.accounts.value = sample.accountRow(account.StateProvisioning)
+	self.admissions.attempt = sample.attemptRow(attempt, account.AttemptKindDKG, account.AttemptStatePending)
+	self.runDKG(t, workersannouncementresponder.DKGResult{},
+		errWrap(errors.Join(pairing.ErrRosterUntrusted, errorz.CeremonyPublicKeyMismatch)))
+	begin := self.begin(t)
+	failed := self.fail(t, true, nil)
+
+	frame := self.announce(t, sample.accountManifestControl(attempt))
+
+	requireRefused(t, frame, pairing.RefusalReasonAttemptFailed)
+	waittest.Within(t, begin, recordWait, "the attempt was never begun")
+	row := waittest.Within(t, failed, recordWait, "the failure was never recorded")
+	require.Equal(t, account.AttemptStateFailed, row.state)
+	require.Equal(t, account.AttemptFailureRosterUntrusted, row.failure)
 }
 
 // An unclassified failure -- a backend error, an aborted or unfinished
-// computation -- is answered NATIVE_STATE_LOST: the one classification that
-// lets the Hub mint a replacement while the immutable parent is still valid.
+// computation -- is native_state_lost: a failure a replacement attempt may
+// follow while the immutable parent is still valid.
 func TestAnUnclassifiedExecutionFailureIsNativeStateLost(t *testing.T) {
 	t.Parallel()
 
@@ -111,11 +136,11 @@ func TestAnUnclassifiedExecutionFailureIsNativeStateLost(t *testing.T) {
 
 	frame := self.announce(t, sample.accountManifestControl(attempt))
 
-	requireRefusal(t, frame, pairing.ErrorNativeStateLost)
+	requireRefused(t, frame, pairing.RefusalReasonAttemptFailed)
 	waittest.Within(t, begin, recordWait, "the attempt was never begun")
 	row := waittest.Within(t, failed, recordWait, "the failure was never recorded")
 	require.Equal(t, account.AttemptStateNativeStateLost, row.state)
-	require.Equal(t, account.ReasonNativeStateLost, row.code)
+	require.Equal(t, account.AttemptFailureNativeStateLost, row.failure)
 }
 
 // Directory failures before registration leave the control due for reconnection;
@@ -305,16 +330,16 @@ func TestAClassifiedExecutionFailureFreesARealRegistration(t *testing.T) {
 
 	failed := make(chan terminalRow, 1)
 	self.ceremonies.EXPECT().Fail(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
-		Run(func(_ context.Context, _ ids.AttemptID, state account.AttemptState, code string) {
+		Run(func(_ context.Context, _ ids.AttemptID, state account.AttemptState, failure account.AttemptFailure) {
 			// Execution returned, but its terminal write is still in progress.
 			_, probeErr = self.relay.Open(t.Context(), binding, pairing.Roster{}, sample.roster[0])
-			failed <- terminalRow{state: state, code: code}
+			failed <- terminalRow{state: state, failure: failure}
 		}).
 		Return(true, nil).Once()
 
 	frame := self.announce(t, sample.accountManifestControl(attempt))
 
-	requireRefusal(t, frame, pairing.ErrorNativeStateLost)
+	requireRefused(t, frame, pairing.RefusalReasonAttemptFailed)
 	waittest.Within(t, begin, recordWait, "the attempt was never begun")
 	row := waittest.Within(t, failed, recordWait, "the failure was never recorded")
 	require.Equal(t, account.AttemptStateNativeStateLost, row.state)
@@ -372,18 +397,18 @@ func TestBackendFailuresBesideAnUnreachableDirectoryAreStillNativeStateLost(t *t
 
 			frame := self.announce(t, sample.accountManifestControl(attempt))
 
-			requireRefusal(t, frame, pairing.ErrorNativeStateLost)
+			requireRefused(t, frame, pairing.RefusalReasonAttemptFailed)
 			waittest.Within(t, begin, recordWait, "the attempt was never begun")
 			row := waittest.Within(t, failed, recordWait, "the failure was never recorded")
 			require.Equal(t, account.AttemptStateNativeStateLost, row.state)
-			require.Equal(t, account.ReasonNativeStateLost, row.code)
+			require.Equal(t, account.AttemptFailureNativeStateLost, row.failure)
 		})
 	}
 }
 
 // A chain-ID mismatch is permanent: preparation refuses it before sending.
-// Persist and return INTENT_INVALID rather than leaving the attempt live.
-func TestATransactionIntentInvalidFailureDuringSigningIsClassifiedIntentInvalid(t *testing.T) {
+// Persist library_failed rather than leaving the attempt live.
+func TestATransactionIntentInvalidFailureDuringSigningIsALibraryFailure(t *testing.T) {
 	t.Parallel()
 
 	self := newHarness(t)
@@ -401,11 +426,11 @@ func TestATransactionIntentInvalidFailureDuringSigningIsClassifiedIntentInvalid(
 
 	frame := self.announce(t, sample.signingControl(attempt))
 
-	requireRefusal(t, frame, pairing.ErrorIntentInvalid)
+	requireRefused(t, frame, pairing.RefusalReasonAttemptFailed)
 	waittest.Within(t, begun, recordWait, "the attempt was never begun")
 	row := waittest.Within(t, failed, recordWait, "the failure was never recorded")
 	require.Equal(t, account.AttemptStateFailed, row.state)
-	require.Equal(t, "INTENT_INVALID", row.code)
+	require.Equal(t, account.AttemptFailureLibraryFailed, row.failure)
 }
 
 // Terminal-state recording must survive cancellation of the execution context.
@@ -426,10 +451,10 @@ func TestTerminalWriteSurvivesACancelledContext(t *testing.T) {
 
 	failed := make(chan terminalRow, 1)
 	self.ceremonies.EXPECT().Fail(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
-		Run(func(ctx context.Context, _ ids.AttemptID, state account.AttemptState, reason string) {
+		Run(func(ctx context.Context, _ ids.AttemptID, state account.AttemptState, failure account.AttemptFailure) {
 			require.NoError(t, ctx.Err(),
 				"the terminal write ran under the session's own cancelled context, not its own")
-			failed <- terminalRow{state: state, code: reason}
+			failed <- terminalRow{state: state, failure: failure}
 		}).
 		Return(true, nil).Once()
 
@@ -439,9 +464,9 @@ func TestTerminalWriteSurvivesACancelledContext(t *testing.T) {
 	frame, err := self.worker.Announce(session, sample.accountManifestControl(attempt), nil)
 	require.NoError(t, err)
 
-	requireRefusal(t, frame, pairing.ErrorNativeStateLost)
+	requireRefused(t, frame, pairing.RefusalReasonAttemptFailed)
 	waittest.Within(t, begin, recordWait, "the attempt was never begun")
 	row := waittest.Within(t, failed, recordWait, "the failure was never recorded")
 	require.Equal(t, account.AttemptStateNativeStateLost, row.state)
-	require.Equal(t, account.ReasonNativeStateLost, row.code)
+	require.Equal(t, account.AttemptFailureNativeStateLost, row.failure)
 }

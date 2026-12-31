@@ -174,15 +174,11 @@ func (s *session) settleAnnounce(ctx context.Context, control pairing.Control, r
 // of its own: a frame has at most one follower.
 var errNestedFollow = errors.New("a following frame carries a follower of its own")
 
-// stamped puts this session's own identity on a worker-produced protocol
-// error.
+// stamped puts this session's generation on a protocol error.
 //
-// The signer identity and the session generation are facts about the
-// connection, not about the announcement, and the worker has no transport to
-// learn them from. Stamping them here is what lets a refusal carry the full
-// correlation the relay contract asks for while the worker still names only what
-// it knows. A committed response carries neither and is passed through
-// untouched.
+// The session generation is a fact about the connection, not about the
+// announcement, and the worker has no transport to learn it from. Every other
+// frame carries none and is passed through untouched.
 func (s *session) stamped(frame pairing.SignerFrame) pairing.SignerFrame {
 	if frame.Kind != pairing.SignerFrameError || frame.Error == nil {
 		return frame
@@ -191,8 +187,7 @@ func (s *session) stamped(frame pairing.SignerFrame) pairing.SignerFrame {
 	// A copy, so a worker that reused its own frame value cannot see this
 	// session's identity appear in it.
 	stamped := *frame.Error
-	stamped.SignerID = s.signerID
-	stamped.SessionGeneration = s.generation
+	stamped.SessionGeneration = new(s.generation)
 	frame.Error = &stamped
 
 	return frame

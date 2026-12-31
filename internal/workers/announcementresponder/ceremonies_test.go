@@ -162,9 +162,8 @@ func TestARepeatWhoseStoredAnswerIsNotAKeyAttestationIsAStorageFault(t *testing.
 }
 
 // An attempt this process is not running any more -- a restart destroyed it
-// -- is answered NATIVE_STATE_LOST, which is what lets the Hub mint a
-// replacement.
-func TestControlAccountManifestAnswersNativeStateLostForARestartedAttempt(t *testing.T) {
+// -- is refused attempt_failed: a new run is needed.
+func TestControlAccountManifestAnswersAttemptFailedForARestartedAttempt(t *testing.T) {
 	t.Parallel()
 
 	self := newHarness(t)
@@ -177,7 +176,7 @@ func TestControlAccountManifestAnswersNativeStateLostForARestartedAttempt(t *tes
 
 	frame := self.announce(t, sample.accountManifestControl(attempt))
 
-	requireRefusal(t, frame, pairing.ErrorNativeStateLost)
+	requireRefused(t, frame, pairing.RefusalReasonAttemptFailed)
 }
 
 // An attempt whose own deadline has passed is expired HERE, locally, on the
@@ -204,10 +203,10 @@ func TestControlAccountManifestExpiresAnAttemptWhoseDeadlineHasPassed(t *testing
 
 	frame := self.announce(t, control)
 
-	requireRefusal(t, frame, pairing.ErrorAttemptExpired)
+	requireRefused(t, frame, pairing.RefusalReasonAttemptFailed)
 	row := waittest.Within(t, failed, recordWait, "the expiry was never recorded")
 	require.Equal(t, account.AttemptStateExpired, row.state)
-	require.Equal(t, account.ReasonAttemptExpired, row.code)
+	require.Equal(t, account.AttemptFailureDeadlinePassed, row.failure)
 }
 
 // An in-memory renewal must prevent stale stored timing from expiring a live
@@ -294,7 +293,7 @@ func TestALiveRunsRowIsNotExpiredByAReAnnouncementAndNoReplacementIsAdmitted(t *
 
 	replacementFrame, replacementErr := self.worker.Announce(t.Context(), replacementControl, nil)
 	require.NoError(t, replacementErr)
-	requireRefusal(t, replacementFrame, pairing.ErrorControlOverload)
+	requireStreamError(t, replacementFrame, pairing.ErrorControlOverload)
 
 	_, replacementRegistered := self.relay.DeadlineUnixMsForTest(replacement)
 	require.False(t, replacementRegistered,
@@ -540,7 +539,7 @@ func TestControlAccountManifestRefusesAReusedAttemptIdentifier(t *testing.T) {
 
 	frame := self.announce(t, sample.accountManifestControl(attempt))
 
-	requireRefusal(t, frame, pairing.ErrorStaleAttempt)
+	requireRefused(t, frame, pairing.RefusalReasonCheckFailed)
 	require.Equal(t, []audit.EventType{audit.EventTypeMismatchDetected}, self.evidence.recorded)
 }
 
@@ -560,7 +559,7 @@ func TestControlAccountManifestRefusesAdmissionWithoutRecordingEvidence(t *testi
 	attempt := attemptID(t)
 	frame := self.announce(t, sample.accountManifestControl(attempt))
 
-	requireRefusal(t, frame, pairing.ErrorStaleAttempt)
+	requireRefused(t, frame, pairing.RefusalReasonCheckFailed)
 	require.Empty(t, self.evidence.recorded, "an ordinary admission refusal recorded a security event")
 }
 
@@ -585,15 +584,13 @@ func TestAnAccountManifestAnnouncedUnderAnotherAccountIsRefusedBeforeAdmission(t
 
 	frame := self.announce(t, control)
 
-	refusal := requireRefusal(t, frame, pairing.ErrorStaleAttempt)
-	require.Contains(t, refusal.Message, "names an account other than the manifest")
+	refusal := requireRefused(t, frame, pairing.RefusalReasonCheckFailed)
 
 	// The FRAME's own account and attempt, because they are the Hub's
 	// correlation for the announcement it has to terminate; the hash of the
 	// bytes that arrived, because neither side disputes it; and no epoch at
 	// all, because the two disagree about it.
-	requireCorrelation(t, refusal,
-		sample.accountAxes().forAccount(stranger.UUID()).withAttempt(attempt).withoutEpoch())
+	requireSubject(t, refusal, attemptSubjectOf(t, stranger.UUID(), attempt))
 
 	require.Empty(t, self.admissions.started, "a contradictory announcement reached admission")
 	require.Empty(t, self.admissions.adopted, "a contradictory announcement adopted an attempt")
@@ -619,12 +616,11 @@ func TestAnAccountManifestAnnouncedUnderAnotherKeyEpochIsRefusedBeforeAdmission(
 
 	frame := self.announce(t, control)
 
-	refusal := requireRefusal(t, frame, pairing.ErrorStaleAttempt)
-	require.Contains(t, refusal.Message, "names a key epoch other than the manifest")
+	refusal := requireRefused(t, frame, pairing.RefusalReasonCheckFailed)
 
 	// Neither 0 nor 7: the refusal says it knows no epoch for an announcement
 	// whose two halves name different ones.
-	requireCorrelation(t, refusal, sample.accountAxes().withAttempt(attempt).withoutEpoch())
+	requireSubject(t, refusal, attemptSubjectOf(t, sample.accountID, attempt))
 
 	require.Empty(t, self.admissions.started, "a contradictory announcement reached admission")
 	require.Empty(t, self.admissions.adopted, "a contradictory announcement adopted an attempt")
@@ -650,9 +646,8 @@ func TestAManifestAboveKeyEpochZeroIsRefusedBeforeAdmission(t *testing.T) {
 	control.Canonical = manifest.Canonical()
 	control.KeyEpoch = 2
 
-	refusal := requireRefusal(t, self.announce(t, control), pairing.ErrorStaleAttempt)
-	require.Equal(t, attempt, refusal.AttemptID)
-	require.Equal(t, manifest.Hash(), string(refusal.AccountManifestHash))
+	refusal := requireRefused(t, self.announce(t, control), pairing.RefusalReasonCheckFailed)
+	requireSubject(t, refusal, attemptSubjectOf(t, sample.accountID, attempt))
 	require.Empty(t, self.admissions.started, "a manifest above key epoch 0 reached admission")
 	require.Empty(t, self.evidence.recorded, "a manifest above key epoch 0 recorded evidence")
 }
@@ -773,7 +768,7 @@ func TestControlActivationRequestRefusesAnUnknownAccount(t *testing.T) {
 
 	frame := self.announce(t, sample.activationControl(attemptID(t)))
 
-	requireRefusal(t, frame, pairing.ErrorStaleAttempt)
+	requireRefused(t, frame, pairing.RefusalReasonCheckFailed)
 	// No Adopt or RunActivationSelfTest expectation is armed: an unexpected
 	// call fails the test by name.
 }
@@ -795,7 +790,7 @@ func TestControlActivationRequestRefusesAMismatchedManifestOrEpoch(t *testing.T)
 	frame, err := self.worker.Announce(t.Context(), sample.activationControlFor(challenge, attempt), nil)
 	require.NoError(t, err)
 
-	requireRefusal(t, frame, pairing.ErrorStaleAttempt)
+	requireRefused(t, frame, pairing.RefusalReasonCheckFailed)
 	// No Adopt or RunActivationSelfTest expectation is armed: an unexpected
 	// call fails the test by name.
 }
@@ -821,7 +816,7 @@ func TestActivationRefusesTerminatedAccount(t *testing.T) {
 	first := self.announce(t, sample.activationControl(attempt))
 	second := self.announce(t, sample.activationControl(attempt))
 
-	requireRefusal(t, first, pairing.ErrorAccountStateInvalid)
+	requireRefused(t, first, pairing.RefusalReasonCheckFailed)
 	require.Equal(t, first, second)
 	// No RunActivationSelfTest expectation is armed: an unexpected call fails
 	// the test by name.
@@ -851,7 +846,7 @@ func TestControlAccountManifestRefusesTerminatedAccount(t *testing.T) {
 	first := self.announce(t, sample.accountManifestControl(attempt))
 	second := self.announce(t, sample.accountManifestControl(attempt))
 
-	requireRefusal(t, first, pairing.ErrorAccountStateInvalid)
+	requireRefused(t, first, pairing.RefusalReasonCheckFailed)
 	require.Equal(t, first, second)
 	// No RunDKG expectation is armed: an unexpected call fails the test by
 	// name.
@@ -875,12 +870,11 @@ func TestControlAccountManifestRefusesARemintWithoutRecordingReuse(t *testing.T)
 	attempt := attemptID(t)
 	frame := self.announce(t, sample.accountManifestControl(attempt))
 
-	refusal := requireRefusal(t, frame, pairing.ErrorStaleAttempt)
-	require.Contains(t, refusal.Message, "cannot be replaced by a fresh identifier")
+	refusal := requireRefused(t, frame, pairing.RefusalReasonCheckFailed)
 	require.Empty(t, self.evidence.recorded, "a remint refusal was recorded as identifier reuse")
 	// No RunDKG expectation is armed: an unexpected call fails the test by
 	// name.
-	requireCorrelation(t, refusal, sample.accountAxes().withAttempt(attempt))
+	requireSubject(t, refusal, attemptSubjectOf(t, sample.accountID, attempt))
 }
 
 // A fresh identifier blocked only because the PREVIOUS attempt of this epoch
@@ -888,11 +882,10 @@ func TestControlAccountManifestRefusesARemintWithoutRecordingReuse(t *testing.T)
 // the account is ended.
 //
 // The distinction is the one that decides whether an account survives a peer
-// losing its native state: the Hub closes the attempt it minted on
-// STALE_ATTEMPT and gives up, while CONTROL_OVERLOAD leaves it due and the
-// same replacement is re-announced once the sibling ends. Neither answer runs
-// a second native ceremony — the refusal is identical, only the word for it
-// changed.
+// losing its native state: a refusal tells the Hub the work is over at this
+// node, while CONTROL_OVERLOAD leaves it due and the same replacement is
+// re-announced once the sibling ends. Neither answer runs a second native
+// ceremony.
 func TestControlAccountManifestAsksTheHubToRetryARemintBlockedByALiveSibling(t *testing.T) {
 	t.Parallel()
 
@@ -907,12 +900,11 @@ func TestControlAccountManifestAsksTheHubToRetryARemintBlockedByALiveSibling(t *
 	attempt := attemptID(t)
 	frame := self.announce(t, sample.accountManifestControl(attempt))
 
-	refusal := requireRefusal(t, frame, pairing.ErrorControlOverload)
-	require.Contains(t, refusal.Message, "still finishing")
+	refusal := requireStreamError(t, frame, pairing.ErrorControlOverload)
 	require.Empty(t, self.evidence.recorded, "a busy sibling was recorded as identifier reuse")
 	// No RunDKG expectation is armed: an unexpected call fails the test by
 	// name — "a refused replacement started a second key generation".
-	requireCorrelation(t, refusal, sample.accountAxes().withAttempt(attempt))
+	require.Equal(t, attempt, refusal.AttemptID)
 }
 
 // An adoption port that answers (nil, nil) — no attempt and no reason — is a
@@ -990,15 +982,43 @@ func TestControlActivationRequestRefusesAChallengeNamingAnotherAttempt(t *testin
 		t.Context(), sample.activationControlFor(challenge, announced), nil)
 	require.NoError(t, err)
 
-	refusal := requireRefusal(t, frame, pairing.ErrorStaleAttempt)
-	require.Contains(t, refusal.Message, "names another attempt")
+	refusal := requireRefused(t, frame, pairing.RefusalReasonCheckFailed)
 	// No Adopt or RunActivationSelfTest expectation is armed: an unexpected
 	// call fails the test by name — "a contradictory challenge adopted an
 	// attempt".
 
 	// The attempt the FRAME named, not the one the challenge did: the frame is
 	// what the Hub has to terminate, and the challenge is the thing refused.
-	requireCorrelation(t, refusal, sample.accountAxes().withAttempt(announced))
+	requireSubject(t, refusal, attemptSubjectOf(t, sample.accountID, announced))
+}
+
+// A challenge above key epoch zero over the very manifest hash this signer
+// admitted still names a key epoch it holds no share of: it is refused before
+// anything is adopted, and nothing is stored -- the manifest hash alone
+// authorises nothing.
+func TestAnActivationAboveKeyEpochZeroWithTheAdmittedManifestHashStoresNothing(t *testing.T) {
+	t.Parallel()
+
+	self := newHarness(t)
+	sample := newFixture(t)
+
+	self.accounts.value = sample.accountRow(account.StateProvisioning)
+
+	attempt := attemptID(t)
+	challenge := sample.challenge(attempt)
+	challenge.KeyEpoch = 1
+	require.Equal(t, sample.accountM.Hash(), challenge.AccountManifestHash,
+		"the challenge must carry the admitted manifest hash for this case to mean anything")
+
+	frame, err := self.worker.Announce(t.Context(), sample.activationControlFor(challenge, attempt), nil)
+	require.NoError(t, err)
+
+	refusal := requireRefused(t, frame, pairing.RefusalReasonCheckFailed)
+	requireSubject(t, refusal, attemptSubjectOf(t, sample.accountID, attempt))
+	require.Empty(t, self.evidence.recorded, "a challenge above key epoch zero recorded evidence")
+	// No Epoch, Adopt or RunActivationSelfTest expectation is armed: an
+	// unexpected call fails the test by name, so nothing was read past the
+	// account row and nothing was adopted or stored.
 }
 
 // An account whose suite this build has no key profile for cannot have its
@@ -1018,12 +1038,11 @@ func TestControlActivationRequestRefusesAnAccountWhoseSuiteHasNoKeyProfile(t *te
 	attempt := attemptID(t)
 	frame := self.announce(t, sample.activationControl(attempt))
 
-	refusal := requireRefusal(t, frame, pairing.ErrorStaleAttempt)
-	require.Contains(t, refusal.Message, "no key profile")
+	refusal := requireRefused(t, frame, pairing.RefusalReasonCheckFailed)
 	// No Adopt or RunActivationSelfTest expectation is armed: an unexpected
 	// call fails the test by name — "an unrunnable suite adopted an attempt".
 
-	requireCorrelation(t, refusal, sample.accountAxes().withAttempt(attempt))
+	requireSubject(t, refusal, attemptSubjectOf(t, sample.accountID, attempt))
 }
 
 // TestAnAccountSignsUnderItsOwnVersionAfterALaterVersionIsFinal checks which
@@ -1075,7 +1094,7 @@ func TestAnAccountSignsUnderItsOwnVersionAfterALaterVersionIsFinal(t *testing.T)
 
 			frame, err := self.worker.Announce(t.Context(), sample.accountManifestControl(attemptID(t)), nil)
 			require.NoError(t, err)
-			requireRefusal(t, frame, pairing.ErrorStaleAttempt)
+			requireRefused(t, frame, pairing.RefusalReasonCheckFailed)
 
 			require.Len(t, self.admissions.started, 1, "the account manifest did not reach admission")
 			require.Equal(t, sample.accountM.VaultHash, self.admissions.started[0].Manifest.VaultHash)
@@ -1087,14 +1106,12 @@ func TestAnAccountSignsUnderItsOwnVersionAfterALaterVersionIsFinal(t *testing.T)
 // account manifest naming a later vault version in any status but final, or
 // the first version of a vault the node is still joining, is refused before
 // admission with exactly the refusal a vault hash the node never stored gets.
-// Only the account manifest hash the refusal echoes differs, since each
-// manifest names another vault hash.
 func TestAnAccountNamingAVersionOffTheChainAuthorisesNothing(t *testing.T) {
 	t.Parallel()
 
 	attempt := attemptID(t)
 
-	announce := func(t *testing.T, bend func(self *harness, sample *fixture)) pairing.ProtocolError {
+	announce := func(t *testing.T, bend func(self *harness, sample *fixture)) pairing.Answer {
 		t.Helper()
 
 		self := newHarness(t)
@@ -1108,11 +1125,8 @@ func TestAnAccountNamingAVersionOffTheChainAuthorisesNothing(t *testing.T) {
 
 		frame, err := self.worker.Announce(t.Context(), sample.accountManifestControl(attempt), nil)
 		require.NoError(t, err)
-		refusal := *requireRefusal(t, frame, pairing.ErrorStaleAttempt)
+		refusal := *requireRefused(t, frame, pairing.RefusalReasonCheckFailed)
 		require.Empty(t, self.admissions.started, "an account manifest off the chain reached admission")
-
-		require.Equal(t, []byte(sample.accountM.Hash()), refusal.AccountManifestHash)
-		refusal.AccountManifestHash = nil
 
 		return refusal
 	}

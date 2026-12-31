@@ -332,7 +332,7 @@ func TestAFullControlLaneAnswersOverload(t *testing.T) {
 	case queued := <-sess.outbound:
 		require.Equal(t, pairing.SignerFrameError, queued.frame.Kind)
 		require.Equal(t, pairing.ErrorControlOverload, queued.frame.Error.Code)
-		require.Equal(t, uint64(9), queued.frame.Error.SessionGeneration)
+		require.Equal(t, new(uint64(9)), queued.frame.Error.SessionGeneration)
 	default:
 		t.Fatal("a refused control was not answered with the retryable overload error")
 	}
@@ -641,7 +641,7 @@ func TestUndecodableFrameIsLoggedNotFatal(t *testing.T) {
 		"error": {
 			frame: pairing.HubFrame{
 				Kind:  pairing.HubFrameError,
-				Error: &pairing.ProtocolError{Code: pairing.ErrorStaleAttempt, AccountID: accountID},
+				Error: &pairing.ProtocolError{Code: pairing.ErrorInvalidEnvelope, AttemptID: attemptID},
 			},
 			named: []string{"error"},
 		},
@@ -691,11 +691,10 @@ func TestUndecodableFrameIsLoggedNotFatal(t *testing.T) {
 			answer := (<-sess.outbound).frame
 			require.Equal(t, pairing.SignerFrameError, answer.Kind)
 			require.Equal(t, pairing.ErrorInvalidEnvelope, answer.Error.Code)
-			require.Equal(t, accountID, answer.Error.AccountID)
-			require.Equal(t, attemptID, answer.Error.AttemptID)
+			require.True(t, answer.Error.AttemptID.IsZero(),
+				"a frame this signer could not read named the attempt its label claims")
 			require.Equal(t, messageID, answer.Error.MessageID)
-			require.Nil(t, answer.Error.KeyEpoch,
-				"a frame this signer could not read told it nothing about an epoch")
+			require.NotNil(t, answer.Error.SessionGeneration, "the session did not stamp its generation")
 		})
 	}
 }

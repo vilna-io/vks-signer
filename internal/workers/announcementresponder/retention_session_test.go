@@ -247,7 +247,6 @@ func (p *retentionSessionPeer) Send(frame pairing.SignerFrame) error {
 				for range 4 {
 					p.inbound <- pairing.HubFrame{Kind: pairing.HubFrameError, Error: &pairing.ProtocolError{
 						Code: pairing.ErrorControlOverload, AttemptID: value.AttemptID, MessageID: value.MessageID,
-						AccountID: value.AccountID, AccountManifestHash: value.AccountManifestHash, KeyEpoch: new(value.KeyEpoch),
 					}}
 				}
 			}
@@ -269,7 +268,7 @@ func (p *retentionSessionPeer) Send(frame pairing.SignerFrame) error {
 
 	case pairing.SignerFrameUnknown, pairing.SignerFrameResponse, pairing.SignerFrameRelayAccepted,
 		pairing.SignerFrameError, pairing.SignerFrameDirectoryRequest,
-		pairing.SignerFrameVaultLineageRequest, pairing.SignerFrameVaultConflictReport:
+		pairing.SignerFrameVaultLineageRequest, pairing.SignerFrameVaultConflictReport, pairing.SignerFrameAnswer:
 		panic("unexpected signer control frame in retention session")
 	default:
 		panic("unknown signer frame in retention session")

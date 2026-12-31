@@ -67,22 +67,10 @@ func (s AttemptState) Terminal() bool {
 	}
 }
 
-// Terminal reasons a replacement attempt may follow, spelled the way the
-// attempt row records them and the relay contract names them. Not every
-// reason declared here is remintable; Remintable below names which ones are.
-const (
-	ReasonNativeStateLost = "native_state_lost"
-	ReasonAttemptExpired  = "attempt_expired"
-	ReasonAccountClosed   = "account_closed"
-	// ReasonHubAborted records this signer's own end of an attempt the Hub
-	// declared over with a CeremonyAbort frame, which carries no reason of
-	// its own (the Hub states the fact; the reason committed to the row is
-	// this signer's). It is remintable: the Hub aborts an attempt exactly so
-	// it can replace it, and a non-remintable local reason here would make
-	// this signer refuse the very replacement the Hub had every right to
-	// mint.
-	ReasonHubAborted = "hub_aborted"
-)
+// ReasonAccountClosed is the failure code an account and its key epoch are
+// closed under when the hub states the account is over. The statement carries
+// no reason of its own; this is the node's.
+const ReasonAccountClosed = "account_closed"
 
 // EffectiveDeadline returns min(max(stored, announced), parent).
 //
@@ -125,8 +113,13 @@ func (a *Attempt) Remintable() bool {
 		return false
 	}
 
-	return a.ErrorCode.Val == ReasonNativeStateLost || a.ErrorCode.Val == ReasonAttemptExpired ||
-		a.ErrorCode.Val == ReasonHubAborted
+	//nolint:exhaustive // the default arm is every failure no replacement may follow.
+	switch AttemptFailure(a.ErrorCode.Val) {
+	case AttemptFailureNativeStateLost, AttemptFailureDeadlinePassed, AttemptFailureReplaced:
+		return true
+	default:
+		return false
+	}
 }
 
 // Repointable also permits replacement after successful signing participation

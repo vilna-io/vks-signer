@@ -139,7 +139,7 @@ func TestAFreshIdentifierFollowsOnlyAReplaceableAttempt(t *testing.T) {
 			arrange: func(t *testing.T, live *liveCeremonies, _ seededAccount, id ids.AttemptID) {
 				t.Helper()
 				recorded, err := live.ceremonies.Fail(
-					t.Context(), id, account.AttemptStateExpired, account.ReasonAttemptExpired)
+					t.Context(), id, account.AttemptStateExpired, account.AttemptFailureDeadlinePassed)
 				require.NoError(t, err)
 				require.True(t, recorded)
 			},
@@ -479,7 +479,7 @@ func TestAFreshIdentifierExpiresASiblingWhoseDeadlineHasPassed(t *testing.T) {
 	stale, _, err := live.ceremonies.Attempt(t.Context(), overdue)
 	require.NoError(t, err)
 	require.Equal(t, account.AttemptStateExpired, stale.State, "the overdue sibling was left live")
-	require.Equal(t, account.ReasonAttemptExpired, stale.ErrorCode.Val)
+	require.Equal(t, account.AttemptFailureDeadlinePassed.String(), stale.ErrorCode.Val)
 
 	// One event for the expiry, one for the adoption.
 	require.Equal(t, before+2, live.auditEvents(t),
@@ -584,7 +584,7 @@ func TestAFreshIdentifierExpiresASiblingHeldOpenPastItsParentWindow(t *testing.T
 	require.NoError(t, err)
 	require.Equal(t, account.AttemptStateExpired, stale.State,
 		"an extension past the parent window kept an overdue sibling alive")
-	require.Equal(t, account.ReasonAttemptExpired, stale.ErrorCode.Val)
+	require.Equal(t, account.AttemptFailureDeadlinePassed.String(), stale.ErrorCode.Val)
 }
 
 // An adoption that announces a deadline with NO parent window is refused
@@ -629,7 +629,7 @@ func TestAdoptRefusesTerminatedAccount(t *testing.T) {
 		live := newLiveCeremonies(t)
 		seeded := live.seedAccount(t)
 		_, err := closeLiveService(live).Close(
-			t.Context(), seeded.accountID, seeded.manifest.Hash(), "aborted")
+			t.Context(), seeded.accountID, seeded.manifest.Hash())
 		require.NoError(t, err)
 
 		attemptID := ids.AttemptID(uuid.Must(uuid.NewV7()))
@@ -648,7 +648,7 @@ func TestAdoptRefusesTerminatedAccount(t *testing.T) {
 		seeded := live.seedAccount(t)
 		attemptID := live.seedAttempt(t, seeded, account.AttemptKindActivation, account.AttemptStatePending)
 		_, err := closeLiveService(live).Close(
-			t.Context(), seeded.accountID, seeded.manifest.Hash(), "aborted")
+			t.Context(), seeded.accountID, seeded.manifest.Hash())
 		require.NoError(t, err)
 
 		_, err = live.ceremonies.Adopt(
@@ -662,7 +662,7 @@ func TestAdoptRefusesTerminatedAccount(t *testing.T) {
 		live := newLiveCeremonies(t)
 		seeded := live.seedAccount(t)
 		_, err := closeLiveService(live).Close(
-			t.Context(), seeded.accountID, seeded.manifest.Hash(), "aborted")
+			t.Context(), seeded.accountID, seeded.manifest.Hash())
 		require.NoError(t, err)
 
 		attemptID := ids.AttemptID(uuid.Must(uuid.NewV7()))

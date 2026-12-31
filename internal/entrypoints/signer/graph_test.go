@@ -241,7 +241,6 @@ func TestTheReportedBackendDescriptorIsTheOneThisBuildLinks(t *testing.T) {
 
 	for i, descriptor := range linked {
 		require.Equal(t, descriptor.Suite, reported[i].Suite)
-		require.Equal(t, descriptor.Curve, reported[i].Curve)
 		require.Equal(t, descriptor.Backend, reported[i].Backend)
 		require.Equal(t, descriptor.Version, reported[i].Version)
 		require.True(t, reported[i].Complete(), "an incomplete descriptor is never reported at all")
@@ -254,9 +253,10 @@ func TestTheReportedBackendDescriptorIsTheOneThisBuildLinks(t *testing.T) {
 	}
 }
 
-// Backend descriptor strings enter attestation hashes and must match protocol
-// vectors. Pin the expected literals independently of adapter constants so an
-// accidental rename cannot move both sides of the assertion.
+// The suite is what the hub places a signer in accounts by, and the scheme is
+// what the manifest's own validation pins to it; the version is build
+// information that decides nothing. Pin the literals independently of adapter
+// constants so an accidental rename cannot move both sides of the assertion.
 func TestTheReportedBackendIsExactlyTheFrozenLiterals(t *testing.T) {
 	t.Parallel()
 
@@ -274,10 +274,9 @@ func TestTheReportedBackendIsExactlyTheFrozenLiterals(t *testing.T) {
 	require.Len(t, reported, 1)
 
 	require.Equal(t, suite, string(reported[0].Suite))
-	require.Equal(t, curve, string(reported[0].Curve))
 	require.Equal(t, backend, reported[0].Backend)
 	require.Equal(t, linkedList[0].Version, reported[0].Version,
-		"pairing preserves the backend compatibility identity")
+		"pairing reports another build description than the backend's")
 
 	// The admission seam reads one more axis than the wire does: the scheme,
 	// which the manifest's own structural validation pins to the suite.
@@ -287,13 +286,13 @@ func TestTheReportedBackendIsExactlyTheFrozenLiterals(t *testing.T) {
 	require.Equal(t, scheme, string(admitted[0].Scheme))
 	require.Equal(t, curve, string(admitted[0].Curve))
 	require.Equal(t, linkedList[0].Version, admitted[0].Version,
-		"admission preserves the backend compatibility identity")
+		"admission carries another build description than the backend's")
 }
 
 // TestTheWorkerGraphHoldsOneBackend pins that the worker builds one cb-mpc
-// backend and runs its ceremonies and the transfers' library calls on it. A
-// backend carries the process's one library gate, so a second backend in the
-// graph would be a second gate, and two library calls could run at once.
+// backend and runs every ceremony on it. A backend carries the process's one
+// library gate, so a second backend in the graph would be a second gate, and
+// two library calls could run at once.
 //
 // It reads the generated graph rather than running it: Wire needs a database,
 // a custodian and a Hub, and the property is a property of the wiring.

@@ -94,7 +94,7 @@ func TestASigningAttemptEndingAfterTheSwitchClosesItsTransaction(t *testing.T) {
 		live.moveAccount(t)
 
 		recorded, err := announcements.FailSigning(
-			t.Context(), signing.SigningAttemptID, account.AttemptStateFailed, "SIGNING_FAILED")
+			t.Context(), signing.SigningAttemptID, account.AttemptStateFailed, account.AttemptFailureLibraryFailed)
 		require.NoError(t, err)
 		require.True(t, recorded)
 
@@ -106,7 +106,12 @@ func TestASigningAttemptEndingAfterTheSwitchClosesItsTransaction(t *testing.T) {
 
 		ended := live.attempt(t, signing.SigningAttemptID)
 		require.Equal(t, account.AttemptStateFailed, ended.State)
-		require.Equal(t, null.From("SIGNING_FAILED"), ended.ErrorCode, "the attempt lost its own reason")
+		require.Equal(
+			t,
+			null.From(account.AttemptFailureLibraryFailed.String()),
+			ended.ErrorCode,
+			"the attempt lost its own reason",
+		)
 	})
 
 	t.Run("before any switch", func(t *testing.T) {
@@ -117,7 +122,7 @@ func TestASigningAttemptEndingAfterTheSwitchClosesItsTransaction(t *testing.T) {
 		signing := live.signing(t, announcements)
 
 		recorded, err := announcements.FailSigning(
-			t.Context(), signing.SigningAttemptID, account.AttemptStateFailed, "SIGNING_FAILED")
+			t.Context(), signing.SigningAttemptID, account.AttemptStateFailed, account.AttemptFailureLibraryFailed)
 		require.NoError(t, err)
 		require.True(t, recorded)
 
@@ -153,7 +158,13 @@ func TestFailSigningTakesTheAccountBeforeTheTransaction(t *testing.T) {
 
 	go func() {
 		_, failErr := announcements.FailSigning(
-			context.WithoutCancel(t.Context()), signing.SigningAttemptID, account.AttemptStateFailed, "SIGNING_FAILED")
+			context.WithoutCancel(
+				t.Context(),
+			),
+			signing.SigningAttemptID,
+			account.AttemptStateFailed,
+			account.AttemptFailureLibraryFailed,
+		)
 		failing <- failErr
 	}()
 
@@ -226,7 +237,7 @@ func requireFailSigningDoesNotWaitFor(t *testing.T, mode string) {
 	defer cancel()
 
 	recorded, err := announcements.FailSigning(ctx, signing.SigningAttemptID, account.AttemptStateFailed,
-		"SIGNING_FAILED")
+		account.AttemptFailureLibraryFailed)
 	require.NoError(t, err, "FailSigning waited while the account row was held %s", mode)
 	require.True(t, recorded)
 	require.Equal(t, account.AttemptStateFailed, live.attempt(t, signing.SigningAttemptID).State)

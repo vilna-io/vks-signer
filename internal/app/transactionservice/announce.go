@@ -217,8 +217,8 @@ type AdoptionDTO struct {
 // SIGNING, in ONE transaction.
 //
 // A transaction already SIGNING under a TERMINAL attempt is repointed at the
-// fresh one rather than refused. That is the whole point of the Hub's remint
-// rule: after NATIVE_STATE_LOST or ATTEMPT_EXPIRED
+// fresh one rather than refused. That is the whole point of the remint rule:
+// after native_state_lost, deadline_passed or replaced (Attempt.Remintable)
 // the Hub may issue a replacement while the immutable parent intent is still
 // valid, and a signer that treated its first adopted id as permanent would
 // leave every restarted signature stuck until the parent expired.
@@ -362,7 +362,7 @@ func (a *Announcements) FailSigning(
 	ctx context.Context,
 	attemptID ids.AttemptID,
 	state account.AttemptState,
-	code string,
+	failure account.AttemptFailure,
 ) (bool, error) {
 	var moved bool
 
@@ -375,7 +375,7 @@ func (a *Announcements) FailSigning(
 		var applyErr error
 
 		moved, applyErr = a.applyToAttempt(ctx, attemptID, func(locked *account.Attempt, now time.Time) error {
-			return locked.Terminate(state, code, now)
+			return locked.Terminate(state, failure, now)
 		})
 		if applyErr != nil {
 			return applyErr
@@ -1056,7 +1056,7 @@ func (a *Announcements) repoint(
 // replaceable refuses a fresh signing identifier while the one this
 // transaction already points at may not be replaced.
 
-// The Hub may mint a replacement after NATIVE_STATE_LOST or ATTEMPT_EXPIRED,
+// The Hub may mint a replacement after a remintable failure (Attempt.Remintable),
 // and -- see Attempt.Repointable -- over a participation that produced no
 // result. Accepting one over a LIVE attempt is the concrete hazard: two
 // attempt identifiers are two control keys, they occupy both strands, and this
@@ -1096,12 +1096,12 @@ func (a *Announcements) replaceable(
 
 	// The row catches up with the deadline it already carries.
 	//
-	// This signer runs no sweeper: an attempt becomes ATTEMPT_EXPIRED only
+	// This signer runs no sweeper: an attempt becomes expired only
 	// when a control FOR THAT SAME IDENTIFIER arrives after its deadline. The
 	// Hub has one, expires an overdue attempt on its own tick and mints a
 	// replacement — so a signer that missed the old identifier's last
-	// announcements would refuse the replacement with a code the Hub reads as
-	// "may not remint", and the transaction would be uncovered for good.
+	// announcements would refuse the replacement, and the transaction would be
+	// uncovered for good.
 	// Expiring it here changes no fact: it IS past the deadline both sides
 	// agreed on, and only the local row lagged.
 	// The parent window is the intent's own, read from the row this call

@@ -121,10 +121,8 @@ func (t *Transaction) MarkSigned(result *StoredResult, now time.Time) error {
 }
 
 // ReasonIntentInvalid is the failure code an intent refused at ingress is
-// recorded under. It is the relay code's own spelling, the same word the
-// refused attempt row records for the same class (workers/announcementresponder's
-// terminalFor), so the frame the Hub receives, the row a manager reads and
-// the audit entry all say one thing.
+// recorded under, so the row a manager reads and the audit entry say one
+// thing. The hub hears check_failed about the intent.
 const ReasonIntentInvalid = "INTENT_INVALID"
 
 // ErrReasonMissing reports a terminal failure asked for without a reason to

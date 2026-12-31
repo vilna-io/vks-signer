@@ -46,8 +46,8 @@ import (
 
 // The racing loser of an adoption is answered and recorded.
 //
-// One attempt identifier, two different accounts: the loser is told
-// STALE_ATTEMPT and the reuse is written into the audit chain. The two halves
+// One attempt identifier, two different accounts: the loser is refused
+// check_failed and the reuse is written into the audit chain. The two halves
 // are asserted together because either alone would be a half-kept promise — a
 // refusal nobody recorded leaves no evidence, and evidence nobody was told
 // about leaves the Hub reannouncing.
@@ -69,11 +69,9 @@ func TestTheLoserOfAnAdoptionRaceIsRefusedAndRecorded(t *testing.T) {
 	left := stage.node(t, leftSample, shared)
 	right := stage.node(t, rightSample, shared)
 
-	raced := stage.race(t, left, right, pairing.ErrorStaleAttempt, 2)
+	raced := stage.race(t, left, right, refusedCheckFailed, 2)
 
-	require.Equal(t, pairing.ErrorStaleAttempt, raced.loser.frame.Error.Code)
-	require.Contains(t, raced.loser.frame.Error.Message, "already adopted for different input")
-	require.Equal(t, shared, raced.loser.frame.Error.AttemptID)
+	require.Equal(t, shared, raced.loser.frame.Answer.Subject.AttemptID)
 
 	require.Equal(t, 1, auditEventCount(t, stage.database, audit.EventTypeMismatchDetected),
 		"the identifier the Hub reused for different bytes left no evidence")
@@ -97,11 +95,10 @@ func TestTheLoserOfAnAdoptionRaceIsRefusedAndRecorded(t *testing.T) {
 // security event would be reporting the Hub for asking a question it was
 // entitled to ask.
 //
-// The code was STALE_ATTEMPT until the live-sibling distinction: what the
-// loser met is a slot held by an attempt that has not finished, so telling the
-// Hub "this work is over" closed a replacement it was entitled to mint and
-// left the account uncovered. The winner is the only row either way, which is
-// what the assertions below still hold.
+// What the loser met is a slot held by an attempt that has not finished, so it
+// asks the hub to retry rather than refusing the work: a refusal would hold
+// back a replacement the hub is entitled to mint. The winner is the only row
+// either way.
 func TestTheLoserOfARemintRaceIsRefusedWithoutRecordingReuse(t *testing.T) {
 	t.Parallel()
 
@@ -114,10 +111,8 @@ func TestTheLoserOfARemintRaceIsRefusedWithoutRecordingReuse(t *testing.T) {
 	right := stage.node(t, sample,
 		ids.AttemptID(uuid.MustParse("7e222222-0000-4000-8000-000000000002")))
 
-	raced := stage.race(t, left, right, pairing.ErrorControlOverload, 1)
+	raced := stage.race(t, left, right, overloadedControl, 1)
 
-	require.Equal(t, pairing.ErrorControlOverload, raced.loser.frame.Error.Code)
-	require.Contains(t, raced.loser.frame.Error.Message, "still finishing")
 	require.Equal(t, raced.loser.node.control.AttemptID, raced.loser.frame.Error.AttemptID,
 		"the refusal named an attempt other than the one it was about")
 
@@ -176,10 +171,7 @@ func TestAReusedAttemptIdentifierAdmitsNoAccountAtAll(t *testing.T) {
 	frame, err := second.worker.Announce(t.Context(), second.control, nil)
 	require.NoError(t, err)
 
-	require.NotNil(t, frame)
-	require.Equal(t, pairing.SignerFrameError, frame.Kind)
-	require.Equal(t, pairing.ErrorStaleAttempt, frame.Error.Code)
-	require.Contains(t, frame.Error.Message, "already adopted for different input")
+	require.True(t, refusedCheckFailed(frame), "the reused identifier was not refused check_failed")
 
 	// Nothing was born: no account, no epoch, and no MPC work started.
 	admitted, _, err := postgres.NewAccountRepo(stage.handle).GetByAccountID(
@@ -281,11 +273,11 @@ func newRaceStage(t *testing.T) *raceStage {
 // allow both identifier-reuse racers through to the attempt insert; racers on
 // one account serialize at its row lock, so exactly one reaches that insert.
 //
-// The loser's code is the caller's, because the two races answer with
-// different words: identifier reuse is permanent (STALE_ATTEMPT) and a fresh
+// What the loser answers is the caller's to name, because the two races
+// answer differently: identifier reuse is permanent (check_failed) and a fresh
 // id that lost the one live slot is temporary (CONTROL_OVERLOAD).
 func (r *raceStage) race(
-	t *testing.T, left, right *raceNode, loserCode pairing.ErrorCode, blockedWriters int,
+	t *testing.T, left, right *raceNode, loser func(*pairing.SignerFrame) bool, blockedWriters int,
 ) raceOutcome {
 	t.Helper()
 
@@ -305,7 +297,7 @@ func (r *raceStage) race(
 	awaitBlockedWriters(t, r.database, blockedWriters)
 	release()
 
-	return settleRace(t, collectRace(t, answers, releaseNative), loserCode)
+	return settleRace(t, collectRace(t, answers, releaseNative), loser)
 }
 
 // seedVault commits the ACCEPTED vault an account manifest is admitted under.
@@ -485,25 +477,39 @@ type raceOutcome struct {
 }
 
 // settleRace names the two racers by what they answered: the loser is the one
-// refused with loserCode -- STALE_ATTEMPT for identifier reuse,
-// CONTROL_OVERLOAD for a fresh id that lost the one live slot -- and the
+// loser matches -- check_failed for identifier reuse, CONTROL_OVERLOAD for a
+// fresh id that lost the one live slot -- and the
 // winner is whatever the other one did with the attempt it adopted.
-func settleRace(t *testing.T, answers [2]raceAnswer, loserCode pairing.ErrorCode) raceOutcome {
+func settleRace(t *testing.T, answers [2]raceAnswer, loser func(*pairing.SignerFrame) bool) raceOutcome {
 	t.Helper()
 
 	for _, answer := range answers {
 		require.NoError(t, answer.err,
 			"a racing announcement failed instead of answering the Hub")
 		require.NotNil(t, answer.frame, "a racing announcement said nothing at all")
-		require.Equal(t, pairing.SignerFrameError, answer.frame.Kind)
 	}
 
 	first, second := answers[0], answers[1]
-	if first.frame.Error.Code == loserCode {
+	if loser(first.frame) {
+		require.False(t, loser(second.frame), "both racing announcements lost")
+
 		return raceOutcome{loser: first, winner: second}
 	}
 
+	require.True(t, loser(second.frame), "neither racing announcement was refused as the loser")
+
 	return raceOutcome{loser: second, winner: first}
+}
+
+// refusedCheckFailed reports whether a frame refuses its subject check_failed.
+func refusedCheckFailed(frame *pairing.SignerFrame) bool {
+	return frame != nil && frame.Kind == pairing.SignerFrameAnswer &&
+		frame.Answer.Verdict == pairing.Refused(pairing.RefusalReasonCheckFailed)
+}
+
+// overloadedControl reports whether a frame asks the hub to retry its control.
+func overloadedControl(frame *pairing.SignerFrame) bool {
+	return frame != nil && frame.Kind == pairing.SignerFrameError && frame.Error.Code == pairing.ErrorControlOverload
 }
 
 // newRaceSigner is the identity half of the product harness, over a database
@@ -589,7 +595,7 @@ func assertAdmissionRetriesAfterVaultRelease(t *testing.T, stage *raceStage, fre
 	require.NoError(t, err)
 	require.Nil(t, attempt, "the blocked control adopted an attempt")
 	require.Empty(t, pending.execution.Calls, "the blocked control started native work")
-	_, err = stage.accounts.Close(t.Context(), admitted.AccountID, predecessor.Hash(), "aborted")
+	_, err = stage.accounts.Close(t.Context(), admitted.AccountID, predecessor.Hash())
 	require.NoError(t, err)
 	// Retry the exact original control; the existing execution seam ends this test's run.
 	_, err = pending.worker.Announce(t.Context(), pending.control, nil)

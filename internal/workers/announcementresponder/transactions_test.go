@@ -91,7 +91,7 @@ func TestControlTransactionDecisionRefusesOneIdentifierWithDifferentBytesAndReco
 
 	frame := self.announce(t, sample.decisionControl())
 
-	requireRefusal(t, frame, pairing.ErrorStaleAttempt)
+	requireRefused(t, frame, pairing.RefusalReasonCheckFailed)
 	require.Equal(t, []audit.EventType{audit.EventTypeMismatchDetected}, self.evidence.recorded)
 }
 
@@ -101,12 +101,12 @@ func TestControlTransactionDecisionRefusesOneIdentifierWithDifferentBytesAndReco
 // transaction back, so the FIRST errorz value the chain carries is Internal
 // and only the deeper one is the conflict.
 //
-// The wire code has to be the conflict's. STALE_ATTEMPT tells the Hub the
-// attempt is over; CONTROL_OVERLOAD tells it to retry, and it would retry the
-// same conflicting bytes forever, appending a mismatch to the evidence chain
-// on every pass. The refuse branch resolves the sentinel its own guard
-// matched, so nothing about the rest of the chain can outrank it.
-func TestAConflictWrappedInAFailedRollbackStaysStaleAttempt(t *testing.T) {
+// The answer has to be the conflict's: check_failed. Leaving the control due
+// would have the hub retry the same conflicting bytes forever, appending a
+// mismatch to the evidence chain on every pass. The refusal branch matches
+// the sentinel its own guard names, so nothing about the rest of the chain can
+// outrank it.
+func TestAConflictWrappedInAFailedRollbackStaysACheckFailure(t *testing.T) {
 	t.Parallel()
 
 	self := newHarness(t)
@@ -119,27 +119,19 @@ func TestAConflictWrappedInAFailedRollbackStaysStaleAttempt(t *testing.T) {
 	)
 	self.announceIntent(t, nil, announceErr)
 
-	// The premise the test rests on: resolving the CHAIN answers the storage
-	// failure, so an assertion below that passed by accident would have to
-	// pass with CONTROL_OVERLOAD as the resolver's own answer.
-	require.Equal(t, pairing.ErrorControlOverload,
-		workersannouncementresponder.ProtocolCodeForTest(announceErr),
-		"the chain no longer carries a second classification; this test proves nothing")
-
 	frame := self.announce(t, sample.decisionControl())
 
-	requireRefusal(t, frame, pairing.ErrorStaleAttempt)
+	requireRefused(t, frame, pairing.RefusalReasonCheckFailed)
 	require.Equal(t, []audit.EventType{audit.EventTypeMismatchDetected}, self.evidence.recorded)
 }
 
 // An intent whose window has already closed cannot be stored at all: the row
 // would have to claim it expires before it was received. Structurally valid
-// bytes, past the wall clock -- a permanent property of the announcement, and
-// answered as the terminal one it is (the same class the signing path's
-// sibling check answers), correlated from the parsed intent, never left due
-// for the Hub to re-run the reaction on every reconciliation pass. Refused
-// before the service is ever called.
-func TestExpiredIntentIsRefusedAtReceiveAndAnsweredTerminal(t *testing.T) {
+// bytes, past the wall clock -- a permanent property of the announcement,
+// refused check_failed about the parsed intent, never left due for the Hub to
+// re-run the reaction on every reconciliation pass. Refused before the
+// service is ever called.
+func TestExpiredIntentIsRefusedAtReceiveAndCheckFailed(t *testing.T) {
 	t.Parallel()
 
 	self := newHarness(t)
@@ -151,10 +143,9 @@ func TestExpiredIntentIsRefusedAtReceiveAndAnsweredTerminal(t *testing.T) {
 
 	frame, err := self.worker.Announce(t.Context(), sample.decisionControlFor(expired), nil)
 
-	refusal := requireRefusal(t, frame, pairing.ErrorAttemptExpired)
-	require.Contains(t, refusal.Message, "closed window")
+	refusal := requireRefused(t, frame, pairing.RefusalReasonCheckFailed)
 	require.NoError(t, err)
-	requireCorrelation(t, refusal, sample.accountAxes().withResource(expired.IntentID))
+	requireSubject(t, refusal, intentSubjectOf(t, sample.accountID, expired.IntentID))
 	// No Announce expectation is armed: an unexpected call fails the test by
 	// name — "an expired intent reached the service".
 }
@@ -174,9 +165,8 @@ func TestControlTransactionDecisionRefusesAnIntentWhoseChainIDDisagreesWithItsPa
 
 	frame := self.announce(t, self.sample.decisionControlFor(lying))
 
-	refusal := requireRefusal(t, frame, pairing.ErrorIntentInvalid)
-	require.Contains(t, refusal.Message, "invalid for the account")
-	requireCorrelation(t, refusal, self.sample.accountAxes().withResource(lying.IntentID))
+	refusal := requireRefused(t, frame, pairing.RefusalReasonCheckFailed)
+	requireSubject(t, refusal, intentSubjectOf(t, self.sample.accountID, lying.IntentID))
 
 	require.NotNil(t, self.store.txn, "a chain-id-lying intent left no record")
 	require.Equal(t, transactiondomain.StateFailed, self.store.txn.State)
@@ -200,8 +190,8 @@ func TestControlTransactionDecisionRefusesForeignBitcoinInputWithTerminalFrame(t
 	frame, err := self.worker.Announce(
 		t.Context(), self.sample.decisionControlFor(foreignIntent), nil)
 	require.NoError(t, err)
-	refusal := requireRefusal(t, frame, pairing.ErrorIntentInvalid)
-	requireCorrelation(t, refusal, self.sample.accountAxes().withResource(foreignIntent.IntentID))
+	refusal := requireRefused(t, frame, pairing.RefusalReasonCheckFailed)
+	requireSubject(t, refusal, intentSubjectOf(t, self.sample.accountID, foreignIntent.IntentID))
 
 	require.NotNil(t, self.store.txn, "a foreign Bitcoin input left no record")
 	require.Equal(t, transactiondomain.StateFailed, self.store.txn.State)
@@ -231,12 +221,12 @@ func TestARefusedIntentIsJudgedOnceAndAnsweredFromTheRecord(t *testing.T) {
 
 	control := self.sample.decisionControlFor(self.foreignBitcoinIntent(t))
 
-	first := requireRefusal(t, self.announce(t, control), pairing.ErrorIntentInvalid)
+	first := requireRefused(t, self.announce(t, control), pairing.RefusalReasonCheckFailed)
 
 	require.Equal(t, 1, self.calls.view, "the family was not asked at all")
 	writes, appended := self.store.writes, len(self.audit.appended)
 
-	second := requireRefusal(t, self.announce(t, control), pairing.ErrorIntentInvalid)
+	second := requireRefused(t, self.announce(t, control), pairing.RefusalReasonCheckFailed)
 
 	require.Equal(t, first, second, "the redelivery was answered with a different frame")
 	require.Equal(t, 1, self.calls.view,
@@ -251,7 +241,7 @@ func TestARefusedIntentIsJudgedOnceAndAnsweredFromTheRecord(t *testing.T) {
 }
 
 // A refused intent still consumes its identifier. Reusing it with different
-// bytes must produce STALE_ATTEMPT and conflict evidence, whether the new payload
+// bytes must produce check_failed and conflict evidence, whether the new payload
 // would pass or fail chain-family validation. Check reuse before invoking the
 // family so an invalid replacement cannot bypass the security audit.
 func TestReusingARefusedIntentIdentifierWithUnusableBytesIsStillAConflict(t *testing.T) {
@@ -261,8 +251,7 @@ func TestReusingARefusedIntentIdentifierWithUnusableBytesIsStillAConflict(t *tes
 	self.bitcoinAccount(t)
 
 	foreign := self.foreignBitcoinIntent(t)
-	requireRefusal(t, self.announce(t, self.sample.decisionControlFor(foreign)),
-		pairing.ErrorIntentInvalid)
+	requireRefused(t, self.announce(t, self.sample.decisionControlFor(foreign)), pairing.RefusalReasonCheckFailed)
 
 	judged := self.calls.view
 
@@ -275,10 +264,9 @@ func TestReusingARefusedIntentIdentifierWithUnusableBytesIsStillAConflict(t *tes
 	require.Equal(t, foreign.IntentID, reused.IntentID)
 	require.NoError(t, reused.Validate())
 
-	conflict := requireRefusal(t,
-		self.announce(t, self.sample.decisionControlFor(reused)), pairing.ErrorStaleAttempt)
-	require.Contains(t, conflict.Message, "already received with different bytes",
-		"the reuse was answered as a describe refusal rather than as the conflict it is")
+	conflict := requireRefused(t,
+		self.announce(t, self.sample.decisionControlFor(reused)), pairing.RefusalReasonCheckFailed)
+	requireSubject(t, conflict, intentSubjectOf(t, self.sample.accountID, reused.IntentID))
 
 	require.Equal(t, []audit.EventType{audit.EventTypeMismatchDetected}, self.evidence.recorded,
 		"a consumed identifier was reused without a conflict in the evidence chain")
@@ -295,8 +283,7 @@ func TestReusingARefusedIntentIdentifierWithOtherBytesIsAConflict(t *testing.T) 
 	self.bitcoinAccount(t)
 
 	foreign := self.foreignBitcoinIntent(t)
-	requireRefusal(t, self.announce(t, self.sample.decisionControlFor(foreign)),
-		pairing.ErrorIntentInvalid)
+	requireRefused(t, self.announce(t, self.sample.decisionControlFor(foreign)), pairing.RefusalReasonCheckFailed)
 
 	// The same identifier, now over bytes this account could legitimately
 	// sign: what changed is the announcement, not the account.
@@ -306,9 +293,9 @@ func TestReusingARefusedIntentIdentifierWithOtherBytesIsAConflict(t *testing.T) 
 	require.Equal(t, foreign.IntentID, reused.IntentID)
 	require.NoError(t, reused.Validate())
 
-	conflict := requireRefusal(t,
-		self.announce(t, self.sample.decisionControlFor(reused)), pairing.ErrorStaleAttempt)
-	require.Contains(t, conflict.Message, "already received with different bytes")
+	conflict := requireRefused(t,
+		self.announce(t, self.sample.decisionControlFor(reused)), pairing.RefusalReasonCheckFailed)
+	requireSubject(t, conflict, intentSubjectOf(t, self.sample.accountID, reused.IntentID))
 
 	require.Equal(t, transactiondomain.StateFailed, self.store.txn.State,
 		"the reused identifier overwrote the refusal it was recorded under")
@@ -332,14 +319,14 @@ func TestTransactionOutsideFormatNetworksIsRefused(t *testing.T) {
 
 	frame := self.announce(t, sample.decisionControl())
 
-	refusal := requireRefusal(t, frame, pairing.ErrorStaleAttempt)
+	refusal := requireRefused(t, frame, pairing.RefusalReasonCheckFailed)
 	require.Empty(t, self.evidence.recorded, "an ordinary describe refusal recorded a security event")
 
 	// A terminal answer the Hub cannot act on is not a terminal answer. The
 	// decision-request FRAME declares no correlation at all, so every value
 	// here comes from the intent the announcement carried — and it names no
 	// attempt, because a decision request has none to name.
-	requireCorrelation(t, refusal, sample.accountAxes().withResource(sample.intent().IntentID))
+	requireSubject(t, refusal, intentSubjectOf(t, sample.accountID, sample.intent().IntentID))
 }
 
 // The same TERMINAL mapping for the sibling describe refusal: a payload the
@@ -355,10 +342,10 @@ func TestTransactionIntentRefusalIsTerminalNotLeftDue(t *testing.T) {
 
 	frame := self.announce(t, sample.decisionControl())
 
-	refusal := requireRefusal(t, frame, pairing.ErrorStaleAttempt)
+	refusal := requireRefused(t, frame, pairing.RefusalReasonCheckFailed)
 	require.Empty(t, self.evidence.recorded)
 
-	requireCorrelation(t, refusal, sample.accountAxes().withResource(sample.intent().IntentID))
+	requireSubject(t, refusal, intentSubjectOf(t, sample.accountID, sample.intent().IntentID))
 }
 
 // Foreign inputs fail Prepare and persist INTENT_INVALID. Redelivery must
@@ -387,10 +374,9 @@ func TestAForeignInputIsRefusedOnceAndNeverRedelivered(t *testing.T) {
 	begun := self.beginSigning(t)
 	failed := self.failSigning(t, true, nil)
 
-	refusal := requireRefusal(
-		t, self.announce(t, sample.signingControl(minted)), pairing.ErrorIntentInvalid)
-	requireCorrelation(t, refusal,
-		sample.accountAxes().withAttempt(minted).withResource(approved.IntentID.UUID()))
+	refusal := requireRefused(
+		t, self.announce(t, sample.signingControl(minted)), pairing.RefusalReasonAttemptFailed)
+	requireSubject(t, refusal, attemptSubjectOf(t, sample.accountID, minted))
 
 	// One armed RunSigning is the pin: a second call would be unexpected, and
 	// the mock refuses it by name — "the refused attempt reached the native
@@ -398,16 +384,15 @@ func TestAForeignInputIsRefusedOnceAndNeverRedelivered(t *testing.T) {
 	require.Equal(t, minted, waittest.Within(t, begun, recordWait, "the attempt was never begun"))
 	row := waittest.Within(t, failed, recordWait, "the refusal was never recorded")
 	require.Equal(t, account.AttemptStateFailed, row.state)
-	require.Equal(t, pairing.ErrorIntentInvalid.String(), row.code,
-		"the refusal did not record the attempt terminal under the code's own spelling")
+	require.Equal(t, account.AttemptFailureLibraryFailed, row.failure,
+		"the refusal did not record the attempt terminal as work this node can never do")
 
 	// The redelivery meets the row the first refusal wrote: the real service
 	// returns the terminal attempt it already holds, and the answer comes
 	// from that row -- no second native run, no second terminal transition.
 	failedRow := pendingSigningAttempt(minted, approved)
 	failedRow.State = account.AttemptStateFailed
-	code := pairing.ErrorIntentInvalid.String()
-	failedRow.ErrorCode = null.From(code)
+	failedRow.ErrorCode = null.From(account.AttemptFailureLibraryFailed.String())
 	self.willGet(t, approved)
 	self.adoptSigning(t, failedRow, nil)
 
@@ -419,7 +404,8 @@ func TestAForeignInputIsRefusedOnceAndNeverRedelivered(t *testing.T) {
 }
 
 // A decision must bind an ACTIVE account and its epoch. Refuse requests for
-// accounts whose keys have not been activated by a certificate.
+// accounts whose keys have not been activated by a certificate: the node takes
+// no part in the intent yet, and the answer is not one the bytes earn for good.
 func TestControlTransactionDecisionRefusesAnAccountThisSignerHasNotActivated(t *testing.T) {
 	t.Parallel()
 
@@ -429,7 +415,7 @@ func TestControlTransactionDecisionRefusesAnAccountThisSignerHasNotActivated(t *
 
 	frame := self.announce(t, sample.decisionControl())
 
-	requireRefusal(t, frame, pairing.ErrorStaleAttempt)
+	requireRefused(t, frame, pairing.RefusalReasonNotParticipant)
 	// No Announce expectation is armed: an unexpected call fails the test by
 	// name.
 }
@@ -548,7 +534,7 @@ func TestControlSigningAttemptRefusesATransactionWithNoApproval(t *testing.T) {
 
 	frame := self.announce(t, sample.signingControl(attemptID(t)))
 
-	requireRefusal(t, frame, pairing.ErrorStaleAttempt)
+	requireRefused(t, frame, pairing.RefusalReasonCheckFailed)
 }
 
 func pendingSigningAttempt(attemptID ids.AttemptID, transaction *transactiondomain.Transaction) *account.Attempt {
@@ -584,12 +570,10 @@ func TestControlSigningAttemptRecordsAReusedAttemptIdentifierBeforeRefusingIt(t 
 	attempt := attemptID(t)
 	frame := self.announce(t, sample.signingControl(attempt))
 
-	refusal := requireRefusal(t, frame, pairing.ErrorStaleAttempt)
-	require.Contains(t, refusal.Message, "already adopted for different input")
+	refusal := requireRefused(t, frame, pairing.RefusalReasonCheckFailed)
 	require.Equal(t, []audit.EventType{audit.EventTypeMismatchDetected}, self.evidence.recorded,
 		"a reused signing identifier left no evidence")
-	requireCorrelation(t, refusal,
-		sample.accountAxes().withAttempt(attempt).withResource(sample.intent().IntentID))
+	requireSubject(t, refusal, attemptSubjectOf(t, sample.accountID, attempt))
 }
 
 // A remint the Hub is not entitled to is an ordinary refusal of a legal
@@ -609,18 +593,16 @@ func TestControlSigningAttemptRefusesARemintWithoutRecordingReuse(t *testing.T) 
 	attempt := attemptID(t)
 	frame := self.announce(t, sample.signingControl(attempt))
 
-	refusal := requireRefusal(t, frame, pairing.ErrorStaleAttempt)
-	require.Contains(t, refusal.Message, "cannot be replaced by a fresh identifier")
+	refusal := requireRefused(t, frame, pairing.RefusalReasonCheckFailed)
 	require.Empty(t, self.evidence.recorded, "a remint refusal was recorded as identifier reuse")
-	requireCorrelation(t, refusal,
-		sample.accountAxes().withAttempt(attempt).withResource(sample.intent().IntentID))
+	requireSubject(t, refusal, attemptSubjectOf(t, sample.accountID, attempt))
 }
 
 // A previous signing attempt that has not FINISHED blocks the replacement only
 // until it does, and the Hub is asked to retry rather than told the work is
-// over. STALE_ATTEMPT here left the transaction sitting in SIGNING until its
-// own window failed it, while its peers were merely finishing the attempt the
-// Hub had already moved on from.
+// over: a refusal here would leave the transaction sitting in SIGNING until
+// its own window failed it, while its peers were merely finishing the attempt
+// the Hub had already moved on from.
 func TestControlSigningAttemptAsksTheHubToRetryARemintBlockedByALiveAttempt(t *testing.T) {
 	t.Parallel()
 
@@ -635,13 +617,11 @@ func TestControlSigningAttemptAsksTheHubToRetryARemintBlockedByALiveAttempt(t *t
 	attempt := attemptID(t)
 	frame := self.announce(t, sample.signingControl(attempt))
 
-	refusal := requireRefusal(t, frame, pairing.ErrorControlOverload)
-	require.Contains(t, refusal.Message, "still finishing")
+	refusal := requireStreamError(t, frame, pairing.ErrorControlOverload)
 	require.Empty(t, self.evidence.recorded, "a busy signing attempt was recorded as identifier reuse")
 	// No RunSigning expectation is armed: an unexpected call fails the test by
 	// name — "a refused replacement started a second signing".
-	requireCorrelation(t, refusal,
-		sample.accountAxes().withAttempt(attempt).withResource(sample.intent().IntentID))
+	require.Equal(t, attempt, refusal.AttemptID)
 }
 
 // An invalid stored approval is a security event. AdoptSigning owns its audit
@@ -659,14 +639,12 @@ func TestControlSigningAttemptRefusesAStoredApprovalThatDoesNotVerify(t *testing
 	attempt := attemptID(t)
 	frame := self.announce(t, sample.signingControl(attempt))
 
-	refusal := requireRefusal(t, frame, pairing.ErrorStaleAttempt)
-	require.Contains(t, refusal.Message, "stored approval does not verify")
+	refusal := requireRefused(t, frame, pairing.RefusalReasonCheckFailed)
 	require.Empty(t, self.evidence.recorded,
 		"the worker appended a second event for evidence the service already wrote")
 	// No BeginSigning expectation is armed: an unexpected call fails the test
 	// by name — "a refused adoption began a signing attempt".
-	requireCorrelation(t, refusal,
-		sample.accountAxes().withAttempt(attempt).withResource(sample.intent().IntentID))
+	requireSubject(t, refusal, attemptSubjectOf(t, sample.accountID, attempt))
 }
 
 // The intent's OWN window closed while the Hub was still announcing attempts
@@ -687,12 +665,10 @@ func TestControlSigningAttemptRefusesAnIntentWhoseOwnWindowHasClosed(t *testing.
 	attempt := attemptID(t)
 	frame := self.announce(t, sample.signingControl(attempt))
 
-	refusal := requireRefusal(t, frame, pairing.ErrorAttemptExpired)
-	require.Contains(t, refusal.Message, "has expired")
+	refusal := requireRefused(t, frame, pairing.RefusalReasonAttemptFailed)
 	// No AdoptSigning or RunSigning expectation is armed: an unexpected call
 	// fails the test by name — "an expired intent adopted a signing attempt".
-	requireCorrelation(t, refusal,
-		sample.accountAxes().withAttempt(attempt).withResource(sample.intent().IntentID))
+	requireSubject(t, refusal, attemptSubjectOf(t, sample.accountID, attempt))
 }
 
 // Something else recorded this attempt's end between the read and the write —

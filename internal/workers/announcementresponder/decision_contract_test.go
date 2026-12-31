@@ -943,7 +943,7 @@ func TestAVaultAnnouncementWithConflictingBytesIsRefusedAndOverwritesNothing(t *
 		Class: pairing.ControlVaultInvitation, Canonical: conflicting.Canonical(),
 	})
 
-	requireRefusal(t, frame, pairing.ErrorStaleAttempt)
+	requireRefused(t, frame, pairing.RefusalReasonCheckFailed)
 	require.Equal(t, []audit.EventType{audit.EventTypeMismatchDetected}, self.evidence.recorded)
 
 	require.Equal(t, writes, self.store.writes, "a refused announcement wrote to the store")

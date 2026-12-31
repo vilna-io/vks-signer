@@ -88,25 +88,27 @@ func (m *refusalMemory) remember(control pairing.Control, frame pairing.SignerFr
 	}
 }
 
-// isRememberedRefusal names which terminal answers may be replayed from
-// memory. The rule is conjunctive, and both halves are about the BYTES:
+// isRememberedRefusal names which answers may be replayed from memory. The
+// rule is conjunctive, and both halves are about the BYTES:
 //
-//   - the refusal names a PERMANENT property of the announced bytes. That is
-//     an ALLOW-LIST, not a deny-list, because most refusals describe this
-//     signer's local, mutable state -- an account not yet admitted or
-//     activated, a manager who has not approved, an attempt still finishing,
-//     a window still open -- and a refusal of that kind must stay retryable:
-//     the state moves, and every redelivery has to reach the reaction again.
-//     Exactly one code qualifies today, INTENT_INVALID, the
-//     undecodable/invalid-intent class: both of its producers -- the decode
-//     gate and refuseIntent's invalid-intent arm -- judge the bytes, and no
-//     redelivery of the same bytes can ever be answered differently.
+//   - the answer names a PERMANENT property of the announced bytes. That is an
+//     ALLOW-LIST, not a deny-list, because most answers describe this signer's
+//     local, mutable state -- an account not yet admitted or activated, a
+//     manager who has not approved, an attempt still finishing, a window still
+//     open -- and an answer of that kind must stay retryable: the state moves,
+//     and every redelivery has to reach the reaction again. Exactly one answer
+//     qualifies, check_failed about an intent: the intent is invalid for the
+//     account it names, conflicts with the bytes stored under its id, or has a
+//     closed window, and no redelivery of the same bytes can ever be answered
+//     differently.
 //   - the key the answer would live under includes the bytes' digest
 //     (memoryKey), which is what makes "same key" mean "same bytes" at all.
 //
-// CONTROL_OVERLOAD is the standing example the allow-list refuses: it asks
-// the peer to RETRY, so a later redelivery must reach the reaction.
+// A stream error is the standing example the allow-list refuses:
+// CONTROL_OVERLOAD asks the peer to RETRY, so a later redelivery must reach
+// the reaction.
 func isRememberedRefusal(frame pairing.SignerFrame) bool {
-	return frame.Kind == pairing.SignerFrameError &&
-		frame.Error.Code == pairing.ErrorIntentInvalid
+	return frame.Kind == pairing.SignerFrameAnswer && frame.Answer != nil &&
+		frame.Answer.Subject.Kind == pairing.AnswerSubjectKindIntent &&
+		frame.Answer.Verdict.Refused == pairing.RefusalReasonCheckFailed
 }

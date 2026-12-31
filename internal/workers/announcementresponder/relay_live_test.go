@@ -171,7 +171,7 @@ type endedAttempts struct {
 }
 
 func (e *endedAttempts) Fail(
-	_ context.Context, attemptID ids.AttemptID, _ account.AttemptState, _ string,
+	_ context.Context, attemptID ids.AttemptID, _ account.AttemptState, _ account.AttemptFailure,
 ) (bool, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -206,9 +206,9 @@ type ceremonyEnds struct {
 }
 
 func (c ceremonyEnds) Fail(
-	ctx context.Context, attemptID ids.AttemptID, state account.AttemptState, code string,
+	ctx context.Context, attemptID ids.AttemptID, state account.AttemptState, failure account.AttemptFailure,
 ) (bool, error) {
-	return c.into.Fail(ctx, attemptID, state, code)
+	return c.into.Fail(ctx, attemptID, state, failure)
 }
 
 type signingEnds struct {
@@ -218,9 +218,9 @@ type signingEnds struct {
 }
 
 func (s signingEnds) FailSigning(
-	ctx context.Context, attemptID ids.AttemptID, state account.AttemptState, code string,
+	ctx context.Context, attemptID ids.AttemptID, state account.AttemptState, failure account.AttemptFailure,
 ) (bool, error) {
-	return s.into.Fail(ctx, attemptID, state, code)
+	return s.into.Fail(ctx, attemptID, state, failure)
 }
 
 // memoryAttempts is the adopted-row half the relay plane reads for an envelope
@@ -715,10 +715,15 @@ func relayDiagnosis(live *relayVault, report []string) string {
 		fmt.Fprintf(&out, "    attempts its relay ended: %d\n", len(party.ended.peek()))
 	}
 
-	fmt.Fprintf(&out, "  hub spooled %d envelopes, %d refusals", len(live.hub.Spooled()), len(live.hub.Refused()))
+	fmt.Fprintf(&out, "  hub spooled %d envelopes, %d refusals, %d answers",
+		len(live.hub.Spooled()), len(live.hub.Refused()), len(live.hub.Answered()))
 
 	for _, refusal := range live.hub.Refused() {
 		fmt.Fprintf(&out, "\n    refusal: %s", refusal.Code)
+	}
+
+	for _, answer := range live.hub.Answered() {
+		fmt.Fprintf(&out, "\n    answer: %s", answer.Verdict)
 	}
 
 	return out.String()
@@ -1046,8 +1051,8 @@ func TestALateRuntimeStillReachesTheSameKey(t *testing.T) {
 	require.True(t, admittedMessage(live.hub.SpooledTo(late.signerID), *waiting),
 		"the envelope held for the late runtime was never admitted after its row appeared")
 
-	require.Empty(t, live.hub.Refused(),
-		"an envelope that outran a late runtime was answered with a terminal code")
+	require.Empty(t, live.hub.Refused(), "an envelope that outran a late runtime was refused")
+	require.Empty(t, live.hub.Answered(), "an envelope that outran a late runtime was answered about its attempt")
 }
 
 // awaitHeldEnvelope reports the first message the relay double is HOLDING for
@@ -1158,6 +1163,7 @@ func TestThreeRuntimesGenerateOneKeyThroughTheirSessions(t *testing.T) {
 	// directions, and the Hub double heard no refusal from any of them.
 	require.NotEmpty(t, live.hub.Spooled(), "no envelope ever reached the Hub")
 	require.Empty(t, live.hub.Refused(), "a party refused an envelope of a ceremony that succeeded")
+	require.Empty(t, live.hub.Answered(), "a party asked for a new run of a ceremony that succeeded")
 
 	spooled := len(live.hub.Spooled())
 	require.NotZero(t, spooled, "a key generation through three real sessions relayed no envelope at all")

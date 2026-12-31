@@ -362,8 +362,8 @@ github.com/vilna-io/vks-core/chaintest v0.5.0 h1:51BgfaQLSnwUy6kQnh/w6VFbjR9Euiv
 github.com/vilna-io/vks-core/chaintest v0.5.0/go.mod h1:srPy9ucq2dJ02Jv9HWDzHmox1wZqMyno4sCS/IemT6w=
 github.com/vilna-io/vks-openapi/signer v0.1.1-0.20261231060541-471799aa335a h1:2pGilqHLW2TqahyCsTab6ZVUT7BiLM79RX6GsfXqhbw=
 github.com/vilna-io/vks-openapi/signer v0.1.1-0.20261231060541-471799aa335a/go.mod h1:OQN/ygOGjRkQXBaY4D1NjBgsLOJkWkRQCZkCZBKjvYs=
-github.com/vilna-io/vks-proto/vks/relay v0.1.1-0.20261231060300-38d7800ed42c h1:9MTww8q0L8ykMdUPUS/8MnaOQDW1W2my2KD21wGjES8=
-github.com/vilna-io/vks-proto/vks/relay v0.1.1-0.20261231060300-38d7800ed42c/go.mod h1:hq1dvUT8jAD2HmsaDeaHzXJ9InY6SaTE2VQkxl77qg4=
+github.com/vilna-io/vks-proto/vks/relay v0.1.1-0.20261231175422-7e3e16900598 h1:1/4Jd6zkm2YoY+2UvKTP+vWnLRqkesdcaNYiUzSW+Vg=
+github.com/vilna-io/vks-proto/vks/relay v0.1.1-0.20261231175422-7e3e16900598/go.mod h1:hq1dvUT8jAD2HmsaDeaHzXJ9InY6SaTE2VQkxl77qg4=
 github.com/xrash/smetrics v0.0.0-20261013231157-39c47d93efba h1:tXo8fNGjrZLpWGM8lqTozHJj36oppn3p0En+ZiE6Jwo=
 github.com/xrash/smetrics v0.0.0-20261013231157-39c47d93efba/go.mod h1:Ohn+xnUBiLI6FVj/9LpzZWtj1/D6lUovWYBkxHVV3aM=
 github.com/yuin/goldmark v1.3.5/go.mod h1:mwnBkeHKe2W/ZEtQ+71ViKU8L12m81fl3OWwC1Zlc8k=

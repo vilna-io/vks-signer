@@ -71,7 +71,7 @@ type TransactionBodyView struct {
 // It is true for exactly one kind of row, and the contract says so in as many
 // words: an intent refused at ingress. The announce path inserts such a row
 // before the family is asked at all, so it ends
-// up `failed` under INTENT_INVALID with the zero StoredView — and the storage
+// up `failed` under transaction.ReasonIntentInvalid with the zero StoredView — and the storage
 // adapter normalises the JSON null it wrote back to that same emptiness, so
 // there is one spelling to test.
 //

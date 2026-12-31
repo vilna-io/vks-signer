@@ -125,7 +125,7 @@ func TestRemintableIsExactlyTheThreeReasons(t *testing.T) {
 	// Live attempts are not remintable even with a remintable reason recorded:
 	// two identifiers are two control keys, and one intent must not sign twice.
 	live := baseAttempt()
-	reason := account.ReasonNativeStateLost
+	reason := account.AttemptFailureNativeStateLost.String()
 	live.ErrorCode = null.From(reason)
 	require.False(t, live.Remintable())
 
@@ -135,15 +135,16 @@ func TestRemintableIsExactlyTheThreeReasons(t *testing.T) {
 		code  string
 		want  bool
 	}{
-		{account.AttemptStateNativeStateLost, account.ReasonNativeStateLost, true},
-		{account.AttemptStateExpired, account.ReasonAttemptExpired, true},
-		{account.AttemptStateExpired, account.ReasonNativeStateLost, true},
-		{account.AttemptStateNativeStateLost, account.ReasonAttemptExpired, true},
-		{account.AttemptStateFailed, account.ReasonHubAborted, true},
+		{account.AttemptStateNativeStateLost, account.AttemptFailureNativeStateLost.String(), true},
+		{account.AttemptStateExpired, account.AttemptFailureDeadlinePassed.String(), true},
+		{account.AttemptStateExpired, account.AttemptFailureNativeStateLost.String(), true},
+		{account.AttemptStateNativeStateLost, account.AttemptFailureDeadlinePassed.String(), true},
+		{account.AttemptStateFailed, account.AttemptFailureReplaced.String(), true},
 		// The mirror case: a real refusal recorded under the same
 		// AttemptStateFailed the Hub's abort also uses stays non-remintable.
 		// Only the reason decides -- the state alone never does.
-		{account.AttemptStateFailed, account.ReasonAccountClosed, false},
+		{account.AttemptStateFailed, account.AttemptFailureSuperseded.String(), false},
+		{account.AttemptStateFailed, account.AttemptFailureLibraryFailed.String(), false},
 		{account.AttemptStateFailed, "manifest_invalid", false},
 		{account.AttemptStateSucceeded, "", false},
 		{account.AttemptStateNativeStateLost, "", false},
@@ -193,7 +194,7 @@ func TestRepointableWidensRemintableForTheNonResultParticipant(t *testing.T) {
 	// And the plain Remintable cases still qualify through Repointable.
 	expired := baseAttempt()
 	expired.State = account.AttemptStateExpired
-	expiredReason := account.ReasonAttemptExpired
+	expiredReason := account.AttemptFailureDeadlinePassed.String()
 	expired.ErrorCode = null.From(expiredReason)
 	require.True(t, expired.Repointable())
 }

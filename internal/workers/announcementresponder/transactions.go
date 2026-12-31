@@ -31,19 +31,16 @@ func (w *Worker) transactionDecision(
 ) (*pairing.SignerFrame, error) {
 	intent, err := decodeIntent(frame.Canonical)
 	if err != nil {
-		return refuseDecodeGate(err, frame), nil
+		return refuseDecodeGate(err, frame, frame.forIntent), nil
 	}
 
-	// A decision request carries no correlation axis on the wire, so every
-	// refusal below would name nothing without this: the intent supplies the
-	// account, the manifest hash and the epoch, and the transaction it is about
-	// is the local resource a control with no attempt names instead of one.
-	control := frame.forAccount(intent.AccountID, intent.AccountManifestHash, intent.KeyEpoch).
-		forResource(intent.IntentID)
+	// A decision request carries nothing outside its intent: the answer names
+	// the intent and the account it is for.
+	control := frame.forIntent(intent)
 
 	candidate, refusal, err := w.receivedIntent(ctx, intent, control.Canonical, control)
 	if err != nil {
-		return w.refuseIntent(
+		return w.refuseIntentCause(
 			ctx,
 			control,
 			audit.AccountSubject(ids.AccountID(intent.AccountID)),
@@ -57,7 +54,7 @@ func (w *Worker) transactionDecision(
 
 	value, err := w.transactions.Announce(ctx, candidate)
 	if err != nil {
-		return w.refuseIntent(ctx, control, audit.AccountSubject(candidate.AccountID), candidate.IntentHash, err)
+		return w.refuseIntentCause(ctx, control, audit.AccountSubject(candidate.AccountID), candidate.IntentHash, err)
 	}
 
 	if value == nil || value.Decision == nil {
@@ -83,13 +80,13 @@ func (w *Worker) signingAttempt(
 ) (*pairing.SignerFrame, error) {
 	intent, err := decodeIntent(frame.Canonical)
 	if err != nil {
-		return refuseDecodeGate(err, frame), nil
+		return refuseDecodeGate(err, frame, func(intent *artifacts.TransactionIntent) announcement {
+			return frame.forAttempt(intent.AccountID)
+		}), nil
 	}
 
-	// The frame names the attempt; the intent names the account, the manifest
-	// hash, the epoch and the transaction the attempt is for.
-	control := frame.forAccount(intent.AccountID, intent.AccountManifestHash, intent.KeyEpoch).
-		forResource(intent.IntentID)
+	// The frame names the attempt; the intent names the account it is for.
+	control := frame.forAttempt(intent.AccountID)
 
 	value, present, err := w.transactions.Get(ctx, ids.IntentID(intent.IntentID))
 	if err != nil {
@@ -116,8 +113,7 @@ func (w *Worker) signingAttempt(
 	if !w.now().Before(value.ExpiresAt) {
 		// The parent window closed. No signature is produced under an intent
 		// whose own window has passed, whatever deadline the Hub announces.
-		return refuse(pairing.ErrorAttemptExpired,
-			"the transaction this attempt signs has expired", control), nil
+		return refuseIntent(intentSignerExpired, "the transaction this attempt signs has expired", control), nil
 	}
 
 	attempt, err := w.transactions.AdoptSigning(ctx, SigningAdoption{
@@ -151,12 +147,12 @@ func (w *Worker) settleIntent(
 			return nil, werr.Wrapf(err, "recording the intent conflict")
 		}
 
-		return refuse(pairing.ErrorStaleAttempt,
+		return refuseIntent(intentConflicting,
 			"this intent identifier was already received with different bytes", control), nil
 	}
 
 	if value.AccountID != ids.AccountID(intent.AccountID) || uint64(value.KeyEpoch) != intent.KeyEpoch {
-		return refuse(pairing.ErrorStaleAttempt,
+		return refuseIntent(intentConflicting,
 			"this attempt names an account or epoch other than the stored intent's", control), nil
 	}
 
@@ -293,7 +289,7 @@ func (w *Worker) settleLiveSigning(
 	}
 
 	recorded, err := w.transactions.FailSigning(
-		ctx, attempt.AttemptID, account.AttemptStateExpired, account.ReasonAttemptExpired)
+		ctx, attempt.AttemptID, account.AttemptStateExpired, account.AttemptFailureDeadlinePassed)
 	if err != nil {
 		return nil, false, werr.Wrapf(err, "expiring the signing attempt whose deadline passed")
 	}
@@ -304,17 +300,16 @@ func (w *Worker) settleLiveSigning(
 		return nil, false, nil
 	}
 
-	return refuse(pairing.ErrorAttemptExpired, "this attempt's deadline has passed", control), false, nil
+	return refuse(pairing.RefusalReasonAttemptFailed, "this attempt's deadline has passed", control), false, nil
 }
 
-// refuseIntent maps permanent ingress failures to relay refusals.
+// refuseIntentCause maps permanent ingress failures to their answer
+// (intentVerdicts).
 //
 // Identifier reuse with different bytes is audited as a security conflict.
-// InvalidIntent maps to INTENT_INVALID and reuses the terminal refusal already
-// persisted by announcement handling. Unsupported chain/address combinations
-// and residual intent refusals map to STALE_ATTEMPT without another audit event.
-// Other failures remain retryable rather than being blamed on the intent.
-func (w *Worker) refuseIntent(
+// Every other failure remains retryable rather than being blamed on the
+// intent.
+func (w *Worker) refuseIntentCause(
 	ctx context.Context,
 	control announcement,
 	subject audit.Subject,
@@ -328,36 +323,22 @@ func (w *Worker) refuseIntent(
 			return nil, werr.Wrapf(err, "recording the transaction conflict")
 		}
 
-		// Resolve the immutable-mismatch sentinel matched by this branch. An outer
-		// rollback failure must not replace its Conflict classification.
-		return refuse(protocolCode(errorz.TransactionImmutableMismatch),
+		return refuseIntent(intentConflicting,
 			"this intent identifier was already received with different bytes", control), nil
 	case transactiondomain.InvalidIntent(cause):
-		// The invalid-intent class is a set of sentinels rather than one, so
-		// the cause the guard ran over is what the resolver is given; it
-		// judges that class before any Kind in the chain.
-		return refuse(protocolCode(cause),
-			"this intent is invalid for the account it names", control), nil
+		return refuseIntent(intentInvalid, "this intent is invalid for the account it names", control), nil
 	case errors.Is(cause, errorz.TransactionIntentRefused):
-		// The intent refusal is explicitly STALE_ATTEMPT by protocol decision, not
-		// inferred from its HTTP error Kind.
-		return refuse(pairing.ErrorStaleAttempt,
-			"this intent cannot be viewed for the account it names", control), nil
+		return refuseIntent(intentInvalid, "this intent cannot be viewed for the account it names", control), nil
 	case errors.Is(cause, errorz.TransactionChainGIDUnsupported):
-		// Keep this intent refusal's explicit STALE_ATTEMPT classification.
-		return refuse(pairing.ErrorStaleAttempt,
+		return refuseIntent(intentInvalid,
 			"this intent names a chain no family this build declares, or one outside the account's own networks",
 			control), nil
 	case errors.Is(cause, errorz.CeremonyExpired):
-		// The intent's own window is past the wall clock -- the same permanent
-		// property, and the same code, the signing path's sibling check answers
-		// (the "has expired" refusal above): structurally valid bytes no
-		// decision and no signature may ever be built under. ATTEMPT_EXPIRED is
-		// the one code whose action the V1 table fixes for a closed window;
-		// leaving it due would re-run the reaction on every reconciliation pass
+		// The intent's own window is past the wall clock: structurally valid
+		// bytes no decision and no signature may ever be built under. Leaving
+		// it due would re-run the reaction on every reconciliation pass
 		// forever and answer nothing.
-		return refuse(pairing.ErrorAttemptExpired,
-			"the transaction this intent names has a closed window", control), nil
+		return refuseIntent(intentOutOfWindow, "the transaction this intent names has a closed window", control), nil
 	default:
 		return nil, werr.Wrapf(cause, "receiving the announced transaction")
 	}
@@ -381,31 +362,24 @@ func (w *Worker) refuseSigning(
 			return nil, werr.Wrapf(err, "recording the signing attempt conflict")
 		}
 
-		// STALE_ATTEMPT stays explicit: the guard names a DOMAIN sentinel,
-		// and whether its chain also carries an errorz classification is the
-		// service's choice, not something this layer can derive a code from.
-		return refuse(pairing.ErrorStaleAttempt,
+		return refuseIntent(intentAttemptReused,
 			"this attempt identifier was already adopted for different input", control), nil
 	case errors.Is(cause, account.ErrAttemptStillLive):
 		// Before ErrAttemptNotRemintable, which this cause also carries: a
 		// previous signing attempt that has not finished blocks the fresh
 		// identifier only until it does, so the Hub is asked to retry rather
 		// than told the work is over. No second native signing starts either
-		// way -- the adoption is refused in both. CONTROL_OVERLOAD is this
-		// site's own protocol decision and stays explicit.
-		return refuse(pairing.ErrorControlOverload,
+		// way -- the adoption is refused in both.
+		return overloaded(
 			"this transaction's previous signing attempt is still finishing; retry this control", control), nil
 	case errors.Is(cause, account.ErrAttemptNotRemintable):
-		// Explicit STALE_ATTEMPT, for the domain-sentinel reason beside the
-		// ErrAttemptConflict arm above.
-		return refuse(pairing.ErrorStaleAttempt,
+		return refuseIntent(intentAttemptReused,
 			"this transaction's signing attempt cannot be replaced by a fresh identifier", control), nil
 	case errors.Is(cause, transactiondomain.ErrNotApproved):
-		return refuse(pairing.ErrorStaleAttempt,
+		return refuseIntent(intentNotApproved,
 			"this signer's manager has approved no signature for this transaction", control), nil
 	case errors.Is(cause, transactiondomain.ErrApprovalUnverified):
-		return refuse(pairing.ErrorStaleAttempt,
-			"this transaction's stored approval does not verify", control), nil
+		return refuseIntent(intentNotApproved, "this transaction's stored approval does not verify", control), nil
 	default:
 		return nil, cause
 	}
@@ -442,7 +416,7 @@ func (w *Worker) receivedIntent(
 	}
 
 	if !admitted {
-		return nil, refuse(pairing.ErrorStaleAttempt,
+		return nil, refuseIntent(intentUnknownState,
 			"this signer never admitted the account this intent names", control), nil
 	}
 
@@ -450,13 +424,13 @@ func (w *Worker) receivedIntent(
 		// A decision binds the ACTIVE account and epoch.
 		// Without this the manager could be offered, and could approve, a
 		// transaction for a key no certificate has ever activated.
-		return nil, refuse(pairing.ErrorStaleAttempt,
+		return nil, refuseIntent(intentUnknownState,
 			"this intent names an account this signer has not activated", control), nil
 	}
 
 	if intent.AccountManifestHash != account.PrefixedHash(existing.AccountManifestHash) ||
 		intent.KeyEpoch != uint64(existing.KeyEpoch) {
-		return nil, refuse(pairing.ErrorStaleAttempt,
+		return nil, refuseIntent(intentUnknownState,
 			"this intent names a manifest or key epoch this signer did not activate", control), nil
 	}
 
@@ -511,57 +485,28 @@ func (e *intentValidationError) Error() string { return e.cause.Error() }
 
 func (e *intentValidationError) Unwrap() error { return e.cause }
 
-// refuseDecodeGate leaves unparsed input uncorrelated because its identifiers
-// are untrusted. Parsed but invalid intents retain correlation so the peer can
-// apply the refusal to the named work.
-func refuseDecodeGate(err error, frame announcement) *pairing.SignerFrame {
-	if invalid, ok := errors.AsType[*intentValidationError](err); ok {
-		return refuseInvalidIntent(err, invalid.intent, frame)
+// refuseDecodeGate answers an intent the gate refused. Bytes that do not
+// parse name no account and no intent, so nothing can be answered about them:
+// the frame is dropped and logged. A parsed but invalid intent names its
+// subject -- the intent for a decision request, the session for a signing
+// attempt, as named calls it -- and is refused check_failed.
+func refuseDecodeGate(
+	err error, frame announcement, named func(*artifacts.TransactionIntent) announcement,
+) *pairing.SignerFrame {
+	invalid, ok := errors.AsType[*intentValidationError](err)
+
+	log.Warn().
+		Str("attempt_id", frame.AttemptID.String()).
+		Str("refusal", intentDecodeClass(err)).
+		Int("canonical_bytes", len(frame.Canonical)).
+		Bool("parsed", ok).
+		Msg("an announced intent does not decode or does not validate")
+
+	if !ok {
+		return nil
 	}
 
-	return refuseUndecodableIntent(err, frame)
-}
-
-// refuseUndecodableIntent returns a permanent refusal for unparseable bytes.
-// Repeated delivery cannot repair them. Use fixed response text and log only
-// classification, identifiers and size: parser errors may quote peer input.
-
-func refuseUndecodableIntent(err error, frame announcement) *pairing.SignerFrame {
-	log.Warn().
-		Str("attempt_id", frame.AttemptID.String()).
-		Str("refusal", intentDecodeClass(err)).
-		Int("canonical_bytes", len(frame.Canonical)).
-		Msg("an announced intent does not decode")
-
-	return refuse(protocolCode(transactiondomain.ErrIntentInvalid),
-		"the announced intent does not decode", frame)
-}
-
-// refuseInvalidIntent is the VALIDATE half's answer, and it is correlated: the
-// gate read an intent out of the bytes before rejecting them, so the refusal
-// names the account, the manifest hash, the key epoch and the transaction the
-// hub can find the bytes under -- the same shape refuseIntent's invalid-intent
-// arm answers, and the same code the class resolves to. A terminal report
-// without correlation is one the hub ignores (and re-announces forever); this
-// one is actable on.
-func refuseInvalidIntent(
-	err error,
-	intent *artifacts.TransactionIntent,
-	frame announcement,
-) *pairing.SignerFrame {
-	log.Warn().
-		Str("attempt_id", frame.AttemptID.String()).
-		Str("refusal", intentDecodeClass(err)).
-		Int("canonical_bytes", len(frame.Canonical)).
-		Msg("an announced intent does not validate")
-
-	// The invalid-intent class is what the guard (errors.As above, then the
-	// cause's own validate sentinels) proved, so protocolCode may delegate on
-	// it: the class is judged before any Kind in the chain.
-	control := frame.forAccount(intent.AccountID, intent.AccountManifestHash, intent.KeyEpoch).
-		forResource(intent.IntentID)
-
-	return refuse(protocolCode(err), "this intent is invalid for the account it names", control)
+	return refuseIntent(intentInvalid, "this intent is invalid for the account it names", named(invalid.intent))
 }
 
 // decodeIntent reads the exact intent an announcement carries and checks it

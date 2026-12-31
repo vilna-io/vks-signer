@@ -13,10 +13,11 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/secret"
 )
 
-// Secrets already sealed on running nodes are authenticated under these exact
-// bytes: the expected values are built here field by field, independently of
-// the code under test, so any change to the material or key encoding fails.
-func TestTheMaterialAADEncodingIsUnchanged(t *testing.T) {
+// A sealed secret is authenticated under exactly these bytes: the expected
+// values are built here field by field, independently of the code under test,
+// so the encoding of the material and key bindings is pinned -- the field
+// order, the suite and the material format version, and nothing else.
+func TestTheMaterialAADEncodesExactlyItsBinding(t *testing.T) {
 	t.Parallel()
 
 	rawSignerID := uuid.MustParse("018f159f-7c00-7000-8000-000000000001")

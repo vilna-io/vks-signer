@@ -178,7 +178,7 @@ func TestASecondRegistrationOfOneAttemptIsRefused(t *testing.T) {
 func TestAbortingEndsEveryLiveAttemptAndNamesIt(t *testing.T) {
 	t.Parallel()
 
-	// The row is NATIVE_STATE_LOST because that is what the caller writes for
+	// The row is native_state_lost because that is what the caller writes for
 	// an aborted attempt (Worker.AbortNativeAttempts): an envelope arriving
 	// afterwards must be told the attempt is over, not held for a redelivery
 	// that will never be admitted.
@@ -212,7 +212,8 @@ func TestAbortingEndsEveryLiveAttemptAndNamesIt(t *testing.T) {
 	// The registry is empty afterwards, so an envelope for that attempt is
 	// answered from the row it left behind.
 	answer := fixture.fromRow(t, fixture.sealed(t, fixture.header(1), []byte("late")))
-	require.Equal(t, pairing.ErrorNativeStateLost, answer.Error.Code)
+	require.Equal(t, pairing.SignerFrameAnswer, answer.Kind)
+	require.Equal(t, pairing.Refused(pairing.RefusalReasonAttemptFailed), answer.Answer.Verdict)
 }
 
 // terminalAttempts records the terminal states one shutdown wrote.
@@ -224,16 +225,16 @@ type terminalAttempts struct {
 type terminalWrite struct {
 	attemptID ids.AttemptID
 	state     account.AttemptState
-	code      string
+	failure   account.AttemptFailure
 }
 
 // Shutdown step 6: the live native computation ends AND its attempt row is
 // moved to a terminal state, through the service that owns its kind.
 //
-// The reason is load-bearing rather than descriptive: NATIVE_STATE_LOST is one
-// of exactly two terminal reasons the Hub may mint a replacement attempt
-// under, so a shutdown that recorded anything else would strand the ceremony
-// until its immutable parent expired.
+// The failure is load-bearing rather than descriptive: native_state_lost is
+// one of the failures a replacement attempt may follow, so a shutdown that
+// recorded anything else would strand the ceremony until its immutable parent
+// expired.
 func TestAShutdownEndsEveryLiveAttemptAsNativeStateLost(t *testing.T) {
 	t.Parallel()
 
@@ -252,7 +253,7 @@ func TestAShutdownEndsEveryLiveAttemptAsNativeStateLost(t *testing.T) {
 	require.Equal(t, []terminalWrite{{
 		attemptID: fixture.binding.AttemptID,
 		state:     account.AttemptStateNativeStateLost,
-		code:      account.ReasonNativeStateLost,
+		failure:   account.AttemptFailureNativeStateLost,
 	}}, written.ceremonies)
 	require.Empty(t, written.signings, "a key generation was ended through the transaction service")
 }
@@ -305,10 +306,10 @@ type ceremonyFailures struct {
 }
 
 func (c ceremonyFailures) Fail(
-	_ context.Context, attemptID ids.AttemptID, state account.AttemptState, code string,
+	_ context.Context, attemptID ids.AttemptID, state account.AttemptState, failure account.AttemptFailure,
 ) (bool, error) {
 	c.into.ceremonies = append(c.into.ceremonies,
-		terminalWrite{attemptID: attemptID, state: state, code: code})
+		terminalWrite{attemptID: attemptID, state: state, failure: failure})
 
 	if c.failing != nil {
 		return false, c.failing
@@ -324,55 +325,12 @@ type signingFailures struct {
 }
 
 func (s signingFailures) FailSigning(
-	_ context.Context, attemptID ids.AttemptID, state account.AttemptState, code string,
+	_ context.Context, attemptID ids.AttemptID, state account.AttemptState, failure account.AttemptFailure,
 ) (bool, error) {
 	s.into.signings = append(s.into.signings,
-		terminalWrite{attemptID: attemptID, state: state, code: code})
+		terminalWrite{attemptID: attemptID, state: state, failure: failure})
 
 	return true, nil
-}
-
-// A condition the HUB reports about a LIVE attempt ends it here too: the
-// native computation stops and the row records the reason the Hub named.
-//
-// Without this half the Hub closes an attempt this signer goes on computing —
-// and answers the next announcement of as if it were still running.
-func TestAReportedConditionEndsTheLiveAttemptItNames(t *testing.T) {
-	t.Parallel()
-
-	fixture := newRelayFixture(t)
-	written := &terminalAttempts{ceremonies: nil, signings: nil}
-
-	worker := New(Dependencies{
-		Ceremonies:   ceremonyFailures{into: written, lost: false, failing: nil},
-		Transactions: signingFailures{into: written},
-		Relay:        fixture.relay,
-		Now:          func() time.Time { return fixture.now },
-	})
-
-	waiting := make(chan error, 1)
-
-	go func() {
-		_, err := fixture.live.Receive(fixture.peer.signerID)
-		waiting <- err
-	}()
-
-	require.NoError(t, worker.Terminate(t.Context(), pairing.ProtocolError{
-		Code: pairing.ErrorEnvelopeReplay, AttemptID: fixture.binding.AttemptID,
-	}))
-
-	require.Equal(t, []terminalWrite{{
-		attemptID: fixture.binding.AttemptID,
-		state:     account.AttemptStateFailed,
-		code:      "ENVELOPE_REPLAY",
-	}}, written.ceremonies)
-
-	select {
-	case err := <-waiting:
-		require.Error(t, err, "the native computation outlived the condition that ended its attempt")
-	case <-time.After(5 * time.Second):
-		t.Fatal("the reported condition left the native computation running")
-	}
 }
 
 // ctxCheckingCeremonies is Ceremonies with only Fail implemented, so a test
@@ -381,17 +339,19 @@ func TestAReportedConditionEndsTheLiveAttemptItNames(t *testing.T) {
 type ctxCheckingCeremonies struct {
 	Ceremonies
 
-	fail func(ctx context.Context, attemptID ids.AttemptID, state account.AttemptState, code string) (bool, error)
+	fail func(
+		ctx context.Context, attemptID ids.AttemptID, state account.AttemptState, failure account.AttemptFailure,
+	) (bool, error)
 }
 
 func (c ctxCheckingCeremonies) Fail(
-	ctx context.Context, attemptID ids.AttemptID, state account.AttemptState, code string,
+	ctx context.Context, attemptID ids.AttemptID, state account.AttemptState, failure account.AttemptFailure,
 ) (bool, error) {
-	return c.fail(ctx, attemptID, state, code)
+	return c.fail(ctx, attemptID, state, failure)
 }
 
 // The terminal row endAttempt writes must not be lost because the context a
-// condition arrived under is the same one that just ended -- Terminate and
+// condition arrived under is the same one that just ended -- Abort and
 // Deliver are both reached through the same session-derived context a
 // dropped stream cancels (relayplane.go), and endAttempt runs
 // w.relay.Abort BEFORE this write, so a lost write here also escapes the
@@ -403,8 +363,8 @@ func TestEndAttemptWriteSurvivesACancelledContext(t *testing.T) {
 	fixture := newRelayFixture(t)
 
 	type recordedWrite struct {
-		state account.AttemptState
-		code  string
+		state   account.AttemptState
+		failure account.AttemptFailure
 	}
 
 	failed := make(chan recordedWrite, 1)
@@ -412,10 +372,12 @@ func TestEndAttemptWriteSurvivesACancelledContext(t *testing.T) {
 	worker := New(Dependencies{
 		Ceremonies: ctxCheckingCeremonies{
 			Ceremonies: nil,
-			fail: func(ctx context.Context, _ ids.AttemptID, state account.AttemptState, code string) (bool, error) {
+			fail: func(
+				ctx context.Context, _ ids.AttemptID, state account.AttemptState, failure account.AttemptFailure,
+			) (bool, error) {
 				require.NoError(t, ctx.Err(),
 					"endAttempt wrote the terminal row under the session's own cancelled context, not its own")
-				failed <- recordedWrite{state: state, code: code}
+				failed <- recordedWrite{state: state, failure: failure}
 
 				return true, nil
 			},
@@ -428,52 +390,25 @@ func TestEndAttemptWriteSurvivesACancelledContext(t *testing.T) {
 	session, cancelSession := context.WithCancel(t.Context())
 	cancelSession()
 
-	err := worker.Terminate(session, pairing.ProtocolError{
-		Code: pairing.ErrorEnvelopeReplay, AttemptID: fixture.binding.AttemptID,
+	err := worker.Abort(session, pairing.CeremonyAbort{
+		AttemptID:           fixture.binding.AttemptID,
+		AccountID:           fixture.binding.AccountID,
+		AccountManifestHash: fixture.binding.AccountManifestHash,
 	})
 	require.NoError(t, err)
 
 	select {
 	case row := <-failed:
 		require.Equal(t, account.AttemptStateFailed, row.state)
-		require.Equal(t, "ENVELOPE_REPLAY", row.code)
+		require.Equal(t, account.AttemptFailureReplaced, row.failure)
 	case <-time.After(5 * time.Second):
 		t.Fatal("the failure was never recorded")
 	}
 }
 
-// A report that names NO attempt changes nothing: the Hub answers a
-// resource-level refusal that way, and there is no attempt to close.
-func TestAReportedConditionNamingNoAttemptChangesNothing(t *testing.T) {
-	t.Parallel()
-
-	fixture := newRelayFixture(t)
-	written := &terminalAttempts{ceremonies: nil, signings: nil}
-
-	worker := New(Dependencies{
-		Ceremonies:   ceremonyFailures{into: written, lost: false, failing: nil},
-		Transactions: signingFailures{into: written},
-		Relay:        fixture.relay,
-		Now:          func() time.Time { return fixture.now },
-	})
-
-	require.NoError(t, worker.Terminate(t.Context(), pairing.ProtocolError{
-		Code:              pairing.ErrorStaleAttempt,
-		ControlResourceID: []byte("an account this signer named"),
-		AccountID:         fixture.binding.AccountID,
-	}))
-
-	require.Empty(t, written.ceremonies, "a refusal that named no attempt ended one anyway")
-	require.Empty(t, written.signings)
-
-	// And the attempt is still live: an envelope for it is still admitted.
-	answer := fixture.admitted(t, fixture.sealed(t, fixture.header(1), []byte("still live")))
-	require.Equal(t, pairing.SignerFrameRelayAccepted, answer.Kind)
-}
-
-// A refusal this signer produces ABOUT A LIVE ATTEMPT ends that attempt here
-// as well as at the Hub. The frame is the Hub's instruction; the row is this
-// signer's own record of the same fact.
+// A stream error this signer produces about an AUTHENTICATED envelope of a
+// live attempt ends that attempt here: a participant signed bytes that
+// contradict the attempt, and no redelivery repairs that.
 func TestALocalRefusalEndsTheAttemptItWasAbout(t *testing.T) {
 	t.Parallel()
 
@@ -499,28 +434,20 @@ func TestALocalRefusalEndsTheAttemptItWasAbout(t *testing.T) {
 	replay, err := worker.Deliver(t.Context(), second)
 	require.NoError(t, err)
 	require.Equal(t, pairing.ErrorEnvelopeReplay, replay.Error.Code)
+	require.Equal(t, fixture.binding.AttemptID, replay.Error.AttemptID)
 
 	require.Equal(t, []terminalWrite{{
 		attemptID: fixture.binding.AttemptID,
-		state:     account.AttemptStateFailed,
-		code:      "ENVELOPE_REPLAY",
+		state:     account.AttemptStateNativeStateLost,
+		failure:   account.AttemptFailureNativeStateLost,
 	}}, written.ceremonies, "the replay was refused on the wire and nowhere else")
 }
 
 // A refusal this signer produced about a live attempt leaves that attempt
-// REMINTABLE, and says so on the wire as well as in the row.
-//
-// The bent envelope is INVALID_ENVELOPE as a statement about the BYTES, and
-// that is what the relay plane answers with. But once the refusal has ended a
-// live attempt, the statement the Hub acts on is about the ATTEMPT, and the
-// true one is that its native state is gone — the reason the row records and
-// the one reason both sides may mint a replacement under.
-//
-// Telling the Hub the bytes were invalid would leave the two disagreeing: the
-// signer's row would accept a replacement and the Hub's table would refuse to
-// mint one. For an epoch-zero key generation that is fatal, and one
-// unauthenticated frame is enough to cause it — every check that produces
-// INVALID_ENVELOPE runs before a single signature is verified.
+// REMINTABLE. The bent envelope is INVALID_ENVELOPE, a statement about the
+// BYTES, and that is what the wire says; the row records what is true of the
+// ATTEMPT once the refusal has ended it, that its native state is gone, one of
+// the failures a replacement may follow.
 func TestALocalRefusalLeavesTheAttemptRemintable(t *testing.T) {
 	t.Parallel()
 
@@ -539,22 +466,19 @@ func TestALocalRefusalLeavesTheAttemptRemintable(t *testing.T) {
 
 	refused, err := worker.Deliver(t.Context(), fixture.sealed(t, header, []byte("another epoch")))
 	require.NoError(t, err)
-	require.Equal(t, pairing.ErrorNativeStateLost, refused.Error.Code,
-		"the Hub was told a reason it may not mint a replacement under")
+	require.Equal(t, pairing.ErrorInvalidEnvelope, refused.Error.Code)
 	require.Equal(t, fixture.binding.AttemptID, refused.Error.AttemptID)
-	require.NotContains(t, refused.Error.Message, "epoch",
-		"the restated answer still describes the bytes rather than the attempt")
 
 	require.Equal(t, []terminalWrite{{
 		attemptID: fixture.binding.AttemptID,
 		state:     account.AttemptStateNativeStateLost,
-		code:      account.ReasonNativeStateLost,
+		failure:   account.AttemptFailureNativeStateLost,
 	}}, written.ceremonies)
 
 	recorded := &account.Attempt{
 		AttemptID: written.ceremonies[0].attemptID,
 		State:     written.ceremonies[0].state,
-		ErrorCode: null.From(written.ceremonies[0].code),
+		ErrorCode: null.From(written.ceremonies[0].failure.String()),
 	}
 	require.True(t, recorded.Remintable(),
 		"one bent header ended this account epoch's key generation for good")
@@ -588,9 +512,8 @@ func TestARefusalForAnUndecodableHeaderEndsNoAttempt(t *testing.T) {
 	refused, err := worker.Deliver(t.Context(), bad)
 	require.NoError(t, err)
 
-	// The attempt-less informational form: nothing here was
-	// signed, so nothing here names work for the Hub to terminate.
-	require.Equal(t, pairing.ErrorStaleAttempt, refused.Error.Code)
+	// Nothing here was signed, so the error names the message alone.
+	require.Equal(t, pairing.ErrorInvalidEnvelope, refused.Error.Code)
 	require.True(t, refused.Error.AttemptID.IsZero(),
 		"an unsigned label made this signer name an attempt")
 	require.False(t, refused.Error.MessageID.IsZero(),
@@ -731,14 +654,10 @@ func TestTheOutboundOrdinalRefusesToPassTheCounterCeiling(t *testing.T) {
 	require.Len(t, session.sent(), 1, "an envelope was sealed under an unencodable ordinal")
 }
 
-// The loser of a terminal race says NOTHING on the wire.
-//
-// A local refusal and the native failure it causes both want to end the same
-// attempt: the refusal aborts the computation, which makes the native call
-// return. Whichever transaction takes the row's lock first records its reason
-// and answers with it; the other must not answer at all, or the Hub is told
-// two different stories about one attempt and acts on whichever arrives last.
-func TestALocalRefusalThatLostTheTerminalRaceSaysNothing(t *testing.T) {
+// The envelope's own error goes out whoever ended the attempt: it is about the
+// envelope, not about the attempt, and the attempt's end is answered from its
+// row on the next delivery.
+func TestAnEnvelopeErrorGoesOutWhoeverEndedTheAttempt(t *testing.T) {
 	t.Parallel()
 
 	fixture := newRelayFixture(t)
@@ -756,7 +675,8 @@ func TestALocalRefusalThatLostTheTerminalRaceSaysNothing(t *testing.T) {
 
 	answer, err := worker.Deliver(t.Context(), fixture.sealed(t, header, []byte("another epoch")))
 	require.NoError(t, err)
-	require.Nil(t, answer, "an attempt somebody else ended was answered for a second time")
+	require.NotNil(t, answer, "the envelope's own error was swallowed")
+	require.Equal(t, pairing.ErrorInvalidEnvelope, answer.Error.Code)
 	require.Len(t, written.ceremonies, 1, "the loser did not even attempt the write")
 }
 
@@ -815,16 +735,13 @@ func TestARefusalWhoseRowCouldNotBeWrittenEmitsNothingAndLeavesTheRowLive(t *tes
 }
 
 // The native failure wins the registry, and the local refusal that caused it
-// says NOTHING.
+// writes nothing more.
 //
-// This is the race the earlier form of this property could not reach: the
-// relay plane validates an envelope against a LIVE attempt and produces its
-// refusal; the native run that refusal aborts fails and its own path ends the
-// attempt first; and only then does the worker half of the local refusal run,
-// to find the registry empty. Emitting its frame there would be a second
-// attempt-terminal answer for one attempt — and the Hub acts on whichever
-// arrives last.
-func TestALocalRefusalWhoseAttemptTheNativeFailureAlreadyEndedSaysNothing(t *testing.T) {
+// The relay plane validates an envelope against a LIVE attempt and produces
+// its refusal; the native run that refusal aborts fails and its own path ends
+// the attempt first; and only then does the worker half of the local refusal
+// run, to find the registry empty. One attempt, one terminal row.
+func TestALocalRefusalWhoseAttemptTheNativeFailureAlreadyEndedWritesNothingMore(t *testing.T) {
 	t.Parallel()
 
 	fixture := newRelayFixture(t)
@@ -855,60 +772,56 @@ func TestALocalRefusalWhoseAttemptTheNativeFailureAlreadyEndedSaysNothing(t *tes
 	require.NotNil(t, aborted, "the attempt was not live when the native failure ended it")
 
 	recorded, err := worker.failNative(
-		t.Context(), rowOf(aborted), account.AttemptStateNativeStateLost, account.ReasonNativeStateLost,
+		t.Context(), rowOf(aborted), account.AttemptStateNativeStateLost, account.AttemptFailureNativeStateLost,
 	)
 	require.NoError(t, err)
 	require.True(t, recorded, "the native failure did not record the terminal transition")
 
 	// And only now does the worker half of the local refusal run.
-	end, err := worker.endLocally(t.Context(), bent, answer.Error)
-	require.NoError(t, err)
-	require.True(t, end.terminal, "a refusal about a live attempt was not recognised as one")
-	require.False(t, end.ended, "the abort found an attempt the native failure had already taken")
-	require.False(t, end.recorded)
+	require.NoError(t, worker.endLocally(t.Context(), bent, answer.Error))
 
-	require.Nil(t, answerFor(answer, end),
-		"a second attempt-terminal frame went out for an attempt somebody else ended")
-
-	// One attempt, one terminal row, one answer.
+	// One attempt, one terminal row.
 	require.Len(t, written.ceremonies, 1)
 	require.Equal(t, account.AttemptStateNativeStateLost, written.ceremonies[0].state)
 }
 
-// The answer the DURABLE ROW earns is never swallowed, whatever its code.
-//
 // An envelope for an attempt this process is not running is answered from the
-// row (relay.go, answerForUnknownAttempt), and that answer is the only thing
-// that stops the Hub redelivering: a terminal row earns a terminal code, and
-// ATTEMPT_EXPIRED in particular is the remintable one — losing it costs the
-// account its replacement.
-//
-// The rule that keeps one attempt to one terminal frame applies to refusals
-// this signer produced ABOUT A LIVE ATTEMPT of its own. A row-derived answer
-// is not one of those, and it is easy to confuse the two because they can
-// carry the same code.
-func TestARowDerivedAnswerIsNeverSwallowedByTheTerminalRule(t *testing.T) {
+// DURABLE ROW (relay.go, answerForUnknownAttempt) with the verdict the row
+// earns, about the session the signed header names, and that answer is the
+// only thing that stops the hub redelivering. The live attempt's own rule --
+// a stream error ends the attempt -- never touches it.
+func TestARowDerivedAnswerIsTheVerdictTheRowEarns(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {
-		name  string
-		state account.AttemptState
-		code  pairing.ErrorCode
+		name    string
+		state   account.AttemptState
+		failure account.AttemptFailure
+		verdict pairing.Verdict
 	}{
 		{
-			name:  "an attempt whose deadline passed",
-			state: account.AttemptStateExpired,
-			code:  pairing.ErrorAttemptExpired,
+			name:    "an attempt whose deadline passed",
+			state:   account.AttemptStateExpired,
+			failure: account.AttemptFailureDeadlinePassed,
+			verdict: pairing.Refused(pairing.RefusalReasonAttemptFailed),
 		},
 		{
-			name:  "an attempt a restart destroyed",
-			state: account.AttemptStateNativeStateLost,
-			code:  pairing.ErrorNativeStateLost,
+			name:    "an attempt a restart destroyed",
+			state:   account.AttemptStateNativeStateLost,
+			failure: account.AttemptFailureNativeStateLost,
+			verdict: pairing.Refused(pairing.RefusalReasonAttemptFailed),
 		},
 		{
-			name:  "an attempt that failed",
-			state: account.AttemptStateFailed,
-			code:  pairing.ErrorStaleAttempt,
+			name:    "an attempt whose roster was untrusted",
+			state:   account.AttemptStateFailed,
+			failure: account.AttemptFailureRosterUntrusted,
+			verdict: pairing.Refused(pairing.RefusalReasonAttemptFailed),
+		},
+		{
+			name:    "an attempt under a vault version the node left",
+			state:   account.AttemptStateFailed,
+			failure: account.AttemptFailureVersionLeft,
+			verdict: pairing.Refused(pairing.RefusalReasonVersionLeft),
 		},
 	}
 
@@ -916,7 +829,7 @@ func TestARowDerivedAnswerIsNeverSwallowedByTheTerminalRule(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			row := &account.Attempt{State: tc.state}
+			row := &account.Attempt{State: tc.state, ErrorCode: null.From(tc.failure.String())}
 			fixture := newUnopenedFixtureWith(t, storedAttempts{row: row}, nil)
 			row.AttemptID = fixture.binding.AttemptID
 
@@ -934,8 +847,11 @@ func TestARowDerivedAnswerIsNeverSwallowedByTheTerminalRule(t *testing.T) {
 			require.NoError(t, err)
 
 			require.NotNil(t, answer, "the Hub was told nothing about an attempt its row calls over")
-			require.Equal(t, tc.code, answer.Error.Code)
-			require.Equal(t, fixture.binding.AttemptID, answer.Error.AttemptID)
+			require.Equal(t, pairing.SignerFrameAnswer, answer.Kind)
+			require.Equal(t, tc.verdict, answer.Answer.Verdict)
+			require.Equal(t, pairing.AnswerSubjectKindAttempt, answer.Answer.Subject.Kind)
+			require.Equal(t, fixture.binding.AccountID, answer.Answer.Subject.AccountID)
+			require.Equal(t, fixture.binding.AttemptID, answer.Answer.Subject.AttemptID)
 
 			require.Empty(t, written.ceremonies, "an attempt this process never ran was written to")
 		})
@@ -994,8 +910,8 @@ func TestAMalformedFrameNamesNoAttemptAndEndsNone(t *testing.T) {
 			require.NotNil(t, refused, "a malformed frame was not answered at all")
 
 			require.True(t, refused.Error.AttemptID.IsZero(),
-				"a malformed frame made this signer name an attempt for the Hub to terminate")
-			require.Equal(t, pairing.ErrorStaleAttempt, refused.Error.Code)
+				"a malformed frame made this signer name an attempt")
+			require.Equal(t, pairing.ErrorInvalidEnvelope, refused.Error.Code)
 
 			// The labels that let the Hub find the frame it relayed are still
 			// there: what is withheld is the attempt, not the correlation.
@@ -1091,8 +1007,8 @@ func TestAFrameThisSignerCannotAuthenticateNamesNoAttempt(t *testing.T) {
 			require.NotNil(t, refused, "an unauthenticated frame was not answered at all")
 
 			require.True(t, refused.Error.AttemptID.IsZero(),
-				"a frame this signer could not authenticate named an attempt for the Hub to terminate")
-			require.Equal(t, pairing.ErrorStaleAttempt, refused.Error.Code)
+				"a frame this signer could not authenticate named an attempt")
+			require.Equal(t, pairing.ErrorInvalidEnvelope, refused.Error.Code)
 
 			require.Empty(t, written.ceremonies, "an unauthenticated frame ended an attempt")
 

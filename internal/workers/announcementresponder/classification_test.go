@@ -10,45 +10,15 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
-	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
-	"github.com/vilna-io/vks-signer/internal/errorz"
 	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
 )
 
-// Every value a handler hands the relay-code resolver is classified: the
-// fixed sentinels of the refusal sites resolve without the resolver's
-// unclassified-failure panic, each to the code its site means.
-func TestEverySentinelARefusalSiteResolvesIsClassified(t *testing.T) {
-	t.Parallel()
-
-	for name, row := range map[string]struct {
-		sentinel error
-		want     pairing.ErrorCode
-	}{
-		"an account manifest announced again with other bytes": {
-			errorz.AccountImmutableMismatch, pairing.ErrorStaleAttempt,
-		},
-		"a certificate that contradicts the stored one": {errorz.AccountCertificateConflict, pairing.ErrorStaleAttempt},
-		"a vault announced again with other bytes":      {errorz.VaultImmutableMismatch, pairing.ErrorStaleAttempt},
-		"an intent identifier reused with other bytes":  {errorz.TransactionImmutableMismatch, pairing.ErrorStaleAttempt},
-		"an intent that does not decode":                {transactiondomain.ErrIntentInvalid, pairing.ErrorIntentInvalid},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-
-			require.NotPanics(t, func() {
-				require.Equal(t, row.want, workersannouncementresponder.ProtocolCodeForTest(row.sentinel))
-			})
-		})
-	}
-}
-
-// The two refusal sites that hand the resolver a cause rather than a fixed
-// sentinel do so behind the intent decode gate, the first step of both intent
-// handlers. Whatever intent bytes the hub sends -- not decoding, of another
-// version, or breaking each rule the intent's own validation checks -- the
-// handler answers INTENT_INVALID and never reaches the resolver's panic.
-func TestEveryIntentTheHubCanSendIsRefusedWithAClassifiedCode(t *testing.T) {
+// The intent decode gate is the first step of both intent handlers. Whatever
+// intent bytes the hub sends -- not decoding, of another version, or breaking
+// each rule the intent's own validation checks -- the handler neither panics
+// nor fails: bytes that name no subject are dropped, and an intent that names
+// one is refused check_failed about it.
+func TestEveryIntentTheHubCanSendIsRefusedOrDropped(t *testing.T) {
 	t.Parallel()
 
 	now := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
@@ -105,9 +75,13 @@ func TestEveryIntentTheHubCanSendIsRefusedWithAClassifiedCode(t *testing.T) {
 
 				require.NotPanics(t, func() { frame, err = worker.Announce(t.Context(), control, nil) })
 				require.NoError(t, err)
-				require.NotNil(t, frame)
-				require.Equal(t, pairing.SignerFrameError, frame.Kind)
-				require.Equal(t, pairing.ErrorIntentInvalid, frame.Error.Code)
+
+				if frame == nil {
+					return
+				}
+
+				require.Equal(t, pairing.SignerFrameAnswer, frame.Kind)
+				require.Equal(t, pairing.Refused(pairing.RefusalReasonCheckFailed), frame.Answer.Verdict)
 			})
 		}
 	}

@@ -480,8 +480,7 @@ func TestClosedAccountReleasesItsCeilingSlotForASuccessor(t *testing.T) {
 		Auditor: auditservice.NewChain(postgres.NewAuditEventRepo(live.handle), live.identity),
 		Now:     liveNow,
 	})
-	closed, err := closer.Close(
-		t.Context(), ids.AccountID(predecessor.AccountID), predecessor.Hash(), "account_closed")
+	closed, err := closer.Close(t.Context(), ids.AccountID(predecessor.AccountID), predecessor.Hash())
 	require.NoError(t, err)
 	require.Equal(t, accountservice.ClosureRetired, closed.Outcome)
 

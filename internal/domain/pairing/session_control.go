@@ -34,7 +34,9 @@ type Control struct {
 	// absent for a draft and complete for final activation.
 	Acceptances []SignedArtifact
 	// QuorumSignerIDs is the minimal quorum an activation or signing attempt
-	// names, in the Hub's order.
+	// names, or the set T of holders that run a change of access an account
+	// manifest above key epoch zero names, in the hub's order. Nothing here
+	// checks the order or derives the set: the reaction does.
 	QuorumSignerIDs []ids.SignerID
 	AccountID       ids.AccountID
 	AttemptID       ids.AttemptID
@@ -58,9 +60,6 @@ type Control struct {
 	// field rather than an artifact reference because the closure carries no
 	// artifact for it to live in.
 	AccountManifestHash string
-	// Reason is the Hub's word for why the account is closed, verbatim: the
-	// local failure code it becomes is the Hub's string, not a translation.
-	Reason string
 	// Notice and Lineage are the vault revision classes' own content. At most
 	// one is set, and only for its own class; every other class carries none.
 	Notice  *VaultNotice
@@ -113,18 +112,16 @@ type ControlKey string
 // base key epoch a transfer's manifest names -- plus, for a closure, the manifest
 // hash it binds the statement to, and for a vault revision class the whole of
 // its arm: a notice's manifest, outcome and decisions, and a lineage's vault
-// and every version with its decisions. The Hub-controlled closure reason is
-// not an identity axis: varying free text must not manufacture parallel due
-// controls.
+// and every version with its decisions.
 //
 // It deliberately EXCLUDES the two timing fields, and that exclusion is a
 // safety property rather than a simplification. The Hub restamps starts_at on
 // every reconciliation pass and may extend a deadline as an attempt makes
 // progress, so a digest covering them would turn the Hub's ordinary
 // re-announcement of a control this signer is still working into a
-// contradiction -- answered, under the rule for conflicting bytes, with an
-// attempt-terminal STALE_ATTEMPT. The Hub would kill its own live ceremony,
-// on its own reconciliation tick.
+// contradiction -- answered, under the rule for conflicting bytes, with a
+// check_failed refusal of the attempt. The Hub would lose its own live
+// ceremony at this node, on its own reconciliation tick.
 //
 // What remains is exactly the question the bounded lane has to decide: are
 // these two frames the same due control? Timing is how long it has, not which
@@ -169,8 +166,8 @@ func (c Control) IdentityDigest() [sha256.Size]byte {
 
 	// The closure's manifest binding follows. Without it two closures
 	// of one account would coalesce into one queue slot, and a second closure
-	// naming a different manifest hash -- one this signer must answer with
-	// ACCOUNT_STATE_INVALID -- could never be told apart from the first.
+	// naming a different manifest hash -- one this signer must refuse --
+	// could never be told apart from the first.
 	sum.fields([]byte(c.AccountManifestHash))
 
 	c.digestVaultArms(sum)

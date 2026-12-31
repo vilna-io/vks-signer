@@ -121,7 +121,6 @@ func TestAccountClosedWireFrameRetiresTheStoredAccount(t *testing.T) {
 	wire.SetAccountClosed(relayv1.AccountClosed_builder{
 		AccountId:           wireAccountID[:],
 		AccountManifestHash: []byte(manifest.Hash()),
-		Reason:              new("aborted"),
 	}.Build())
 
 	decoded, err := decodeHubFrame(wire)
@@ -137,7 +136,8 @@ func TestAccountClosedWireFrameRetiresTheStoredAccount(t *testing.T) {
 	stored, _, err := accounts.GetByAccountID(t.Context(), accountID)
 	require.NoError(t, err)
 	require.Equal(t, account.StateFailed, stored.State)
-	require.Equal(t, "aborted", stored.FailureCode.Val)
+	require.Equal(t, account.ReasonAccountClosed, stored.FailureCode.Val,
+		"the account was not closed under the node's own reason")
 }
 
 // closerPort narrows the account service to the worker's Closer port, the same
@@ -150,9 +150,8 @@ func (p closerPort) Close(
 	ctx context.Context,
 	accountID ids.AccountID,
 	manifestHash string,
-	reason string,
 ) (workersannouncementresponder.Closure, error) {
-	closure, err := p.service.Close(ctx, accountID, manifestHash, reason)
+	closure, err := p.service.Close(ctx, accountID, manifestHash)
 
 	return workersannouncementresponder.Closure{
 		Outcome: workersannouncementresponder.ClosureOutcome(closure.Outcome),

@@ -38,24 +38,19 @@ import (
 // The one answer is the refusal. A closure naming a manifest hash the row
 // does not hold -- or naming an ACTIVE account closed -- is the Hub
 // describing an account this signer does not have, and the description has to
-// travel back rather than read as consent. ACCOUNT_STATE_INVALID is the code
-// whose action is "this closure does not apply", and the refusal names the
-// account and nothing else: the frame's own manifest hash is the Hub's claim,
-// and echoing it would label the answer with a value this signer did not
-// verify, which the ProtocolError field's own rule already forbids.
+// travel back rather than read as consent. It is refused check_failed about
+// the account the frame names, and nothing else: the frame's own manifest
+// hash is the Hub's claim, and no answer carries it.
 //
 // The announcement is answered exactly once -- a frame or an error, never
 // both -- so a refused closure is not redelivered, while a storage failure
 // returns the error and leaves the control due for the Hub's own retry.
 func (w *Worker) accountClosed(ctx context.Context, about announcement) (*pairing.SignerFrame, error) {
-	closure, err := w.closer.Close(ctx, about.AccountID, about.AccountManifestHash, about.Reason)
+	closure, err := w.closer.Close(ctx, about.AccountID, about.AccountManifestHash)
 	if err != nil {
 		if errors.Is(err, errorz.AccountStateInvalid) {
-			return refuse(
-				pairing.ErrorAccountStateInvalid,
-				"this account cannot be closed in its current state",
-				about,
-			), nil
+			return refuse(pairing.RefusalReasonCheckFailed,
+				"this account cannot be closed in its current state", about), nil
 		}
 
 		return nil, werr.Wrapf(err, "closing the announced account")

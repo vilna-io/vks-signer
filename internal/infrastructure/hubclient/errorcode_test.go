@@ -42,3 +42,25 @@ func TestTheCodeRegistryCoversBothClosedVocabularies(t *testing.T) {
 			"wire code %s must appear in the registry exactly once", wire)
 	}
 }
+
+// The stream carries only the stream's own codes: a failure of the work a
+// frame carries is answered with a SignerAnswer, never with a code.
+func TestOnlyStreamCodesAreMapped(t *testing.T) {
+	t.Parallel()
+
+	names := make([]string, 0, len(codes))
+	for _, pair := range codes {
+		names = append(names, pair.wire.String())
+	}
+
+	require.ElementsMatch(t, []string{
+		"PROTOCOL_ERROR_CODE_UNSPECIFIED",
+		"PROTOCOL_ERROR_CODE_CONTROL_OVERLOAD",
+		"PROTOCOL_ERROR_CODE_ENVELOPE_REPLAY",
+		"PROTOCOL_ERROR_CODE_INVALID_ENVELOPE",
+		"PROTOCOL_ERROR_CODE_SESSION_PREEMPTED",
+		"PROTOCOL_ERROR_CODE_UNSUPPORTED_PROTOCOL",
+		"PROTOCOL_ERROR_CODE_IDENTITY_MISMATCH",
+		"PROTOCOL_ERROR_CODE_UNSUPPORTED_MESSAGE",
+	}, names)
+}

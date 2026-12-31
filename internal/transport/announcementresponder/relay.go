@@ -96,8 +96,6 @@ func (s *session) deliver(ctx context.Context, item mpcItem) {
 	switch {
 	case item.envelope != nil:
 		s.deliverEnvelope(ctx, *item.envelope)
-	case item.terminal != nil:
-		s.deliverTerminal(ctx, *item.terminal)
 	case item.extend != nil:
 		s.deliverExtend(ctx, *item.extend)
 	case item.abort != nil:
@@ -139,15 +137,6 @@ func (s *session) deliverEnvelope(ctx context.Context, envelope pairing.Envelope
 	}
 
 	s.answer(ctx, s.stamped(*answer))
-}
-
-func (s *session) deliverTerminal(ctx context.Context, terminal pairing.ProtocolError) {
-	err := s.mpcReactions.Terminate(ctx, terminal)
-	if err != nil {
-		log.WithLevel(failureLevel(ctx, err)).Err(err).Str("attempt_id", terminal.AttemptID.String()).
-			Str("code", terminal.Code.String()).
-			Msg("could not end the attempt the Hub reported")
-	}
 }
 
 func (s *session) deliverExtend(ctx context.Context, extend leaseExtension) {

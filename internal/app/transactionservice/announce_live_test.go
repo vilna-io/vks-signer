@@ -21,7 +21,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
-	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
@@ -336,11 +335,11 @@ func TestAFreshSigningIdentifierAfterAForbiddenTerminalAttemptStaysRefused(t *te
 	})
 	require.NoError(t, err)
 
-	// STALE_ATTEMPT is terminal and not remintable, so the row is terminal and
+	// library_failed is terminal and not remintable, so the row is terminal and
 	// Repointable() is false -- the one shape that reaches the terminal arm
 	// without the transaction's own stored result short-circuiting it first.
 	recorded, err := announcements.FailSigning(
-		t.Context(), first, account.AttemptStateFailed, pairing.ErrorStaleAttempt.String())
+		t.Context(), first, account.AttemptStateFailed, account.AttemptFailureLibraryFailed)
 	require.NoError(t, err)
 	require.True(t, recorded)
 
@@ -375,7 +374,7 @@ func TestAFreshSigningIdentifierAfterALostAttemptIsAdopted(t *testing.T) {
 	})
 	require.NoError(t, err)
 	recorded, err := announcements.FailSigning(
-		t.Context(), first, account.AttemptStateNativeStateLost, account.ReasonNativeStateLost)
+		t.Context(), first, account.AttemptStateNativeStateLost, account.AttemptFailureNativeStateLost)
 	require.NoError(t, err)
 	require.True(t, recorded)
 
@@ -533,7 +532,7 @@ func TestAFreshSigningIdentifierExpiresAnAttemptWhoseDeadlineHasPassed(t *testin
 	stale, _, err := attempts.GetByAttemptID(t.Context(), overdue)
 	require.NoError(t, err)
 	require.Equal(t, account.AttemptStateExpired, stale.State, "the overdue attempt was left live")
-	require.Equal(t, account.ReasonAttemptExpired, stale.ErrorCode.Val)
+	require.Equal(t, account.AttemptFailureDeadlinePassed.String(), stale.ErrorCode.Val)
 
 	require.Equal(t, fresh, live.read(t, approved.IntentID).SigningAttemptID)
 }
@@ -564,7 +563,7 @@ func TestBothExpiryPathsRecordTheSameRow(t *testing.T) {
 	require.NoError(t, err)
 
 	recorded, err := announcements.FailSigning(
-		t.Context(), first, account.AttemptStateExpired, account.ReasonAttemptExpired)
+		t.Context(), first, account.AttemptStateExpired, account.AttemptFailureDeadlinePassed)
 	require.NoError(t, err)
 	require.True(t, recorded)
 
@@ -722,7 +721,7 @@ func TestFailingASigningAttemptThisSignerNeverAdoptedIsAnError(t *testing.T) {
 	stranger := ids.AttemptID(uuid.Must(uuid.NewV7()))
 
 	recorded, err := announcements.FailSigning(
-		t.Context(), stranger, account.AttemptStateNativeStateLost, account.ReasonNativeStateLost)
+		t.Context(), stranger, account.AttemptStateNativeStateLost, account.AttemptFailureNativeStateLost)
 	require.ErrorIs(t, err, account.ErrAttemptNotFound)
 	require.False(t, recorded)
 }
@@ -1188,12 +1187,12 @@ func TestParticipationIsAtomicAndTerminalFailuresStayTerminal(t *testing.T) {
 			switch outcome {
 			case "failed", "expired", "native_state_lost":
 				state := account.AttemptState(outcome)
-				code := "TEST_FAILURE"
+				code := account.AttemptFailureLibraryFailed
 				if state == account.AttemptStateExpired {
-					code = account.ReasonAttemptExpired
+					code = account.AttemptFailureDeadlinePassed
 				}
 				if state == account.AttemptStateNativeStateLost {
-					code = account.ReasonNativeStateLost
+					code = account.AttemptFailureNativeStateLost
 				}
 				_, err = announcements.FailSigning(t.Context(), attemptID, state, code)
 				require.NoError(t, err)

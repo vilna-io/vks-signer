@@ -1873,19 +1873,6 @@ func (h *harness) relayDeliveries(
 	return delivered
 }
 
-// expectTerminations arms the Terminate expectation for the attempt-terminal
-// reports a test drives, handing each one back over its own channel.
-func (h *harness) expectTerminations(t *testing.T, reports int) <-chan pairing.ProtocolError {
-	t.Helper()
-
-	terminated := make(chan pairing.ProtocolError, reports)
-	h.mpc.EXPECT().Terminate(mock.Anything, mock.Anything).
-		Run(func(_ context.Context, reported pairing.ProtocolError) { terminated <- reported }).
-		Return(nil).Times(reports)
-
-	return terminated
-}
-
 // awaitFrame returns the first outbound frame the predicate accepts.
 //
 // It lives here rather than beside one test because the session answers

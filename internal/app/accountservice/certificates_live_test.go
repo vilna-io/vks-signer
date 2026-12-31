@@ -103,7 +103,7 @@ func TestAnAcceptanceThatSignsNothingWritesNothing(t *testing.T) {
 				require.NoError(t, err)
 
 				_, err = closeLiveService(live).Close(
-					t.Context(), seeded.accountID, seeded.manifest.Hash(), "aborted")
+					t.Context(), seeded.accountID, seeded.manifest.Hash())
 				require.NoError(t, err)
 
 				return seeded, certification
@@ -420,7 +420,7 @@ func TestAcceptingCertificateAfterCloseRefusesNewAndStoredAcceptances(t *testing
 		seeded := live.seedAccount(t)
 		certification := live.certification(seeded, []byte("the delayed certificate"))
 		_, err := closeLiveService(live).Close(
-			t.Context(), seeded.accountID, seeded.manifest.Hash(), "aborted")
+			t.Context(), seeded.accountID, seeded.manifest.Hash())
 		require.NoError(t, err)
 
 		_, err = live.ceremonies.Accept(t.Context(), certification)
@@ -443,7 +443,7 @@ func TestAcceptingCertificateAfterCloseRefusesNewAndStoredAcceptances(t *testing
 		require.Equal(t, int64(1), live.identity.acceptanceSignatures.Load())
 
 		_, err = closeLiveService(live).Close(
-			t.Context(), seeded.accountID, seeded.manifest.Hash(), "aborted")
+			t.Context(), seeded.accountID, seeded.manifest.Hash())
 		require.NoError(t, err)
 
 		_, err = live.ceremonies.Accept(t.Context(), certification)
@@ -552,7 +552,7 @@ func TestPublishActivationRefusesTerminatedAccount(t *testing.T) {
 	seeded := live.seedAccount(t)
 	live.seedMaterial(t, seeded)
 	_, err := closeLiveService(live).Close(
-		t.Context(), seeded.accountID, seeded.manifest.Hash(), "aborted")
+		t.Context(), seeded.accountID, seeded.manifest.Hash())
 	require.NoError(t, err)
 
 	err = live.ceremonies.Activate(t.Context(), accountservice.Activation{

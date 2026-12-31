@@ -84,9 +84,8 @@ func (a closerAdapter) Close(
 	ctx context.Context,
 	accountID ids.AccountID,
 	manifestHash string,
-	reason string,
 ) (workersannouncementresponder.Closure, error) {
-	closure, err := a.service.Close(ctx, accountID, manifestHash, reason)
+	closure, err := a.service.Close(ctx, accountID, manifestHash)
 
 	return workersannouncementresponder.Closure{
 		Outcome: workersannouncementresponder.ClosureOutcome(closure.Outcome),

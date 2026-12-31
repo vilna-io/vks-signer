@@ -872,16 +872,15 @@ func TestUnreadableLocalIdentityEndsTheProcess(t *testing.T) {
 	})
 }
 
-// The Hub's own attempt-terminal codes close one attempt, never the session:
-// an attempt this signer no longer owns says nothing about the connection
-// carrying it.
-func TestAnAttemptTerminalCodeLeavesTheSessionRunning(t *testing.T) {
+// A hub error about an envelope this signer sent, a retry request and a code
+// this build does not know end nothing: the session runs on.
+func TestAnEnvelopeErrorFromTheHubLeavesTheSessionRunning(t *testing.T) {
 	t.Parallel()
 
 	synctest.Test(t, func(t *testing.T) {
 		dialer := alwaysOpens()
 		// The suite's default liveness deadline is an hour, and this test needs
-		// it long: what is under test is that an attempt-scoped code does not end
+		// it long: what is under test is that an envelope-scoped code does not end
 		// the session, and a Hub that says nothing else afterwards would end it
 		// for the unrelated reason that it went quiet.
 		self := newHarness(t, dialer, nil)
@@ -895,9 +894,8 @@ func TestAnAttemptTerminalCodeLeavesTheSessionRunning(t *testing.T) {
 		self.awaitStatus(t, announcementresponder.StatusConnected)
 
 		for _, code := range []pairing.ErrorCode{
-			pairing.ErrorStaleAttempt, pairing.ErrorAttemptExpired, pairing.ErrorEnvelopeReplay,
-			pairing.ErrorInvalidEnvelope, pairing.ErrorNativeStateLost, pairing.ErrorPublicKeyMismatch,
-			pairing.ErrorAccountStateInvalid, pairing.ErrorIntentInvalid,
+			pairing.ErrorEnvelopeReplay, pairing.ErrorInvalidEnvelope, pairing.ErrorControlOverload,
+			pairing.ErrorCode(99),
 		} {
 			stream.push(t, pairing.HubFrame{
 				Kind:  pairing.HubFrameError,
@@ -907,7 +905,7 @@ func TestAnAttemptTerminalCodeLeavesTheSessionRunning(t *testing.T) {
 
 		// Still the same session, still connected, still the first stream.
 		require.Never(t, func() bool { return dialer.callCount() > 1 },
-			20*tick, tick, "an attempt-scoped error ended the session")
+			20*tick, tick, "an envelope-scoped error ended the session")
 		require.Equal(t, announcementresponder.StatusConnected, self.supervisor.Status())
 	})
 }
@@ -1260,14 +1258,9 @@ func TestAnUndecodableSecondHelloEndsOnlyTheSession(t *testing.T) {
 	})
 }
 
-// An attempt-terminal code that names NO attempt is informational, and the
-// session carries on.
-//
-// The Hub answers a resource-level refusal — a manifest acceptance it will not
-// take, a certificate acceptance, a transaction approval — with STALE_ATTEMPT
-// carrying the resource and no attempt at all. A signer that treated the code
-// alone as an attempt to close would dereference an identifier nobody sent.
-func TestAnAttemptTerminalCodeNamingNoAttemptKeepsTheSession(t *testing.T) {
+// A hub error about an envelope that names no attempt is informational, and
+// the session carries on working.
+func TestAnEnvelopeErrorNamingNoAttemptKeepsTheSession(t *testing.T) {
 	t.Parallel()
 
 	synctest.Test(t, func(t *testing.T) {
@@ -1284,10 +1277,8 @@ func TestAnAttemptTerminalCodeNamingNoAttemptKeepsTheSession(t *testing.T) {
 		stream.push(t, pairing.HubFrame{
 			Kind: pairing.HubFrameError,
 			Error: &pairing.ProtocolError{
-				Code:              pairing.ErrorStaleAttempt,
-				Message:           "this manifest is locked",
-				ControlResourceID: []byte("an account this signer named"),
-				SignerID:          self.identity.meta.SignerID,
+				Code:    pairing.ErrorInvalidEnvelope,
+				Message: "this envelope did not verify",
 			},
 		})
 
@@ -1300,26 +1291,23 @@ func TestAnAttemptTerminalCodeNamingNoAttemptKeepsTheSession(t *testing.T) {
 
 		self.awaitStatus(t, announcementresponder.StatusConnected)
 
-		// No Terminate expectation is armed: an unexpected call fails the test by
-		// name, which is how the mock spells "this was never routed to the relay
-		// plane".
+		// No relay-plane expectation is armed: an unexpected call fails the test
+		// by name, which is how the mock spells "this was never routed to the
+		// relay plane".
 	})
 }
 
-// The same code NAMING an attempt is routed to the relay plane, which owns
-// both the live computation and the row.
-//
-// This is the other half of the test above, and without it that one passes
-// vacuously: a runtime that ignored every reported condition would look
-// identical from the outside.
-func TestAnAttemptTerminalCodeNamingAnAttemptIsRoutedToTheRelayPlane(t *testing.T) {
+// The same code NAMING an attempt ends no attempt either: a stream error is
+// about the stream, and the hub ends a session of an account with a ceremony
+// abort. Nothing reaches the relay plane -- the mock has no expectation armed
+// for it, and an unexpected call fails the test by name.
+func TestAnEnvelopeErrorNamingAnAttemptEndsNoAttempt(t *testing.T) {
 	t.Parallel()
 
 	synctest.Test(t, func(t *testing.T) {
 		dialer := alwaysOpens()
 		self := newHarness(t, dialer, nil)
 		self.pairings.appear()
-		terminated := self.expectTerminations(t, 1)
 		self.expectMaybeSessions(t)
 
 		self.start(t)
@@ -1336,13 +1324,10 @@ func TestAnAttemptTerminalCodeNamingAnAttemptIsRoutedToTheRelayPlane(t *testing.
 				Code:      pairing.ErrorEnvelopeReplay,
 				Message:   "this message id already arrived carrying different bytes",
 				AttemptID: attempt,
-				SignerID:  self.identity.meta.SignerID,
 			},
 		})
 
-		reported := takeSettled(t, terminated, "the reported condition never reached the relay plane")
-		require.Equal(t, attempt, reported.AttemptID)
-		require.Equal(t, pairing.ErrorEnvelopeReplay, reported.Code)
+		synctest.Wait()
 
 		// And the session survives it: an attempt-scoped failure says nothing
 		// about the connection carrying it.
@@ -1403,19 +1388,14 @@ func TestPreemptionStillDrainsUnderTheNewIDs(t *testing.T) {
 		first := self.handshake(t, dialer.stream(t, 0))
 		self.awaitStatus(t, announcementresponder.StatusConnected)
 
-		epoch := uint64(2)
-
 		dialer.stream(t, 0).push(t, pairing.HubFrame{
 			Kind: pairing.HubFrameError,
 			Error: &pairing.ProtocolError{
 				Code:              pairing.ErrorSessionPreempted,
 				Message:           "a newer session is authoritative",
-				AccountID:         ids.AccountID(uuid.New()),
 				AttemptID:         ids.AttemptID(uuid.New()),
-				KeyEpoch:          &epoch,
 				MessageID:         ids.MessageID(uuid.New()),
-				SignerID:          self.identity.meta.SignerID,
-				SessionGeneration: first.SessionGeneration,
+				SessionGeneration: new(first.SessionGeneration),
 			},
 		})
 
@@ -1425,9 +1405,9 @@ func TestPreemptionStillDrainsUnderTheNewIDs(t *testing.T) {
 			"the next session was not fenced above the preempted one")
 		require.Empty(t, self.steps.recorded(), "a preempted session ran shutdown work")
 		require.Zero(t, self.withdrawn.Load(), "a preempted session withdrew readiness")
-		// No Terminate expectation is armed: an unexpected call fails the test by
-		// name, which is how the mock spells "a preemption naming an attempt was
-		// not routed to the relay plane".
+		// No relay-plane expectation is armed: an unexpected call fails the test
+		// by name, which is how the mock spells "a preemption naming an attempt
+		// was not routed to the relay plane".
 	})
 }
 

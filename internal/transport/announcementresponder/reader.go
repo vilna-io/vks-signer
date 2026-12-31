@@ -12,6 +12,7 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
 )
 
 // readLoop is the session's one reader. It never performs business work and
@@ -56,11 +57,10 @@ func refusedByContract(err error) bool {
 // class the adapter preserved through the failure. A frame that kept no class
 // this build handles is answered as unsupported, as a well-formed one is.
 //
-// An envelope is answered with the attempt-terminal INVALID_ENVELOPE the V1
-// table names, carrying every correlation value that survived decoding -- an
-// answer naming nothing would leave the Hub redelivering the same bytes until
-// the attempt's deadline. A control announcement has no attempt- or
-// resource-scoped code in the closed V1 vocabulary, so it is dropped instead:
+// An envelope is answered with the stream error INVALID_ENVELOPE, naming the
+// message by its routing label and no attempt: nothing of it was read under a
+// signature. A control announcement that did not decode names no subject an
+// answer could be about, so it is dropped instead:
 // nothing local is mutated, and the Hub's next reconciliation pass
 // re-announces whatever is still due, which is exactly what an unanswered
 // control already means.
@@ -99,16 +99,15 @@ func (s *session) refuseFrame(ctx context.Context, frame pairing.HubFrame, cause
 		// about. The refusal still went out on the wire.
 	}
 
-	// The correlation is the claimed one: this frame's SIGNED header was never
-	// read — it is the payload that did not decode — so what it names are
-	// routing labels, and the epoch stays absent because this signer read
-	// none. The message is this signer's own words, never the peer's, and it
-	// names no bytes: the identifiers beside it are the whole answer.
+	// This frame's SIGNED header was never read -- it is the payload that did
+	// not decode -- so the error names the message by its routing label and
+	// no attempt at all. The message is this signer's own words, never the
+	// peer's, and it names no bytes.
 	//nolint:exhaustruct_v5 // a tagged union: the kind names the one arm that is set.
 	answer := pairing.SignerFrame{
 		Kind: pairing.SignerFrameError,
-		Error: pairing.NewEnvelopeRefusal(relayCodeFor(cause),
-			"the relay envelope did not decode", pairing.ClaimedCorrelation(*bad)),
+		Error: pairing.NewStreamError(pairing.ErrorInvalidEnvelope,
+			"the relay envelope did not decode", ids.AttemptID{}, bad.MessageID),
 	}
 
 	s.answer(ctx, s.stamped(answer))
@@ -171,13 +170,13 @@ func (s *session) route(ctx context.Context, frame pairing.HubFrame) error {
 func (s *session) admitRelayFrame(frame pairing.HubFrame) {
 	switch frame.Kind {
 	case pairing.HubFrameEnvelope:
-		s.admitMPC(mpcItem{envelope: frame.Envelope, receipt: nil, terminal: nil, extend: nil, abort: nil}, "envelope")
+		s.admitMPC(mpcItem{envelope: frame.Envelope, receipt: nil, extend: nil, abort: nil}, "envelope")
 	case pairing.HubFrameRelayStored:
 		s.admitMPC(
-			mpcItem{envelope: nil, receipt: frame.RelayStored, terminal: nil, extend: nil, abort: nil}, "relay_stored")
+			mpcItem{envelope: nil, receipt: frame.RelayStored, extend: nil, abort: nil}, "relay_stored")
 	case pairing.HubFrameCeremonyAbort:
 		s.admitMPC(
-			mpcItem{envelope: nil, receipt: nil, terminal: nil, extend: nil, abort: frame.CeremonyAbort},
+			mpcItem{envelope: nil, receipt: nil, extend: nil, abort: frame.CeremonyAbort},
 			"ceremony_abort")
 	default:
 	}
@@ -226,7 +225,7 @@ func (s *session) refuseUnknown(ctx context.Context, kind pairing.HubFrameKind) 
 	//nolint:exhaustruct_v5 // a tagged union: the kind names the one arm that is set.
 	s.answer(ctx, s.stamped(pairing.SignerFrame{
 		Kind:  pairing.SignerFrameError,
-		Error: pairing.NewSessionRefusal(pairing.ErrorUnsupportedMessage, "this signer does not recognise the frame"),
+		Error: pairing.NewSessionError(pairing.ErrorUnsupportedMessage, "this signer does not recognise the frame"),
 	}))
 }
 
@@ -285,51 +284,36 @@ func (s *session) acceptHeartbeat(beat *pairing.Heartbeat) error {
 	return nil
 }
 
-// acceptProtocolError applies the protocol's code-to-action mapping. The two
-// codes that say the Hub will not serve this signer end the session, logged at
-// Error; preemption ends the session; attempt codes are handed to workers
-// without terminating unrelated work. UNSUPPORTED_MESSAGE and a code this
-// build does not declare are logged and change nothing. No code ends the
-// process: whatever the Hub says, the next connection asks it again. No arm
-// answers: a protocol error is never answered with one.
+// acceptProtocolError applies the protocol's code-to-action mapping. A stream
+// error names a failure of the stream, never of the work it carries, so no
+// code ends an attempt here: the hub ends a session of an account with a
+// ceremony abort. The two codes that say the hub will not serve this signer
+// end the session, logged at Error, and preemption ends the session; every
+// other code is logged and changes nothing. No code ends the process: whatever
+// the hub says, the next connection asks it again. No arm answers: a protocol
+// error is never answered with one.
 //
 // Never copy untrusted peer message text into errors or logs. Codes and
 // correlation identifiers provide the required local context. The adapter
 // rejects unspecified codes before this method.
 func (s *session) acceptProtocolError(peer *pairing.ProtocolError) error {
-	event := log.Warn().
-		Str("code", peer.Code.String()).
-		Str("attempt_id", peer.AttemptID.String()).
-		Str("account_id", peer.AccountID.String()).
-		Str("message_id", peer.MessageID.String())
-
 	switch peer.Code {
 	case pairing.ErrorUnsupportedProtocol, pairing.ErrorIdentityMismatch:
-		return werr.Wrapf(errors.Join(errHubDisownedSession, errorFromRelayCode(peer.Code)),
+		return werr.Wrapf(errors.Join(errHubDisownedSession, sessionRefusalCause(peer.Code)),
 			"the Hub refused this session with %s", peer.Code)
 	case pairing.ErrorSessionPreempted:
 		return werr.Wrapf(errSessionSuperseded, "%s", peer.Code)
-	case pairing.ErrorStaleAttempt, pairing.ErrorAttemptExpired, pairing.ErrorEnvelopeReplay,
-		pairing.ErrorInvalidEnvelope, pairing.ErrorNativeStateLost, pairing.ErrorPublicKeyMismatch,
-		pairing.ErrorAccountStateInvalid, pairing.ErrorIntentInvalid:
-		// The named attempt is closed by the relay plane, which owns both the
-		// live computation and the row. The session deliberately survives: an
-		// attempt-scoped failure is not a statement about the connection.
-		//
-		// A report that names NO attempt is informational and goes no
-		// further: the Hub answers a resource-level refusal that
-		// way, and there is nothing here to close.
-		event.Msg("the Hub reported an attempt-terminal condition")
-
-		if peer.AttemptID.IsZero() {
-			return nil
-		}
-
-		s.admitMPC(mpcItem{envelope: nil, receipt: nil, terminal: peer, extend: nil, abort: nil}, "protocol_error")
+	case pairing.ErrorEnvelopeReplay, pairing.ErrorInvalidEnvelope:
+		// An envelope this signer sent was refused. The attempt it belongs to
+		// goes on until it ends by its own deadline or the hub aborts it.
+		log.Warn().Str("code", peer.Code.String()).Str("attempt_id", peer.AttemptID.String()).
+			Str("message_id", peer.MessageID.String()).
+			Msg("the Hub refused a relay envelope this signer sent")
 
 		return nil
 	case pairing.ErrorControlOverload:
-		event.Msg("the Hub reported a retryable condition")
+		log.Warn().Str("code", peer.Code.String()).Str("attempt_id", peer.AttemptID.String()).
+			Msg("the Hub reported a retryable condition")
 
 		return nil
 	case pairing.ErrorUnsupportedMessage:
@@ -447,23 +431,24 @@ func (s *session) offerLeaseExtension(attemptID ids.AttemptID) {
 	}
 
 	extend := &leaseExtension{attemptID: attemptID, announcedUnixMs: held}
-	s.admitMPC(mpcItem{envelope: nil, receipt: nil, terminal: nil, extend: extend, abort: nil}, "lease_extension")
+	s.admitMPC(mpcItem{envelope: nil, receipt: nil, extend: extend, abort: nil}, "lease_extension")
 }
 
-// refuseConflict answers changed bytes under one semantic key with an
-// attempt-scoped STALE_ATTEMPT refusal, without mutating local state.
-// Attempt-less announcements are keyed by their own byte digest, so different
-// bytes cannot create this kind of semantic-key conflict.
+// refuseConflict answers changed bytes under one semantic key with a
+// check_failed refusal of the subject the arriving frame names, without
+// mutating local state. Attempt-less announcements are keyed by their own
+// byte digest, so different bytes cannot create this kind of semantic-key
+// conflict. A frame that names no subject the node can decode is dropped.
 func (s *session) refuseConflict(ctx context.Context, control pairing.Control) {
 	log.Error().Str("control", control.String()).
 		Msg("the Hub announced conflicting bytes under one control key")
 
-	//nolint:exhaustruct_v5 // a tagged union: the kind names the one arm that is set.
-	s.answer(ctx, s.stamped(pairing.SignerFrame{
-		Kind: pairing.SignerFrameError,
-		Error: pairing.NewControlRefusal(pairing.ErrorStaleAttempt,
-			"two different announcements arrived under one control key", control.Correlation()),
-	}))
+	refused := workersannouncementresponder.ConflictAnswer(control)
+	if refused == nil {
+		return
+	}
+
+	s.answer(ctx, s.stamped(*refused))
 }
 
 // admitMPC queues one relay unit. A saturated lane is not acknowledged, and
@@ -546,29 +531,18 @@ func (s *session) stillAdmitted(item outbound) bool {
 	return item.admission != 0 && item.admission == s.admission.Load()
 }
 
-// emitOverload hands the retryable error to the writer when the writer can
-// take it.
-//
-// It is the one refusal in this package built from a literal rather than
-// through pairing's constructors, and the reason is on the wire: this frame
-// says nothing about the announcement it could not take, not even the epoch an
-// account-manifest frame declares. A lane that is full has read no artifact and
-// judged no work, so it names only what routes the answer back.
+// emitOverload hands the retryable stream error to the writer when the
+// writer can take it. A lane that is full has read no artifact and judged no
+// work, so the error names only the control's attempt, if it has one.
 func (s *session) emitOverload(ctx context.Context, control pairing.Control) {
-	//nolint:exhaustruct_v5 // a tagged union: the kind names the one arm that is set; unknown axes stay zero.
+	//nolint:exhaustruct_v5 // a tagged union: the kind names the one arm that is set.
 	frame := pairing.SignerFrame{
 		Kind: pairing.SignerFrameError,
-		Error: &pairing.ProtocolError{
-			Code:              pairing.ErrorControlOverload,
-			Message:           "the control lane is full",
-			AccountID:         control.AccountID,
-			AttemptID:         control.AttemptID,
-			SignerID:          s.signerID,
-			SessionGeneration: s.generation,
-		},
+		Error: pairing.NewStreamError(pairing.ErrorControlOverload, "the control lane is full",
+			control.AttemptID, ids.MessageID{}),
 	}
 
-	s.answer(ctx, frame)
+	s.answer(ctx, s.stamped(frame))
 }
 
 // logDroppedControl records a control announcement that did not decode,

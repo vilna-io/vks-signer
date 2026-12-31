@@ -32,12 +32,7 @@ func TestRefusalMemoryFailsOpenAtCapacity(t *testing.T) {
 	t.Cleanup(func() { log.Logger = previous })
 
 	memory := refusalMemory{}
-	refusal := pairing.SignerFrame{
-		Kind: pairing.SignerFrameError,
-		Error: pairing.NewControlRefusal(
-			pairing.ErrorIntentInvalid, "the intent did not decode", pairing.ControlCorrelation{},
-		),
-	}
+	refusal := invalidIntentAnswer(t)
 
 	// Distinct canonical bytes under one class: every control is a distinct
 	// entry, because the identity digest the memory key carries covers the
@@ -72,25 +67,58 @@ func TestRefusalMemoryFailsOpenAtCapacity(t *testing.T) {
 		"the ceiling said so more than once")
 }
 
-// The allow-list must stay exactly the allow-list. The code set is closed and
-// enumerated by pairing.ErrorCodes, so the predicate is pinned over the whole
-// vocabulary: a second code joining the remembered set is caught by name, and
-// so is the predicate loosening back into the deny-list shape it replaced
-// (which remembered every refusal but CONTROL_OVERLOAD).
-func TestExactlyTheAllowListedRefusalsAreRemembered(t *testing.T) {
+// The allow-list must stay exactly the allow-list: of every answer and every
+// stream error, only check_failed about an intent is remembered. The sets are
+// closed and enumerated, so the predicate is pinned over all of them: a second
+// answer joining the remembered set is caught by name, and so is the predicate
+// loosening into a deny-list.
+func TestOnlyAnInvalidIntentAnswerIsRemembered(t *testing.T) {
 	t.Parallel()
 
 	for _, code := range pairing.ErrorCodes() {
 		frame := pairing.SignerFrame{
-			Kind: pairing.SignerFrameError,
-			Error: &pairing.ProtocolError{
-				Code: code, Message: "the words do not matter here, the class does",
-			},
+			Kind:  pairing.SignerFrameError,
+			Error: &pairing.ProtocolError{Code: code, Message: "the words do not matter here, the class does"},
 		}
 
-		require.Equal(t, code == pairing.ErrorIntentInvalid, isRememberedRefusal(frame),
-			"code %s: remembered-set membership drifted from the allow-list", code)
+		require.False(t, isRememberedRefusal(frame), "stream code %s was remembered", code)
 	}
+
+	for _, kind := range pairing.AnswerSubjectKindValues() {
+		subject := pairing.AnswerSubject{Kind: kind}
+
+		for _, reason := range pairing.RefusalReasonValues() {
+			frame := answerFrameFor(subject, pairing.Refused(reason))
+			want := kind == pairing.AnswerSubjectKindIntent && reason == pairing.RefusalReasonCheckFailed
+
+			require.Equal(t, want, isRememberedRefusal(frame),
+				"refused %s about a %s: remembered-set membership drifted from the allow-list", reason, kind)
+		}
+
+		for _, reason := range pairing.NotYetReasonValues() {
+			require.False(t, isRememberedRefusal(answerFrameFor(subject, pairing.NotYet(reason))),
+				"not yet %s about a %s was remembered", reason, kind)
+		}
+	}
+}
+
+// answerFrameFor is an answer frame about subject, as the worker builds it.
+func answerFrameFor(subject pairing.AnswerSubject, verdict pairing.Verdict) pairing.SignerFrame {
+	return pairing.SignerFrame{
+		Kind:   pairing.SignerFrameAnswer,
+		Answer: &pairing.Answer{Subject: subject, Verdict: verdict, Stored: nil},
+	}
+}
+
+// invalidIntentAnswer is the one answer the memory keeps: check_failed about
+// an intent.
+func invalidIntentAnswer(t *testing.T) pairing.SignerFrame {
+	t.Helper()
+
+	subject, err := pairing.IntentSubject(ids.AccountID(uuid.New()), ids.IntentID(uuid.New()))
+	require.NoError(t, err)
+
+	return answerFrameFor(subject, pairing.Refused(pairing.RefusalReasonCheckFailed))
 }
 
 // The memory key is the lane key PLUS the identity digest. The lane key for an
@@ -114,12 +142,7 @@ func TestTheSameAttemptWithDifferentBytesIsNotAnsweredFromMemory(t *testing.T) {
 		"the premise held no more: one lane key for both, so the digest is doing no work")
 
 	memory := refusalMemory{}
-	refusal := pairing.SignerFrame{
-		Kind: pairing.SignerFrameError,
-		Error: pairing.NewControlRefusal(
-			pairing.ErrorIntentInvalid, "the intent did not decode", pairing.ControlCorrelation{},
-		),
-	}
+	refusal := invalidIntentAnswer(t)
 	memory.remember(first, refusal)
 
 	_, known := memory.remembered(first)
@@ -185,12 +208,7 @@ func TestAnAttemptLessControlIsKeyedOnItsOwnDigestAlone(t *testing.T) {
 		"an attempt-bearing control's memory key lost the digest beside the attempt id")
 
 	memory := refusalMemory{}
-	refusal := pairing.SignerFrame{
-		Kind: pairing.SignerFrameError,
-		Error: pairing.NewControlRefusal(
-			pairing.ErrorIntentInvalid, "the intent did not decode", pairing.ControlCorrelation{},
-		),
-	}
+	refusal := invalidIntentAnswer(t)
 	memory.remember(first, refusal)
 
 	_, known := memory.remembered(first)

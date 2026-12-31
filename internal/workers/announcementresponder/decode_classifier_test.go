@@ -1,4 +1,4 @@
-//nolint:testpackage // exercises the unexported intentDecodeClass and canonicalHashShape decode classifier.
+//nolint:testpackage // exercises the unexported intentDecodeClass decode classifier and the handlers it gates.
 package announcementresponder
 
 import (
@@ -22,22 +22,21 @@ import (
 // Neither relay responses nor logs may reflect those peer-controlled bytes.
 const hubChosenSubstring = "HOSTILE-INTENT-CHOSEN-BY-THE-HUB"
 
-// refusedFrameBound is the ceiling on the serialised refusal frame this
-// signer answers with and its session may RETAIN: the correlation axes are
-// fixed-width identifiers, the message one constant sentence, the code one
-// enum value. A Hub-chosen string travelling inside the frame would blow
-// past it -- the INTENT_INVALID refusal is the one code the session's
-// refusal memory files away for its whole life, 512 entries of it -- so the
-// bound is what stops a hostile announcement from renting this signer's
-// memory with its own megabytes.
+// refusedFrameBound is the ceiling on the serialised refusal this signer
+// answers with and its session may RETAIN: the subject is fixed-width
+// identifiers, the verdict one enum value. A Hub-chosen string travelling
+// inside it would blow past it -- a check_failed answer about an intent is
+// the one answer the session's refusal memory files away for its whole life,
+// 512 entries of it -- so the bound is what stops a hostile announcement from
+// renting this signer's memory with its own megabytes.
 const refusedFrameBound = 1024
 
-// Undecodable announcements receive terminal refusals with fixed text, never
-// parser messages quoting peer input. Unparseable bytes get an uncorrelated
-// refusal; a decoded but invalid intent retains bounded correlation.
+// An announced intent the gate refuses is never answered with anything the
+// peer wrote. Unparseable bytes name no subject and are dropped; a decoded but
+// invalid intent is refused check_failed about the subject it names.
 //
 // Nil ports ensure both entrypoints reject before reaching application services.
-func TestAnUndecodableAnnouncedIntentAnswersTerminalRefusal(t *testing.T) {
+func TestAnIntentTheGateRefusesIsDroppedOrRefusedAboutItsSubject(t *testing.T) {
 	t.Parallel()
 
 	// The factory's valid Sepolia transfer is the base the hostile shapes are
@@ -151,62 +150,40 @@ func TestAnUndecodableAnnouncedIntentAnswersTerminalRefusal(t *testing.T) {
 					frame, err := caller.react(t.Context(), worker, hostileAnnouncement)
 
 					require.NoError(t, err)
-					require.NotNil(t, frame)
-					require.Equal(t, pairing.SignerFrameError, frame.Kind)
-					require.Equal(t, pairing.ErrorIntentInvalid, frame.Error.Code)
-					require.NotContains(t, frame.Error.Message, hubChosenSubstring)
 
 					if hostileCase.intent == nil {
-						// Nothing was read out of the bytes, so the refusal
-						// names only what the FRAME declared: no account, no
-						// manifest hash, no epoch, no transaction id.
-						require.Zero(t, frame.Error.AccountID,
-							"a refusal about bytes that never parsed named an account")
-						require.Nil(t, frame.Error.AccountManifestHash,
-							"a refusal about bytes that never parsed named a manifest hash")
-						require.Nil(t, frame.Error.KeyEpoch,
-							"a refusal about bytes that never parsed claimed an epoch")
-						require.Empty(t, frame.Error.ControlResourceID,
-							"a refusal about bytes that never parsed named a transaction")
-						require.Equal(t, caller.attemptID, frame.Error.AttemptID)
+						// Nothing was read out of the bytes, so they name no
+						// subject to answer about: the frame is dropped.
+						require.Nil(t, frame, "bytes that never parsed were answered about a subject")
 
 						return
 					}
 
 					// The gate read the intent before rejecting it, so the
-					// refusal carries every axis the failure judged -- the
-					// manifest hash among them ONLY while it has the
-					// canonical shape. A malformed one is exactly what
-					// Validate refused, and echoing it would copy the
-					// rejected field, of whatever length the Hub chose, into
-					// an answer the session's refusal memory retains. The
-					// bounded identifiers stay either way.
-					epoch := hostileCase.intent.KeyEpoch
-					require.Equal(t, hostileCase.intent.AccountID, frame.Error.AccountID.UUID(),
-						"the correlated refusal named the wrong account")
-					require.NotNil(t, frame.Error.KeyEpoch, "the correlated refusal named no epoch")
-					require.Equal(t, epoch, *frame.Error.KeyEpoch)
-					require.Equal(t, hostileCase.intent.IntentID[:], frame.Error.ControlResourceID,
-						"the correlated refusal named no transaction")
-					require.Equal(t, caller.attemptID, frame.Error.AttemptID)
+					// refusal names the subject the frame and the intent
+					// together name: the intent for a decision request, the
+					// session for a signing attempt.
+					answer := frame.Answer
+					require.NotNil(t, answer)
+					require.Equal(t, pairing.Refused(pairing.RefusalReasonCheckFailed), answer.Verdict)
+					require.Equal(t, ids.AccountID(hostileCase.intent.AccountID), answer.Subject.AccountID,
+						"the refusal named the wrong account")
 
-					if canonicalHashShape(hostileCase.intent.AccountManifestHash) {
-						require.Equal(t, hostileCase.intent.AccountManifestHash,
-							string(frame.Error.AccountManifestHash),
-							"the correlated refusal named the wrong manifest hash")
+					if caller.attemptID.IsZero() {
+						require.Equal(t, pairing.AnswerSubjectKindIntent, answer.Subject.Kind)
+						require.Equal(t, ids.IntentID(hostileCase.intent.IntentID), answer.Subject.IntentID)
 					} else {
-						require.Nil(t, frame.Error.AccountManifestHash,
-							"the refusal echoed a manifest hash its own shape had refused")
+						require.Equal(t, pairing.AnswerSubjectKindAttempt, answer.Subject.Kind)
+						require.Equal(t, caller.attemptID, answer.Subject.AttemptID)
 					}
 
-					// The bound on what the session retains: this frame is
-					// exactly the value isRememberedRefusal files away for
-					// the session's whole life when the code is
-					// INTENT_INVALID, so its serialised self stays under a
-					// small constant whatever the Hub packed into the
-					// announcement -- and none of the Hub's own text rides
-					// anywhere in it.
-					rendered := fmt.Sprintf("%+v", *frame)
+					// The bound on what the session retains: a check_failed
+					// answer about an intent is the value isRememberedRefusal
+					// files away for the session's whole life, so its
+					// serialised self stays under a small constant whatever
+					// the Hub packed into the announcement -- and none of the
+					// Hub's own text rides anywhere in it.
+					rendered := fmt.Sprintf("%+v", *answer)
 					require.Less(t, len(rendered), refusedFrameBound,
 						"the retained refusal frame grew with the Hub's own bytes")
 					require.NotContains(t, rendered, hubChosenSubstring)

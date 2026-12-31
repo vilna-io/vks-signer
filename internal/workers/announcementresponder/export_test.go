@@ -8,7 +8,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
-	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 )
 
 // DedupeCapacity is dedupeCapacity, for the external test suite in this
@@ -21,10 +20,6 @@ import (
 // be reminted, so a ceiling quietly lowered under a real ceremony's own
 // envelope count is an account that dies mid-DKG.
 const DedupeCapacity = dedupeCapacity
-
-// ProtocolCodeForTest exposes the production resolver to external tests
-// without duplicating its classification table.
-func ProtocolCodeForTest(err error) pairing.ErrorCode { return protocolCode(err) }
 
 // LocalCertificateForTest is localCertificate, for the external tests of what
 // the certificate checks read from this signer's own storage.

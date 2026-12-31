@@ -85,16 +85,13 @@ func TestControlVaultInvitationRefusesOneIdentifierWithDifferentBytesAndRecordsI
 
 	frame := self.announce(t, sample.vaultControl())
 
-	refusal := requireRefusal(t, frame, pairing.ErrorStaleAttempt)
+	refusal := requireRefused(t, frame, pairing.RefusalReasonCheckFailed)
 	require.Equal(t, []audit.EventType{audit.EventTypeMismatchDetected}, self.evidence.recorded)
 
-	// A vault is the whole subject: the refusal names it as the local resource
-	// and claims nothing about an account, a manifest, an epoch or an attempt,
-	// because an invitation establishes none of them.
-	requireCorrelation(t, refusal, wireCorrelation{
-		accountID: uuid.Nil, manifestHash: "", keyEpoch: nil,
-		attemptID: ids.AttemptID{}, resourceID: sample.vaultID,
-	})
+	// The vault version the invitation carries is the whole subject.
+	subject, err := pairing.VaultVersionSubject(ids.VaultID(sample.vaultID), sample.vaultManifest.Hash())
+	require.NoError(t, err)
+	requireSubject(t, refusal, subject)
 }
 
 // A storage failure is not a conflict. Nothing goes on the wire, so the
@@ -186,8 +183,8 @@ func TestAccountManifestForForeignVaultIsRefusedBeforeDKG(t *testing.T) {
 	frame, err := self.worker.Announce(t.Context(), sample.accountManifestControl(attempt), nil)
 
 	require.NoError(t, err)
-	refusal := requireRefusal(t, frame, pairing.ErrorStaleAttempt)
-	require.Equal(t, attempt, refusal.AttemptID)
+	refusal := requireRefused(t, frame, pairing.RefusalReasonCheckFailed)
+	requireSubject(t, refusal, attemptSubjectOf(t, sample.accountID, attempt))
 
 	require.Empty(t, self.admissions.started, "an account manifest for a foreign vault reached admission")
 }
@@ -248,8 +245,8 @@ func TestAnAccountManifestNamingTheZeroVaultIsRefusedBeforeAdmission(t *testing.
 	// foothold rather than the code beside it.
 	requireNothingRecorded(t, self)
 
-	refusal := requireRefusal(t, frame, pairing.ErrorStaleAttempt)
-	require.Equal(t, attempt, refusal.AttemptID)
+	refusal := requireRefused(t, frame, pairing.RefusalReasonCheckFailed)
+	requireSubject(t, refusal, attemptSubjectOf(t, sample.accountID, attempt))
 }
 
 // The same frame with a reused attempt identifier, which is the class settled
@@ -283,8 +280,8 @@ func TestAReusedAttemptUnderAnUnknownVaultIsRefusedRatherThanKillingTheProcess(t
 
 	requireNothingRecorded(t, self)
 
-	refusal := requireRefusal(t, frame, pairing.ErrorStaleAttempt)
-	require.Equal(t, attempt, refusal.AttemptID)
+	refusal := requireRefused(t, frame, pairing.RefusalReasonCheckFailed)
+	requireSubject(t, refusal, attemptSubjectOf(t, sample.accountID, attempt))
 }
 
 // requireNothingRecorded is the whole of what "no state" means for a control
@@ -342,8 +339,8 @@ func TestAccountManifestPastItsWindowIsRefusedBeforeDKG(t *testing.T) {
 	frame, err := self.worker.Announce(t.Context(), sample.accountManifestControl(attempt), nil)
 
 	require.NoError(t, err)
-	refusal := requireRefusal(t, frame, pairing.ErrorAttemptExpired)
-	require.Equal(t, attempt, refusal.AttemptID)
+	refusal := requireRefused(t, frame, pairing.RefusalReasonAttemptFailed)
+	requireSubject(t, refusal, attemptSubjectOf(t, sample.accountID, attempt))
 
 	require.Empty(t, self.admissions.started, "an expired account manifest reached admission")
 }
@@ -555,7 +552,7 @@ func TestAFirstVersionOfAJoiningVaultIsRecordedWithoutAVault(t *testing.T) {
 	sample := newFixture(t)
 	self.vaults.err = errors.Join(errWrap(errorz.VaultImmutableMismatch), vault.ErrVaultJoining)
 
-	requireRefusal(t, self.announce(t, sample.vaultControl()), pairing.ErrorStaleAttempt)
+	requireRefused(t, self.announce(t, sample.vaultControl()), pairing.RefusalReasonCheckFailed)
 	require.Equal(t, []audit.EventType{audit.EventTypeMismatchDetected}, self.evidence.recorded)
 	require.Equal(t, []audit.Subject{audit.NoSubject()}, self.evidence.subjects)
 }

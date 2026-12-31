@@ -117,75 +117,51 @@ func (x SupportState) Number() protoreflect.EnumNumber {
 	return protoreflect.EnumNumber(x)
 }
 
-// ProtocolErrorCode is the peer-error action vocabulary. Readers keep codes they do not
+// ProtocolErrorCode names a failure of the stream itself, not of the work it carries: work a
+// node cannot or will not do is answered with SignerAnswer. Readers keep codes they do not
 // know.
 type ProtocolErrorCode int32
 
 const (
-	ProtocolErrorCode_PROTOCOL_ERROR_CODE_UNSPECIFIED          ProtocolErrorCode = 0
-	ProtocolErrorCode_PROTOCOL_ERROR_CODE_CONTROL_OVERLOAD     ProtocolErrorCode = 1
-	ProtocolErrorCode_PROTOCOL_ERROR_CODE_STALE_ATTEMPT        ProtocolErrorCode = 2
-	ProtocolErrorCode_PROTOCOL_ERROR_CODE_ATTEMPT_EXPIRED      ProtocolErrorCode = 3
-	ProtocolErrorCode_PROTOCOL_ERROR_CODE_ENVELOPE_REPLAY      ProtocolErrorCode = 4
-	ProtocolErrorCode_PROTOCOL_ERROR_CODE_INVALID_ENVELOPE     ProtocolErrorCode = 5
-	ProtocolErrorCode_PROTOCOL_ERROR_CODE_NATIVE_STATE_LOST    ProtocolErrorCode = 6
-	ProtocolErrorCode_PROTOCOL_ERROR_CODE_PUBLIC_KEY_MISMATCH  ProtocolErrorCode = 7
-	ProtocolErrorCode_PROTOCOL_ERROR_CODE_SESSION_PREEMPTED    ProtocolErrorCode = 8
-	ProtocolErrorCode_PROTOCOL_ERROR_CODE_UNSUPPORTED_PROTOCOL ProtocolErrorCode = 9
-	ProtocolErrorCode_PROTOCOL_ERROR_CODE_IDENTITY_MISMATCH    ProtocolErrorCode = 10
-	// The signer's own account state contradicts the control the hub sent: an
-	// AccountClosed for an account the signer holds active, or any control frame
-	// that would advance an account the signer already holds terminal. A repeated
-	// AccountClosed is not one of them: the announcement is idempotent by design,
-	// so an already terminal account answers it with silence, not this code.
-	// The same holds for a repeated or late CeremonyAbort, including one for an
-	// attempt the signer has already finished and reported: it is idempotent by
-	// the same design, and answered with silence, not this code.
-	ProtocolErrorCode_PROTOCOL_ERROR_CODE_ACCOUNT_STATE_INVALID ProtocolErrorCode = 11
-	// The signer refuses an announced intent whose payload the account's chain
-	// family rejects as invalid. The refusal is terminal: the attempt is closed
-	// for that intent, and its redelivery produces no further signing work.
-	ProtocolErrorCode_PROTOCOL_ERROR_CODE_INTENT_INVALID ProtocolErrorCode = 12
-	// The receiver does not know the frame it was sent, such as a payload case added by a
-	// newer peer, which decodes as an empty payload, or the frame is a case the receiver no
-	// longer accepts, such as a deprecated one. Sent only after the hello exchange completes;
-	// before that, such a frame ends the attempt.
-	ProtocolErrorCode_PROTOCOL_ERROR_CODE_UNSUPPORTED_MESSAGE ProtocolErrorCode = 13
+	ProtocolErrorCode_PROTOCOL_ERROR_CODE_UNSPECIFIED ProtocolErrorCode = 0
+	// The receiver cannot take more frames of this kind now; the sender slows down.
+	ProtocolErrorCode_PROTOCOL_ERROR_CODE_CONTROL_OVERLOAD ProtocolErrorCode = 1
+	// A relay envelope whose message id the receiver already accepted.
+	ProtocolErrorCode_PROTOCOL_ERROR_CODE_ENVELOPE_REPLAY ProtocolErrorCode = 2
+	// A relay envelope that does not decode, verify or match its projections.
+	ProtocolErrorCode_PROTOCOL_ERROR_CODE_INVALID_ENVELOPE ProtocolErrorCode = 3
+	// A hello whose session generation is not above the one the hub holds.
+	ProtocolErrorCode_PROTOCOL_ERROR_CODE_SESSION_PREEMPTED ProtocolErrorCode = 4
+	// A hello of a protocol number the receiver does not speak.
+	ProtocolErrorCode_PROTOCOL_ERROR_CODE_UNSUPPORTED_PROTOCOL ProtocolErrorCode = 5
+	// A hello whose identities do not match the receiver's pairing.
+	ProtocolErrorCode_PROTOCOL_ERROR_CODE_IDENTITY_MISMATCH ProtocolErrorCode = 6
+	// A frame whose case the receiver does not know, or does not accept in this direction.
+	// Sent only after the hello exchange completes.
+	ProtocolErrorCode_PROTOCOL_ERROR_CODE_UNSUPPORTED_MESSAGE ProtocolErrorCode = 7
 )
 
 // Enum value maps for ProtocolErrorCode.
 var (
 	ProtocolErrorCode_name = map[int32]string{
-		0:  "PROTOCOL_ERROR_CODE_UNSPECIFIED",
-		1:  "PROTOCOL_ERROR_CODE_CONTROL_OVERLOAD",
-		2:  "PROTOCOL_ERROR_CODE_STALE_ATTEMPT",
-		3:  "PROTOCOL_ERROR_CODE_ATTEMPT_EXPIRED",
-		4:  "PROTOCOL_ERROR_CODE_ENVELOPE_REPLAY",
-		5:  "PROTOCOL_ERROR_CODE_INVALID_ENVELOPE",
-		6:  "PROTOCOL_ERROR_CODE_NATIVE_STATE_LOST",
-		7:  "PROTOCOL_ERROR_CODE_PUBLIC_KEY_MISMATCH",
-		8:  "PROTOCOL_ERROR_CODE_SESSION_PREEMPTED",
-		9:  "PROTOCOL_ERROR_CODE_UNSUPPORTED_PROTOCOL",
-		10: "PROTOCOL_ERROR_CODE_IDENTITY_MISMATCH",
-		11: "PROTOCOL_ERROR_CODE_ACCOUNT_STATE_INVALID",
-		12: "PROTOCOL_ERROR_CODE_INTENT_INVALID",
-		13: "PROTOCOL_ERROR_CODE_UNSUPPORTED_MESSAGE",
+		0: "PROTOCOL_ERROR_CODE_UNSPECIFIED",
+		1: "PROTOCOL_ERROR_CODE_CONTROL_OVERLOAD",
+		2: "PROTOCOL_ERROR_CODE_ENVELOPE_REPLAY",
+		3: "PROTOCOL_ERROR_CODE_INVALID_ENVELOPE",
+		4: "PROTOCOL_ERROR_CODE_SESSION_PREEMPTED",
+		5: "PROTOCOL_ERROR_CODE_UNSUPPORTED_PROTOCOL",
+		6: "PROTOCOL_ERROR_CODE_IDENTITY_MISMATCH",
+		7: "PROTOCOL_ERROR_CODE_UNSUPPORTED_MESSAGE",
 	}
 	ProtocolErrorCode_value = map[string]int32{
-		"PROTOCOL_ERROR_CODE_UNSPECIFIED":           0,
-		"PROTOCOL_ERROR_CODE_CONTROL_OVERLOAD":      1,
-		"PROTOCOL_ERROR_CODE_STALE_ATTEMPT":         2,
-		"PROTOCOL_ERROR_CODE_ATTEMPT_EXPIRED":       3,
-		"PROTOCOL_ERROR_CODE_ENVELOPE_REPLAY":       4,
-		"PROTOCOL_ERROR_CODE_INVALID_ENVELOPE":      5,
-		"PROTOCOL_ERROR_CODE_NATIVE_STATE_LOST":     6,
-		"PROTOCOL_ERROR_CODE_PUBLIC_KEY_MISMATCH":   7,
-		"PROTOCOL_ERROR_CODE_SESSION_PREEMPTED":     8,
-		"PROTOCOL_ERROR_CODE_UNSUPPORTED_PROTOCOL":  9,
-		"PROTOCOL_ERROR_CODE_IDENTITY_MISMATCH":     10,
-		"PROTOCOL_ERROR_CODE_ACCOUNT_STATE_INVALID": 11,
-		"PROTOCOL_ERROR_CODE_INTENT_INVALID":        12,
-		"PROTOCOL_ERROR_CODE_UNSUPPORTED_MESSAGE":   13,
+		"PROTOCOL_ERROR_CODE_UNSPECIFIED":          0,
+		"PROTOCOL_ERROR_CODE_CONTROL_OVERLOAD":     1,
+		"PROTOCOL_ERROR_CODE_ENVELOPE_REPLAY":      2,
+		"PROTOCOL_ERROR_CODE_INVALID_ENVELOPE":     3,
+		"PROTOCOL_ERROR_CODE_SESSION_PREEMPTED":    4,
+		"PROTOCOL_ERROR_CODE_UNSUPPORTED_PROTOCOL": 5,
+		"PROTOCOL_ERROR_CODE_IDENTITY_MISMATCH":    6,
+		"PROTOCOL_ERROR_CODE_UNSUPPORTED_MESSAGE":  7,
 	}
 )
 
@@ -211,16 +187,16 @@ func (x ProtocolErrorCode) Number() protoreflect.EnumNumber {
 	return protoreflect.EnumNumber(x)
 }
 
-// SignerBackendDescriptor is one of the signer's self-reported MPC backends. It is
-// diagnostic and unsigned: the Hub uses the signer's full reported set to check that every
-// vault participant supports the account's address format before minting a DKG attempt; the
-// binding check is the signed DKG attestation against the manifest at convergence.
+// SignerBackendDescriptor is one signing suite the node's build implements, with a
+// description of the build. Unsigned and outside every hash. The hub uses `suite` to
+// decide whether every participant of a vault can hold an account whose address format
+// needs that suite; `backend` and `version` are informational text for the operator and
+// decide nothing.
 type SignerBackendDescriptor struct {
 	state                  protoimpl.MessageState `protogen:"opaque.v1"`
 	xxx_hidden_Suite       *string                `protobuf:"bytes,1,opt,name=suite"`
-	xxx_hidden_Curve       *string                `protobuf:"bytes,2,opt,name=curve"`
-	xxx_hidden_Backend     *string                `protobuf:"bytes,3,opt,name=backend"`
-	xxx_hidden_Version     *string                `protobuf:"bytes,4,opt,name=version"`
+	xxx_hidden_Backend     *string                `protobuf:"bytes,2,opt,name=backend"`
+	xxx_hidden_Version     *string                `protobuf:"bytes,3,opt,name=version"`
 	XXX_raceDetectHookData protoimpl.RaceDetectHookData
 	XXX_presence           [1]uint32
 	unknownFields          protoimpl.UnknownFields
@@ -262,16 +238,6 @@ func (x *SignerBackendDescriptor) GetSuite() string {
 	return ""
 }
 
-func (x *SignerBackendDescriptor) GetCurve() string {
-	if x != nil {
-		if x.xxx_hidden_Curve != nil {
-			return *x.xxx_hidden_Curve
-		}
-		return ""
-	}
-	return ""
-}
-
 func (x *SignerBackendDescriptor) GetBackend() string {
 	if x != nil {
 		if x.xxx_hidden_Backend != nil {
@@ -294,22 +260,17 @@ func (x *SignerBackendDescriptor) GetVersion() string {
 
 func (x *SignerBackendDescriptor) SetSuite(v string) {
 	x.xxx_hidden_Suite = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 4)
-}
-
-func (x *SignerBackendDescriptor) SetCurve(v string) {
-	x.xxx_hidden_Curve = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 4)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 3)
 }
 
 func (x *SignerBackendDescriptor) SetBackend(v string) {
 	x.xxx_hidden_Backend = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 4)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 3)
 }
 
 func (x *SignerBackendDescriptor) SetVersion(v string) {
 	x.xxx_hidden_Version = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 4)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 3)
 }
 
 func (x *SignerBackendDescriptor) HasSuite() bool {
@@ -319,25 +280,18 @@ func (x *SignerBackendDescriptor) HasSuite() bool {
 	return protoimpl.X.Present(&(x.XXX_presence[0]), 0)
 }
 
-func (x *SignerBackendDescriptor) HasCurve() bool {
+func (x *SignerBackendDescriptor) HasBackend() bool {
 	if x == nil {
 		return false
 	}
 	return protoimpl.X.Present(&(x.XXX_presence[0]), 1)
 }
 
-func (x *SignerBackendDescriptor) HasBackend() bool {
-	if x == nil {
-		return false
-	}
-	return protoimpl.X.Present(&(x.XXX_presence[0]), 2)
-}
-
 func (x *SignerBackendDescriptor) HasVersion() bool {
 	if x == nil {
 		return false
 	}
-	return protoimpl.X.Present(&(x.XXX_presence[0]), 3)
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 2)
 }
 
 func (x *SignerBackendDescriptor) ClearSuite() {
@@ -345,27 +299,24 @@ func (x *SignerBackendDescriptor) ClearSuite() {
 	x.xxx_hidden_Suite = nil
 }
 
-func (x *SignerBackendDescriptor) ClearCurve() {
-	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 1)
-	x.xxx_hidden_Curve = nil
-}
-
 func (x *SignerBackendDescriptor) ClearBackend() {
-	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 2)
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 1)
 	x.xxx_hidden_Backend = nil
 }
 
 func (x *SignerBackendDescriptor) ClearVersion() {
-	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 3)
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 2)
 	x.xxx_hidden_Version = nil
 }
 
 type SignerBackendDescriptor_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	Suite   *string
-	Curve   *string
+	// A protocol.Suite of vks-core, for example cb-mpc/ecdsa-mp-ac/v1.
+	Suite *string
+	// The signing library's name, for example cb-mpc. Informational.
 	Backend *string
+	// The build's own description of the library version. Informational; never compared.
 	Version *string
 }
 
@@ -374,41 +325,39 @@ func (b0 SignerBackendDescriptor_builder) Build() *SignerBackendDescriptor {
 	b, x := &b0, m0
 	_, _ = b, x
 	if b.Suite != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 4)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 3)
 		x.xxx_hidden_Suite = b.Suite
 	}
-	if b.Curve != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 4)
-		x.xxx_hidden_Curve = b.Curve
-	}
 	if b.Backend != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 4)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 3)
 		x.xxx_hidden_Backend = b.Backend
 	}
 	if b.Version != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 4)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 3)
 		x.xxx_hidden_Version = b.Version
 	}
 	return m0
 }
 
-// SignerHello carries the exact fields used to reconstruct and verify the signed
-// canonical core SignerHelloBody. Protocol version is the numeric signer protocol version,
-// not the canonical-layout version of that body. The schema does not pin it: the receiver
-// decides which protocol versions it supports and answers an unsupported one itself.
+// SignerHello carries the fields from which the receiver rebuilds and verifies the signed
+// canonical core SignerHelloBody (signer_id, hub_id, hub_nonce, session_generation,
+// sent_at_unix_ms, protocol_version, release_version, capabilities). name and
+// backend_descriptors are outside the signed body: the authenticated session identifies
+// their sender, and they authorize nothing. The schema does not pin protocol_version; a
+// receiver that does not speak it answers PROTOCOL_ERROR_CODE_UNSUPPORTED_PROTOCOL.
 type SignerHello struct {
 	state                         protoimpl.MessageState      `protogen:"opaque.v1"`
 	xxx_hidden_SignerId           []byte                      `protobuf:"bytes,1,opt,name=signer_id,json=signerId"`
-	xxx_hidden_HubNonce           []byte                      `protobuf:"bytes,3,opt,name=hub_nonce,json=hubNonce"`
-	xxx_hidden_SessionGeneration  uint64                      `protobuf:"varint,4,opt,name=session_generation,json=sessionGeneration"`
-	xxx_hidden_SentAtUnixMs       int64                       `protobuf:"varint,5,opt,name=sent_at_unix_ms,json=sentAtUnixMs"`
-	xxx_hidden_IdentitySignature  []byte                      `protobuf:"bytes,6,opt,name=identity_signature,json=identitySignature"`
-	xxx_hidden_ProtocolVersion    uint64                      `protobuf:"varint,8,opt,name=protocol_version,json=protocolVersion"`
-	xxx_hidden_HubId              []byte                      `protobuf:"bytes,9,opt,name=hub_id,json=hubId"`
-	xxx_hidden_Name               *string                     `protobuf:"bytes,11,opt,name=name"`
-	xxx_hidden_BackendDescriptors *[]*SignerBackendDescriptor `protobuf:"bytes,12,rep,name=backend_descriptors,json=backendDescriptors"`
-	xxx_hidden_ReleaseVersion     *string                     `protobuf:"bytes,13,opt,name=release_version,json=releaseVersion"`
-	xxx_hidden_Capabilities       []string                    `protobuf:"bytes,14,rep,name=capabilities"`
+	xxx_hidden_HubNonce           []byte                      `protobuf:"bytes,2,opt,name=hub_nonce,json=hubNonce"`
+	xxx_hidden_SessionGeneration  uint64                      `protobuf:"varint,3,opt,name=session_generation,json=sessionGeneration"`
+	xxx_hidden_SentAtUnixMs       int64                       `protobuf:"varint,4,opt,name=sent_at_unix_ms,json=sentAtUnixMs"`
+	xxx_hidden_IdentitySignature  []byte                      `protobuf:"bytes,5,opt,name=identity_signature,json=identitySignature"`
+	xxx_hidden_ProtocolVersion    uint64                      `protobuf:"varint,6,opt,name=protocol_version,json=protocolVersion"`
+	xxx_hidden_HubId              []byte                      `protobuf:"bytes,7,opt,name=hub_id,json=hubId"`
+	xxx_hidden_Name               *string                     `protobuf:"bytes,8,opt,name=name"`
+	xxx_hidden_BackendDescriptors *[]*SignerBackendDescriptor `protobuf:"bytes,9,rep,name=backend_descriptors,json=backendDescriptors"`
+	xxx_hidden_ReleaseVersion     *string                     `protobuf:"bytes,10,opt,name=release_version,json=releaseVersion"`
+	xxx_hidden_Capabilities       []string                    `protobuf:"bytes,11,rep,name=capabilities"`
 	XXX_raceDetectHookData        protoimpl.RaceDetectHookData
 	XXX_presence                  [1]uint32
 	unknownFields                 protoimpl.UnknownFields
@@ -708,21 +657,19 @@ type SignerHello_builder struct {
 	IdentitySignature []byte
 	ProtocolVersion   *uint64
 	HubId             []byte
-	// Self-declared display name, outside the signed body like
-	// backend_descriptors: the session itself authenticates the sender.
+	// Display name the node's administrator set. At most 256 bytes; the hub applies its own
+	// name rules and answers a name it does not keep with SIGNER_NAME_STATUS_CONFLICT or an
+	// empty signer_name, never by refusing the session.
 	Name *string
-	// Every self-reported MPC backend the signer supports, unsigned and diagnostic like the
-	// single backend_descriptor it replaces (field 10, reserved): the Hub records the most
-	// recent array it heard per signer and uses it to check that every vault participant
-	// announced the account's address format before minting a DKG attempt.
+	// Every suite the build implements, at most eight. Each hello replaces the previous set.
 	BackendDescriptors []*SignerBackendDescriptor
-	// The signer's release as MAJOR.MINOR.PATCH, without a v prefix or suffix.
+	// The node's release as MAJOR.MINOR.PATCH, without a v prefix or suffix.
 	ReleaseVersion *string
-	// Optional behaviours the signer build implements, such as relay.support.v1. The list is
-	// signed in the order sent, which must be strictly ascending by byte order. The schema
-	// checks only uniqueness; the receiver refuses a list that is not ascending. A reader
-	// keeps well-formed names it does not know. Neither the release nor the capabilities
-	// authorize anything: they only describe the build for compatibility decisions.
+	// Optional behaviours the build implements. The names this contract defines are the
+	// network families, family.<family>.v1. The list is signed in the order sent, which must
+	// be strictly ascending by byte order; the schema checks uniqueness and the receiver
+	// refuses a list that is not ascending. A reader keeps well-formed names it does not
+	// know. A capability is an advertisement, never an authorization.
 	Capabilities []string
 }
 
@@ -1881,25 +1828,20 @@ func (b0 Heartbeat_builder) Build() *Heartbeat {
 	return m0
 }
 
-// ProtocolError carries every correlation value known at the failure site. Empty byte
-// fields mean that axis is not known. Explicit scalar presence distinguishes an unknown
-// key epoch from the valid initial epoch zero and an unknown session from generation zero.
+// ProtocolError reports a failure of the stream. Empty byte fields mean the axis is not
+// known; explicit presence tells an unknown session generation from generation zero. A
+// receiver never answers a ProtocolError with a ProtocolError.
 type ProtocolError struct {
-	state                          protoimpl.MessageState `protogen:"opaque.v1"`
-	xxx_hidden_Code                ProtocolErrorCode      `protobuf:"varint,1,opt,name=code,enum=vks.relay.v1.ProtocolErrorCode"`
-	xxx_hidden_Message             *string                `protobuf:"bytes,2,opt,name=message"`
-	xxx_hidden_ControlResourceId   []byte                 `protobuf:"bytes,4,opt,name=control_resource_id,json=controlResourceId"`
-	xxx_hidden_AccountId           []byte                 `protobuf:"bytes,5,opt,name=account_id,json=accountId"`
-	xxx_hidden_AccountManifestHash []byte                 `protobuf:"bytes,6,opt,name=account_manifest_hash,json=accountManifestHash"`
-	xxx_hidden_KeyEpoch            uint64                 `protobuf:"varint,7,opt,name=key_epoch,json=keyEpoch"`
-	xxx_hidden_AttemptId           []byte                 `protobuf:"bytes,8,opt,name=attempt_id,json=attemptId"`
-	xxx_hidden_MessageId           []byte                 `protobuf:"bytes,9,opt,name=message_id,json=messageId"`
-	xxx_hidden_SignerId            []byte                 `protobuf:"bytes,10,opt,name=signer_id,json=signerId"`
-	xxx_hidden_SessionGeneration   uint64                 `protobuf:"varint,11,opt,name=session_generation,json=sessionGeneration"`
-	XXX_raceDetectHookData         protoimpl.RaceDetectHookData
-	XXX_presence                   [1]uint32
-	unknownFields                  protoimpl.UnknownFields
-	sizeCache                      protoimpl.SizeCache
+	state                        protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Code              ProtocolErrorCode      `protobuf:"varint,1,opt,name=code,enum=vks.relay.v1.ProtocolErrorCode"`
+	xxx_hidden_Message           *string                `protobuf:"bytes,2,opt,name=message"`
+	xxx_hidden_AttemptId         []byte                 `protobuf:"bytes,3,opt,name=attempt_id,json=attemptId"`
+	xxx_hidden_MessageId         []byte                 `protobuf:"bytes,4,opt,name=message_id,json=messageId"`
+	xxx_hidden_SessionGeneration uint64                 `protobuf:"varint,5,opt,name=session_generation,json=sessionGeneration"`
+	XXX_raceDetectHookData       protoimpl.RaceDetectHookData
+	XXX_presence                 [1]uint32
+	unknownFields                protoimpl.UnknownFields
+	sizeCache                    protoimpl.SizeCache
 }
 
 func (x *ProtocolError) Reset() {
@@ -1946,34 +1888,6 @@ func (x *ProtocolError) GetMessage() string {
 	return ""
 }
 
-func (x *ProtocolError) GetControlResourceId() []byte {
-	if x != nil {
-		return x.xxx_hidden_ControlResourceId
-	}
-	return nil
-}
-
-func (x *ProtocolError) GetAccountId() []byte {
-	if x != nil {
-		return x.xxx_hidden_AccountId
-	}
-	return nil
-}
-
-func (x *ProtocolError) GetAccountManifestHash() []byte {
-	if x != nil {
-		return x.xxx_hidden_AccountManifestHash
-	}
-	return nil
-}
-
-func (x *ProtocolError) GetKeyEpoch() uint64 {
-	if x != nil {
-		return x.xxx_hidden_KeyEpoch
-	}
-	return 0
-}
-
 func (x *ProtocolError) GetAttemptId() []byte {
 	if x != nil {
 		return x.xxx_hidden_AttemptId
@@ -1988,13 +1902,6 @@ func (x *ProtocolError) GetMessageId() []byte {
 	return nil
 }
 
-func (x *ProtocolError) GetSignerId() []byte {
-	if x != nil {
-		return x.xxx_hidden_SignerId
-	}
-	return nil
-}
-
 func (x *ProtocolError) GetSessionGeneration() uint64 {
 	if x != nil {
 		return x.xxx_hidden_SessionGeneration
@@ -2004,41 +1911,12 @@ func (x *ProtocolError) GetSessionGeneration() uint64 {
 
 func (x *ProtocolError) SetCode(v ProtocolErrorCode) {
 	x.xxx_hidden_Code = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 10)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 5)
 }
 
 func (x *ProtocolError) SetMessage(v string) {
 	x.xxx_hidden_Message = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 10)
-}
-
-func (x *ProtocolError) SetControlResourceId(v []byte) {
-	if v == nil {
-		v = []byte{}
-	}
-	x.xxx_hidden_ControlResourceId = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 10)
-}
-
-func (x *ProtocolError) SetAccountId(v []byte) {
-	if v == nil {
-		v = []byte{}
-	}
-	x.xxx_hidden_AccountId = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 10)
-}
-
-func (x *ProtocolError) SetAccountManifestHash(v []byte) {
-	if v == nil {
-		v = []byte{}
-	}
-	x.xxx_hidden_AccountManifestHash = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 10)
-}
-
-func (x *ProtocolError) SetKeyEpoch(v uint64) {
-	x.xxx_hidden_KeyEpoch = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 5, 10)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 5)
 }
 
 func (x *ProtocolError) SetAttemptId(v []byte) {
@@ -2046,7 +1924,7 @@ func (x *ProtocolError) SetAttemptId(v []byte) {
 		v = []byte{}
 	}
 	x.xxx_hidden_AttemptId = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 6, 10)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 5)
 }
 
 func (x *ProtocolError) SetMessageId(v []byte) {
@@ -2054,20 +1932,12 @@ func (x *ProtocolError) SetMessageId(v []byte) {
 		v = []byte{}
 	}
 	x.xxx_hidden_MessageId = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 7, 10)
-}
-
-func (x *ProtocolError) SetSignerId(v []byte) {
-	if v == nil {
-		v = []byte{}
-	}
-	x.xxx_hidden_SignerId = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 8, 10)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 5)
 }
 
 func (x *ProtocolError) SetSessionGeneration(v uint64) {
 	x.xxx_hidden_SessionGeneration = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 9, 10)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 5)
 }
 
 func (x *ProtocolError) HasCode() bool {
@@ -2084,60 +1954,25 @@ func (x *ProtocolError) HasMessage() bool {
 	return protoimpl.X.Present(&(x.XXX_presence[0]), 1)
 }
 
-func (x *ProtocolError) HasControlResourceId() bool {
+func (x *ProtocolError) HasAttemptId() bool {
 	if x == nil {
 		return false
 	}
 	return protoimpl.X.Present(&(x.XXX_presence[0]), 2)
 }
 
-func (x *ProtocolError) HasAccountId() bool {
+func (x *ProtocolError) HasMessageId() bool {
 	if x == nil {
 		return false
 	}
 	return protoimpl.X.Present(&(x.XXX_presence[0]), 3)
 }
 
-func (x *ProtocolError) HasAccountManifestHash() bool {
-	if x == nil {
-		return false
-	}
-	return protoimpl.X.Present(&(x.XXX_presence[0]), 4)
-}
-
-func (x *ProtocolError) HasKeyEpoch() bool {
-	if x == nil {
-		return false
-	}
-	return protoimpl.X.Present(&(x.XXX_presence[0]), 5)
-}
-
-func (x *ProtocolError) HasAttemptId() bool {
-	if x == nil {
-		return false
-	}
-	return protoimpl.X.Present(&(x.XXX_presence[0]), 6)
-}
-
-func (x *ProtocolError) HasMessageId() bool {
-	if x == nil {
-		return false
-	}
-	return protoimpl.X.Present(&(x.XXX_presence[0]), 7)
-}
-
-func (x *ProtocolError) HasSignerId() bool {
-	if x == nil {
-		return false
-	}
-	return protoimpl.X.Present(&(x.XXX_presence[0]), 8)
-}
-
 func (x *ProtocolError) HasSessionGeneration() bool {
 	if x == nil {
 		return false
 	}
-	return protoimpl.X.Present(&(x.XXX_presence[0]), 9)
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 4)
 }
 
 func (x *ProtocolError) ClearCode() {
@@ -2150,59 +1985,30 @@ func (x *ProtocolError) ClearMessage() {
 	x.xxx_hidden_Message = nil
 }
 
-func (x *ProtocolError) ClearControlResourceId() {
-	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 2)
-	x.xxx_hidden_ControlResourceId = nil
-}
-
-func (x *ProtocolError) ClearAccountId() {
-	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 3)
-	x.xxx_hidden_AccountId = nil
-}
-
-func (x *ProtocolError) ClearAccountManifestHash() {
-	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 4)
-	x.xxx_hidden_AccountManifestHash = nil
-}
-
-func (x *ProtocolError) ClearKeyEpoch() {
-	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 5)
-	x.xxx_hidden_KeyEpoch = 0
-}
-
 func (x *ProtocolError) ClearAttemptId() {
-	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 6)
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 2)
 	x.xxx_hidden_AttemptId = nil
 }
 
 func (x *ProtocolError) ClearMessageId() {
-	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 7)
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 3)
 	x.xxx_hidden_MessageId = nil
 }
 
-func (x *ProtocolError) ClearSignerId() {
-	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 8)
-	x.xxx_hidden_SignerId = nil
-}
-
 func (x *ProtocolError) ClearSessionGeneration() {
-	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 9)
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 4)
 	x.xxx_hidden_SessionGeneration = 0
 }
 
 type ProtocolError_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	Code                *ProtocolErrorCode
-	Message             *string
-	ControlResourceId   []byte
-	AccountId           []byte
-	AccountManifestHash []byte
-	KeyEpoch            *uint64
-	AttemptId           []byte
-	MessageId           []byte
-	SignerId            []byte
-	SessionGeneration   *uint64
+	Code *ProtocolErrorCode
+	// Human-readable text for logs. Never shown as a reason and never parsed.
+	Message           *string
+	AttemptId         []byte
+	MessageId         []byte
+	SessionGeneration *uint64
 }
 
 func (b0 ProtocolError_builder) Build() *ProtocolError {
@@ -2210,43 +2016,23 @@ func (b0 ProtocolError_builder) Build() *ProtocolError {
 	b, x := &b0, m0
 	_, _ = b, x
 	if b.Code != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 10)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 5)
 		x.xxx_hidden_Code = *b.Code
 	}
 	if b.Message != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 10)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 5)
 		x.xxx_hidden_Message = b.Message
 	}
-	if b.ControlResourceId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 10)
-		x.xxx_hidden_ControlResourceId = b.ControlResourceId
-	}
-	if b.AccountId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 10)
-		x.xxx_hidden_AccountId = b.AccountId
-	}
-	if b.AccountManifestHash != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 10)
-		x.xxx_hidden_AccountManifestHash = b.AccountManifestHash
-	}
-	if b.KeyEpoch != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 5, 10)
-		x.xxx_hidden_KeyEpoch = *b.KeyEpoch
-	}
 	if b.AttemptId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 6, 10)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 5)
 		x.xxx_hidden_AttemptId = b.AttemptId
 	}
 	if b.MessageId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 7, 10)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 5)
 		x.xxx_hidden_MessageId = b.MessageId
 	}
-	if b.SignerId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 8, 10)
-		x.xxx_hidden_SignerId = b.SignerId
-	}
 	if b.SessionGeneration != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 9, 10)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 5)
 		x.xxx_hidden_SessionGeneration = *b.SessionGeneration
 	}
 	return m0
@@ -2256,31 +2042,31 @@ var File_vks_relay_v1_session_proto protoreflect.FileDescriptor
 
 const file_vks_relay_v1_session_proto_rawDesc = "" +
 	"\n" +
-	"\x1avks/relay/v1/session.proto\x12\fvks.relay.v1\x1a\x1bbuf/validate/validate.proto\"{\n" +
-	"\x17SignerBackendDescriptor\x12\x14\n" +
-	"\x05suite\x18\x01 \x01(\tR\x05suite\x12\x14\n" +
-	"\x05curve\x18\x02 \x01(\tR\x05curve\x12\x18\n" +
-	"\abackend\x18\x03 \x01(\tR\abackend\x12\x18\n" +
-	"\aversion\x18\x04 \x01(\tR\aversionX\x02\"\xbd\x05\n" +
+	"\x1avks/relay/v1/session.proto\x12\fvks.relay.v1\x1a\x1bbuf/validate/validate.proto\"\xb2\x01\n" +
+	"\x17SignerBackendDescriptor\x12N\n" +
+	"\x05suite\x18\x01 \x01(\tB8\xbaH5\xc8\x01\x01r0(@2,^[a-z0-9][a-z0-9.-]*(/[a-z0-9][a-z0-9.-]*)+$R\x05suite\x12!\n" +
+	"\abackend\x18\x02 \x01(\tB\a\xbaH\x04r\x02(@R\abackend\x12\"\n" +
+	"\aversion\x18\x03 \x01(\tB\b\xbaH\x05r\x03(\x80\x02R\aversionX\x02\"\xb7\x05\n" +
 	"\vSignerHello\x12'\n" +
 	"\tsigner_id\x18\x01 \x01(\fB\n" +
 	"\xbaH\a\xc8\x01\x01z\x02h\x10R\bsignerId\x12'\n" +
-	"\thub_nonce\x18\x03 \x01(\fB\n" +
+	"\thub_nonce\x18\x02 \x01(\fB\n" +
 	"\xbaH\a\xc8\x01\x01z\x02h R\bhubNonce\x12>\n" +
-	"\x12session_generation\x18\x04 \x01(\x04B\x0f\xbaH\f2\n" +
+	"\x12session_generation\x18\x03 \x01(\x04B\x0f\xbaH\f2\n" +
 	"\x18\xff\xff\xff\xff\xff\xff\xff\xff\x7fR\x11sessionGeneration\x12%\n" +
-	"\x0fsent_at_unix_ms\x18\x05 \x01(\x03R\fsentAtUnixMs\x129\n" +
-	"\x12identity_signature\x18\x06 \x01(\fB\n" +
+	"\x0fsent_at_unix_ms\x18\x04 \x01(\x03R\fsentAtUnixMs\x129\n" +
+	"\x12identity_signature\x18\x05 \x01(\fB\n" +
 	"\xbaH\a\xc8\x01\x01z\x02h@R\x11identitySignature\x125\n" +
-	"\x10protocol_version\x18\b \x01(\x04B\n" +
+	"\x10protocol_version\x18\x06 \x01(\x04B\n" +
 	"\xbaH\a\xc8\x01\x012\x02 \x00R\x0fprotocolVersion\x12!\n" +
-	"\x06hub_id\x18\t \x01(\fB\n" +
-	"\xbaH\a\xc8\x01\x01z\x02h\x10R\x05hubId\x12\x12\n" +
-	"\x04name\x18\v \x01(\tR\x04name\x12`\n" +
-	"\x13backend_descriptors\x18\f \x03(\v2%.vks.relay.v1.SignerBackendDescriptorB\b\xbaH\x05\x92\x01\x02\b\x01R\x12backendDescriptors\x12r\n" +
-	"\x0frelease_version\x18\r \x01(\tBI\xbaHF\xc8\x01\x01rA2?^(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})$R\x0ereleaseVersion\x12b\n" +
-	"\fcapabilities\x18\x0e \x03(\tB>\xbaH;\x92\x018\x10@\x18\x01\"2r0(@2,^[a-z][a-z0-9]*(\\.[a-z0-9]+)+\\.v[1-9][0-9]*$R\fcapabilitiesJ\x04\b\x02\x10\x03J\x04\b\a\x10\bJ\x04\b\n" +
-	"\x10\vX\x02\"\xff\x04\n" +
+	"\x06hub_id\x18\a \x01(\fB\n" +
+	"\xbaH\a\xc8\x01\x01z\x02h\x10R\x05hubId\x12\x1c\n" +
+	"\x04name\x18\b \x01(\tB\b\xbaH\x05r\x03(\x80\x02R\x04name\x12b\n" +
+	"\x13backend_descriptors\x18\t \x03(\v2%.vks.relay.v1.SignerBackendDescriptorB\n" +
+	"\xbaH\a\x92\x01\x04\b\x01\x10\bR\x12backendDescriptors\x12r\n" +
+	"\x0frelease_version\x18\n" +
+	" \x01(\tBI\xbaHF\xc8\x01\x01rA2?^(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})$R\x0ereleaseVersion\x12b\n" +
+	"\fcapabilities\x18\v \x03(\tB>\xbaH;\x92\x018\x10@\x18\x01\"2r0(@2,^[a-z][a-z0-9]*(\\.[a-z0-9]+)+\\.v[1-9][0-9]*$R\fcapabilitiesX\x02\"\xff\x04\n" +
 	"\bHubHello\x12A\n" +
 	"\x17hub_identity_public_key\x18\x01 \x01(\fB\n" +
 	"\xbaH\a\xc8\x01\x01z\x02h R\x14hubIdentityPublicKey\x12 \n" +
@@ -2327,28 +2113,17 @@ const file_vks_relay_v1_session_proto_rawDesc = "" +
 	"\tsigner_id\x18\x02 \x01(\fB\n" +
 	"\xbaH\a\xc8\x01\x01z\x02h\x10R\bsignerId\x12>\n" +
 	"\x12session_generation\x18\x03 \x01(\x04B\x0f\xbaH\f2\n" +
-	"\x18\xff\xff\xff\xff\xff\xff\xff\xff\x7fR\x11sessionGenerationX\x02\"\xc9\t\n" +
+	"\x18\xff\xff\xff\xff\xff\xff\xff\xff\x7fR\x11sessionGenerationX\x02\"\xda\x03\n" +
 	"\rProtocolError\x12@\n" +
-	"\x04code\x18\x01 \x01(\x0e2\x1f.vks.relay.v1.ProtocolErrorCodeB\v\xbaH\b\xc8\x01\x01\x82\x01\x02 \x00R\x04code\x12\x18\n" +
-	"\amessage\x18\x02 \x01(\tR\amessage\x12\xb2\x01\n" +
-	"\x13control_resource_id\x18\x04 \x01(\fB\x81\x01\xbaH~\xba\x01{\n" +
-	"\x1ferror.control_resource_id.shape\x121nonempty correlation must have the declared shape\x1a%this.size() == 0 || this.size() == 16R\x11controlResourceId\x12\x97\x01\n" +
+	"\x04code\x18\x01 \x01(\x0e2\x1f.vks.relay.v1.ProtocolErrorCodeB\v\xbaH\b\xc8\x01\x01\x82\x01\x02 \x00R\x04code\x12\"\n" +
+	"\amessage\x18\x02 \x01(\tB\b\xbaH\x05r\x03(\x80\x02R\amessage\x12\x97\x01\n" +
 	"\n" +
-	"account_id\x18\x05 \x01(\fBx\xbaHu\xba\x01r\n" +
-	"\x16error.account_id.shape\x121nonempty correlation must have the declared shape\x1a%this.size() == 0 || this.size() == 16R\taccountId\x12\xed\x01\n" +
-	"\x15account_manifest_hash\x18\x06 \x01(\fB\xb8\x01\xbaH\xb4\x01\xba\x01\xb0\x01\n" +
-	"!error.account_manifest_hash.shape\x121nonempty correlation must have the declared shape\x1aXthis.size() == 0 || (this.size() == 71 && string(this).matches(\"^sha256:[0-9a-f]{64}$\"))R\x13accountManifestHash\x12\x1b\n" +
-	"\tkey_epoch\x18\a \x01(\x04R\bkeyEpoch\x12\x97\x01\n" +
-	"\n" +
-	"attempt_id\x18\b \x01(\fBx\xbaHu\xba\x01r\n" +
+	"attempt_id\x18\x03 \x01(\fBx\xbaHu\xba\x01r\n" +
 	"\x16error.attempt_id.shape\x121nonempty correlation must have the declared shape\x1a%this.size() == 0 || this.size() == 16R\tattemptId\x12\x97\x01\n" +
 	"\n" +
-	"message_id\x18\t \x01(\fBx\xbaHu\xba\x01r\n" +
-	"\x16error.message_id.shape\x121nonempty correlation must have the declared shape\x1a%this.size() == 0 || this.size() == 16R\tmessageId\x12\x94\x01\n" +
-	"\tsigner_id\x18\n" +
-	" \x01(\fBw\xbaHt\xba\x01q\n" +
-	"\x15error.signer_id.shape\x121nonempty correlation must have the declared shape\x1a%this.size() == 0 || this.size() == 16R\bsignerId\x12-\n" +
-	"\x12session_generation\x18\v \x01(\x04R\x11sessionGenerationJ\x04\b\x03\x10\x04X\x02*x\n" +
+	"message_id\x18\x04 \x01(\fBx\xbaHu\xba\x01r\n" +
+	"\x16error.message_id.shape\x121nonempty correlation must have the declared shape\x1a%this.size() == 0 || this.size() == 16R\tmessageId\x12-\n" +
+	"\x12session_generation\x18\x05 \x01(\x04R\x11sessionGenerationX\x02*x\n" +
 	"\x10SignerNameStatus\x12\"\n" +
 	"\x1eSIGNER_NAME_STATUS_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bSIGNER_NAME_STATUS_ACCEPTED\x10\x01\x12\x1f\n" +
@@ -2356,23 +2131,16 @@ const file_vks_relay_v1_session_proto_rawDesc = "" +
 	"\fSupportState\x12\x1d\n" +
 	"\x19SUPPORT_STATE_UNSPECIFIED\x10\x00\x12\x1b\n" +
 	"\x17SUPPORT_STATE_SUPPORTED\x10\x01\x12\"\n" +
-	"\x1eSUPPORT_STATE_UPDATE_AVAILABLE\x10\x02*\xe5\x04\n" +
+	"\x1eSUPPORT_STATE_UPDATE_AVAILABLE\x10\x02*\xe6\x02\n" +
 	"\x11ProtocolErrorCode\x12#\n" +
 	"\x1fPROTOCOL_ERROR_CODE_UNSPECIFIED\x10\x00\x12(\n" +
-	"$PROTOCOL_ERROR_CODE_CONTROL_OVERLOAD\x10\x01\x12%\n" +
-	"!PROTOCOL_ERROR_CODE_STALE_ATTEMPT\x10\x02\x12'\n" +
-	"#PROTOCOL_ERROR_CODE_ATTEMPT_EXPIRED\x10\x03\x12'\n" +
-	"#PROTOCOL_ERROR_CODE_ENVELOPE_REPLAY\x10\x04\x12(\n" +
-	"$PROTOCOL_ERROR_CODE_INVALID_ENVELOPE\x10\x05\x12)\n" +
-	"%PROTOCOL_ERROR_CODE_NATIVE_STATE_LOST\x10\x06\x12+\n" +
-	"'PROTOCOL_ERROR_CODE_PUBLIC_KEY_MISMATCH\x10\a\x12)\n" +
-	"%PROTOCOL_ERROR_CODE_SESSION_PREEMPTED\x10\b\x12,\n" +
-	"(PROTOCOL_ERROR_CODE_UNSUPPORTED_PROTOCOL\x10\t\x12)\n" +
-	"%PROTOCOL_ERROR_CODE_IDENTITY_MISMATCH\x10\n" +
-	"\x12-\n" +
-	")PROTOCOL_ERROR_CODE_ACCOUNT_STATE_INVALID\x10\v\x12&\n" +
-	"\"PROTOCOL_ERROR_CODE_INTENT_INVALID\x10\f\x12+\n" +
-	"'PROTOCOL_ERROR_CODE_UNSUPPORTED_MESSAGE\x10\rB\xa7\x01\n" +
+	"$PROTOCOL_ERROR_CODE_CONTROL_OVERLOAD\x10\x01\x12'\n" +
+	"#PROTOCOL_ERROR_CODE_ENVELOPE_REPLAY\x10\x02\x12(\n" +
+	"$PROTOCOL_ERROR_CODE_INVALID_ENVELOPE\x10\x03\x12)\n" +
+	"%PROTOCOL_ERROR_CODE_SESSION_PREEMPTED\x10\x04\x12,\n" +
+	"(PROTOCOL_ERROR_CODE_UNSUPPORTED_PROTOCOL\x10\x05\x12)\n" +
+	"%PROTOCOL_ERROR_CODE_IDENTITY_MISMATCH\x10\x06\x12+\n" +
+	"'PROTOCOL_ERROR_CODE_UNSUPPORTED_MESSAGE\x10\aB\xa7\x01\n" +
 	"\x10com.vks.relay.v1B\fSessionProtoZ2github.com/vilna-io/vks-proto/vks/relay/v1;relayv1\xa2\x02\x03VRX\xaa\x02\fVks.Relay.V1\xca\x02\fVks\\Relay\\V1\xe2\x02\x18Vks\\Relay\\V1\\GPBMetadata\xea\x02\x0eVks::Relay::V1\x92\x03\x00b\beditionsp\xe9\a"
 
 var file_vks_relay_v1_session_proto_enumTypes = make([]protoimpl.EnumInfo, 3)

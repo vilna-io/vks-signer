@@ -18,17 +18,11 @@ var codes = []struct {
 }{
 	{pairing.ErrorUnspecified, relayv1.ProtocolErrorCode_PROTOCOL_ERROR_CODE_UNSPECIFIED},
 	{pairing.ErrorControlOverload, relayv1.ProtocolErrorCode_PROTOCOL_ERROR_CODE_CONTROL_OVERLOAD},
-	{pairing.ErrorStaleAttempt, relayv1.ProtocolErrorCode_PROTOCOL_ERROR_CODE_STALE_ATTEMPT},
-	{pairing.ErrorAttemptExpired, relayv1.ProtocolErrorCode_PROTOCOL_ERROR_CODE_ATTEMPT_EXPIRED},
 	{pairing.ErrorEnvelopeReplay, relayv1.ProtocolErrorCode_PROTOCOL_ERROR_CODE_ENVELOPE_REPLAY},
 	{pairing.ErrorInvalidEnvelope, relayv1.ProtocolErrorCode_PROTOCOL_ERROR_CODE_INVALID_ENVELOPE},
-	{pairing.ErrorNativeStateLost, relayv1.ProtocolErrorCode_PROTOCOL_ERROR_CODE_NATIVE_STATE_LOST},
-	{pairing.ErrorPublicKeyMismatch, relayv1.ProtocolErrorCode_PROTOCOL_ERROR_CODE_PUBLIC_KEY_MISMATCH},
 	{pairing.ErrorSessionPreempted, relayv1.ProtocolErrorCode_PROTOCOL_ERROR_CODE_SESSION_PREEMPTED},
 	{pairing.ErrorUnsupportedProtocol, relayv1.ProtocolErrorCode_PROTOCOL_ERROR_CODE_UNSUPPORTED_PROTOCOL},
 	{pairing.ErrorIdentityMismatch, relayv1.ProtocolErrorCode_PROTOCOL_ERROR_CODE_IDENTITY_MISMATCH},
-	{pairing.ErrorAccountStateInvalid, relayv1.ProtocolErrorCode_PROTOCOL_ERROR_CODE_ACCOUNT_STATE_INVALID},
-	{pairing.ErrorIntentInvalid, relayv1.ProtocolErrorCode_PROTOCOL_ERROR_CODE_INTENT_INVALID},
 	{pairing.ErrorUnsupportedMessage, relayv1.ProtocolErrorCode_PROTOCOL_ERROR_CODE_UNSUPPORTED_MESSAGE},
 }
 

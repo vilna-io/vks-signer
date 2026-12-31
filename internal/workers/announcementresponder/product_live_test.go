@@ -685,8 +685,8 @@ func TestAKeyGenerationCommitsItsShareAndAnswersNoTerminalCode(t *testing.T) {
 		require.Equal(t, publicKey, material.PublicKey, "signer %d holds another account key", index)
 	}
 
-	require.Empty(t, live.hub.Refused(),
-		"a successful ceremony told the Hub to close an attempt")
+	require.Empty(t, live.hub.Refused(), "a successful ceremony refused an envelope")
+	require.Empty(t, live.hub.Answered(), "a successful ceremony asked the Hub for a new run")
 
 	requireEverySealedEnvelopeNamesTheAccountManifest(t, live)
 	requireInsideTheDedupeCeiling(t, live, "a key generation")
@@ -715,9 +715,9 @@ func requireEverySealedEnvelopeNamesTheAccountManifest(t *testing.T, live *liveV
 	}
 }
 
-// A Hub that substitutes one participant's encryption key is refused with
-// PUBLIC_KEY_MISMATCH on the wire, the attempt row goes terminal with that
-// reason, and not one MPC frame is sent under the substituted key.
+// A Hub that substitutes one participant's encryption key is refused
+// attempt_failed on the wire, the attempt row goes terminal as an untrusted
+// roster, and not one MPC frame is sent under the substituted key.
 //
 // The refusal is a wire answer rather than a Go error the runtime logs: an
 // error would leave the row RUNNING, tell the Hub nothing, and run the whole
@@ -738,16 +738,16 @@ func TestASwappedEncryptionKeyIsRefusedOnTheWireAndEndsTheAttempt(t *testing.T) 
 	require.NoError(t, err)
 
 	require.NotNil(t, answer, "the substituted key was refused to nobody")
-	require.Equal(t, pairing.SignerFrameError, answer.Kind)
-	require.Equal(t, pairing.ErrorPublicKeyMismatch, answer.Error.Code)
-	require.Equal(t, attemptID, answer.Error.AttemptID)
-	require.Equal(t, ids.AccountID(live.accountID), answer.Error.AccountID)
+	require.Equal(t, pairing.SignerFrameAnswer, answer.Kind)
+	require.Equal(t, pairing.Refused(pairing.RefusalReasonAttemptFailed), answer.Answer.Verdict)
+	require.Equal(t, attemptID, answer.Answer.Subject.AttemptID)
+	require.Equal(t, ids.AccountID(live.accountID), answer.Answer.Subject.AccountID)
 
 	attempt, _, err := victim.ceremonies.Attempt(t.Context(), attemptID)
 	require.NoError(t, err)
 	require.Equal(t, account.AttemptStateFailed, attempt.State, "the refused attempt was left running")
 	require.True(t, attempt.ErrorCode.Valid)
-	require.Equal(t, "PUBLIC_KEY_MISMATCH", attempt.ErrorCode.Val)
+	require.Equal(t, account.AttemptFailureRosterUntrusted.String(), attempt.ErrorCode.Val)
 
 	material, _, err := victim.ceremonies.Material(t.Context(), ids.AccountID(live.accountID), 0)
 	require.NoError(t, err)
@@ -756,7 +756,7 @@ func TestASwappedEncryptionKeyIsRefusedOnTheWireAndEndsTheAttempt(t *testing.T) 
 	require.Empty(t, live.hub.Spooled(), "an envelope was sealed to the substituted key")
 }
 
-// A shutdown in the middle of a ceremony ends the attempt as NATIVE_STATE_LOST
+// A shutdown in the middle of a ceremony ends the attempt as native_state_lost
 // and quarantines whatever share was still uncommitted, both in the database.
 func TestAShutdownMidKeyGenerationEndsTheAttemptAndQuarantinesTheShare(t *testing.T) {
 	t.Parallel()
@@ -803,7 +803,7 @@ func TestAShutdownMidKeyGenerationEndsTheAttemptAndQuarantinesTheShare(t *testin
 	require.NoError(t, err)
 	require.Equal(t, account.AttemptStateNativeStateLost, attempt.State)
 	require.True(t, attempt.ErrorCode.Valid)
-	require.Equal(t, account.ReasonNativeStateLost, attempt.ErrorCode.Val)
+	require.Equal(t, account.AttemptFailureNativeStateLost.String(), attempt.ErrorCode.Val)
 
 	material, _, err := stopping.ceremonies.Material(t.Context(), ids.AccountID(live.accountID), 0)
 	require.NoError(t, err)
@@ -1049,7 +1049,8 @@ func TestASignatureCommitsItsResultOnTheResultPartyOnly(t *testing.T) {
 	require.False(t, unsigned.FailureCode.Valid, "a participation that succeeded was recorded as a failure")
 	require.Equal(t, transactiondomain.StateSigned, signed.State)
 
-	require.Empty(t, live.hub.Refused(), "a successful signature told the Hub to close an attempt")
+	require.Empty(t, live.hub.Refused(), "a successful signature refused an envelope")
+	require.Empty(t, live.hub.Answered(), "a successful signature asked the Hub for a new run")
 
 	requireEverySealedEnvelopeNamesTheAccountManifest(t, live)
 	requireInsideTheDedupeCeiling(t, live, "a signature")
@@ -1082,6 +1083,7 @@ func TestASignatureCommitsItsResultOnTheResultPartyOnly(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, completed, unchanged)
 	require.Empty(t, live.hub.Refused())
+	require.Empty(t, live.hub.Answered())
 }
 
 // runSigningMembers delivers the same control concurrently to its quorum.

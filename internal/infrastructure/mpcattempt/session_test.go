@@ -234,12 +234,12 @@ func TestAnAttemptNamingARemovedParticipantIsRefused(t *testing.T) {
 	}
 }
 
-// TestAnUntransferredAccountSignsWithTheHoldersOfItsOwnVersion checks that an
+// TestAnAccountSignsWithTheHoldersOfItsOwnVersionAfterASeatIsReplaced checks that an
 // account created before a later version replaced one of its holders keeps
 // signing with the holders of its own version who remain, and with no one
 // else: the holder that took the replaced seat holds no share of it, and the
 // holder that left is refused.
-func TestAnUntransferredAccountSignsWithTheHoldersOfItsOwnVersion(t *testing.T) {
+func TestAnAccountSignsWithTheHoldersOfItsOwnVersionAfterASeatIsReplaced(t *testing.T) {
 	t.Parallel()
 
 	for _, kind := range sessions()[1:] {

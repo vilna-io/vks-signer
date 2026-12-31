@@ -339,9 +339,9 @@ func TestTheSessionBeatsOnItsOwnTimer(t *testing.T) {
 	})
 }
 
-// An undecodable relay envelope terminates its named attempt, not the session.
-// The refusal must retain that correlation so the peer can stop redelivery.
-func TestAnUndecodableEnvelopeIsRefusedByAttemptAndTheSessionLives(t *testing.T) {
+// An undecodable relay envelope is refused INVALID_ENVELOPE, naming the
+// message and no attempt, and the session lives.
+func TestAnUndecodableEnvelopeIsRefusedAndTheSessionLives(t *testing.T) {
 	t.Parallel()
 
 	synctest.Test(t, func(t *testing.T) {
@@ -358,28 +358,25 @@ func TestAnUndecodableEnvelopeIsRefusedByAttemptAndTheSessionLives(t *testing.T)
 
 		attempt := ids.AttemptID(uuid.New())
 		account := ids.AccountID(uuid.New())
+		message := ids.MessageID(uuid.New())
 
 		stream.failNextRead(pairing.HubFrame{
-			Kind:     pairing.HubFrameEnvelope,
-			Envelope: &pairing.Envelope{AttemptID: attempt, AccountID: account, KeyEpoch: 4},
-		}, werr.Wrapf(pairing.ErrUndecodableFrame, "decoding message_id"))
+			Kind: pairing.HubFrameEnvelope,
+			Envelope: &pairing.Envelope{
+				AttemptID: attempt, AccountID: account, MessageID: message, KeyEpoch: 4,
+			},
+		}, werr.Wrapf(pairing.ErrUndecodableFrame, "decoding the header"))
 
 		requireSettled(t, func() bool {
 			for _, frame := range stream.written() {
 				if frame.Kind == pairing.SignerFrameError && frame.Error.Code == pairing.ErrorInvalidEnvelope {
-					require.Equal(t, attempt, frame.Error.AttemptID)
-					require.Equal(t, account, frame.Error.AccountID)
-
-					// The epoch is NOT carried: this frame's signed header was
-					// never read, so the epoch beside it is a routing label like
-					// the others — and epoch zero is a real epoch, so a present
-					// value here would be a claim with no basis.
-					require.Nil(t, frame.Error.KeyEpoch,
-						"a frame this signer could not read was reported as naming an epoch")
-
-					require.Equal(t, self.identity.meta.SignerID, frame.Error.SignerID,
-						"the session did not stamp its own identity on the refusal it built")
-					require.NotZero(t, frame.Error.SessionGeneration,
+					// This frame's signed header was never read, so the attempt
+					// beside it is a routing label nobody signed: the error names
+					// the message and no attempt.
+					require.True(t, frame.Error.AttemptID.IsZero(),
+						"a frame this signer could not read named the attempt its label claims")
+					require.Equal(t, message, frame.Error.MessageID)
+					require.NotNil(t, frame.Error.SessionGeneration,
 						"the refusal names no session generation")
 
 					return true
@@ -395,9 +392,10 @@ func TestAnUndecodableEnvelopeIsRefusedByAttemptAndTheSessionLives(t *testing.T)
 	})
 }
 
-// Conflicting bytes under one semantic key terminate the named attempt while
-// leaving the session available for unrelated work.
-func TestConflictingBytesUnderOneControlKeyAreRefused(t *testing.T) {
+// Conflicting bytes under one semantic key are refused check_failed about the
+// subject the arriving frame names, while the session stays available for
+// unrelated work.
+func TestConflictingControlBytesAreCheckFailed(t *testing.T) {
 	t.Parallel()
 
 	synctest.Test(t, func(t *testing.T) {
@@ -429,10 +427,8 @@ func TestConflictingBytesUnderOneControlKeyAreRefused(t *testing.T) {
 		attempt := ids.AttemptID(uuid.New())
 		accountID := ids.AccountID(uuid.New())
 
-		// An ACCOUNT MANIFEST announcement, because it is the one control class the
-		// relay contract gives an account id and a key epoch of its own: the refusal
-		// below is checked for both, and a class that declares neither could not
-		// tell a correlation that was dropped from one that was never there.
+		// An ACCOUNT MANIFEST announcement, because it names its subject whole --
+		// the account and the attempt -- on the frame itself.
 		first := controlFrame(pairing.ControlAccountManifest, attempt)
 		first.Control.AccountID = accountID
 		first.Control.KeyEpoch = 9
@@ -451,20 +447,11 @@ func TestConflictingBytesUnderOneControlKeyAreRefused(t *testing.T) {
 
 		requireSettled(t, func() bool {
 			for _, frame := range stream.written() {
-				if frame.Kind == pairing.SignerFrameError && frame.Error.Code == pairing.ErrorStaleAttempt {
-					require.Equal(t, attempt, frame.Error.AttemptID)
-					require.Equal(t, accountID, frame.Error.AccountID)
-					require.Equal(t, self.identity.meta.SignerID, frame.Error.SignerID,
-						"the session did not stamp its own identity on the refusal it built")
-					require.NotZero(t, frame.Error.SessionGeneration,
-						"the refusal names no session generation")
-
-					// This class DOES name its epoch on the wire, so a refusal
-					// about one carries it: absent here would be this signer
-					// reporting that it read nothing about an epoch it did read.
-					require.NotNil(t, frame.Error.KeyEpoch,
-						"a refusal about a control this signer read named no epoch")
-					require.Equal(t, uint64(9), *frame.Error.KeyEpoch)
+				if frame.Kind == pairing.SignerFrameAnswer {
+					require.Equal(t, pairing.Refused(pairing.RefusalReasonCheckFailed), frame.Answer.Verdict)
+					require.Equal(t, pairing.AnswerSubjectKindAttempt, frame.Answer.Subject.Kind)
+					require.Equal(t, attempt, frame.Answer.Subject.AttemptID)
+					require.Equal(t, accountID, frame.Answer.Subject.AccountID)
 
 					return true
 				}
@@ -482,16 +469,10 @@ func TestConflictingBytesUnderOneControlKeyAreRefused(t *testing.T) {
 	})
 }
 
-// The mirror of the test above, on a class that declares NO correlation of its
-// own.
-//
-// A signing-attempt frame carries an attempt id and an intent, and nothing
-// about an account or a key epoch — the relay contract gives those two fields to
-// the account-manifest announcement alone. A refusal built before any artifact
-// has been read must therefore say nothing about an epoch: a present zero
-// would be this signer claiming the first key epoch of an account it read
-// nothing about, and epoch zero is a real epoch.
-func TestARefusalAboutAControlThatDeclaresNoEpochLeavesItAbsent(t *testing.T) {
+// The mirror of the test above, on a class that names its account only in its
+// artifact: conflicting bytes that do not decode name no subject, so they earn
+// no answer at all -- and nothing is worked.
+func TestConflictingControlBytesNamingNoSubjectAreDropped(t *testing.T) {
 	t.Parallel()
 
 	synctest.Test(t, func(t *testing.T) {
@@ -520,20 +501,17 @@ func TestARefusalAboutAControlThatDeclaresNoEpochLeavesItAbsent(t *testing.T) {
 		drifted.Control.Canonical = []byte("the intent this attempt was announced witH")
 		stream.push(t, drifted)
 
-		requireSettled(t, func() bool {
-			for _, frame := range stream.written() {
-				if frame.Kind == pairing.SignerFrameError && frame.Error.Code == pairing.ErrorStaleAttempt {
-					require.Equal(t, attempt, frame.Error.AttemptID,
-						"the refusal names another attempt than the one it is about")
-					require.Nil(t, frame.Error.KeyEpoch,
-						"a refusal about a frame that declares no epoch claimed one anyway")
+		synctest.Wait()
 
-					return true
-				}
-			}
+		for _, frame := range stream.written() {
+			require.NotEqual(t, pairing.SignerFrameAnswer, frame.Kind,
+				"conflicting bytes naming no subject were answered about one")
+		}
 
-			return false
-		}, "conflicting announcements were accepted silently")
+		require.Len(t, self.controls.announced(), 1, "the contradiction was worked as if it were an update")
+		require.Equal(t, announcementresponder.StatusConnected, self.supervisor.Status())
+
+		close(self.controls.block)
 	})
 }
 
@@ -614,8 +592,8 @@ func TestARepeatIsWorkedAgainOnceTheReactionHasFinished(t *testing.T) {
 // The Hub restamps starts_at on every reconciliation pass and extends a
 // deadline as an attempt makes progress. Its own re-announcement of a control
 // this signer is still working must therefore be silent: no second reaction,
-// and above all no answer — an attempt-terminal STALE_ATTEMPT here would have
-// the Hub killing its own live DKG on its own tick.
+// and above all no answer — a refusal here would have the Hub losing its own
+// live DKG at this node on its own tick.
 func TestARestampedReAnnouncementOfAnInFlightControlIsSilent(t *testing.T) {
 	t.Parallel()
 

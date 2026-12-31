@@ -284,7 +284,7 @@ func TestProofsOnAKeyGenerationManifestAreRefused(t *testing.T) {
 	invalid, refused := errors.AsType[*protovalidate.ValidationError](protovalidate.Validate(wire))
 	require.True(t, refused, "the contract admits proofs on a key generation manifest")
 	require.Len(t, invalid.Violations, 1)
-	require.Equal(t, "spent_epoch_proofs_only_for_transfer", invalid.Violations[0].Proto.GetRuleId())
+	require.Equal(t, "spent_epoch_proofs_only_for_change", invalid.Violations[0].Proto.GetRuleId())
 
 	relay.Send(t, wire)
 	relay.Send(t, laterContractFrame(t))

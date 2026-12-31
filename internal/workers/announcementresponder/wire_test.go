@@ -375,35 +375,54 @@ func (w *wireSigner) holdRow(t *testing.T, row *account.Attempt) {
 func (w *wireSigner) expiredRow() *account.Attempt {
 	row := w.sample.attemptRow(
 		w.binding.AttemptID, account.AttemptKindDKG, account.AttemptStateExpired)
-	reason := account.ReasonAttemptExpired
-	row.ErrorCode = null.From(reason)
+	row.ErrorCode = null.From(account.AttemptFailureDeadlinePassed.String())
 
 	return row
 }
 
-// awaitRefusals waits until the Hub double has seen count protocol errors and
+// awaitAnswers waits until the Hub double has heard count answers and
 // returns them; it fails if a further one arrives afterwards.
+func (w *wireSigner) awaitAnswers(t *testing.T, count int) []pairing.Answer {
+	t.Helper()
+
+	require.Eventually(t, func() bool { return len(w.hub.Answered()) >= count },
+		10*time.Second, 5*time.Millisecond, "the Hub never heard %d answer(s)", count)
+
+	require.Never(t, func() bool { return len(w.hub.Answered()) > count },
+		200*time.Millisecond, 10*time.Millisecond,
+		"the Hub heard more than %d answer(s) about one attempt", count)
+
+	return w.hub.Answered()
+}
+
+// awaitRefusals waits until the Hub double has heard count stream errors
+// about envelopes and returns them.
 func (w *wireSigner) awaitRefusals(t *testing.T, count int) []pairing.ProtocolError {
 	t.Helper()
 
 	require.Eventually(t, func() bool { return len(w.hub.Refused()) >= count },
 		10*time.Second, 5*time.Millisecond, "the Hub never heard %d refusal(s)", count)
 
-	require.Never(t, func() bool { return len(w.hub.Refused()) > count },
-		200*time.Millisecond, 10*time.Millisecond,
-		"the Hub heard more than %d attempt-terminal frame(s) for one attempt", count)
-
 	return w.hub.Refused()
 }
 
+// requireAttemptFailed requires an answer to refuse the attempt attempt_failed.
+func requireAttemptFailed(t *testing.T, answer pairing.Answer, attempt ids.AttemptID) {
+	t.Helper()
+
+	require.Equal(t, pairing.Refused(pairing.RefusalReasonAttemptFailed), answer.Verdict)
+	require.Equal(t, pairing.AnswerSubjectKindAttempt, answer.Subject.Kind)
+	require.Equal(t, attempt, answer.Subject.AttemptID)
+}
+
 // The native failure ends the attempt and answers for it; the relay refusal
-// that arrives afterwards says nothing, and the Hub hears ONE terminal frame.
+// that arrives afterwards is the envelope's own stream error, and the Hub hears
+// ONE answer about the attempt.
 //
 // Both paths are real here — a control announcement whose execution fails, and
 // an envelope refused by the live attempt — and both answer through the same
-// session. A second frame would tell the Hub two different things about one
-// attempt, and it acts on whichever arrives last.
-func TestOneAttemptEarnsOneTerminalFrameWhenTheNativeFailureWins(t *testing.T) {
+// session.
+func TestOneAttemptEarnsOneAnswerWhenTheNativeFailureWins(t *testing.T) {
 	t.Parallel()
 
 	attempt := attemptID(t)
@@ -424,9 +443,8 @@ func TestOneAttemptEarnsOneTerminalFrameWhenTheNativeFailureWins(t *testing.T) {
 	// The native work fails first: it records the row and answers.
 	live.channel.Announce(live.sample.accountManifestControl(attempt))
 
-	first := live.awaitRefusals(t, 1)
-	require.Equal(t, pairing.ErrorNativeStateLost, first[0].Code)
-	require.Equal(t, attempt, first[0].AttemptID)
+	first := live.awaitAnswers(t, 1)
+	requireAttemptFailed(t, first[0], attempt)
 	waittest.Within(t, native, recordWait, "the native failure was never recorded")
 	waittest.Within(t, begin, recordWait, "the attempt was never begun")
 
@@ -435,7 +453,10 @@ func TestOneAttemptEarnsOneTerminalFrameWhenTheNativeFailureWins(t *testing.T) {
 	// the refusal of a LIVE attempt, and it loses the terminal race.
 	live.channel.Deliver(live.bentEnvelope(t))
 
-	require.Never(t, func() bool { return len(live.hub.Refused()) > 1 },
+	refused := live.awaitRefusals(t, 1)
+	require.Equal(t, pairing.ErrorInvalidEnvelope, refused[0].Code)
+
+	require.Never(t, func() bool { return len(live.hub.Answered()) > 1 },
 		time.Second, 10*time.Millisecond,
 		"the Hub was told twice about one attempt")
 
@@ -444,12 +465,11 @@ func TestOneAttemptEarnsOneTerminalFrameWhenTheNativeFailureWins(t *testing.T) {
 }
 
 // A transient persistence failure during a relay refusal leaves the attempt
-// LIVE, and the announcement that follows records the one terminal frame.
+// LIVE, and the announcement that follows records the one answer.
 //
-// The refusal itself says nothing — a terminal code over a row this signer
-// could not move would have the Hub close an attempt the next announcement
-// still finds due — so the whole exchange produces exactly one terminal frame,
-// and it is the re-run's.
+// The refusal itself says nothing -- the envelope stays unacknowledged and the
+// row is still this signer's to finish -- so the whole exchange produces
+// exactly one answer, and it is the re-run's.
 func TestATransientWriteFailureLeavesTheAttemptForTheNextAnnouncement(t *testing.T) {
 	t.Parallel()
 
@@ -467,9 +487,9 @@ func TestATransientWriteFailureLeavesTheAttemptForTheNextAnnouncement(t *testing
 
 	waittest.Within(t, refused, recordWait, "the refusal never attempted its write")
 
-	require.Never(t, func() bool { return len(live.hub.Refused()) > 0 },
+	require.Never(t, func() bool { return len(live.hub.Refused())+len(live.hub.Answered()) > 0 },
 		time.Second, 10*time.Millisecond,
-		"a terminal code went out over a row this signer could not move")
+		"a refusal went out over a row this signer could not move")
 
 	// The attempt is still live in the registry, its row still Running — the
 	// next announcement reaches it there, the native run fails for its own
@@ -481,20 +501,19 @@ func TestATransientWriteFailureLeavesTheAttemptForTheNextAnnouncement(t *testing
 
 	live.channel.Announce(live.sample.accountManifestControl(attempt))
 
-	refusals := live.awaitRefusals(t, 1)
-	require.Equal(t, pairing.ErrorNativeStateLost, refusals[0].Code)
-	require.Equal(t, attempt, refusals[0].AttemptID)
+	answers := live.awaitAnswers(t, 1)
+	requireAttemptFailed(t, answers[0], attempt)
 	waittest.Within(t, native, recordWait, "the native failure was never recorded")
 	waittest.Within(t, begin, recordWait, "the attempt was never begun")
 }
 
 // The registry race, on the wire: the native failure takes the attempt while a
 // delivery for it is already in flight, and the Hub still hears exactly ONE
-// terminal frame.
+// answer about the attempt from it.
 //
-// This is the branch the unit tests reach by calling the halves in order —
-// `terminal && !ended`, a refusal produced about an attempt that was live when
-// it was looked up and gone by the time the refusal tried to end it. Here the
+// This is the branch the unit tests reach by calling the halves in order: a
+// refusal produced about an attempt that was live when it was looked up and
+// gone by the time the refusal tried to end it. Here the
 // interleaving is real: the delivery is held inside the identity capability,
 // past the registry lookup and before the refusal it leads to, while the
 // ceremony's own failure records the row, answers for it, and releases the
@@ -523,9 +542,8 @@ func TestOneTerminalFrameWhenTheRegistryIsTakenMidDelivery(t *testing.T) {
 	native := live.harness.fail(t, true, nil)
 	live.channel.Announce(live.sample.accountManifestControl(attempt))
 
-	first := live.awaitRefusals(t, 1)
-	require.Equal(t, pairing.ErrorNativeStateLost, first[0].Code)
-	require.Equal(t, attempt, first[0].AttemptID)
+	first := live.awaitAnswers(t, 1)
+	requireAttemptFailed(t, first[0], attempt)
 	waittest.Within(t, native, recordWait, "the native failure was never recorded")
 	waittest.Within(t, begin, recordWait, "the attempt was never begun")
 
@@ -535,29 +553,28 @@ func TestOneTerminalFrameWhenTheRegistryIsTakenMidDelivery(t *testing.T) {
 
 	// Only now does the held delivery finish. Its refusal is about an attempt
 	// that was live when it was looked up and gone by the time it tried to end
-	// it, so it says nothing at all — and no second Fail is armed, so a write
-	// from the loser fails the test by name.
+	// it, so it answers its envelope alone -- and no second Fail is armed, so a
+	// write from the loser fails the test by name.
 	close(live.halted.release)
 
-	// "Nothing" is made measurable by a LATER envelope: one MPC strand drains
-	// the lane in order, so an answer to this one can only appear after the
-	// held delivery has been processed. If that delivery had spoken, its frame
-	// would be here first. The registry is empty now, so this one is answered
-	// from the durable row.
+	refused := live.awaitRefusals(t, 1)
+	require.Equal(t, pairing.ErrorInvalidEnvelope, refused[0].Code)
+
+	// A LATER envelope: one MPC strand drains the lane in order, so an answer
+	// to this one can only appear after the held delivery has been processed.
+	// The registry is empty now, so this one is answered from the durable row.
 	live.holdRow(t, live.expiredRow())
 
 	live.channel.Deliver(live.bentEnvelope(t))
 
-	refusals := live.awaitRefusals(t, 2)
-	require.Equal(t, pairing.ErrorNativeStateLost, refusals[0].Code,
-		"the native failure's own answer is not the first thing the Hub heard")
-	require.Equal(t, pairing.ErrorAttemptExpired, refusals[1].Code,
-		"the second frame is not the later envelope's row answer, so the held delivery spoke")
+	answers := live.awaitAnswers(t, 2)
+	requireAttemptFailed(t, answers[0], attempt)
+	requireAttemptFailed(t, answers[1], attempt)
 }
 
 // The answer a durable row earns reaches the Hub over a real session, which is
 // where it matters: an EXPIRED row is what tells the Hub to stop redelivering
-// and to mint a replacement.
+// and that a new run is needed.
 //
 // The unit test proves the worker returns it; this one proves nothing between
 // the worker and the wire swallows it.
@@ -574,9 +591,6 @@ func TestAnExpiredRowIsAnsweredOverTheWire(t *testing.T) {
 
 	live.channel.Deliver(live.bentEnvelope(t))
 
-	refusals := live.awaitRefusals(t, 1)
-	require.Equal(t, pairing.ErrorAttemptExpired, refusals[0].Code,
-		"the Hub was not told the attempt's window had closed")
-	require.Equal(t, attempt, refusals[0].AttemptID,
-		"the answer a row earns must name the attempt the Hub is to replace")
+	answers := live.awaitAnswers(t, 1)
+	requireAttemptFailed(t, answers[0], attempt)
 }

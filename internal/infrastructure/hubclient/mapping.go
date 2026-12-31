@@ -54,8 +54,8 @@ func encodeFrameOfKind(
 	case pairing.SignerFrameDirectoryRequest, pairing.SignerFrameVaultLineageRequest,
 		pairing.SignerFrameVaultConflictReport:
 		return encodeBeyondSession(frame)
-	case pairing.SignerFrameError:
-		return encodeErrorFrame(frame.Error)
+	case pairing.SignerFrameError, pairing.SignerFrameAnswer:
+		return encodeErrorOrAnswer(frame)
 	case pairing.SignerFrameUnknown, "":
 		return nil, unmappable("outbound frame has no class")
 	default:
@@ -131,7 +131,6 @@ func completeDescriptors(backends []pairing.BackendDescriptor) []*relayv1.Signer
 
 		announced = append(announced, relayv1.SignerBackendDescriptor_builder{
 			Suite:   new(string(backend.Suite)),
-			Curve:   new(string(backend.Curve)),
 			Backend: new(backend.Backend),
 			Version: new(backend.Version),
 		}.Build())
@@ -247,6 +246,16 @@ func encodeRelayAccepted(receipt *pairing.RelayReceipt) (*relayv1.SignerFrame, e
 	return frame, nil
 }
 
+// encodeErrorOrAnswer renders the two frames that say why work did not go
+// ahead: a stream error, or this node's answer about the work itself.
+func encodeErrorOrAnswer(frame pairing.SignerFrame) (*relayv1.SignerFrame, error) {
+	if frame.Kind == pairing.SignerFrameAnswer {
+		return encodeAnswerFrame(frame.Answer)
+	}
+
+	return encodeErrorFrame(frame.Error)
+}
+
 func encodeErrorFrame(value *pairing.ProtocolError) (*relayv1.SignerFrame, error) {
 	if value == nil {
 		return nil, unmappable("error frame carries no error")
@@ -254,19 +263,14 @@ func encodeErrorFrame(value *pairing.ProtocolError) (*relayv1.SignerFrame, error
 
 	frame := &relayv1.SignerFrame{}
 	frame.SetProtocolError(relayv1.ProtocolError_builder{
-		Code:                encodeErrorCode(value.Code),
-		Message:             new(value.Message),
-		ControlResourceId:   value.ControlResourceID,
-		AccountId:           encodeUUID(value.AccountID.UUID()),
-		AccountManifestHash: value.AccountManifestHash,
-		// Passed through as the pointer it is: the field is optional on the
-		// wire, and an absent epoch must stay absent rather than become a
-		// present zero, which is a real epoch.
-		KeyEpoch:          value.KeyEpoch,
-		AttemptId:         encodeUUID(value.AttemptID.UUID()),
-		MessageId:         encodeUUID(value.MessageID.UUID()),
-		SignerId:          encodeUUID(value.SignerID.UUID()),
-		SessionGeneration: new(value.SessionGeneration),
+		Code:      encodeErrorCode(value.Code),
+		Message:   new(value.Message),
+		AttemptId: encodeUUID(value.AttemptID.UUID()),
+		MessageId: encodeUUID(value.MessageID.UUID()),
+		// Passed through as the pointer it is: the field has explicit presence
+		// on the wire, and an absent generation must stay absent rather than
+		// become a present zero, which is a real generation.
+		SessionGeneration: value.SessionGeneration,
 	}.Build())
 
 	return frame, nil

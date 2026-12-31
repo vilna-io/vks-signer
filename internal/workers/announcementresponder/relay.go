@@ -48,7 +48,7 @@ type AdoptedAttempts interface {
 // ordinary disconnect does not destroy a running computation, so the registry
 // survives the reconnect and its retained envelopes are resent when the next
 // session attaches. What it never survives is the PROCESS -- there is no
-// persistence here at all, and that absence is what NATIVE_STATE_LOST reports.
+// persistence here at all, and that absence is what native_state_lost records.
 //
 // An attempt whose native run has finished (Quiesce) and was released while the
 // Hub still had not confirmed some envelope it sent stays in the retry rotation,
@@ -143,8 +143,8 @@ const (
 	// process is NOT running. It is a report about work already over, and it
 	// is what stops the Hub redelivering.
 	relayRow
-	// relayLive answers authenticated input for a running attempt. Terminal
-	// refusals use the persisted reason and are emitted once per attempt.
+	// relayLive answers authenticated input for a running attempt. Its
+	// stream errors end that attempt.
 	relayLive
 )
 
@@ -476,28 +476,23 @@ func (r *Relay) refuseSettledRow(ctx context.Context, attemptID ids.AttemptID) e
 // attempt is inside its deadline.
 //
 // The two SHAPE refusals below come first, and they answer without naming an
-// attempt. Both are reachable by anything that can write bytes:
-// the header is not yet known to decode, and the routing fields beside it are
-// projections nobody signed. An answer naming an attempt would hand the Hub an
-// attempt-terminal code it may not mint a replacement under, for work this
-// signer is still running — one flipped byte, one dead epoch. Named as
-// STALE_ATTEMPT with no attempt id, the same frame is the informational form
-// this signer itself accepts from the Hub: the peer learns its
-// bytes were refused, and no attempt is closed by an unsigned claim.
+// attempt. Both are reachable by anything that can write bytes: the header is
+// not yet known to decode, and the routing fields beside it are projections
+// nobody signed. Each is INVALID_ENVELOPE about the message alone: the peer
+// learns its bytes were refused, and no attempt is named by an unsigned claim.
 func (r *Relay) deliver(ctx context.Context, env pairing.Envelope) (relayAnswer, error) {
 	var none relayAnswer
 
 	header, err := envelope.DecodeHeader(env.HeaderCanonical)
 	if err != nil {
 		//nolint:nilerr // the refusal IS the answer; a frame-scoped refusal never ends the session.
-		return shapeAnswer(refuseShape(
-			"the relay envelope header did not decode", pairing.ClaimedCorrelation(env))), nil
+		return shapeAnswer(refuseShape("the relay envelope header did not decode", env.MessageID)), nil
 	}
 
 	if !projectionsAgree(env, header) {
 		return shapeAnswer(refuseShape(
 			"the relay envelope's routing fields disagree with its signed header",
-			signedCorrelation(header))), nil
+			ids.MessageID(header.MessageID))), nil
 	}
 
 	attempt, live := r.attemptFor(ids.AttemptID(header.AttemptID))
@@ -536,8 +531,9 @@ func (r *Relay) live() []*liveAttempt {
 }
 
 // answerForUnknownAttempt uses durable state, not absence from memory, to
-// choose a terminal refusal. Native-state-lost, expired, and failed rows retain
-// their recorded terminal meaning.
+// answer an envelope of an attempt this process is not running: a terminal
+// row earns the verdict it records (attemptVerdict), about the attempt the
+// signed header names.
 //
 // Missing, pending, or running rows receive no acknowledgement: envelopes may
 // arrive before local control admission, and redelivery must remain possible.
@@ -559,20 +555,20 @@ func (r *Relay) answerForUnknownAttempt(
 		return nil, nil //nolint:nilnil // the attempt has not started here yet; the Hub redelivers.
 	}
 
-	//nolint:exhaustive // the silent states are the default arm, and are named there.
-	switch adopted.State {
-	case account.AttemptStateNativeStateLost:
-		return refuseRelay(pairing.ErrorNativeStateLost,
-			"this attempt's native state is gone and no process can resume it", about), nil
-	case account.AttemptStateExpired:
-		return refuseRelay(pairing.ErrorAttemptExpired, "this attempt's deadline has passed", about), nil
-	case account.AttemptStateFailed:
-		return refuseRelay(pairing.ErrorStaleAttempt, "this attempt has already failed", about), nil
-	default:
+	if adopted.State == account.AttemptStateSucceeded || !adopted.State.Terminal() {
 		r.logEarlyEnvelope(about, string(adopted.State))
 
 		return nil, nil //nolint:nilnil // the deliberate silence explained above.
 	}
+
+	subject, err := pairing.AttemptSubject(about.AccountID, about.AttemptID)
+	if err != nil {
+		r.logEarlyEnvelope(about, string(adopted.State))
+
+		return nil, nil //nolint:nilerr,nilnil // a header that names no session earns no answer.
+	}
+
+	return answerFrame(subject, attemptVerdict(adopted)), nil
 }
 
 // earlyEnvelopeBudget is how many unmatched envelopes one process describes in
@@ -584,7 +580,7 @@ const earlyEnvelopeBudget = 8
 // logEarlyEnvelope records an envelope that arrived for an attempt this
 // process is not running and was answered with silence. It is a debug line
 // because it is ORDINARY: on a healthy stand every ceremony produces a few.
-func (r *Relay) logEarlyEnvelope(about pairing.EnvelopeCorrelation, state string) {
+func (r *Relay) logEarlyEnvelope(about relayAbout, state string) {
 	count := r.early.Add(1)
 	if count > earlyEnvelopeBudget && count%earlyEnvelopeLogInterval != 0 {
 		return

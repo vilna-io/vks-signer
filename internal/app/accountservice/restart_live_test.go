@@ -41,7 +41,7 @@ func TestReconcileMarksLiveAttemptsLostAndQuarantinesPendingMaterial(t *testing.
 			"a live attempt survived the restart")
 		require.True(t, after.StartedAt.Valid, "a lost attempt has no start instant the schema requires")
 		require.True(t, after.EndedAt.Valid)
-		require.Equal(t, account.ReasonNativeStateLost, after.ErrorCode.Val)
+		require.Equal(t, account.AttemptFailureNativeStateLost.String(), after.ErrorCode.Val)
 	}
 
 	material, _, err := live.ceremonies.Material(t.Context(), seeded.accountID, 0)

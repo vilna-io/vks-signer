@@ -11,6 +11,72 @@ import (
 )
 
 const (
+	// AttemptFailureReplaced is a AttemptFailure of type replaced.
+	AttemptFailureReplaced AttemptFailure = "replaced"
+	// AttemptFailureSuperseded is a AttemptFailure of type superseded.
+	AttemptFailureSuperseded AttemptFailure = "superseded"
+	// AttemptFailureVersionLeft is a AttemptFailure of type version_left.
+	AttemptFailureVersionLeft AttemptFailure = "version_left"
+	// AttemptFailurePublicKeyMismatch is a AttemptFailure of type public_key_mismatch.
+	AttemptFailurePublicKeyMismatch AttemptFailure = "public_key_mismatch"
+	// AttemptFailureRosterUntrusted is a AttemptFailure of type roster_untrusted.
+	AttemptFailureRosterUntrusted AttemptFailure = "roster_untrusted"
+	// AttemptFailureLibraryFailed is a AttemptFailure of type library_failed.
+	AttemptFailureLibraryFailed AttemptFailure = "library_failed"
+	// AttemptFailureDeadlinePassed is a AttemptFailure of type deadline_passed.
+	AttemptFailureDeadlinePassed AttemptFailure = "deadline_passed"
+	// AttemptFailureNativeStateLost is a AttemptFailure of type native_state_lost.
+	AttemptFailureNativeStateLost AttemptFailure = "native_state_lost"
+)
+
+var ErrInvalidAttemptFailure = errors.New("not a valid AttemptFailure")
+
+// AttemptFailureValues returns a list of the values for AttemptFailure
+func AttemptFailureValues() []AttemptFailure {
+	return []AttemptFailure{
+		AttemptFailureReplaced,
+		AttemptFailureSuperseded,
+		AttemptFailureVersionLeft,
+		AttemptFailurePublicKeyMismatch,
+		AttemptFailureRosterUntrusted,
+		AttemptFailureLibraryFailed,
+		AttemptFailureDeadlinePassed,
+		AttemptFailureNativeStateLost,
+	}
+}
+
+// String implements the Stringer interface.
+func (x AttemptFailure) String() string {
+	return string(x)
+}
+
+// IsValid provides a quick way to determine if the typed value is
+// part of the allowed enumerated values
+func (x AttemptFailure) IsValid() bool {
+	_, err := ParseAttemptFailure(string(x))
+	return err == nil
+}
+
+var _AttemptFailureValue = map[string]AttemptFailure{
+	"replaced":            AttemptFailureReplaced,
+	"superseded":          AttemptFailureSuperseded,
+	"version_left":        AttemptFailureVersionLeft,
+	"public_key_mismatch": AttemptFailurePublicKeyMismatch,
+	"roster_untrusted":    AttemptFailureRosterUntrusted,
+	"library_failed":      AttemptFailureLibraryFailed,
+	"deadline_passed":     AttemptFailureDeadlinePassed,
+	"native_state_lost":   AttemptFailureNativeStateLost,
+}
+
+// ParseAttemptFailure attempts to convert a string to a AttemptFailure.
+func ParseAttemptFailure(name string) (AttemptFailure, error) {
+	if x, ok := _AttemptFailureValue[name]; ok {
+		return x, nil
+	}
+	return AttemptFailure(""), fmt.Errorf("%s is %w", name, ErrInvalidAttemptFailure)
+}
+
+const (
 	// AttemptKindDKG is a AttemptKind of type DKG.
 	AttemptKindDKG AttemptKind = "dkg"
 	// AttemptKindActivation is a AttemptKind of type activation.

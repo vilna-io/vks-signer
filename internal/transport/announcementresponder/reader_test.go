@@ -49,8 +49,8 @@ func TestAFrameThisSignerDoesNotKnowIsAnsweredAndTheSessionGoesOn(t *testing.T) 
 				stream.push(t, pairing.HubFrame{Kind: kind})
 
 				answer := awaitFrame(t, stream, isUnsupportedMessage, "the unknown frame was not answered")
-				require.Equal(t, self.identity.meta.SignerID, answer.Error.SignerID)
-				require.Equal(t, hello.SessionGeneration, answer.Error.SessionGeneration)
+				require.NotNil(t, answer.Error.SessionGeneration)
+				require.Equal(t, hello.SessionGeneration, *answer.Error.SessionGeneration)
 
 				stream.push(t, pairing.HubFrame{
 					Kind: pairing.HubFrameHeartbeat,
@@ -440,7 +440,7 @@ func TestProtocolErrorsThisSignerDoesNotActOnAreLoggedWithinABudget(t *testing.T
 				for range sent {
 					stream.push(t, pairing.HubFrame{
 						Kind:  pairing.HubFrameError,
-						Error: &pairing.ProtocolError{Code: code, AttemptID: attempt, AccountID: account},
+						Error: &pairing.ProtocolError{Code: code, AttemptID: attempt},
 					})
 				}
 

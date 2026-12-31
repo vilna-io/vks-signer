@@ -342,7 +342,7 @@ func (s *switchStore) signingAttempt(
 	case account.AttemptStateSucceeded:
 		err = attempt.Succeed([]byte("response"), hashOf("response "+attemptID.String()), now)
 	case account.AttemptStateFailed:
-		err = attempt.Fail("INVALID_ENVELOPE", now)
+		err = attempt.Fail(account.AttemptFailureLibraryFailed, now)
 	case account.AttemptStateExpired:
 		err = attempt.Expire(now)
 	case account.AttemptStateNativeStateLost:

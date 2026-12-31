@@ -20,9 +20,10 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// SignerFrame is one signer-to-Hub stream operation. An empty payload is how a case added
-// by a newer signer decodes. After the hello exchange completes, the Hub answers it instead
-// of closing the stream; before that, such a frame ends the attempt.
+// SignerFrame is one node-to-hub stream operation. After the hello exchange completes, a
+// frame whose payload case the receiver does not know decodes with an empty payload, and
+// the receiver answers it with PROTOCOL_ERROR_CODE_UNSUPPORTED_MESSAGE; before that, such
+// a frame ends the attempt.
 type SignerFrame struct {
 	state              protoimpl.MessageState `protogen:"opaque.v1"`
 	xxx_hidden_Payload isSignerFrame_Payload  `protobuf_oneof:"payload"`
@@ -86,16 +87,6 @@ func (x *SignerFrame) GetMpcRelay() *RelayEnvelope {
 	if x != nil {
 		if x, ok := x.xxx_hidden_Payload.(*signerFrame_MpcRelay); ok {
 			return x.MpcRelay
-		}
-	}
-	return nil
-}
-
-// Deprecated: Marked as deprecated in vks/relay/v1/stream.proto.
-func (x *SignerFrame) GetDkgAttestation() *DKGAttestation {
-	if x != nil {
-		if x, ok := x.xxx_hidden_Payload.(*signerFrame_DkgAttestation); ok {
-			return x.DkgAttestation
 		}
 	}
 	return nil
@@ -191,6 +182,15 @@ func (x *SignerFrame) GetVaultLineageRequest() *VaultLineageRequest {
 	return nil
 }
 
+func (x *SignerFrame) GetAnswer() *SignerAnswer {
+	if x != nil {
+		if x, ok := x.xxx_hidden_Payload.(*signerFrame_Answer); ok {
+			return x.Answer
+		}
+	}
+	return nil
+}
+
 func (x *SignerFrame) SetSignerHello(v *SignerHello) {
 	if v == nil {
 		x.xxx_hidden_Payload = nil
@@ -221,15 +221,6 @@ func (x *SignerFrame) SetMpcRelay(v *RelayEnvelope) {
 		return
 	}
 	x.xxx_hidden_Payload = &signerFrame_MpcRelay{v}
-}
-
-// Deprecated: Marked as deprecated in vks/relay/v1/stream.proto.
-func (x *SignerFrame) SetDkgAttestation(v *DKGAttestation) {
-	if v == nil {
-		x.xxx_hidden_Payload = nil
-		return
-	}
-	x.xxx_hidden_Payload = &signerFrame_DkgAttestation{v}
 }
 
 func (x *SignerFrame) SetActivationAttestation(v *ActivationAttestation) {
@@ -312,6 +303,14 @@ func (x *SignerFrame) SetVaultLineageRequest(v *VaultLineageRequest) {
 	x.xxx_hidden_Payload = &signerFrame_VaultLineageRequest{v}
 }
 
+func (x *SignerFrame) SetAnswer(v *SignerAnswer) {
+	if v == nil {
+		x.xxx_hidden_Payload = nil
+		return
+	}
+	x.xxx_hidden_Payload = &signerFrame_Answer{v}
+}
+
 func (x *SignerFrame) HasPayload() bool {
 	if x == nil {
 		return false
@@ -348,15 +347,6 @@ func (x *SignerFrame) HasMpcRelay() bool {
 		return false
 	}
 	_, ok := x.xxx_hidden_Payload.(*signerFrame_MpcRelay)
-	return ok
-}
-
-// Deprecated: Marked as deprecated in vks/relay/v1/stream.proto.
-func (x *SignerFrame) HasDkgAttestation() bool {
-	if x == nil {
-		return false
-	}
-	_, ok := x.xxx_hidden_Payload.(*signerFrame_DkgAttestation)
 	return ok
 }
 
@@ -440,6 +430,14 @@ func (x *SignerFrame) HasVaultLineageRequest() bool {
 	return ok
 }
 
+func (x *SignerFrame) HasAnswer() bool {
+	if x == nil {
+		return false
+	}
+	_, ok := x.xxx_hidden_Payload.(*signerFrame_Answer)
+	return ok
+}
+
 func (x *SignerFrame) ClearPayload() {
 	x.xxx_hidden_Payload = nil
 }
@@ -464,13 +462,6 @@ func (x *SignerFrame) ClearVaultAcceptance() {
 
 func (x *SignerFrame) ClearMpcRelay() {
 	if _, ok := x.xxx_hidden_Payload.(*signerFrame_MpcRelay); ok {
-		x.xxx_hidden_Payload = nil
-	}
-}
-
-// Deprecated: Marked as deprecated in vks/relay/v1/stream.proto.
-func (x *SignerFrame) ClearDkgAttestation() {
-	if _, ok := x.xxx_hidden_Payload.(*signerFrame_DkgAttestation); ok {
 		x.xxx_hidden_Payload = nil
 	}
 }
@@ -535,22 +526,28 @@ func (x *SignerFrame) ClearVaultLineageRequest() {
 	}
 }
 
+func (x *SignerFrame) ClearAnswer() {
+	if _, ok := x.xxx_hidden_Payload.(*signerFrame_Answer); ok {
+		x.xxx_hidden_Payload = nil
+	}
+}
+
 const SignerFrame_Payload_not_set_case case_SignerFrame_Payload = 0
 const SignerFrame_SignerHello_case case_SignerFrame_Payload = 1
 const SignerFrame_Heartbeat_case case_SignerFrame_Payload = 2
 const SignerFrame_VaultAcceptance_case case_SignerFrame_Payload = 3
 const SignerFrame_MpcRelay_case case_SignerFrame_Payload = 4
-const SignerFrame_DkgAttestation_case case_SignerFrame_Payload = 6
-const SignerFrame_ActivationAttestation_case case_SignerFrame_Payload = 7
-const SignerFrame_CertificateAcceptance_case case_SignerFrame_Payload = 8
-const SignerFrame_TransactionApproval_case case_SignerFrame_Payload = 9
-const SignerFrame_ProtocolError_case case_SignerFrame_Payload = 10
-const SignerFrame_TransactionResult_case case_SignerFrame_Payload = 11
-const SignerFrame_RelayAccepted_case case_SignerFrame_Payload = 12
-const SignerFrame_SignerBundleRequest_case case_SignerFrame_Payload = 13
-const SignerFrame_KeyAttestation_case case_SignerFrame_Payload = 14
-const SignerFrame_VaultConflictReport_case case_SignerFrame_Payload = 15
-const SignerFrame_VaultLineageRequest_case case_SignerFrame_Payload = 16
+const SignerFrame_ActivationAttestation_case case_SignerFrame_Payload = 5
+const SignerFrame_CertificateAcceptance_case case_SignerFrame_Payload = 6
+const SignerFrame_TransactionApproval_case case_SignerFrame_Payload = 7
+const SignerFrame_ProtocolError_case case_SignerFrame_Payload = 8
+const SignerFrame_TransactionResult_case case_SignerFrame_Payload = 9
+const SignerFrame_RelayAccepted_case case_SignerFrame_Payload = 10
+const SignerFrame_SignerBundleRequest_case case_SignerFrame_Payload = 11
+const SignerFrame_KeyAttestation_case case_SignerFrame_Payload = 12
+const SignerFrame_VaultConflictReport_case case_SignerFrame_Payload = 13
+const SignerFrame_VaultLineageRequest_case case_SignerFrame_Payload = 14
+const SignerFrame_Answer_case case_SignerFrame_Payload = 15
 
 func (x *SignerFrame) WhichPayload() case_SignerFrame_Payload {
 	if x == nil {
@@ -565,8 +562,6 @@ func (x *SignerFrame) WhichPayload() case_SignerFrame_Payload {
 		return SignerFrame_VaultAcceptance_case
 	case *signerFrame_MpcRelay:
 		return SignerFrame_MpcRelay_case
-	case *signerFrame_DkgAttestation:
-		return SignerFrame_DkgAttestation_case
 	case *signerFrame_ActivationAttestation:
 		return SignerFrame_ActivationAttestation_case
 	case *signerFrame_CertificateAcceptance:
@@ -587,6 +582,8 @@ func (x *SignerFrame) WhichPayload() case_SignerFrame_Payload {
 		return SignerFrame_VaultConflictReport_case
 	case *signerFrame_VaultLineageRequest:
 		return SignerFrame_VaultLineageRequest_case
+	case *signerFrame_Answer:
+		return SignerFrame_Answer_case
 	default:
 		return SignerFrame_Payload_not_set_case
 	}
@@ -596,15 +593,10 @@ type SignerFrame_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
 	// Fields of oneof xxx_hidden_Payload:
-	SignerHello     *SignerHello
-	Heartbeat       *Heartbeat
-	VaultAcceptance *VaultAcceptance
-	MpcRelay        *RelayEnvelope
-	// Deprecated: signers send key_attestation. A Hub answers a dkg_attestation frame as
-	// unsupported. The number will be reserved in a later release.
-	//
-	// Deprecated: Marked as deprecated in vks/relay/v1/stream.proto.
-	DkgAttestation        *DKGAttestation
+	SignerHello           *SignerHello
+	Heartbeat             *Heartbeat
+	VaultAcceptance       *VaultAcceptance
+	MpcRelay              *RelayEnvelope
 	ActivationAttestation *ActivationAttestation
 	CertificateAcceptance *CertificateAcceptance
 	TransactionApproval   *TransactionApproval
@@ -615,6 +607,7 @@ type SignerFrame_builder struct {
 	KeyAttestation        *KeyAttestation
 	VaultConflictReport   *VaultConflictReport
 	VaultLineageRequest   *VaultLineageRequest
+	Answer                *SignerAnswer
 	// -- end of xxx_hidden_Payload
 }
 
@@ -633,9 +626,6 @@ func (b0 SignerFrame_builder) Build() *SignerFrame {
 	}
 	if b.MpcRelay != nil {
 		x.xxx_hidden_Payload = &signerFrame_MpcRelay{b.MpcRelay}
-	}
-	if b.DkgAttestation != nil {
-		x.xxx_hidden_Payload = &signerFrame_DkgAttestation{b.DkgAttestation}
 	}
 	if b.ActivationAttestation != nil {
 		x.xxx_hidden_Payload = &signerFrame_ActivationAttestation{b.ActivationAttestation}
@@ -666,6 +656,9 @@ func (b0 SignerFrame_builder) Build() *SignerFrame {
 	}
 	if b.VaultLineageRequest != nil {
 		x.xxx_hidden_Payload = &signerFrame_VaultLineageRequest{b.VaultLineageRequest}
+	}
+	if b.Answer != nil {
+		x.xxx_hidden_Payload = &signerFrame_Answer{b.Answer}
 	}
 	return m0
 }
@@ -700,52 +693,48 @@ type signerFrame_MpcRelay struct {
 	MpcRelay *RelayEnvelope `protobuf:"bytes,4,opt,name=mpc_relay,json=mpcRelay,oneof"`
 }
 
-type signerFrame_DkgAttestation struct {
-	// Deprecated: signers send key_attestation. A Hub answers a dkg_attestation frame as
-	// unsupported. The number will be reserved in a later release.
-	//
-	// Deprecated: Marked as deprecated in vks/relay/v1/stream.proto.
-	DkgAttestation *DKGAttestation `protobuf:"bytes,6,opt,name=dkg_attestation,json=dkgAttestation,oneof"`
-}
-
 type signerFrame_ActivationAttestation struct {
-	ActivationAttestation *ActivationAttestation `protobuf:"bytes,7,opt,name=activation_attestation,json=activationAttestation,oneof"`
+	ActivationAttestation *ActivationAttestation `protobuf:"bytes,5,opt,name=activation_attestation,json=activationAttestation,oneof"`
 }
 
 type signerFrame_CertificateAcceptance struct {
-	CertificateAcceptance *CertificateAcceptance `protobuf:"bytes,8,opt,name=certificate_acceptance,json=certificateAcceptance,oneof"`
+	CertificateAcceptance *CertificateAcceptance `protobuf:"bytes,6,opt,name=certificate_acceptance,json=certificateAcceptance,oneof"`
 }
 
 type signerFrame_TransactionApproval struct {
-	TransactionApproval *TransactionApproval `protobuf:"bytes,9,opt,name=transaction_approval,json=transactionApproval,oneof"`
+	TransactionApproval *TransactionApproval `protobuf:"bytes,7,opt,name=transaction_approval,json=transactionApproval,oneof"`
 }
 
 type signerFrame_ProtocolError struct {
-	ProtocolError *ProtocolError `protobuf:"bytes,10,opt,name=protocol_error,json=protocolError,oneof"`
+	ProtocolError *ProtocolError `protobuf:"bytes,8,opt,name=protocol_error,json=protocolError,oneof"`
 }
 
 type signerFrame_TransactionResult struct {
-	TransactionResult *TransactionResult `protobuf:"bytes,11,opt,name=transaction_result,json=transactionResult,oneof"`
+	TransactionResult *TransactionResult `protobuf:"bytes,9,opt,name=transaction_result,json=transactionResult,oneof"`
 }
 
 type signerFrame_RelayAccepted struct {
-	RelayAccepted *RelayAccepted `protobuf:"bytes,12,opt,name=relay_accepted,json=relayAccepted,oneof"`
+	RelayAccepted *RelayAccepted `protobuf:"bytes,10,opt,name=relay_accepted,json=relayAccepted,oneof"`
 }
 
 type signerFrame_SignerBundleRequest struct {
-	SignerBundleRequest *SignerBundleRequest `protobuf:"bytes,13,opt,name=signer_bundle_request,json=signerBundleRequest,oneof"`
+	SignerBundleRequest *SignerBundleRequest `protobuf:"bytes,11,opt,name=signer_bundle_request,json=signerBundleRequest,oneof"`
 }
 
 type signerFrame_KeyAttestation struct {
-	KeyAttestation *KeyAttestation `protobuf:"bytes,14,opt,name=key_attestation,json=keyAttestation,oneof"`
+	KeyAttestation *KeyAttestation `protobuf:"bytes,12,opt,name=key_attestation,json=keyAttestation,oneof"`
 }
 
 type signerFrame_VaultConflictReport struct {
-	VaultConflictReport *VaultConflictReport `protobuf:"bytes,15,opt,name=vault_conflict_report,json=vaultConflictReport,oneof"`
+	VaultConflictReport *VaultConflictReport `protobuf:"bytes,13,opt,name=vault_conflict_report,json=vaultConflictReport,oneof"`
 }
 
 type signerFrame_VaultLineageRequest struct {
-	VaultLineageRequest *VaultLineageRequest `protobuf:"bytes,16,opt,name=vault_lineage_request,json=vaultLineageRequest,oneof"`
+	VaultLineageRequest *VaultLineageRequest `protobuf:"bytes,14,opt,name=vault_lineage_request,json=vaultLineageRequest,oneof"`
+}
+
+type signerFrame_Answer struct {
+	Answer *SignerAnswer `protobuf:"bytes,15,opt,name=answer,oneof"`
 }
 
 func (*signerFrame_SignerHello) isSignerFrame_Payload() {}
@@ -755,8 +744,6 @@ func (*signerFrame_Heartbeat) isSignerFrame_Payload() {}
 func (*signerFrame_VaultAcceptance) isSignerFrame_Payload() {}
 
 func (*signerFrame_MpcRelay) isSignerFrame_Payload() {}
-
-func (*signerFrame_DkgAttestation) isSignerFrame_Payload() {}
 
 func (*signerFrame_ActivationAttestation) isSignerFrame_Payload() {}
 
@@ -778,9 +765,9 @@ func (*signerFrame_VaultConflictReport) isSignerFrame_Payload() {}
 
 func (*signerFrame_VaultLineageRequest) isSignerFrame_Payload() {}
 
-// HubFrame is one Hub-to-signer stream operation. An empty payload is how a case added
-// by a newer Hub decodes. After the hello exchange completes, the signer answers it instead
-// of closing the stream; before that, such a frame ends the attempt.
+func (*signerFrame_Answer) isSignerFrame_Payload() {}
+
+// HubFrame is one hub-to-node stream operation, with the same rule for an unknown case.
 type HubFrame struct {
 	state              protoimpl.MessageState `protogen:"opaque.v1"`
 	xxx_hidden_Payload isHubFrame_Payload     `protobuf_oneof:"payload"`
@@ -1357,18 +1344,18 @@ const HubFrame_Heartbeat_case case_HubFrame_Payload = 2
 const HubFrame_VaultInvitation_case case_HubFrame_Payload = 3
 const HubFrame_AccountManifest_case case_HubFrame_Payload = 4
 const HubFrame_MpcRelay_case case_HubFrame_Payload = 5
-const HubFrame_ActivationRequest_case case_HubFrame_Payload = 8
-const HubFrame_AccountCertificate_case case_HubFrame_Payload = 9
-const HubFrame_ProtocolError_case case_HubFrame_Payload = 11
-const HubFrame_RelayStored_case case_HubFrame_Payload = 12
-const HubFrame_TransactionDecisionRequest_case case_HubFrame_Payload = 13
-const HubFrame_SigningAttemptRequest_case case_HubFrame_Payload = 14
-const HubFrame_AccountClosed_case case_HubFrame_Payload = 15
-const HubFrame_CeremonyAbort_case case_HubFrame_Payload = 16
-const HubFrame_SignerBundleResult_case case_HubFrame_Payload = 17
-const HubFrame_UpdateRequired_case case_HubFrame_Payload = 18
-const HubFrame_VaultRevisionNotice_case case_HubFrame_Payload = 19
-const HubFrame_VaultLineage_case case_HubFrame_Payload = 20
+const HubFrame_ActivationRequest_case case_HubFrame_Payload = 6
+const HubFrame_AccountCertificate_case case_HubFrame_Payload = 7
+const HubFrame_ProtocolError_case case_HubFrame_Payload = 8
+const HubFrame_RelayStored_case case_HubFrame_Payload = 9
+const HubFrame_TransactionDecisionRequest_case case_HubFrame_Payload = 10
+const HubFrame_SigningAttemptRequest_case case_HubFrame_Payload = 11
+const HubFrame_AccountClosed_case case_HubFrame_Payload = 12
+const HubFrame_CeremonyAbort_case case_HubFrame_Payload = 13
+const HubFrame_SignerBundleResult_case case_HubFrame_Payload = 14
+const HubFrame_UpdateRequired_case case_HubFrame_Payload = 15
+const HubFrame_VaultRevisionNotice_case case_HubFrame_Payload = 16
+const HubFrame_VaultLineage_case case_HubFrame_Payload = 17
 
 func (x *HubFrame) WhichPayload() case_HubFrame_Payload {
 	if x == nil {
@@ -1531,51 +1518,51 @@ type hubFrame_MpcRelay struct {
 }
 
 type hubFrame_ActivationRequest struct {
-	ActivationRequest *ActivationRequest `protobuf:"bytes,8,opt,name=activation_request,json=activationRequest,oneof"`
+	ActivationRequest *ActivationRequest `protobuf:"bytes,6,opt,name=activation_request,json=activationRequest,oneof"`
 }
 
 type hubFrame_AccountCertificate struct {
-	AccountCertificate *AccountCertificate `protobuf:"bytes,9,opt,name=account_certificate,json=accountCertificate,oneof"`
+	AccountCertificate *AccountCertificate `protobuf:"bytes,7,opt,name=account_certificate,json=accountCertificate,oneof"`
 }
 
 type hubFrame_ProtocolError struct {
-	ProtocolError *ProtocolError `protobuf:"bytes,11,opt,name=protocol_error,json=protocolError,oneof"`
+	ProtocolError *ProtocolError `protobuf:"bytes,8,opt,name=protocol_error,json=protocolError,oneof"`
 }
 
 type hubFrame_RelayStored struct {
-	RelayStored *RelayStored `protobuf:"bytes,12,opt,name=relay_stored,json=relayStored,oneof"`
+	RelayStored *RelayStored `protobuf:"bytes,9,opt,name=relay_stored,json=relayStored,oneof"`
 }
 
 type hubFrame_TransactionDecisionRequest struct {
-	TransactionDecisionRequest *TransactionDecisionRequest `protobuf:"bytes,13,opt,name=transaction_decision_request,json=transactionDecisionRequest,oneof"`
+	TransactionDecisionRequest *TransactionDecisionRequest `protobuf:"bytes,10,opt,name=transaction_decision_request,json=transactionDecisionRequest,oneof"`
 }
 
 type hubFrame_SigningAttemptRequest struct {
-	SigningAttemptRequest *SigningAttemptRequest `protobuf:"bytes,14,opt,name=signing_attempt_request,json=signingAttemptRequest,oneof"`
+	SigningAttemptRequest *SigningAttemptRequest `protobuf:"bytes,11,opt,name=signing_attempt_request,json=signingAttemptRequest,oneof"`
 }
 
 type hubFrame_AccountClosed struct {
-	AccountClosed *AccountClosed `protobuf:"bytes,15,opt,name=account_closed,json=accountClosed,oneof"`
+	AccountClosed *AccountClosed `protobuf:"bytes,12,opt,name=account_closed,json=accountClosed,oneof"`
 }
 
 type hubFrame_CeremonyAbort struct {
-	CeremonyAbort *CeremonyAbort `protobuf:"bytes,16,opt,name=ceremony_abort,json=ceremonyAbort,oneof"`
+	CeremonyAbort *CeremonyAbort `protobuf:"bytes,13,opt,name=ceremony_abort,json=ceremonyAbort,oneof"`
 }
 
 type hubFrame_SignerBundleResult struct {
-	SignerBundleResult *SignerBundleResult `protobuf:"bytes,17,opt,name=signer_bundle_result,json=signerBundleResult,oneof"`
+	SignerBundleResult *SignerBundleResult `protobuf:"bytes,14,opt,name=signer_bundle_result,json=signerBundleResult,oneof"`
 }
 
 type hubFrame_UpdateRequired struct {
-	UpdateRequired *UpdateRequired `protobuf:"bytes,18,opt,name=update_required,json=updateRequired,oneof"`
+	UpdateRequired *UpdateRequired `protobuf:"bytes,15,opt,name=update_required,json=updateRequired,oneof"`
 }
 
 type hubFrame_VaultRevisionNotice struct {
-	VaultRevisionNotice *VaultRevisionNotice `protobuf:"bytes,19,opt,name=vault_revision_notice,json=vaultRevisionNotice,oneof"`
+	VaultRevisionNotice *VaultRevisionNotice `protobuf:"bytes,16,opt,name=vault_revision_notice,json=vaultRevisionNotice,oneof"`
 }
 
 type hubFrame_VaultLineage struct {
-	VaultLineage *VaultLineage `protobuf:"bytes,20,opt,name=vault_lineage,json=vaultLineage,oneof"`
+	VaultLineage *VaultLineage `protobuf:"bytes,17,opt,name=vault_lineage,json=vaultLineage,oneof"`
 }
 
 func (*hubFrame_HubHello) isHubFrame_Payload() {}
@@ -1616,25 +1603,25 @@ var File_vks_relay_v1_stream_proto protoreflect.FileDescriptor
 
 const file_vks_relay_v1_stream_proto_rawDesc = "" +
 	"\n" +
-	"\x19vks/relay/v1/stream.proto\x12\fvks.relay.v1\x1a\x1avks/relay/v1/control.proto\x1a\x1cvks/relay/v1/mpc_relay.proto\x1a\x1avks/relay/v1/session.proto\x1a#vks/relay/v1/signer_catalogue.proto\x1a%vks/relay/v1/signer_replacement.proto\"\xb4\t\n" +
+	"\x19vks/relay/v1/stream.proto\x12\fvks.relay.v1\x1a\x1avks/relay/v1/control.proto\x1a\x1cvks/relay/v1/mpc_relay.proto\x1a\x1avks/relay/v1/session.proto\x1a#vks/relay/v1/signer_catalogue.proto\x1a%vks/relay/v1/signer_replacement.proto\"\x97\t\n" +
 	"\vSignerFrame\x12>\n" +
 	"\fsigner_hello\x18\x01 \x01(\v2\x19.vks.relay.v1.SignerHelloH\x00R\vsignerHello\x127\n" +
 	"\theartbeat\x18\x02 \x01(\v2\x17.vks.relay.v1.HeartbeatH\x00R\theartbeat\x12J\n" +
 	"\x10vault_acceptance\x18\x03 \x01(\v2\x1d.vks.relay.v1.VaultAcceptanceH\x00R\x0fvaultAcceptance\x12:\n" +
-	"\tmpc_relay\x18\x04 \x01(\v2\x1b.vks.relay.v1.RelayEnvelopeH\x00R\bmpcRelay\x12K\n" +
-	"\x0fdkg_attestation\x18\x06 \x01(\v2\x1c.vks.relay.v1.DKGAttestationB\x02\x18\x01H\x00R\x0edkgAttestation\x12\\\n" +
-	"\x16activation_attestation\x18\a \x01(\v2#.vks.relay.v1.ActivationAttestationH\x00R\x15activationAttestation\x12\\\n" +
-	"\x16certificate_acceptance\x18\b \x01(\v2#.vks.relay.v1.CertificateAcceptanceH\x00R\x15certificateAcceptance\x12V\n" +
-	"\x14transaction_approval\x18\t \x01(\v2!.vks.relay.v1.TransactionApprovalH\x00R\x13transactionApproval\x12D\n" +
-	"\x0eprotocol_error\x18\n" +
-	" \x01(\v2\x1b.vks.relay.v1.ProtocolErrorH\x00R\rprotocolError\x12P\n" +
-	"\x12transaction_result\x18\v \x01(\v2\x1f.vks.relay.v1.TransactionResultH\x00R\x11transactionResult\x12D\n" +
-	"\x0erelay_accepted\x18\f \x01(\v2\x1b.vks.relay.v1.RelayAcceptedH\x00R\rrelayAccepted\x12W\n" +
-	"\x15signer_bundle_request\x18\r \x01(\v2!.vks.relay.v1.SignerBundleRequestH\x00R\x13signerBundleRequest\x12G\n" +
-	"\x0fkey_attestation\x18\x0e \x01(\v2\x1c.vks.relay.v1.KeyAttestationH\x00R\x0ekeyAttestation\x12W\n" +
-	"\x15vault_conflict_report\x18\x0f \x01(\v2!.vks.relay.v1.VaultConflictReportH\x00R\x13vaultConflictReport\x12W\n" +
-	"\x15vault_lineage_request\x18\x10 \x01(\v2!.vks.relay.v1.VaultLineageRequestH\x00R\x13vaultLineageRequestB\t\n" +
-	"\apayloadJ\x04\b\x05\x10\x06X\x02\"\xae\n" +
+	"\tmpc_relay\x18\x04 \x01(\v2\x1b.vks.relay.v1.RelayEnvelopeH\x00R\bmpcRelay\x12\\\n" +
+	"\x16activation_attestation\x18\x05 \x01(\v2#.vks.relay.v1.ActivationAttestationH\x00R\x15activationAttestation\x12\\\n" +
+	"\x16certificate_acceptance\x18\x06 \x01(\v2#.vks.relay.v1.CertificateAcceptanceH\x00R\x15certificateAcceptance\x12V\n" +
+	"\x14transaction_approval\x18\a \x01(\v2!.vks.relay.v1.TransactionApprovalH\x00R\x13transactionApproval\x12D\n" +
+	"\x0eprotocol_error\x18\b \x01(\v2\x1b.vks.relay.v1.ProtocolErrorH\x00R\rprotocolError\x12P\n" +
+	"\x12transaction_result\x18\t \x01(\v2\x1f.vks.relay.v1.TransactionResultH\x00R\x11transactionResult\x12D\n" +
+	"\x0erelay_accepted\x18\n" +
+	" \x01(\v2\x1b.vks.relay.v1.RelayAcceptedH\x00R\rrelayAccepted\x12W\n" +
+	"\x15signer_bundle_request\x18\v \x01(\v2!.vks.relay.v1.SignerBundleRequestH\x00R\x13signerBundleRequest\x12G\n" +
+	"\x0fkey_attestation\x18\f \x01(\v2\x1c.vks.relay.v1.KeyAttestationH\x00R\x0ekeyAttestation\x12W\n" +
+	"\x15vault_conflict_report\x18\r \x01(\v2!.vks.relay.v1.VaultConflictReportH\x00R\x13vaultConflictReport\x12W\n" +
+	"\x15vault_lineage_request\x18\x0e \x01(\v2!.vks.relay.v1.VaultLineageRequestH\x00R\x13vaultLineageRequest\x124\n" +
+	"\x06answer\x18\x0f \x01(\v2\x1a.vks.relay.v1.SignerAnswerH\x00R\x06answerB\t\n" +
+	"\apayloadX\x02\"\x9c\n" +
 	"\n" +
 	"\bHubFrame\x125\n" +
 	"\thub_hello\x18\x01 \x01(\v2\x16.vks.relay.v1.HubHelloH\x00R\bhubHello\x127\n" +
@@ -1642,20 +1629,20 @@ const file_vks_relay_v1_stream_proto_rawDesc = "" +
 	"\x10vault_invitation\x18\x03 \x01(\v2\x1d.vks.relay.v1.VaultInvitationH\x00R\x0fvaultInvitation\x12J\n" +
 	"\x10account_manifest\x18\x04 \x01(\v2\x1d.vks.relay.v1.AccountManifestH\x00R\x0faccountManifest\x12:\n" +
 	"\tmpc_relay\x18\x05 \x01(\v2\x1b.vks.relay.v1.RelayEnvelopeH\x00R\bmpcRelay\x12P\n" +
-	"\x12activation_request\x18\b \x01(\v2\x1f.vks.relay.v1.ActivationRequestH\x00R\x11activationRequest\x12S\n" +
-	"\x13account_certificate\x18\t \x01(\v2 .vks.relay.v1.AccountCertificateH\x00R\x12accountCertificate\x12D\n" +
-	"\x0eprotocol_error\x18\v \x01(\v2\x1b.vks.relay.v1.ProtocolErrorH\x00R\rprotocolError\x12>\n" +
-	"\frelay_stored\x18\f \x01(\v2\x19.vks.relay.v1.RelayStoredH\x00R\vrelayStored\x12l\n" +
-	"\x1ctransaction_decision_request\x18\r \x01(\v2(.vks.relay.v1.TransactionDecisionRequestH\x00R\x1atransactionDecisionRequest\x12]\n" +
-	"\x17signing_attempt_request\x18\x0e \x01(\v2#.vks.relay.v1.SigningAttemptRequestH\x00R\x15signingAttemptRequest\x12D\n" +
-	"\x0eaccount_closed\x18\x0f \x01(\v2\x1b.vks.relay.v1.AccountClosedH\x00R\raccountClosed\x12D\n" +
-	"\x0eceremony_abort\x18\x10 \x01(\v2\x1b.vks.relay.v1.CeremonyAbortH\x00R\rceremonyAbort\x12T\n" +
-	"\x14signer_bundle_result\x18\x11 \x01(\v2 .vks.relay.v1.SignerBundleResultH\x00R\x12signerBundleResult\x12G\n" +
-	"\x0fupdate_required\x18\x12 \x01(\v2\x1c.vks.relay.v1.UpdateRequiredH\x00R\x0eupdateRequired\x12W\n" +
-	"\x15vault_revision_notice\x18\x13 \x01(\v2!.vks.relay.v1.VaultRevisionNoticeH\x00R\x13vaultRevisionNotice\x12A\n" +
-	"\rvault_lineage\x18\x14 \x01(\v2\x1a.vks.relay.v1.VaultLineageH\x00R\fvaultLineageB\t\n" +
-	"\apayloadJ\x04\b\x06\x10\aJ\x04\b\a\x10\bJ\x04\b\n" +
-	"\x10\vX\x02B\xa6\x01\n" +
+	"\x12activation_request\x18\x06 \x01(\v2\x1f.vks.relay.v1.ActivationRequestH\x00R\x11activationRequest\x12S\n" +
+	"\x13account_certificate\x18\a \x01(\v2 .vks.relay.v1.AccountCertificateH\x00R\x12accountCertificate\x12D\n" +
+	"\x0eprotocol_error\x18\b \x01(\v2\x1b.vks.relay.v1.ProtocolErrorH\x00R\rprotocolError\x12>\n" +
+	"\frelay_stored\x18\t \x01(\v2\x19.vks.relay.v1.RelayStoredH\x00R\vrelayStored\x12l\n" +
+	"\x1ctransaction_decision_request\x18\n" +
+	" \x01(\v2(.vks.relay.v1.TransactionDecisionRequestH\x00R\x1atransactionDecisionRequest\x12]\n" +
+	"\x17signing_attempt_request\x18\v \x01(\v2#.vks.relay.v1.SigningAttemptRequestH\x00R\x15signingAttemptRequest\x12D\n" +
+	"\x0eaccount_closed\x18\f \x01(\v2\x1b.vks.relay.v1.AccountClosedH\x00R\raccountClosed\x12D\n" +
+	"\x0eceremony_abort\x18\r \x01(\v2\x1b.vks.relay.v1.CeremonyAbortH\x00R\rceremonyAbort\x12T\n" +
+	"\x14signer_bundle_result\x18\x0e \x01(\v2 .vks.relay.v1.SignerBundleResultH\x00R\x12signerBundleResult\x12G\n" +
+	"\x0fupdate_required\x18\x0f \x01(\v2\x1c.vks.relay.v1.UpdateRequiredH\x00R\x0eupdateRequired\x12W\n" +
+	"\x15vault_revision_notice\x18\x10 \x01(\v2!.vks.relay.v1.VaultRevisionNoticeH\x00R\x13vaultRevisionNotice\x12A\n" +
+	"\rvault_lineage\x18\x11 \x01(\v2\x1a.vks.relay.v1.VaultLineageH\x00R\fvaultLineageB\t\n" +
+	"\apayloadX\x02B\xa6\x01\n" +
 	"\x10com.vks.relay.v1B\vStreamProtoZ2github.com/vilna-io/vks-proto/vks/relay/v1;relayv1\xa2\x02\x03VRX\xaa\x02\fVks.Relay.V1\xca\x02\fVks\\Relay\\V1\xe2\x02\x18Vks\\Relay\\V1\\GPBMetadata\xea\x02\x0eVks::Relay::V1\x92\x03\x00b\beditionsp\xe9\a"
 
 var file_vks_relay_v1_stream_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
@@ -1666,17 +1653,17 @@ var file_vks_relay_v1_stream_proto_goTypes = []any{
 	(*Heartbeat)(nil),                  // 3: vks.relay.v1.Heartbeat
 	(*VaultAcceptance)(nil),            // 4: vks.relay.v1.VaultAcceptance
 	(*RelayEnvelope)(nil),              // 5: vks.relay.v1.RelayEnvelope
-	(*DKGAttestation)(nil),             // 6: vks.relay.v1.DKGAttestation
-	(*ActivationAttestation)(nil),      // 7: vks.relay.v1.ActivationAttestation
-	(*CertificateAcceptance)(nil),      // 8: vks.relay.v1.CertificateAcceptance
-	(*TransactionApproval)(nil),        // 9: vks.relay.v1.TransactionApproval
-	(*ProtocolError)(nil),              // 10: vks.relay.v1.ProtocolError
-	(*TransactionResult)(nil),          // 11: vks.relay.v1.TransactionResult
-	(*RelayAccepted)(nil),              // 12: vks.relay.v1.RelayAccepted
-	(*SignerBundleRequest)(nil),        // 13: vks.relay.v1.SignerBundleRequest
-	(*KeyAttestation)(nil),             // 14: vks.relay.v1.KeyAttestation
-	(*VaultConflictReport)(nil),        // 15: vks.relay.v1.VaultConflictReport
-	(*VaultLineageRequest)(nil),        // 16: vks.relay.v1.VaultLineageRequest
+	(*ActivationAttestation)(nil),      // 6: vks.relay.v1.ActivationAttestation
+	(*CertificateAcceptance)(nil),      // 7: vks.relay.v1.CertificateAcceptance
+	(*TransactionApproval)(nil),        // 8: vks.relay.v1.TransactionApproval
+	(*ProtocolError)(nil),              // 9: vks.relay.v1.ProtocolError
+	(*TransactionResult)(nil),          // 10: vks.relay.v1.TransactionResult
+	(*RelayAccepted)(nil),              // 11: vks.relay.v1.RelayAccepted
+	(*SignerBundleRequest)(nil),        // 12: vks.relay.v1.SignerBundleRequest
+	(*KeyAttestation)(nil),             // 13: vks.relay.v1.KeyAttestation
+	(*VaultConflictReport)(nil),        // 14: vks.relay.v1.VaultConflictReport
+	(*VaultLineageRequest)(nil),        // 15: vks.relay.v1.VaultLineageRequest
+	(*SignerAnswer)(nil),               // 16: vks.relay.v1.SignerAnswer
 	(*HubHello)(nil),                   // 17: vks.relay.v1.HubHello
 	(*VaultInvitation)(nil),            // 18: vks.relay.v1.VaultInvitation
 	(*AccountManifest)(nil),            // 19: vks.relay.v1.AccountManifest
@@ -1697,17 +1684,17 @@ var file_vks_relay_v1_stream_proto_depIdxs = []int32{
 	3,  // 1: vks.relay.v1.SignerFrame.heartbeat:type_name -> vks.relay.v1.Heartbeat
 	4,  // 2: vks.relay.v1.SignerFrame.vault_acceptance:type_name -> vks.relay.v1.VaultAcceptance
 	5,  // 3: vks.relay.v1.SignerFrame.mpc_relay:type_name -> vks.relay.v1.RelayEnvelope
-	6,  // 4: vks.relay.v1.SignerFrame.dkg_attestation:type_name -> vks.relay.v1.DKGAttestation
-	7,  // 5: vks.relay.v1.SignerFrame.activation_attestation:type_name -> vks.relay.v1.ActivationAttestation
-	8,  // 6: vks.relay.v1.SignerFrame.certificate_acceptance:type_name -> vks.relay.v1.CertificateAcceptance
-	9,  // 7: vks.relay.v1.SignerFrame.transaction_approval:type_name -> vks.relay.v1.TransactionApproval
-	10, // 8: vks.relay.v1.SignerFrame.protocol_error:type_name -> vks.relay.v1.ProtocolError
-	11, // 9: vks.relay.v1.SignerFrame.transaction_result:type_name -> vks.relay.v1.TransactionResult
-	12, // 10: vks.relay.v1.SignerFrame.relay_accepted:type_name -> vks.relay.v1.RelayAccepted
-	13, // 11: vks.relay.v1.SignerFrame.signer_bundle_request:type_name -> vks.relay.v1.SignerBundleRequest
-	14, // 12: vks.relay.v1.SignerFrame.key_attestation:type_name -> vks.relay.v1.KeyAttestation
-	15, // 13: vks.relay.v1.SignerFrame.vault_conflict_report:type_name -> vks.relay.v1.VaultConflictReport
-	16, // 14: vks.relay.v1.SignerFrame.vault_lineage_request:type_name -> vks.relay.v1.VaultLineageRequest
+	6,  // 4: vks.relay.v1.SignerFrame.activation_attestation:type_name -> vks.relay.v1.ActivationAttestation
+	7,  // 5: vks.relay.v1.SignerFrame.certificate_acceptance:type_name -> vks.relay.v1.CertificateAcceptance
+	8,  // 6: vks.relay.v1.SignerFrame.transaction_approval:type_name -> vks.relay.v1.TransactionApproval
+	9,  // 7: vks.relay.v1.SignerFrame.protocol_error:type_name -> vks.relay.v1.ProtocolError
+	10, // 8: vks.relay.v1.SignerFrame.transaction_result:type_name -> vks.relay.v1.TransactionResult
+	11, // 9: vks.relay.v1.SignerFrame.relay_accepted:type_name -> vks.relay.v1.RelayAccepted
+	12, // 10: vks.relay.v1.SignerFrame.signer_bundle_request:type_name -> vks.relay.v1.SignerBundleRequest
+	13, // 11: vks.relay.v1.SignerFrame.key_attestation:type_name -> vks.relay.v1.KeyAttestation
+	14, // 12: vks.relay.v1.SignerFrame.vault_conflict_report:type_name -> vks.relay.v1.VaultConflictReport
+	15, // 13: vks.relay.v1.SignerFrame.vault_lineage_request:type_name -> vks.relay.v1.VaultLineageRequest
+	16, // 14: vks.relay.v1.SignerFrame.answer:type_name -> vks.relay.v1.SignerAnswer
 	17, // 15: vks.relay.v1.HubFrame.hub_hello:type_name -> vks.relay.v1.HubHello
 	3,  // 16: vks.relay.v1.HubFrame.heartbeat:type_name -> vks.relay.v1.Heartbeat
 	18, // 17: vks.relay.v1.HubFrame.vault_invitation:type_name -> vks.relay.v1.VaultInvitation
@@ -1715,7 +1702,7 @@ var file_vks_relay_v1_stream_proto_depIdxs = []int32{
 	5,  // 19: vks.relay.v1.HubFrame.mpc_relay:type_name -> vks.relay.v1.RelayEnvelope
 	20, // 20: vks.relay.v1.HubFrame.activation_request:type_name -> vks.relay.v1.ActivationRequest
 	21, // 21: vks.relay.v1.HubFrame.account_certificate:type_name -> vks.relay.v1.AccountCertificate
-	10, // 22: vks.relay.v1.HubFrame.protocol_error:type_name -> vks.relay.v1.ProtocolError
+	9,  // 22: vks.relay.v1.HubFrame.protocol_error:type_name -> vks.relay.v1.ProtocolError
 	22, // 23: vks.relay.v1.HubFrame.relay_stored:type_name -> vks.relay.v1.RelayStored
 	23, // 24: vks.relay.v1.HubFrame.transaction_decision_request:type_name -> vks.relay.v1.TransactionDecisionRequest
 	24, // 25: vks.relay.v1.HubFrame.signing_attempt_request:type_name -> vks.relay.v1.SigningAttemptRequest
@@ -1747,7 +1734,6 @@ func file_vks_relay_v1_stream_proto_init() {
 		(*signerFrame_Heartbeat)(nil),
 		(*signerFrame_VaultAcceptance)(nil),
 		(*signerFrame_MpcRelay)(nil),
-		(*signerFrame_DkgAttestation)(nil),
 		(*signerFrame_ActivationAttestation)(nil),
 		(*signerFrame_CertificateAcceptance)(nil),
 		(*signerFrame_TransactionApproval)(nil),
@@ -1758,6 +1744,7 @@ func file_vks_relay_v1_stream_proto_init() {
 		(*signerFrame_KeyAttestation)(nil),
 		(*signerFrame_VaultConflictReport)(nil),
 		(*signerFrame_VaultLineageRequest)(nil),
+		(*signerFrame_Answer)(nil),
 	}
 	file_vks_relay_v1_stream_proto_msgTypes[1].OneofWrappers = []any{
 		(*hubFrame_HubHello)(nil),

@@ -106,7 +106,7 @@ type Attempts interface {
 	// identifier this signer never adopted is an ERROR, not a false — the two
 	// are different facts and FailSigning answers them the same way.
 	Fail(
-		ctx context.Context, attemptID ids.AttemptID, state account.AttemptState, code string,
+		ctx context.Context, attemptID ids.AttemptID, state account.AttemptState, failure account.AttemptFailure,
 	) (bool, error)
 }
 
@@ -127,7 +127,6 @@ type Closer interface {
 		ctx context.Context,
 		accountID ids.AccountID,
 		manifestHash string,
-		reason string,
 	) (Closure, error)
 }
 
@@ -158,7 +157,7 @@ type Signings interface {
 		ctx context.Context,
 		attemptID ids.AttemptID,
 		state account.AttemptState,
-		code string,
+		failure account.AttemptFailure,
 	) (bool, error)
 }
 
@@ -308,7 +307,7 @@ func (w *Worker) Announce(
 }
 
 // AbortNativeAttempts stops admission, aborts native computations and records
-// NATIVE_STATE_LOST with bounded database work. That reason permits replacement
+// native_state_lost with bounded database work. That failure permits replacement
 // within the immutable parent's window; it does not resume lost native state.
 //
 // Stop must precede the sweep so a call that resolved earlier cannot register
@@ -320,7 +319,9 @@ func (w *Worker) AbortNativeAttempts(ctx context.Context) error {
 	var failures []error
 
 	for _, aborted := range w.relay.AbortNativeAttempts() {
-		_, err := w.failNative(ctx, rowOf(aborted), account.AttemptStateNativeStateLost, account.ReasonNativeStateLost)
+		outcome := nativeStateLost()
+
+		_, err := w.failNative(ctx, rowOf(aborted), outcome.state, outcome.failure)
 		if err != nil {
 			failures = append(failures, err)
 		}
@@ -374,12 +375,12 @@ func rowOf(aborted *AbortedAttempt) attemptRow {
 // one that recorded it. Each service commits the transition in one
 // transaction of its own.
 func (w *Worker) failNative(
-	ctx context.Context, row attemptRow, state account.AttemptState, reason string,
+	ctx context.Context, row attemptRow, state account.AttemptState, failure account.AttemptFailure,
 ) (bool, error) {
 	attemptID := row.attemptID
 
 	if row.kind == account.AttemptKindSigning {
-		recorded, err := w.transactions.FailSigning(ctx, attemptID, state, reason)
+		recorded, err := w.transactions.FailSigning(ctx, attemptID, state, failure)
 		if err != nil {
 			return false, werr.Wrapf(err, "ending the signing attempt")
 		}
@@ -387,7 +388,7 @@ func (w *Worker) failNative(
 		return recorded, nil
 	}
 
-	recorded, err := w.ceremonies.Fail(ctx, attemptID, state, reason)
+	recorded, err := w.ceremonies.Fail(ctx, attemptID, state, failure)
 	if err != nil {
 		return false, werr.Wrapf(err, "ending the ceremony attempt")
 	}
@@ -398,19 +399,22 @@ func (w *Worker) failNative(
 // settle answers for an attempt whose work is already over, and reports
 // whether the caller should run it.
 //
-// It is the whole of this signer's terminal vocabulary in one place, because
-// every class asks the same question of a re-announced attempt: has it already
+// It is the whole of this node's answer to a re-announced attempt in one
+// place, because every class asks the same question of it: has it already
 // produced its answer, and if not, why can it never produce one?
 //
 // Three outcomes, not two. A SUCCEEDED attempt with no stored response is a
-// participation that finished without producing one — the quorum member of a
-// signature who is not the designated result party — and the honest answer to
-// that is nothing at all: it is over, and it has nothing to say.
+// participation that finished without producing one -- the quorum member of a
+// signature who is not the designated result party -- and the honest answer to
+// that is nothing at all: it is over, and it has nothing to say. A terminal
+// attempt without a result is answered with the verdict its row earns
+// (attemptVerdict); a pending or running one is the caller's to run.
 func settle(
 	attempt *account.Attempt,
 	class pairing.ResponseClass,
 	control announcement,
 ) (*pairing.SignerFrame, bool, error) {
+	//nolint:exhaustive // the default arm is every terminal state without a result, and any state this build does not declare.
 	switch attempt.State {
 	case account.AttemptStateSucceeded:
 		if len(attempt.ResponseBytes) == 0 {
@@ -421,27 +425,11 @@ func settle(
 
 		return answered, false, decodeErr
 
-	case account.AttemptStateNativeStateLost:
-		// The one answer a destroyed native computation makes unavoidable: no
-		// process can resume one another process was running, and saying so is
-		// what lets the Hub mint a replacement. It
-		// never claims the state survived.
-		return refuse(pairing.ErrorNativeStateLost,
-			"this attempt's native state is gone and no process can resume it", control), false, nil
-
-	case account.AttemptStateExpired:
-		return refuse(pairing.ErrorAttemptExpired,
-			"this attempt's deadline has passed", control), false, nil
-
-	case account.AttemptStateFailed:
-		return refuse(pairing.ErrorStaleAttempt, "this attempt has already failed", control), false, nil
-
 	case account.AttemptStatePending, account.AttemptStateRunning:
 		return nil, true, nil
 
 	default:
-		return refuse(pairing.ErrorStaleAttempt,
-			"this attempt is in a state this signer cannot run", control), false, nil
+		return answerFrame(control.subject, attemptVerdict(attempt)), false, nil
 	}
 }
 

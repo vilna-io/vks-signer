@@ -170,9 +170,8 @@ func (b0 SignedVaultDecision_builder) Build() *SignedVaultDecision {
 }
 
 // VaultVersion carries one exact canonical core VaultManifest with its participants'
-// acceptances. The acceptances alone never make the version final: see
-// VaultRevisionAccepted. The first version of a vault whose manifest uses layout 1 carries
-// none: its acceptances predate versioning and are not part of a lineage.
+// acceptances. A final version carries the acceptance of every one of its participants; the
+// acceptances alone never make the version final: see VaultRevisionAccepted.
 type VaultVersion struct {
 	state                        protoimpl.MessageState  `protogen:"opaque.v1"`
 	xxx_hidden_ManifestCanonical []byte                  `protobuf:"bytes,1,opt,name=manifest_canonical,json=manifestCanonical"`
@@ -1179,11 +1178,11 @@ func (b0 VaultLineage_builder) Build() *VaultLineage {
 	return m0
 }
 
-// KeyAttestation carries an exact signed canonical core KeyAttestation artifact: a seat
-// holder's statement about the account key it holds a share of, with the public part of
-// its share and how it obtained the share. Receivers check the identity key inside against
-// the identity fingerprint the vault version records for that signer before they verify
-// the signature.
+// KeyAttestation carries an exact signed canonical core KeyAttestation: a seat holder's
+// statement about the account key it holds a share of, with the public part of its share
+// and the session id its signing library returned for the run that produced the share.
+// Receivers check the identity key inside against the identity fingerprint the vault
+// version records for that signer before they verify the signature.
 type KeyAttestation struct {
 	state                        protoimpl.MessageState `protogen:"opaque.v1"`
 	xxx_hidden_Canonical         []byte                 `protobuf:"bytes,1,opt,name=canonical"`

@@ -43,6 +43,7 @@ type Hub struct {
 	bundles  map[ids.SignerID]pairing.SignerBundle
 	spool    []Spool
 	refusals []pairing.ProtocolError
+	answers  []pairing.Answer
 
 	wake chan struct{}
 }
@@ -75,6 +76,7 @@ func New() *Hub {
 		bundles:  make(map[ids.SignerID]pairing.SignerBundle),
 		spool:    nil,
 		refusals: nil,
+		answers:  nil,
 		wake:     make(chan struct{}, 1),
 	}
 }
@@ -219,11 +221,10 @@ func (h *Hub) SpooledTo(recipient ids.SignerID) []Spool {
 	return matched
 }
 
-// Refused reports every protocol error a recipient sent.
+// Refused reports every stream error a recipient sent about an envelope.
 //
 // A successful ceremony produces NONE, including the last redelivery that
-// races the recipient releasing its attempt: an attempt that finished well is
-// answered with silence, never with a code that would tell the Hub to close it.
+// races the recipient releasing its attempt.
 func (h *Hub) Refused() []pairing.ProtocolError {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -231,8 +232,19 @@ func (h *Hub) Refused() []pairing.ProtocolError {
 	return append([]pairing.ProtocolError(nil), h.refusals...)
 }
 
+// Answered reports every answer a recipient sent about an envelope's attempt.
+//
+// A successful ceremony produces NONE: an attempt that finished well is
+// answered with silence, never with a refusal that would ask for a new run.
+func (h *Hub) Answered() []pairing.Answer {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	return append([]pairing.Answer(nil), h.answers...)
+}
+
 // submit is the sender's ingress: an envelope is spooled and confirmed, and a
-// receipt or a refusal is recorded.
+// receipt, a stream error or an answer is recorded.
 //
 //nolint:exhaustive // the default arm covers every class this plane does not carry.
 func (h *Hub) submit(sender ids.SignerID, frame pairing.SignerFrame) {
@@ -244,6 +256,10 @@ func (h *Hub) submit(sender ids.SignerID, frame pairing.SignerFrame) {
 	case pairing.SignerFrameError:
 		h.mu.Lock()
 		h.refusals = append(h.refusals, *frame.Error)
+		h.mu.Unlock()
+	case pairing.SignerFrameAnswer:
+		h.mu.Lock()
+		h.answers = append(h.answers, *frame.Answer)
 		h.mu.Unlock()
 	default:
 		// Nothing else crosses this plane.

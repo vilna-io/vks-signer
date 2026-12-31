@@ -63,8 +63,8 @@ var testChains = chain.Set{
 // and the reason, together, because the pair is what decides whether the Hub
 // may mint a replacement.
 type terminalRow struct {
-	state account.AttemptState
-	code  string
+	state   account.AttemptState
+	failure account.AttemptFailure
 }
 
 // testNow is the instant every fixture in this package is dated from. It is
@@ -1010,21 +1010,20 @@ type fakeCloser struct {
 	err     error
 }
 
-// closureCall is one Close request: the three values the frame carried, kept
-// together because the assertion is that ALL THREE reached the service whole.
+// closureCall is one Close request: the two values the frame carried, kept
+// together because the assertion is that BOTH reached the service whole.
 type closureCall struct {
 	accountID    ids.AccountID
 	manifestHash string
-	reason       string
 }
 
 func (f *fakeCloser) Close(
-	_ context.Context, accountID ids.AccountID, manifestHash, reason string,
+	_ context.Context, accountID ids.AccountID, manifestHash string,
 ) (workersannouncementresponder.Closure, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
-	f.calls = append(f.calls, closureCall{accountID: accountID, manifestHash: manifestHash, reason: reason})
+	f.calls = append(f.calls, closureCall{accountID: accountID, manifestHash: manifestHash})
 
 	if f.err != nil {
 		return workersannouncementresponder.Closure{}, f.err
@@ -1202,8 +1201,8 @@ func (h *harness) fail(t *testing.T, recorded bool, err error) <-chan terminalRo
 
 	failed := make(chan terminalRow, 1)
 	h.ceremonies.EXPECT().Fail(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
-		Run(func(_ context.Context, _ ids.AttemptID, state account.AttemptState, code string) {
-			failed <- terminalRow{state: state, code: code}
+		Run(func(_ context.Context, _ ids.AttemptID, state account.AttemptState, failure account.AttemptFailure) {
+			failed <- terminalRow{state: state, failure: failure}
 		}).
 		Return(recorded, err).Once()
 
@@ -1334,8 +1333,8 @@ func (h *harness) failSigning(t *testing.T, recorded bool, err error) <-chan ter
 
 	failed := make(chan terminalRow, 1)
 	h.transactions.EXPECT().FailSigning(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
-		Run(func(_ context.Context, _ ids.AttemptID, state account.AttemptState, code string) {
-			failed <- terminalRow{state: state, code: code}
+		Run(func(_ context.Context, _ ids.AttemptID, state account.AttemptState, failure account.AttemptFailure) {
+			failed <- terminalRow{state: state, failure: failure}
 		}).
 		Return(recorded, err).Once()
 
@@ -1424,113 +1423,69 @@ func requireResponse(t *testing.T, frame *pairing.SignerFrame, class pairing.Res
 	return frame.Response
 }
 
-// requireRefusal requires frame to be a protocol error carrying the named
-// code, and returns it.
-func requireRefusal(t *testing.T, frame *pairing.SignerFrame, code pairing.ErrorCode) *pairing.ProtocolError {
+// requireRefused requires frame to be an answer refusing its subject for
+// reason, and returns the answer.
+func requireRefused(t *testing.T, frame *pairing.SignerFrame, reason pairing.RefusalReason) *pairing.Answer {
 	t.Helper()
 
 	require.NotNil(t, frame, "expected a refusal, got silence")
+	require.Equal(t, pairing.SignerFrameAnswer, frame.Kind)
+	require.NotNil(t, frame.Answer)
+	require.Equal(t, pairing.Refused(reason), frame.Answer.Verdict)
+
+	return frame.Answer
+}
+
+// requireStreamError requires frame to be a stream error carrying the named
+// code, and returns it.
+func requireStreamError(t *testing.T, frame *pairing.SignerFrame, code pairing.ErrorCode) *pairing.ProtocolError {
+	t.Helper()
+
+	require.NotNil(t, frame, "expected a stream error, got silence")
 	require.Equal(t, pairing.SignerFrameError, frame.Kind)
 	require.Equal(t, code, frame.Error.Code)
 
 	return frame.Error
 }
 
-// wireCorrelation is what a refusal must SAY on the wire, axis by axis.
-//
-// session.proto fixes the rule these assertions hold to — "ProtocolError
-// carries every correlation value known at the failure site" — and the reason
-// is what a terminal answer is FOR: mapping a failure onto a terminal code
-// does not make it actionable if the frame names nothing to act on. Four of
-// the six control classes declare no correlation at all on the wire, so what
-// this pins per arm is that the refusal was assembled from the artifact and
-// the rows, not from the frame.
-//
-// ABSENCE is asserted as hard as presence, and the zero value of each field is
-// how a test spells it. Epoch zero is the real epoch of every initial key
-// generation, so an epoch left out and an epoch set to zero are two different
-// answers to the Hub.
-type wireCorrelation struct {
-	accountID    uuid.UUID
-	manifestHash string
-	keyEpoch     *uint64
-	attemptID    ids.AttemptID
-	resourceID   uuid.UUID
-}
-
-// accountAxes is what every refusal about the fixture's own account carries:
-// the account, the manifest hash it binds and the key epoch it runs under.
-// The two identifiers a caller adds are the ones the arm under test decides.
-func (f *fixture) accountAxes() wireCorrelation {
-	epoch := f.accountM.KeyEpoch
-
-	return wireCorrelation{
-		accountID:    f.accountID,
-		manifestHash: f.accountM.Hash(),
-		keyEpoch:     &epoch,
-		attemptID:    ids.AttemptID{},
-		resourceID:   uuid.Nil,
-	}
-}
-
-// withAttempt names the attempt the refusal tells the Hub to terminate.
-func (w wireCorrelation) withAttempt(attemptID ids.AttemptID) wireCorrelation {
-	w.attemptID = attemptID
-
-	return w
-}
-
-// withResource names the LOCAL identifier a control without an attempt is
-// about: the vault an invitation names, the transaction a decision request
-// names. It is the one correlation value the wire cannot supply.
-func (w wireCorrelation) withResource(resource uuid.UUID) wireCorrelation {
-	w.resourceID = resource
-
-	return w
-}
-
-// withoutEpoch is the answer to an announcement whose own axes contradict the
-// artifact it carries: this signer knows no epoch for it, and saying one would
-// pick the winner the refusal exists to say it cannot pick.
-func (w wireCorrelation) withoutEpoch() wireCorrelation {
-	w.keyEpoch = nil
-
-	return w
-}
-
-// forAccount replaces the account the refusal is expected to name, for the
-// arms where the FRAME's own id is the correlation and the artifact's is not.
-func (w wireCorrelation) forAccount(accountID uuid.UUID) wireCorrelation {
-	w.accountID = accountID
-
-	return w
-}
-
-func requireCorrelation(t *testing.T, refusal *pairing.ProtocolError, want wireCorrelation) {
+// requireSubject requires an answer to name exactly the subject the hub
+// delivered: an answer about anything else is one the hub drops, and the
+// subject it should have named stays undelivered here.
+func requireSubject(t *testing.T, answer *pairing.Answer, want pairing.AnswerSubject) {
 	t.Helper()
 
-	require.Equal(t, want.accountID, refusal.AccountID.UUID(),
-		"the refusal names the wrong account, so nothing about it can be acted on")
-	require.Equal(t, want.manifestHash, string(refusal.AccountManifestHash),
-		"the refusal names the wrong account manifest")
-	require.Equal(t, want.attemptID, refusal.AttemptID,
-		"the refusal names the wrong attempt, and the attempt is what the Hub terminates")
+	require.Equal(t, want, answer.Subject, "the answer names another subject than the one the hub delivered")
+}
 
-	if want.keyEpoch == nil {
-		require.Nil(t, refusal.KeyEpoch,
-			"the refusal claimed a key epoch it has no basis for; epoch zero is a real epoch")
-	} else {
-		require.NotNil(t, refusal.KeyEpoch, "the refusal names no key epoch")
-		require.Equal(t, *want.keyEpoch, *refusal.KeyEpoch,
-			"the refusal names another epoch than the artifact it refused")
-	}
+// attemptSubjectOf names a session of an account, as an answer about it must.
+func attemptSubjectOf(t *testing.T, accountID uuid.UUID, attemptID ids.AttemptID) pairing.AnswerSubject {
+	t.Helper()
 
-	if want.resourceID == uuid.Nil {
-		require.Empty(t, refusal.ControlResourceID, "the refusal named a local resource it is not about")
-	} else {
-		require.Equal(t, want.resourceID[:], refusal.ControlResourceID,
-			"the refusal names no local resource, so the Hub cannot tell what it is about")
-	}
+	subject, err := pairing.AttemptSubject(ids.AccountID(accountID), attemptID)
+	require.NoError(t, err)
+
+	return subject
+}
+
+// certificateSubjectOf names a certificate, as an answer about it must.
+func certificateSubjectOf(t *testing.T, certificate *artifacts.AccountCertificate) pairing.AnswerSubject {
+	t.Helper()
+
+	subject, err := pairing.CertificateSubject(
+		ids.AccountID(certificate.AccountID), certificate.KeyEpoch, certificate.Hash())
+	require.NoError(t, err)
+
+	return subject
+}
+
+// intentSubjectOf names an intent of an account, as an answer about it must.
+func intentSubjectOf(t *testing.T, accountID, intentID uuid.UUID) pairing.AnswerSubject {
+	t.Helper()
+
+	subject, err := pairing.IntentSubject(ids.AccountID(accountID), ids.IntentID(intentID))
+	require.NoError(t, err)
+
+	return subject
 }
 
 // errStorage is the untyped persistence fault a transient database failure

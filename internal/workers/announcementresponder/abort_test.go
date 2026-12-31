@@ -77,7 +77,7 @@ func TestCeremonyAbortEndsTheRunUnderTheNodesOwnReason(t *testing.T) {
 
 	row := waittest.Within(t, failed, recordWait, "the failure was never recorded")
 	require.Equal(t, account.AttemptStateFailed, row.state)
-	require.Equal(t, account.ReasonHubAborted, row.code)
+	require.Equal(t, account.AttemptFailureReplaced, row.failure)
 
 	_, live := h.relay.DeadlineUnixMsForTest(attempt)
 	require.False(t, live, "the run outlived the abort that ended it")

@@ -369,28 +369,6 @@ func TestTheIdentityDigestCannotBeConfusedByFieldBoundaries(t *testing.T) {
 	require.NotEqual(t, left.IdentityDigest(), right.IdentityDigest())
 }
 
-// A closure reason is untrusted free text rather than part of which account
-// closure is due. Varying it must coalesce while the manifest binding remains
-// the same, or a hostile Hub can occupy one lane entry per chosen reason.
-func TestAClosureReasonDoesNotChangeItsDueControlIdentity(t *testing.T) {
-	t.Parallel()
-
-	left := pairing.Control{
-		Class:               pairing.ControlAccountClosed,
-		Reason:              "first valid reason",
-		AccountManifestHash: "sha256:abcd",
-	}
-
-	right := pairing.Control{
-		Class:               pairing.ControlAccountClosed,
-		Reason:              "another valid reason",
-		AccountManifestHash: left.AccountManifestHash,
-	}
-
-	require.Equal(t, left.IdentityDigest(), right.IdentityDigest())
-	require.Equal(t, left.Key(), right.Key())
-}
-
 // The digest also counts each LIST it writes, and that is a second boundary
 // question the field prefixes above do not answer. One acceptance writes two
 // length-prefixed fields and two quorum members write two more, so without a

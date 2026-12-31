@@ -294,19 +294,23 @@ func (a *Attempt) Succeed(response []byte, responseHash string, now time.Time) e
 }
 
 // Fail records a terminal failure under the given reason, which the row
-// stores verbatim: the failure codes are stable answers the Hub reads, not
-// diagnostics.
+// stores as its error code. The reason is this node's own word; the answer the
+// hub hears is derived from it, never the other way round.
 //
 // The start instant is backfilled when the row never got one; the schema's
 // lifecycle check requires a start for this terminal shape.
-func (a *Attempt) Fail(code string, now time.Time) error {
+func (a *Attempt) Fail(failure AttemptFailure, now time.Time) error {
+	if !failure.IsValid() {
+		return werr.Wrapf(ErrReasonMismatch, "%q is not an attempt failure", failure)
+	}
+
 	err := a.allow(AttemptStateFailed)
 	if err != nil {
 		return err
 	}
 
 	a.State = AttemptStateFailed
-	a.ErrorCode = null.From(code)
+	a.ErrorCode = null.From(failure.String())
 	a.backfillStartedAt(now)
 	a.EndedAt = null.From(now)
 	a.UpdatedAt = now
@@ -315,9 +319,7 @@ func (a *Attempt) Fail(code string, now time.Time) error {
 }
 
 // Expire records that the deadline both sides agreed on has passed, under the
-// one reason the remint rule reads: the Hub mints a replacement only after
-// attempt_expired or native_state_lost, and this spelling is what
-// Attempt.Remintable matches.
+// failure deadline_passed, one of the three Attempt.Remintable reads.
 //
 // The start instant is deliberately not invented: an attempt that expired
 // before it ever started has none, and the schema's lifecycle check does not
@@ -328,9 +330,8 @@ func (a *Attempt) Expire(now time.Time) error {
 		return err
 	}
 
-	code := ReasonAttemptExpired
 	a.State = AttemptStateExpired
-	a.ErrorCode = null.From(code)
+	a.ErrorCode = null.From(AttemptFailureDeadlinePassed.String())
 	a.EndedAt = null.From(now)
 	a.UpdatedAt = now
 
@@ -352,9 +353,8 @@ func (a *Attempt) LoseNativeState(now time.Time) error {
 		return err
 	}
 
-	code := ReasonNativeStateLost
 	a.State = AttemptStateNativeStateLost
-	a.ErrorCode = null.From(code)
+	a.ErrorCode = null.From(AttemptFailureNativeStateLost.String())
 	a.backfillStartedAt(now)
 	a.EndedAt = null.From(now)
 	a.UpdatedAt = now
@@ -363,13 +363,13 @@ func (a *Attempt) LoseNativeState(now time.Time) error {
 }
 
 // Terminate records the terminal shape a worker's classification produced,
-// through the command that owns it: Expire pins attempt_expired and invents
+// through the command that owns it: Expire pins deadline_passed and invents
 // no start instant, LoseNativeState pins its own reason, and anything else is
 // a failure under the code it was given.
 //
 // The mapping lives here rather than beside each caller because two callers
 // record the same terminal table -- the ceremony attempt's and the signing
-// attempt's -- and a state that meant attempt_expired on one path and a
+// attempt's -- and a state that meant deadline_passed on one path and a
 // verbatim code on the other would tell the Hub two stories about one
 // vocabulary. A live state has no arm of its own: the worker's table never
 // produces one, and Fail's own row in the transition table decides what a
@@ -377,30 +377,30 @@ func (a *Attempt) LoseNativeState(now time.Time) error {
 //
 // The two pinned shapes REFUSE a reason other than their own instead of
 // dropping it. Their reason is not a diagnostic the command is free to
-// improve on: Remintable matches those exact two spellings, so a caller that
+// improve on: Remintable reads those exact spellings, so a caller that
 // asked for expired under some other word was asking for a row this command
 // cannot write, and answering it with a row it did not ask for is how the two
 // callers end up telling different stories after all. Every caller in this
-// build takes its pair from one table (workers/announcementresponder's terminalFor), so the
-// refusal names a wiring mistake, not a condition.
+// build takes its pair from one table (workers/announcementresponder's
+// terminal.go), so the refusal names a wiring mistake, not a condition.
 //
 //nolint:exhaustive // the three terminal shapes are the whole mapping; live states have no arm here.
-func (a *Attempt) Terminate(state AttemptState, code string, now time.Time) error {
+func (a *Attempt) Terminate(state AttemptState, failure AttemptFailure, now time.Time) error {
 	switch state {
 	case AttemptStateExpired:
-		if code != ReasonAttemptExpired {
-			return mismatchedReason(state, code, ReasonAttemptExpired)
+		if failure != AttemptFailureDeadlinePassed {
+			return mismatchedReason(state, failure, AttemptFailureDeadlinePassed)
 		}
 
 		return a.Expire(now)
 	case AttemptStateNativeStateLost:
-		if code != ReasonNativeStateLost {
-			return mismatchedReason(state, code, ReasonNativeStateLost)
+		if failure != AttemptFailureNativeStateLost {
+			return mismatchedReason(state, failure, AttemptFailureNativeStateLost)
 		}
 
 		return a.LoseNativeState(now)
 	default:
-		return a.Fail(code, now)
+		return a.Fail(failure, now)
 	}
 }
 
@@ -408,7 +408,7 @@ func (a *Attempt) Terminate(state AttemptState, code string, now time.Time) erro
 // not the one that state records.
 var ErrReasonMismatch = errors.New("terminal reason is not the one this state records")
 
-func mismatchedReason(state AttemptState, given, pinned string) error {
+func mismatchedReason(state AttemptState, given, pinned AttemptFailure) error {
 	return werr.Wrapf(ErrReasonMismatch, "%s records %s, not %s", state, pinned, given)
 }
 

@@ -252,9 +252,10 @@ func (c *Ceremonies) adoptExisting(
 // event the Hub never earned. So the answer carries ErrAttemptStillLive as well,
 // for the same reason the in-Go check in remintable carries it: the slot is held
 // by an attempt that has not finished, so the refusal ends by itself. Reporting
-// only ErrAttemptNotRemintable made the worker answer STALE_ATTEMPT, which the
-// Hub reads as "this work is over" -- and the replacement it was entitled to
-// mint would be closed because two fresh identifiers raced for one live slot.
+// only ErrAttemptNotRemintable would make the worker refuse the attempt, which
+// the Hub reads as "this work is over" -- and the replacement it was entitled
+// to mint would be held back because two fresh identifiers raced for one live
+// slot.
 func (c *Ceremonies) settleLostInsert(ctx context.Context, candidate *account.Attempt) error {
 	existing, found, err := c.attempts.GetByAttemptID(ctx, candidate.AttemptID)
 	if err != nil {
@@ -345,12 +346,11 @@ func (c *Ceremonies) remintable(
 // overdue makes a sibling's row catch up with the deadline it already carries,
 // and returns the attempt as it now stands.
 //
-// The signer runs no sweeper: a local attempt becomes ATTEMPT_EXPIRED only
+// The signer runs no sweeper: a local attempt becomes expired only
 // when a control FOR THAT SAME IDENTIFIER arrives after its deadline. The Hub
 // has a sweeper, expires an overdue attempt on its own tick and mints a
 // replacement — so a signer that missed the old identifier's last
-// announcements (a brief disconnect is enough) would refuse the replacement
-// with STALE_ATTEMPT, which the Hub reads as a reason it may not remint from.
+// announcements (a brief disconnect is enough) would refuse the replacement.
 // The quorum would be uncovered for good.
 //
 // Expiring it here changes no fact: the attempt IS past the deadline both
@@ -372,7 +372,7 @@ func (c *Ceremonies) overdue(
 		return sibling, nil
 	}
 
-	_, err = c.recordFailure(ctx, sibling.AttemptID, account.AttemptStateExpired, account.ReasonAttemptExpired)
+	_, err = c.recordFailure(ctx, sibling.AttemptID, account.AttemptStateExpired, account.AttemptFailureDeadlinePassed)
 	if err != nil {
 		return nil, err
 	}

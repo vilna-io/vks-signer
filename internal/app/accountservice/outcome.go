@@ -74,13 +74,13 @@ func (c *Ceremonies) Fail(
 	ctx context.Context,
 	attemptID ids.AttemptID,
 	state account.AttemptState,
-	code string,
+	failure account.AttemptFailure,
 ) (bool, error) {
 	var recorded bool
 
 	err := c.manager.Do(ctx, func(ctx context.Context) error {
 		var failErr error
-		recorded, failErr = c.recordFailure(ctx, attemptID, state, code)
+		recorded, failErr = c.recordFailure(ctx, attemptID, state, failure)
 
 		return failErr
 	})
@@ -149,7 +149,7 @@ func (c *Ceremonies) failClosedAttempt(
 ) (*account.Attempt, error) {
 	ended := c.now()
 
-	err := locked.Fail(account.ReasonAccountClosed, ended)
+	err := locked.Fail(account.AttemptFailureSuperseded, ended)
 	if err != nil {
 		return nil, werr.Wrapf(err, "marking the attempt failed")
 	}
@@ -221,7 +221,7 @@ func (c *Ceremonies) recordFailure(
 	ctx context.Context,
 	attemptID ids.AttemptID,
 	state account.AttemptState,
-	code string,
+	failure account.AttemptFailure,
 ) (bool, error) {
 	locked, live, err := c.lockLiveAttempt(ctx, attemptID)
 	if err != nil || !live {
@@ -233,7 +233,7 @@ func (c *Ceremonies) recordFailure(
 	// Terminate is the domain's own mapping from the terminal state to the
 	// command that owns its reason and its instant shape, shared with the
 	// signing path so the two cannot record one state differently.
-	err = locked.Terminate(state, code, ended)
+	err = locked.Terminate(state, failure, ended)
 	if err != nil {
 		return false, werr.Wrapf(err, "marking the attempt terminal")
 	}

@@ -34,9 +34,9 @@ func TestCloseRetiresProvisioningAccount(t *testing.T) {
 	live := newLiveCeremonies(t)
 	seeded := live.seedAccount(t)
 	service := closeLiveService(live)
-	reason := "aborted"
+	reason := account.ReasonAccountClosed
 
-	closed, err := service.Close(t.Context(), seeded.accountID, seeded.manifest.Hash(), reason)
+	closed, err := service.Close(t.Context(), seeded.accountID, seeded.manifest.Hash())
 	require.NoError(t, err)
 	require.Equal(t, accountservice.ClosureRetired, closed.Outcome)
 	require.Equal(t, account.StateFailed, closed.Account.State)
@@ -71,7 +71,7 @@ func TestCloseAbandonsPendingShare(t *testing.T) {
 
 	live.seedMaterial(t, seeded)
 	_, err = closeLiveService(live).Close(
-		t.Context(), seeded.accountID, seeded.manifest.Hash(), "aborted")
+		t.Context(), seeded.accountID, seeded.manifest.Hash())
 	require.NoError(t, err)
 
 	material, _, err = live.ceremonies.Material(t.Context(), seeded.accountID, 0)
@@ -87,7 +87,7 @@ func TestCloseWithLiveAttemptRetiresAccountAndLeavesAttemptToItsDoor(t *testing.
 	attemptID := live.seedAttempt(t, seeded, account.AttemptKindDKG, account.AttemptStateRunning)
 
 	_, err := closeLiveService(live).Close(
-		t.Context(), seeded.accountID, seeded.manifest.Hash(), "aborted")
+		t.Context(), seeded.accountID, seeded.manifest.Hash())
 	require.NoError(t, err)
 
 	stored, _, err := postgres.NewAccountRepo(live.handle).GetByAccountID(t.Context(), seeded.accountID)
@@ -153,7 +153,7 @@ func TestCloseRefusalsCommitTrustedAuditEvidence(t *testing.T) {
 			}
 
 			_, err := closeLiveService(live).Close(
-				t.Context(), seeded.accountID, test.manifestHash, "aborted")
+				t.Context(), seeded.accountID, test.manifestHash)
 			require.ErrorIs(t, err, errorz.AccountStateInvalid)
 			require.ErrorContains(t, err, test.refusalReason)
 
@@ -188,15 +188,15 @@ func TestRepeatedEquivalentCloseRefusalsAppendOneAuditEvent(t *testing.T) {
 	require.NoError(t, err)
 
 	_, err = service.Close(
-		t.Context(), seeded.accountID, "sha256:"+repeatedDigit('0'), "first valid reason")
+		t.Context(), seeded.accountID, "sha256:"+repeatedDigit('0'))
 	require.ErrorIs(t, err, errorz.AccountStateInvalid)
 
 	_, err = service.Close(
-		t.Context(), seeded.accountID, "sha256:"+repeatedDigit('1'), "another valid reason")
+		t.Context(), seeded.accountID, "sha256:"+repeatedDigit('1'))
 	require.ErrorIs(t, err, errorz.AccountStateInvalid)
 
 	after, err := auditor.Count(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, before+1, after,
-		"hub-controlled reason and hash variations amplified one unchanged refusal")
+		"hub-controlled hash variations amplified one unchanged refusal")
 }

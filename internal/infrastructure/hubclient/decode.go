@@ -280,10 +280,13 @@ func decodeAccountManifest(wire *relayv1.AccountManifest) (pairing.HubFrame, err
 		proofs, proofsErr = nil, undecodable("spent_epoch_proofs listed for a key generation")
 	}
 
-	//nolint:exhaustruct_v5 // an account manifest announcement names no quorum and carries no acceptances.
+	quorum, quorumErr := decodeChangeQuorum(wire)
+
+	//nolint:exhaustruct_v5 // an account manifest announcement carries no acceptances.
 	return controlFrame(pairing.Control{
 		Class:            pairing.ControlAccountManifest,
 		Canonical:        manifest,
+		QuorumSignerIDs:  quorum,
 		AccountID:        ids.AccountID(accountID),
 		AttemptID:        ids.AttemptID(attemptID),
 		KeyEpoch:         wire.GetKeyEpoch(),
@@ -291,7 +294,27 @@ func decodeAccountManifest(wire *relayv1.AccountManifest) (pairing.HubFrame, err
 		SpentEpochProofs: proofs,
 		StartsAtUnixMs:   wire.GetStartsAtUnixMs(),
 		DeadlineUnixMs:   wire.GetAttemptDeadlineUnixMs(),
-	}), foldComplaints(accountErr, attemptErr, manifestErr, baseErr, proofsErr)
+	}), foldComplaints(accountErr, attemptErr, manifestErr, baseErr, proofsErr, quorumErr)
+}
+
+// decodeChangeQuorum reads the set T a change of access is run by, in the
+// hub's order: the reaction checks the order and the set against the node's
+// own records, and nothing here derives or changes it. A key generation is run
+// by every holder and names no T, so a manifest at key epoch zero naming one
+// is refused, and a manifest above it naming none is refused too.
+func decodeChangeQuorum(wire *relayv1.AccountManifest) ([]ids.SignerID, error) {
+	listed := wire.GetQuorumSignerIds()
+
+	switch {
+	case len(listed) != 0 && wire.GetKeyEpoch() == 0:
+		return nil, undecodable("quorum_signer_ids listed for a key generation")
+	case len(listed) == 0 && wire.GetKeyEpoch() != 0:
+		return nil, undecodable("quorum_signer_ids missing for a change of access")
+	case len(listed) == 0:
+		return nil, nil
+	default:
+		return decodeQuorum(listed)
+	}
 }
 
 // decodeSpentEpochProofs reads the proofs of a spent key epoch a transfer
@@ -383,9 +406,8 @@ func decodeSigningAttempt(wire *relayv1.SigningAttemptRequest) (pairing.HubFrame
 // The statement IS the frame: it carries no canonical artifact, so the
 // manifest hash it binds the closure to arrives as its own field and is
 // carried as the string the Hub compares -- the bytes of "sha256:"+hex, not a
-// re-encoding of them. The reason travels verbatim too: it is the Hub's word
-// for why, and translating it here would be this signer choosing the failure
-// code an operator reads.
+// re-encoding of them. The statement carries no reason: the failure code the
+// account is closed under is the node's own.
 func decodeAccountClosed(wire *relayv1.AccountClosed) (pairing.HubFrame, error) {
 	accountID, accountErr := decodeUUID(wire.GetAccountId(), "account_id")
 
@@ -394,7 +416,6 @@ func decodeAccountClosed(wire *relayv1.AccountClosed) (pairing.HubFrame, error) 
 		Class:               pairing.ControlAccountClosed,
 		AccountID:           ids.AccountID(accountID),
 		AccountManifestHash: string(wire.GetAccountManifestHash()),
-		Reason:              wire.GetReason(),
 	}), foldComplaints(accountErr)
 }
 
@@ -532,42 +553,33 @@ func decodeReceipt(rawMessage, rawAttempt []byte) (pairing.RelayReceipt, error) 
 func decodeErrorFrame(wire *relayv1.ProtocolError) (pairing.HubFrame, error) {
 	code, codeErr := decodeErrorCode(wire.GetCode())
 
-	accountID, accountErr := decodeUUID(wire.GetAccountId(), "account_id")
 	attemptID, attemptErr := decodeUUID(wire.GetAttemptId(), "attempt_id")
 	messageID, messageErr := decodeUUID(wire.GetMessageId(), "message_id")
-	signerID, signerErr := decodeSignerID(wire.GetSignerId(), "signer_id")
 
 	return frameOf(pairing.HubFrameError, func(f *pairing.HubFrame) {
 		f.Error = &pairing.ProtocolError{
 			Code: code,
 			// Deliberately dropped rather than carried. The field is bytes an
-			// untrusted Hub chose; everything this signer needs to act is the
-			// code and the identifiers beside it, and a message that never
-			// enters the process cannot later be logged by accident.
-			Message:             "",
-			ControlResourceID:   wire.GetControlResourceId(),
-			AccountID:           ids.AccountID(accountID),
-			AccountManifestHash: wire.GetAccountManifestHash(),
-			// Absence is preserved: the Hub may refuse something that names no
-			// epoch, and epoch zero is a real one.
-			KeyEpoch:          reportedEpoch(wire),
-			AttemptID:         ids.AttemptID(attemptID),
-			MessageID:         ids.MessageID(messageID),
-			SignerID:          signerID,
-			SessionGeneration: wire.GetSessionGeneration(),
+			// untrusted Hub chose; everything this signer needs is the code
+			// and the identifiers beside it, and a message that never enters
+			// the process cannot later be logged by accident.
+			Message:   "",
+			AttemptID: ids.AttemptID(attemptID),
+			MessageID: ids.MessageID(messageID),
+			// Absence is preserved: generation zero is a real generation.
+			SessionGeneration: reportedGeneration(wire),
 		}
-	}), foldComplaints(codeErr, accountErr, attemptErr, messageErr, signerErr)
+	}), foldComplaints(codeErr, attemptErr, messageErr)
 }
 
-// reportedEpoch reads the optional epoch a Hub refusal carries. An omitted
-// field stays absent: epoch zero is a real epoch, so a present zero would turn
-// "the Hub said nothing about an epoch" into "the Hub named the first one".
-func reportedEpoch(wire *relayv1.ProtocolError) *uint64 {
-	if !wire.HasKeyEpoch() {
+// reportedGeneration reads the optional session generation a hub error
+// carries; an omitted field stays absent.
+func reportedGeneration(wire *relayv1.ProtocolError) *uint64 {
+	if !wire.HasSessionGeneration() {
 		return nil
 	}
 
-	return new(wire.GetKeyEpoch())
+	return new(wire.GetSessionGeneration())
 }
 
 func decodeQuorum(raw [][]byte) ([]ids.SignerID, error) {

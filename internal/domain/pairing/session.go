@@ -151,56 +151,51 @@ type Heartbeat struct {
 	SentAtUnixMs      int64
 }
 
-// ErrorCode is the peer-error vocabulary. Each declared value's action is
-// fixed by the contract rather than chosen by the receiver. The wire set only
-// grows, so a received code this build does not declare is carried as its
-// number and reads as UNKNOWN: it is logged and acted on in no other way,
-// and it is never answered.
+// ErrorCode is the stream-error vocabulary: a failure of the stream itself,
+// never of the work it carries, which is answered with an Answer instead.
+// The wire set only grows, so a received code this build does not declare is
+// carried as its number and reads as UNKNOWN: it is logged and acted on in no
+// other way, and it is never answered.
 //
 //lint:wire-enum protobuf mirror: ErrorUnspecified is never a valid state
 type ErrorCode uint32
 
-// The V1 codes, in the contract's own order. Appended at the end so the wire
-// values of every code this product has already sent stay where they were.
+// The codes, in the contract's own order.
 const (
 	ErrorUnspecified ErrorCode = iota
+	// ErrorControlOverload asks the sender to slow down: the receiver cannot
+	// take more frames of this kind now.
 	ErrorControlOverload
-	ErrorStaleAttempt
-	ErrorAttemptExpired
+	// ErrorEnvelopeReplay names a relay envelope whose message id the
+	// receiver already accepted carrying other bytes.
 	ErrorEnvelopeReplay
+	// ErrorInvalidEnvelope names a relay envelope that does not decode,
+	// verify or match its projections.
 	ErrorInvalidEnvelope
-	ErrorNativeStateLost
-	ErrorPublicKeyMismatch
+	// ErrorSessionPreempted refuses a hello whose session generation is not
+	// above the one the hub holds.
 	ErrorSessionPreempted
+	// ErrorUnsupportedProtocol refuses a hello of a protocol number the
+	// receiver does not speak.
 	ErrorUnsupportedProtocol
+	// ErrorIdentityMismatch refuses a hello whose identities do not match
+	// the receiver's pairing.
 	ErrorIdentityMismatch
-	ErrorAccountStateInvalid
-	ErrorIntentInvalid
 	// ErrorUnsupportedMessage answers a frame whose kind the receiver does not
 	// recognise, after the handshake; the session goes on.
 	ErrorUnsupportedMessage
 )
 
 // String names the code for logs and error messages.
-//
-// A table rather than a switch, because the codes are consecutive by
-// construction: the switch form carried one branch per code, and a branch per
-// value is complexity that says nothing about the code.
 func (c ErrorCode) String() string {
 	names := [...]string{
 		"UNSPECIFIED",
 		"CONTROL_OVERLOAD",
-		"STALE_ATTEMPT",
-		"ATTEMPT_EXPIRED",
 		"ENVELOPE_REPLAY",
 		"INVALID_ENVELOPE",
-		"NATIVE_STATE_LOST",
-		"PUBLIC_KEY_MISMATCH",
 		"SESSION_PREEMPTED",
 		"UNSUPPORTED_PROTOCOL",
 		"IDENTITY_MISMATCH",
-		"ACCOUNT_STATE_INVALID",
-		"INTENT_INVALID",
 		"UNSUPPORTED_MESSAGE",
 	}
 
@@ -218,190 +213,49 @@ func ErrorCodes() []ErrorCode {
 	return []ErrorCode{
 		ErrorUnspecified,
 		ErrorControlOverload,
-		ErrorStaleAttempt,
-		ErrorAttemptExpired,
 		ErrorEnvelopeReplay,
 		ErrorInvalidEnvelope,
-		ErrorNativeStateLost,
-		ErrorPublicKeyMismatch,
 		ErrorSessionPreempted,
 		ErrorUnsupportedProtocol,
 		ErrorIdentityMismatch,
-		ErrorAccountStateInvalid,
-		ErrorIntentInvalid,
 		ErrorUnsupportedMessage,
 	}
 }
 
-// ProtocolError carries every correlation value known at the failure site. A
-// zero identifier means that axis is not known, which is why the identifiers
-// are typed rather than raw bytes: the zero value of a typed id is the only
-// "absent" this vocabulary has.
+// ProtocolError reports a failure of the stream. A zero identifier means that
+// axis is not known. SessionGeneration is a pointer because generation zero
+// is a real generation: nil says the error names none.
 //
-// KeyEpoch is the one axis that cannot borrow that convention, and so is a
-// pointer: epoch ZERO is the real epoch of every initial key generation,
-// so a value of nil is the only way to say "this
-// failure told us nothing about an epoch" without asserting the first one.
-// The wire declares the field optional for the same reason.
+// The message is the sender's own words for logs. A received one is never
+// read: the decoder drops it before it enters the process.
 type ProtocolError struct {
 	Code              ErrorCode
 	Message           string
-	ControlResourceID []byte
-	AccountID         ids.AccountID
-	// AccountManifestHash is the manifest axis of the same correlation, as
-	// bytes, and it is nil wherever this signer has no basis for it. A control
-	// announcement carries its manifest WHOLE rather than by hash, and hashing
-	// a peer's bytes to label a refusal would assert something this signer did
-	// not verify, so only an envelope refusal fills it.
-	AccountManifestHash []byte
-	KeyEpoch            *uint64
-	AttemptID           ids.AttemptID
-	MessageID           ids.MessageID
-	SignerID            ids.SignerID
-	SessionGeneration   uint64
+	AttemptID         ids.AttemptID
+	MessageID         ids.MessageID
+	SessionGeneration *uint64
 }
 
-// EnvelopeCorrelation is what a refusal says about the relay envelope it
-// refused. It is the same axes ProtocolError carries about a frame, and it
-// exists so the KeyEpoch rule above is answered where the answer is known
-// rather than at each place a refusal is built.
-type EnvelopeCorrelation struct {
-	AccountID           ids.AccountID
-	AccountManifestHash []byte
-	// KeyEpoch is nil when the frame told this signer nothing about an epoch.
-	KeyEpoch  *uint64
-	AttemptID ids.AttemptID
-	MessageID ids.MessageID
-}
-
-// ClaimedCorrelation reads the routing LABELS of an envelope whose signed
-// header did not decode: they let the peer find the frame it sent, and they
-// are explicitly not assertions about anybody's work.
-//
-// The key epoch stays absent, and the wire carries that absence: a frame this
-// signer could not read told it nothing about an epoch, and a present zero
-// would be a claim with no basis.
-func ClaimedCorrelation(env Envelope) EnvelopeCorrelation {
-	return EnvelopeCorrelation{
-		AccountID:           env.AccountID,
-		AccountManifestHash: env.AccountManifestHash,
-		KeyEpoch:            nil,
-		AttemptID:           env.AttemptID,
-		MessageID:           env.MessageID,
-	}
-}
-
-// ControlCorrelation is what a refusal says about the control announcement it
-// refused: the same axes ProtocolError carries, assembled where they are
-// known.
-//
-// It is a type rather than "read them off the frame", because a control frame
-// declares only SOME of them. The relay contract gives an account id and a key
-// epoch to the account-manifest announcement alone; an activation or signing
-// request names an attempt and nothing else, and an invitation, a decision
-// request and a certificate name no correlation axis at all. What those
-// refusals may say comes from the canonical artifact the receiver decoded, and
-// relay 0.3.0 asks for every value known at the failure site — so the receiver
-// assembles this and the builders below take it.
-//
-// KeyEpoch is a pointer for the reason ProtocolError's is: epoch zero is the
-// real epoch of every initial key generation, so a present zero is a claim
-// rather than an absence.
-type ControlCorrelation struct {
-	// ResourceID is the LOCAL identifier of the thing a control without an
-	// attempt is about — the vault an invitation names, the transaction a
-	// decision request names. It is the one correlation value the wire cannot
-	// supply.
-	ResourceID          []byte
-	AccountID           ids.AccountID
-	AccountManifestHash []byte
-	KeyEpoch            *uint64
-	AttemptID           ids.AttemptID
-}
-
-// Correlation reads what the FRAME ITSELF declared, and nothing more. It is
-// all a refusal taken before the artifact decodes may honestly say.
-//
-// Only the account-manifest class carries an account and a key epoch on the
-// wire, so it is the only one whose correlation reports an epoch; every other
-// class leaves it absent rather than claiming the first one.
-func (c Control) Correlation() ControlCorrelation {
-	about := ControlCorrelation{
-		ResourceID:          nil,
-		AccountID:           c.AccountID,
-		AccountManifestHash: nil,
-		KeyEpoch:            nil,
-		AttemptID:           c.AttemptID,
-	}
-
-	if c.Class == ControlAccountManifest {
-		about.KeyEpoch = new(c.KeyEpoch)
-	}
-
-	return about
-}
-
-// NewControlRefusal builds the protocol error a control announcement earns,
-// carrying every correlation value the receiver knows about it.
-//
-// It names no message: a control is not a relay message and has no message id
-// to answer with.
-//
-// The message is the refusing signer's own words and names no bytes: the
-// identifiers beside it are the whole answer, and a peer's text is never
-// echoed back. SignerID and SessionGeneration are left zero because they are
-// facts about the connection rather than about the announcement; the session
-// stamps them on before the frame is sent.
-func NewControlRefusal(code ErrorCode, message string, about ControlCorrelation) *ProtocolError {
+// NewStreamError builds one stream error. A relay envelope's error names the
+// envelope by its message id, and the attempt only when the envelope's signed
+// header authenticated: an attempt named from bytes nobody's key stands
+// behind would be a claim this node cannot back. The session stamps the
+// session generation on before the frame is sent.
+func NewStreamError(code ErrorCode, message string, attemptID ids.AttemptID, messageID ids.MessageID) *ProtocolError {
 	return &ProtocolError{
-		Code:                code,
-		Message:             message,
-		ControlResourceID:   about.ResourceID,
-		AccountID:           about.AccountID,
-		AccountManifestHash: about.AccountManifestHash,
-		KeyEpoch:            about.KeyEpoch,
-		AttemptID:           about.AttemptID,
-		MessageID:           ids.MessageID{},
-		SignerID:            ids.SignerID{},
-		SessionGeneration:   0,
+		Code:              code,
+		Message:           message,
+		AttemptID:         attemptID,
+		MessageID:         messageID,
+		SessionGeneration: nil,
 	}
 }
 
-// NewEnvelopeRefusal builds the protocol error one relay envelope earns. The
-// correlation decides what it may say about an epoch; the identity and the
-// session generation are stamped on by the session, as above.
-func NewEnvelopeRefusal(code ErrorCode, message string, about EnvelopeCorrelation) *ProtocolError {
-	return &ProtocolError{
-		Code:                code,
-		Message:             message,
-		ControlResourceID:   nil,
-		AccountID:           about.AccountID,
-		AccountManifestHash: about.AccountManifestHash,
-		KeyEpoch:            about.KeyEpoch,
-		AttemptID:           about.AttemptID,
-		MessageID:           about.MessageID,
-		SignerID:            ids.SignerID{},
-		SessionGeneration:   0,
-	}
-}
-
-// NewSessionRefusal builds a protocol error about the session itself rather
-// than about one control or envelope, such as the answer to a frame this signer
-// does not recognise: it names no resource, attempt or message. The identity
-// and the session generation are stamped on by the session.
-func NewSessionRefusal(code ErrorCode, message string) *ProtocolError {
-	return &ProtocolError{
-		Code:                code,
-		Message:             message,
-		ControlResourceID:   nil,
-		AccountID:           ids.AccountID{},
-		AccountManifestHash: nil,
-		KeyEpoch:            nil,
-		AttemptID:           ids.AttemptID{},
-		MessageID:           ids.MessageID{},
-		SignerID:            ids.SignerID{},
-		SessionGeneration:   0,
-	}
+// NewSessionError builds a stream error about the session itself rather than
+// about one envelope, such as the answer to a frame this node does not
+// recognise or to a control lane that is full.
+func NewSessionError(code ErrorCode, message string) *ProtocolError {
+	return NewStreamError(code, message, ids.AttemptID{}, ids.MessageID{})
 }
 
 // SignedArtifact is a canonical artifact together with the identity signature
@@ -434,12 +288,12 @@ type RelayReceipt struct {
 // than one address format's backend at once. The Hub replaces whatever it
 // held for this signer with the whole array on every hello, and refuses to
 // create an account whose address format no participant announced a backend
-// for. It is a product-owned type here rather than the adapter's own so the
-// value travels from the crypto backend to the wire without any layer between
+// for. It names no curve: the hub derives the curve, as everything else, from
+// the suite. It is a product-owned type here rather than the adapter's own so
+// the value travels from the crypto backend to the wire without any layer between
 // them naming the other.
 type BackendDescriptor struct {
 	Suite   protocol.Suite
-	Curve   protocol.Curve
 	Backend string
 	Version string
 }
@@ -449,5 +303,5 @@ type BackendDescriptor struct {
 // backend", and the Hub treats an omitted descriptor as "nothing new to say"
 // rather than as a retraction.
 func (d BackendDescriptor) Complete() bool {
-	return d.Suite != "" && d.Curve != "" && d.Backend != "" && d.Version != ""
+	return d.Suite != "" && d.Backend != "" && d.Version != ""
 }

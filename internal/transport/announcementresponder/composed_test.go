@@ -110,7 +110,7 @@ type composedEnds struct {
 }
 
 func (c composedEnds) Fail(
-	_ context.Context, _ ids.AttemptID, state account.AttemptState, _ string,
+	_ context.Context, _ ids.AttemptID, state account.AttemptState, _ account.AttemptFailure,
 ) (bool, error) {
 	c.into.record(state)
 
@@ -124,7 +124,7 @@ type composedSigningEnds struct {
 }
 
 func (s composedSigningEnds) FailSigning(
-	_ context.Context, _ ids.AttemptID, state account.AttemptState, _ string,
+	_ context.Context, _ ids.AttemptID, state account.AttemptState, _ account.AttemptFailure,
 ) (bool, error) {
 	s.into.record(state)
 
@@ -285,12 +285,10 @@ func TestAComposedSessionAdmitsARealEnvelopeAndAcknowledgesItOnTheWire(t *testin
 //
 // The bend is a header field the sender SIGNED: the envelope authenticates
 // under the peer's real key and then contradicts the attempt it belongs to,
-// which is the only kind of refusal that may end one. The wire code and the
-// row differ by design: what the Hub is told is the reason the ROW records
-// (NATIVE_STATE_LOST, the one reason it may mint a replacement under), not the
-// envelope-shaped one the relay plane chose for the bytes — telling the Hub
-// the envelope was invalid would leave it holding a reason it cannot remint
-// under, and the epoch would wait out its window over one contradictory frame.
+// which is the only kind of refusal that may end one. The wire carries the
+// envelope's own stream error, INVALID_ENVELOPE, stamped with the session's
+// generation; the row records native_state_lost, a failure a replacement
+// attempt may follow.
 func TestAComposedSessionRefusesABentEnvelopeAndEndsTheAttempt(t *testing.T) {
 	t.Parallel()
 
@@ -314,10 +312,10 @@ func TestAComposedSessionRefusesABentEnvelopeAndEndsTheAttempt(t *testing.T) {
 		requireSettled(t, func() bool {
 			for _, frame := range stream.written() {
 				if frame.Kind == pairing.SignerFrameError &&
-					frame.Error.Code == pairing.ErrorNativeStateLost {
+					frame.Error.Code == pairing.ErrorInvalidEnvelope {
 					require.Equal(t, plane.binding.AttemptID, frame.Error.AttemptID)
-					require.Equal(t, self.identity.meta.SignerID, frame.Error.SignerID,
-						"the session did not stamp its own identity on a worker-produced refusal")
+					require.NotNil(t, frame.Error.SessionGeneration,
+						"the session did not stamp its generation on a worker-produced refusal")
 
 					return true
 				}

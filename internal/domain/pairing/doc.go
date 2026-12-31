@@ -1,5 +1,5 @@
 // Package pairing owns the paired-Hub projection, durable session generation
-// and relay vocabulary: handshake, heartbeat, error codes and frame classes.
+// and relay vocabulary: handshake, heartbeat, stream error codes, node answers and frame classes.
 //
 // Kind: fact.
 //
@@ -13,6 +13,6 @@
 // ErrTokenRefused, ErrIdentityRejected, ErrHubUnavailable, ErrHubSubstitution,
 // ErrAlreadyPaired, ErrEnrollmentPending, ErrNoPendingEnrollment,
 // ErrEnrollmentExpired, ErrRosterUntrusted, ErrDirectoryUnreachable,
-// ErrUnmappableFrame, ErrUndecodableFrame. Class 3 here: the ErrInvalid<Type>
-// parse refusals of the generated enums.
+// ErrUnmappableFrame, ErrUndecodableFrame. Class 3 here: ErrInvalidAnswer, and
+// the ErrInvalid<Type> parse refusals of the generated enums.
 package pairing

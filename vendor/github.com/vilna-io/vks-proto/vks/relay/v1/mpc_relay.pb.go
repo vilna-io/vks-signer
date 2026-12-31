@@ -23,7 +23,16 @@ const (
 
 // RelayEnvelope carries the exact signed and encrypted canonical core envelope bytes plus
 // routing projections that the untrusted Hub validates against header_canonical before
-// durable insertion. Key epoch zero is valid. Ciphertext is opaque to the Hub.
+// durable insertion. Key epoch zero is valid.
+//
+// The relay carries the rounds of four session kinds, each named by attempt_id: a key
+// generation and a change of access (both started by AccountManifest), a self-test
+// (ActivationRequest) and a signing attempt (SigningAttemptRequest). A recipient admits an
+// envelope only to the live run of the attempt its header names, with the header's account,
+// account manifest hash and key epoch equal to that run's; an envelope of another attempt,
+// including an earlier run of the same account, is refused before the library sees it. An
+// envelope of an attempt the node has not admitted is dropped and answered with silence; the
+// node stores nothing for it and the hub delivers it again.
 type RelayEnvelope struct {
 	state                          protoimpl.MessageState `protogen:"opaque.v1"`
 	xxx_hidden_HeaderCanonical     []byte                 `protobuf:"bytes,1,opt,name=header_canonical,json=headerCanonical"`
@@ -520,6 +529,7 @@ type RelayEnvelope_builder struct {
 
 	HeaderCanonical []byte
 	Encapsulation   []byte
+	// Opaque to the hub. The frame size limit bounds it.
 	Ciphertext      []byte
 	SenderSignature []byte
 	// The numeric relay protocol version. The schema does not pin it: the receiver decides
@@ -530,13 +540,14 @@ type RelayEnvelope_builder struct {
 	AccountManifestHash []byte
 	KeyEpoch            *uint64
 	AttemptId           []byte
-	Suite               *string
-	SenderSignerId      []byte
-	RecipientSignerId   []byte
-	Round               *uint64
-	Sequence            *uint64
-	IssuedAtUnixMs      *int64
-	ExpiresAtUnixMs     *int64
+	// Routing projection of the header's suite; the hub checks it against header_canonical.
+	Suite             *string
+	SenderSignerId    []byte
+	RecipientSignerId []byte
+	Round             *uint64
+	Sequence          *uint64
+	IssuedAtUnixMs    *int64
+	ExpiresAtUnixMs   *int64
 }
 
 func (b0 RelayEnvelope_builder) Build() *RelayEnvelope {
@@ -842,14 +853,15 @@ var File_vks_relay_v1_mpc_relay_proto protoreflect.FileDescriptor
 
 const file_vks_relay_v1_mpc_relay_proto_rawDesc = "" +
 	"\n" +
-	"\x1cvks/relay/v1/mpc_relay.proto\x12\fvks.relay.v1\x1a\x1bbuf/validate/validate.proto\"\xa0\x06\n" +
+	"\x1cvks/relay/v1/mpc_relay.proto\x12\fvks.relay.v1\x1a\x1bbuf/validate/validate.proto\"\xa4\x06\n" +
 	"\rRelayEnvelope\x125\n" +
 	"\x10header_canonical\x18\x01 \x01(\fB\n" +
 	"\xbaH\a\xc8\x01\x01z\x02\x10\x01R\x0fheaderCanonical\x120\n" +
 	"\rencapsulation\x18\x02 \x01(\fB\n" +
-	"\xbaH\a\xc8\x01\x01z\x02h R\rencapsulation\x12/\n" +
+	"\xbaH\a\xc8\x01\x01z\x02h R\rencapsulation\x12*\n" +
 	"\n" +
-	"ciphertext\x18\x03 \x01(\fB\x0f\xbaH\f\xc8\x01\x01z\a\x10\x10\x18\x90\x80\x80\x02R\n" +
+	"ciphertext\x18\x03 \x01(\fB\n" +
+	"\xbaH\a\xc8\x01\x01z\x02\x10\x10R\n" +
 	"ciphertext\x125\n" +
 	"\x10sender_signature\x18\x04 \x01(\fB\n" +
 	"\xbaH\a\xc8\x01\x01z\x02h@R\x0fsenderSignature\x125\n" +
@@ -866,8 +878,8 @@ const file_vks_relay_v1_mpc_relay_proto_rawDesc = "" +
 	"\n" +
 	"attempt_id\x18\n" +
 	" \x01(\fB\n" +
-	"\xbaH\a\xc8\x01\x01z\x02h\x10R\tattemptId\x12\x14\n" +
-	"\x05suite\x18\v \x01(\tR\x05suite\x124\n" +
+	"\xbaH\a\xc8\x01\x01z\x02h\x10R\tattemptId\x12\x1d\n" +
+	"\x05suite\x18\v \x01(\tB\a\xbaH\x04r\x02(@R\x05suite\x124\n" +
 	"\x10sender_signer_id\x18\f \x01(\fB\n" +
 	"\xbaH\a\xc8\x01\x01z\x02h\x10R\x0esenderSignerId\x12:\n" +
 	"\x13recipient_signer_id\x18\r \x01(\fB\n" +

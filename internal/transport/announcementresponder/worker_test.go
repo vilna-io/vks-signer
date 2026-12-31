@@ -67,11 +67,9 @@ func TestAWorkerAnswerReachesTheHub(t *testing.T) {
 	})
 }
 
-// A worker names the announcement it refuses; the SESSION names itself. The
-// worker has no transport to learn its own generation from, so a refusal that
-// carried neither would reach the Hub without the correlation the relay contract
-// asks for.
-func TestAWorkerRefusalCarriesThisSessionsIdentity(t *testing.T) {
+// A worker names the attempt its stream error is about; the SESSION stamps its
+// own generation. The worker has no transport to learn it from.
+func TestAWorkerStreamErrorCarriesThisSessionsGeneration(t *testing.T) {
 	t.Parallel()
 
 	synctest.Test(t, func(t *testing.T) {
@@ -85,7 +83,7 @@ func TestAWorkerRefusalCarriesThisSessionsIdentity(t *testing.T) {
 		self.controls.reply = &pairing.SignerFrame{
 			Kind: pairing.SignerFrameError,
 			Error: &pairing.ProtocolError{
-				Code: pairing.ErrorNativeStateLost, Message: "native state did not survive a restart",
+				Code: pairing.ErrorControlOverload, Message: "the previous attempt is still finishing",
 				AttemptID: attempt,
 			},
 		}
@@ -99,13 +97,12 @@ func TestAWorkerRefusalCarriesThisSessionsIdentity(t *testing.T) {
 		stream.push(t, controlFrame(pairing.ControlAccountManifest, attempt))
 
 		refusal := awaitFrame(t, stream, func(frame pairing.SignerFrame) bool {
-			return frame.Kind == pairing.SignerFrameError && frame.Error.Code == pairing.ErrorNativeStateLost
-		}, "a worker's refusal never reached the Hub")
+			return frame.Kind == pairing.SignerFrameError && frame.Error.Code == pairing.ErrorControlOverload
+		}, "a worker's stream error never reached the Hub")
 
-		require.Equal(t, attempt, refusal.Error.AttemptID, "the refusal lost the attempt the worker named")
-		require.Equal(t, self.identity.meta.SignerID, refusal.Error.SignerID,
-			"the refusal names no signer")
-		require.NotZero(t, refusal.Error.SessionGeneration, "the refusal names no session generation")
+		require.Equal(t, attempt, refusal.Error.AttemptID, "the error lost the attempt the worker named")
+		require.NotNil(t, refusal.Error.SessionGeneration, "the error names no session generation")
+		require.NotZero(t, *refusal.Error.SessionGeneration, "the error names no session generation")
 	})
 }
 
@@ -521,7 +518,7 @@ func (unusedPorts) Succeed(context.Context, workersannouncementresponder.Outcome
 	panic("unused")
 }
 
-func (unusedPorts) Fail(context.Context, ids.AttemptID, account.AttemptState, string) (bool, error) {
+func (unusedPorts) Fail(context.Context, ids.AttemptID, account.AttemptState, account.AttemptFailure) (bool, error) {
 	panic("unused")
 }
 
@@ -571,7 +568,7 @@ func (unusedPorts) CompleteSigning(context.Context, workersannouncementresponder
 }
 
 func (unusedPorts) FailSigning(
-	context.Context, ids.AttemptID, account.AttemptState, string,
+	context.Context, ids.AttemptID, account.AttemptState, account.AttemptFailure,
 ) (bool, error) {
 	panic("unused")
 }

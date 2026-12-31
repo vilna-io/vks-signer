@@ -228,8 +228,7 @@ func mustUUID(t *testing.T, raw []byte) string {
 // the session rather than about the report.
 func endToEndBackends() []pairing.BackendDescriptor {
 	return []pairing.BackendDescriptor{{
-		Suite: protocol.SuiteCBMPCEcdsaMPACv1, Curve: protocol.CurveSecp256k1,
-		Backend: "cb-mpc-go", Version: "cb-mpc/v0.0.0+cb-mpc-go/v0.0.0",
+		Suite: protocol.SuiteCBMPCEcdsaMPACv1, Backend: "cb-mpc-go", Version: "cb-mpc/v0.0.0+cb-mpc-go/v0.0.0",
 	}}
 }
 
