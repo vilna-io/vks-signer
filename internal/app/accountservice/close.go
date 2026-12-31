@@ -138,6 +138,10 @@ func (s *Lifecycle) retire(ctx context.Context, locked *account.Account) error {
 		return werr.Wrapf(errorz.StorageFailure, "the account projection update matched no row")
 	}
 
+	// The share of a key generation stays pending until the final certificate
+	// makes the account active, and an active account refuses closure: so the
+	// pending share is erased even when the node signed its acceptance of the
+	// first certificate, as no final made the account the node's to sign for.
 	_, err = s.materials.DeletePending(ctx, locked.AccountID)
 	if err != nil {
 		return werr.Wrapf(err, "erasing the account's pending share")

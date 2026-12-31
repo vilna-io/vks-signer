@@ -695,12 +695,11 @@ func TestVaultVersionGrantsHoldUnderTheRuntimeRoles(t *testing.T) {
 	})
 }
 
-// The signer erases a key share by deleting its row, and deletes nothing
-// else of an account: no certificate, account, epoch, run, count or
-// transaction. It moves a share's state only, sets a certificate's final
-// file and stored statement only, and takes counts in place. The API reads
-// the certificates, which hold nothing secret, and has no grant on the
-// shares or the counts.
+// The signer erases a key share by deleting its row; that no other table of
+// an account takes a DELETE is TestRolesKeepLeastPrivilege's. It moves a
+// share's state only, sets a certificate's final file and stored statement
+// only, and takes counts in place. The API reads the certificates, which hold
+// nothing secret, and has no grant on the shares or the counts.
 //
 //nolint:tparallel // Subtests deliberately share one connection.
 func TestTheSignerMayDeleteKeyMaterialAndNothingElse(t *testing.T) {
@@ -735,14 +734,6 @@ func TestTheSignerMayDeleteKeyMaterialAndNothingElse(t *testing.T) {
 			},
 		},
 	})
-
-	for _, table := range []string{
-		"account_certificates", "accounts", "account_epochs", "ceremony_attempts", "account_counts", "transactions",
-	} {
-		for _, role := range []string{apiRole, signerRole} {
-			require.False(t, hasTablePrivilege(t, owner, role, table, "DELETE"), "%s deletes from %s", role, table)
-		}
-	}
 }
 
 // The signer process writes the account row's projection and, for the

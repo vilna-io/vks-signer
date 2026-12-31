@@ -119,25 +119,21 @@ var versionLeftAnswered = map[attemptFrame]bool{
 	frameEnvelope:      false,
 }
 
-// frameOf is the kind of control frame that runs an attempt of the row's kind
-// and key epoch.
-func frameOf(attempt *account.Attempt) attemptFrame {
-	switch attempt.Kind {
-	case account.AttemptKindActivation:
-		return frameSelfTest
-	case account.AttemptKindSigning:
-		return frameSigning
-	case account.AttemptKindChange:
-		return frameChange
-	case account.AttemptKindDKG:
-		if attempt.KeyEpoch > 0 {
-			return frameChange
-		}
+// attemptKindFrames is the kind of control frame that runs an attempt of
+// each kind.
+//
+//nolint:gochecknoglobals // an immutable table over a closed set.
+var attemptKindFrames = map[account.AttemptKind]attemptFrame{
+	account.AttemptKindDKG:        frameKeyGeneration,
+	account.AttemptKindChange:     frameChange,
+	account.AttemptKindActivation: frameSelfTest,
+	account.AttemptKindSigning:    frameSigning,
+}
 
-		return frameKeyGeneration
-	default:
-		return frameKeyGeneration
-	}
+// frameOf is the kind of control frame that runs an attempt of the row's
+// kind.
+func frameOf(attempt *account.Attempt) attemptFrame {
+	return attemptKindFrames[attempt.Kind]
 }
 
 // attemptStateVerdicts is the verdict each terminal attempt state earns that

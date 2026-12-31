@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
@@ -653,4 +654,167 @@ func TestACountTakesUpToItsLimitWithinItsWindow(t *testing.T) {
 	counts, err = store.counts.Get(t.Context(), accountID, end.Add(time.Minute))
 	require.NoError(t, err)
 	require.Equal(t, account.Counts{Runs: 1, SelfTests: 0, Acceptances: 0}, counts)
+}
+
+// certificateUnder is a certificate row of a fresh account under the vault,
+// with the node's acceptance and a final file on it.
+func certificateUnder(vaultID ids.VaultID, now time.Time) *account.CertificateRow {
+	accountID := ids.AccountID(uuid.Must(uuid.NewV7()))
+
+	return &account.CertificateRow{
+		AccountID: accountID, VaultID: vaultID, VaultHash: hashOf("version of " + accountID.String()),
+		CertificateHash: hashOf("certificate of " + accountID.String()), File: []byte("final file"),
+		Acceptance: &account.SignedBytes{Bytes: []byte("acceptance"), Hash: hashOf("acceptance")},
+		AcceptedAt: now, StoredAt: now,
+	}
+}
+
+// A certificate row needs no account row, only a vault the node stores that
+// is not joining: both inserts refuse a joining vault and a vault the node
+// does not know, so a joining vault the managers did not decide on holds no
+// certificate row that would stop its deletion.
+func TestACertificateIsStoredOnlyUnderAKnownVaultThatIsNotJoining(t *testing.T) {
+	t.Parallel()
+
+	store := newVersionStore(t, newTestDatabaseOnShared(t))
+	certificates := postgres.NewCertificateRepo(store.worker)
+	accounts := postgres.NewAccountRepo(store.worker)
+
+	put := func(write func(ctx context.Context, row *account.CertificateRow) (bool, error),
+		row *account.CertificateRow,
+	) bool {
+		var stored bool
+
+		require.NoError(t, store.workerUnit.Do(t.Context(), func(ctx context.Context) error {
+			var err error
+			stored, err = write(ctx, row)
+
+			return err
+		}))
+
+		return stored
+	}
+
+	accepted := certificateUnder(store.acceptedVault(t).VaultID, store.now)
+	require.True(t, put(certificates.PutAcceptance, accepted), "an accepted vault took no acceptance")
+
+	_, found, err := accounts.GetByAccountID(t.Context(), accepted.AccountID)
+	require.NoError(t, err)
+	require.False(t, found, "the certificate row needed an account row")
+
+	for name, vaultID := range map[string]ids.VaultID{
+		"a joining vault":        store.joiningVault(t, store.now).VaultID,
+		"a vault the node lacks": ids.VaultID(uuid.Must(uuid.NewV7())),
+	} {
+		for kind, write := range map[string]func(ctx context.Context, row *account.CertificateRow) (bool, error){
+			"acceptance": certificates.PutAcceptance,
+			"final":      certificates.PutFinal,
+		} {
+			row := certificateUnder(vaultID, store.now)
+			require.False(t, put(write, row), "%s took an %s", name, kind)
+
+			_, found, err := certificates.Get(t.Context(), row.AccountID, 0)
+			require.NoError(t, err)
+			require.False(t, found, "%s holds a row of an %s", name, kind)
+		}
+	}
+}
+
+// The certificate row refuses what its checks do not admit, each case for
+// one reason and by the check's own name; an acceptance of exactly the bound
+// is stored.
+//
+//nolint:tparallel,paralleltest // Subtests deliberately share one connection.
+func TestTheCertificateRowShapeIsEnforced(t *testing.T) {
+	t.Parallel()
+
+	store := newVersionStore(t, newTestDatabaseOnShared(t))
+	vaultID := store.acceptedVault(t).VaultID
+	valid := hashOf("certificate")
+	unprefixed := strings.Repeat("f", len(valid))
+	short := valid[:len(valid)-1]
+
+	insert := func(keyEpoch int64, vaultHash, certificateHash string, file, acceptance []byte, acceptanceHash string,
+	) error {
+		_, err := store.owner.Exec(t.Context(), `
+			INSERT INTO account_certificates (
+				account_id, key_epoch, vault_id, vault_hash, certificate_hash, certificate_file, stored_at,
+				acceptance_bytes, acceptance_hash, accepted_at
+			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $7)`,
+			uuid.Must(uuid.NewV7()), keyEpoch, vaultID.UUID(), vaultHash, certificateHash, file, store.now,
+			acceptance, acceptanceHash)
+
+		return err
+	}
+
+	file, acceptance := []byte("file"), []byte("acceptance")
+	over := bytes.Repeat([]byte{0x61}, account.MaxAcceptanceBytes+1)
+
+	for _, tc := range []struct {
+		name, constraint string
+		err              func() error
+	}{
+		{"a negative key epoch", "account_certificates_key_epoch_check", func() error {
+			return insert(-1, valid, hashOf("a"), file, acceptance, valid)
+		}},
+		{"a vault hash without its prefix", "account_certificates_vault_hash_check", func() error {
+			return insert(0, unprefixed, hashOf("b"), file, acceptance, valid)
+		}},
+		{"a certificate hash of another length", "account_certificates_certificate_hash_check", func() error {
+			return insert(0, valid, short, file, acceptance, valid)
+		}},
+		{"an acceptance hash without its prefix", "account_certificates_acceptance_hash_check", func() error {
+			return insert(0, valid, hashOf("c"), file, acceptance, unprefixed)
+		}},
+		{"no acceptance bytes", "account_certificates_acceptance_bytes_check", func() error {
+			return insert(0, valid, hashOf("d"), file, []byte{}, valid)
+		}},
+		{"acceptance bytes over the bound", "account_certificates_acceptance_bytes_check", func() error {
+			return insert(0, valid, hashOf("e"), file, over, valid)
+		}},
+		{"an empty certificate file", "account_certificates_certificate_file_check", func() error {
+			return insert(0, valid, hashOf("f"), []byte{}, acceptance, valid)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var postgresError *pgconn.PgError
+			require.ErrorAs(t, tc.err(), &postgresError)
+			require.Equal(t, "23514", postgresError.Code)
+			require.Equal(t, tc.constraint, postgresError.ConstraintName)
+		})
+	}
+
+	largest := bytes.Repeat([]byte{0x61}, account.MaxAcceptanceBytes)
+	require.NoError(t, insert(0, valid, hashOf("the largest acceptance"), file, largest, valid),
+		"an acceptance of the bound was refused")
+}
+
+// The admission's read of whether the node holds a certificate of an
+// account: false for an account id it stores nothing of, true once a row of
+// it is stored, whatever the account row.
+func TestTheNodeHoldsACertificateOfAnAccountOnceARowIsStored(t *testing.T) {
+	t.Parallel()
+
+	store := newVersionStore(t, newTestDatabaseOnShared(t))
+	accounts := postgres.NewAccountRepo(store.worker)
+	row := certificateUnder(store.acceptedVault(t).VaultID, store.now)
+
+	held, err := accounts.HasCertificate(t.Context(), row.AccountID)
+	require.NoError(t, err)
+	require.False(t, held, "an account with no row is held")
+
+	require.NoError(t, store.workerUnit.Do(t.Context(), func(ctx context.Context) error {
+		stored, putErr := postgres.NewCertificateRepo(store.worker).PutAcceptance(ctx, row)
+		require.True(t, stored)
+
+		return putErr
+	}))
+
+	held, err = accounts.HasCertificate(t.Context(), row.AccountID)
+	require.NoError(t, err)
+	require.True(t, held, "a stored certificate row is not held")
+
+	held, err = accounts.HasCertificate(t.Context(), ids.AccountID(uuid.Must(uuid.NewV7())))
+	require.NoError(t, err)
+	require.False(t, held, "another account is held")
 }

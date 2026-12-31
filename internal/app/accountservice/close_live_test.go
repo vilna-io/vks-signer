@@ -62,24 +62,37 @@ func TestCloseRetiresProvisioningAccount(t *testing.T) {
 	require.Equal(t, seeded.manifest.Hash(), event.EventPayloadHash)
 }
 
-func TestCloseErasesThePendingShare(t *testing.T) {
+// A provisioning account of a key generation keeps its share pending after
+// the node signed its acceptance of the first certificate, while no final
+// made it active. Its closure retires the account and erases the share; the
+// certificate row with the node's acceptance stays.
+func TestCloseErasesThePendingShareAfterTheAcceptance(t *testing.T) {
 	t.Parallel()
 
 	live := newLiveCeremonies(t)
 	seeded := live.seedAccount(t)
-
-	material, _, err := live.ceremonies.Material(t.Context(), seeded.accountID, 0)
-	require.NoError(t, err)
-	require.Nil(t, material, "a provisioning account unexpectedly held active material")
-
 	live.seedMaterial(t, seeded)
-	_, err = closeLiveService(live).Close(
-		t.Context(), seeded.accountID, seeded.manifest.Hash())
+
+	accepted, err := live.ceremonies.Accept(t.Context(), live.certification(seeded, []byte("the certificate")))
 	require.NoError(t, err)
 
-	_, found, err := live.ceremonies.Material(t.Context(), seeded.accountID, 0)
+	_, err = closeLiveService(live).Close(t.Context(), seeded.accountID, seeded.manifest.Hash())
+	require.NoError(t, err)
+
+	stored, found, err := postgres.NewAccountRepo(live.handle).GetByAccountID(t.Context(), seeded.accountID)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, account.StateFailed, stored.State)
+
+	_, found, err = live.ceremonies.Material(t.Context(), seeded.accountID, 0)
 	require.NoError(t, err)
 	require.False(t, found, "the closure kept the pending share")
+
+	rows := live.storedRows(t, seeded)
+	require.Equal(t, 1, rows.certificates)
+	require.Equal(t, accepted.CertificateHash, rows.certificate.CertificateHash)
+	require.Equal(t, accepted.Acceptance, rows.certificate.Acceptance, "the closure changed the acceptance")
+	require.Nil(t, rows.certificate.File)
 }
 
 func TestCloseWithLiveAttemptRetiresAccountAndLeavesAttemptToItsDoor(t *testing.T) {

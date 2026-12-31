@@ -1,13 +1,18 @@
 package account_test
 
 import (
+	"bytes"
+	"crypto/ed25519"
 	"math"
 	"testing"
 
 	"github.com/gokern/null"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"github.com/vilna-io/vks-core/artifacts"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
+	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 )
 
 // The node signs one acceptance per account and key epoch, and only above its
@@ -69,4 +74,23 @@ func TestJudgeAcceptance(t *testing.T) {
 			require.Equal(t, tc.want, account.JudgeAcceptance(tc.stored, tc.floor, tc.keyEpoch, tc.hash))
 		})
 	}
+}
+
+// The signed acceptance with the longest values a certificate the core
+// verifies can carry, encoded as the node stores it, fits the bound the
+// certificate row holds it to.
+func TestTheLargestAcceptanceFits(t *testing.T) {
+	t.Parallel()
+
+	longestHash := "sha256:" + string(bytes.Repeat([]byte{'f'}, 64))
+	acceptance := artifacts.CertificateAcceptance{
+		Version: artifacts.CertificateAcceptanceVersion, SignerID: uuid.Max, AccountID: uuid.Max,
+		AccountManifestHash: longestHash, KeyEpoch: math.MaxUint64, CertificateHash: longestHash,
+		CreatedAtUnixMs: math.MaxInt64,
+	}
+
+	stored := artifact.Signed{
+		Canonical: acceptance.Canonical(), IdentitySignature: bytes.Repeat([]byte{0xff}, ed25519.SignatureSize),
+	}.Encode()
+	require.LessOrEqual(t, len(stored), account.MaxAcceptanceBytes)
 }

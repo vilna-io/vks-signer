@@ -171,10 +171,11 @@ func TestRPCSourceRepo_ReplaceFailureCarriesNoCiphertext(t *testing.T) {
 	requireCarriesNone(t, err, ciphertext)
 }
 
-// Every column that holds a secret, sealed or encrypted, and the runtime
-// roles that may read it: the sealed identity keys by both processes, which
-// each open the identity; the local credentials, TOTP seeds and RPC sources
-// by the API alone; the sealed key shares by the signer alone.
+// Every column that holds a secret, sealed, encrypted or a verifier of one,
+// and the runtime roles that may read it: the sealed identity keys by both
+// processes, which each open the identity; the local credentials, session
+// token verifiers, TOTP seeds and RPC sources by the API alone; the sealed
+// key shares by the signer alone.
 func TestEverySecretColumnIsReadOnlyByItsOwnRole(t *testing.T) {
 	t.Parallel()
 
@@ -188,6 +189,7 @@ func TestEverySecretColumnIsReadOnlyByItsOwnRole(t *testing.T) {
 		{"signer_identity", "sealed_identity_key"}:   both,
 		{"signer_identity", "sealed_encryption_key"}: both,
 		{"auth_users", "password_phc"}:               api,
+		{"auth_sessions", "token_verifier"}:          api,
 		{"auth_totp", "ciphertext"}:                  api,
 		{"rpc_sources", "config_ciphertext"}:         api,
 		{"key_material", "sealed_bytes"}:             signer,

@@ -95,8 +95,8 @@ func TestEveryAttemptFailureHasOneVerdictOnEveryFrame(t *testing.T) {
 func TestEveryAttemptKindNamesTheFrameThatRunsIt(t *testing.T) {
 	t.Parallel()
 
-	require.Equal(t, frameKeyGeneration, frameOf(&account.Attempt{Kind: account.AttemptKindDKG, KeyEpoch: 0}))
-	require.Equal(t, frameChange, frameOf(&account.Attempt{Kind: account.AttemptKindDKG, KeyEpoch: 2}))
+	require.Equal(t, frameKeyGeneration, frameOf(&account.Attempt{Kind: account.AttemptKindDKG}))
+	require.Equal(t, frameChange, frameOf(&account.Attempt{Kind: account.AttemptKindChange, KeyEpoch: 2}))
 	require.Equal(t, frameSelfTest, frameOf(&account.Attempt{Kind: account.AttemptKindActivation}))
 	require.Equal(t, frameSigning, frameOf(&account.Attempt{Kind: account.AttemptKindSigning}))
 }
