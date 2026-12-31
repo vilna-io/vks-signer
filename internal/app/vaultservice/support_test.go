@@ -58,21 +58,25 @@ func testManifest() artifacts.VaultManifest {
 	received := testNow().Add(-time.Hour)
 
 	return artifacts.VaultManifest{
-		Version: artifacts.VaultManifestVersion1,
+		Version: artifacts.VaultManifestVersion2,
 		VaultID: uuid.MustParse("01993c3c-0000-7000-8000-000000000101"),
+		Change:  artifacts.ChangeCreated,
 		Participants: []artifacts.Participant{
 			{
 				SignerID:                 testSignerID(),
+				Seat:                     artifacts.NewSeat(testSignerID()),
 				IdentityKeyFingerprint:   testFingerprint(0x11),
 				EncryptionKeyFingerprint: testFingerprint(0x21),
 			},
 			{
 				SignerID:                 testPeerOneID(),
+				Seat:                     artifacts.NewSeat(testPeerOneID()),
 				IdentityKeyFingerprint:   testFingerprint(0x12),
 				EncryptionKeyFingerprint: testFingerprint(0x22),
 			},
 			{
 				SignerID:                 testPeerTwoID(),
+				Seat:                     artifacts.NewSeat(testPeerTwoID()),
 				IdentityKeyFingerprint:   testFingerprint(0x13),
 				EncryptionKeyFingerprint: testFingerprint(0x23),
 			},

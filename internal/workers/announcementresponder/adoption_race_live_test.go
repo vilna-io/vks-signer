@@ -442,10 +442,9 @@ func reVaulted(t *testing.T, sample *fixture, vaultID uuid.UUID) *fixture {
 
 	sample.vaultID = vaultID
 	sample.vaultManifest.VaultID = vaultID
-	require.NoError(t, sample.vaultManifest.Validate())
+	sample.acceptFirstVersion(t)
 
 	sample.accountID = uuid.Must(uuid.NewV7())
-	sample.accountM.VaultHash = sample.vaultManifest.Hash()
 	sample.accountM.AccountID = sample.accountID
 	require.NoError(t, sample.accountM.Validate())
 

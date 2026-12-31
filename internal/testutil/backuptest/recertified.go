@@ -14,13 +14,13 @@ import (
 // keyEpoch, the vault version version, previous's hash as the certificate
 // it continues; its attestations, tests and acceptances are previous's.
 // The core does not verify it: it serves the readers that verify nothing
-// and the fixtures that write the rows a later state leaves. previous is of
-// the second layout. Test support only.
+// and the fixtures that write the rows a later state leaves. Test support
+// only.
 func Recertified(t *testing.T, previous Account, version artifacts.VaultManifest, keyEpoch uint64) Account {
 	t.Helper()
 
 	require.Equal(t, artifacts.AccountCertificateVersion2, previous.Certificate.Version,
-		"a recertified account continues a certificate of the second layout")
+		"a recertified account continues a certificate of the node's certificate format")
 	require.Positive(t, keyEpoch, "a later certificate is above key epoch zero")
 
 	manifest := previous.Manifest
@@ -34,7 +34,6 @@ func Recertified(t *testing.T, previous Account, version artifacts.VaultManifest
 	certificate.AccountManifestHash = manifest.Hash()
 	certificate.KeyEpoch = keyEpoch
 	certificate.PreviousCertificateHash = previous.Certificate.Hash()
-	certificate.DKGAttestations = slices.Clone(previous.Certificate.DKGAttestations)
 	certificate.KeyAttestations = slices.Clone(previous.Certificate.KeyAttestations)
 	certificate.ActivationTests = slices.Clone(previous.Certificate.ActivationTests)
 	certificate.Acceptances = slices.Clone(previous.Certificate.Acceptances)

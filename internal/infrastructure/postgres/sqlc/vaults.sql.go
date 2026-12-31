@@ -448,9 +448,8 @@ type VaultReplaceJoiningRootParams struct {
 }
 
 // A joining vault whose managers decided nothing takes a different first
-// version, with the root entry of that version (empty for a first version of
-// the first layout), and loses every lineage entry it stored on the previous
-// one.
+// version, with the root entry of that version, and loses every lineage
+// entry it stored on the previous one.
 // "Decided" means a manager decision on one of its invitations: that is when
 // the managers anchored the first version. The eviction statements spare more
 // (removal records), because they delete the vault, and with it those

@@ -155,17 +155,20 @@ func conflictEntry(t *testing.T, vaultID ids.VaultID, created int64) artifacts.L
 		pub, priv, err := identity.Generate(rand.Reader)
 		require.NoError(t, err)
 
+		encryption, _, err := identity.Generate(rand.Reader)
+		require.NoError(t, err)
+
 		keys, pubs = append(keys, priv), append(pubs, pub)
 		participants = append(participants, artifacts.Participant{
-			SignerID: holder, Seat: "", IdentityKeyFingerprint: pub.Fingerprint(),
-			EncryptionKeyFingerprint: pub.Fingerprint(),
+			SignerID: holder, Seat: artifacts.NewSeat(holder), IdentityKeyFingerprint: pub.Fingerprint(),
+			EncryptionKeyFingerprint: encryption.Fingerprint(),
 		})
 	}
 
 	manifest := artifacts.VaultManifest{
-		Version: artifacts.VaultManifestVersion1, VaultID: vaultID.UUID(), Sequence: 0, PreviousVaultHash: "",
-		Change: "", Participants: participants,
-		AccessRule:      accessrule.Rule{Required: nil, Optional: holders, Threshold: 2},
+		Version: artifacts.VaultManifestVersion2, VaultID: vaultID.UUID(), Sequence: 0, PreviousVaultHash: "",
+		Change: artifacts.ChangeCreated, Participants: participants,
+		AccessRule:      accessrule.Rule{Required: nil, Optional: holders, Threshold: 2}.Canonicalize(),
 		CreatedAtUnixMs: created, ExpiresAtUnixMs: created + 1000,
 	}
 

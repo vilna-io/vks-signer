@@ -891,7 +891,11 @@ func TestAVersionOffAnEarlierChainVersionRecordsAConflict(t *testing.T) {
 	require.Len(t, reports, 1)
 	require.Equal(t, next.Hash(), reports[0].Conflict.OwnVaultHash)
 	require.Equal(t, fork.Hash(), reports[0].Conflict.ConflictingVaultHash)
-	require.Empty(t, live.requester.calls(), "a fork of the first layout asked for a lineage")
+	require.Empty(
+		t,
+		live.requester.calls(),
+		"a fork of a vault whose root acceptances the node holds asked for a lineage",
+	)
 }
 
 // One piece of verified evidence -- a sibling of the node's final version,
@@ -1087,7 +1091,7 @@ func TestARemovedHolderOfflineAcrossTwoFinalsLearnsOnConnect(t *testing.T) {
 
 		return offline{
 			vlt: vlt, removing: removing, after: after,
-			lineage: []artifacts.LineageEntry{rootEntry(vlt.first), live.entry(t, removing), live.entry(t, after)},
+			lineage: []artifacts.LineageEntry{live.entry(t, vlt.first), live.entry(t, removing), live.entry(t, after)},
 		}
 	}
 
@@ -1163,7 +1167,7 @@ func TestALineageThatReplacesThisNodeStopsAtThatVersion(t *testing.T) {
 	after := successor(t, removing, live.now, map[uuid.UUID]chainHolder{vlt.b.id: live.holder(t)})
 
 	applied := live.sendLineage(t, vlt.vaultID,
-		rootEntry(vlt.first), live.entry(t, next), live.entry(t, removing), live.entry(t, after))
+		live.entry(t, vlt.first), live.entry(t, next), live.entry(t, removing), live.entry(t, after))
 	require.Equal(t, []vault.ChainChange{vault.ChainChangeMadeFinal, vault.ChainChangeMadeFinal}, applied.Changes)
 	require.True(t, applied.Replaced)
 
@@ -1190,7 +1194,7 @@ func TestAForkThroughAWithdrawnVersionRemovingThisNodeStopsThere(t *testing.T) {
 	live.notify(t, next, pairing.NoticeOutcomeAcceptedByAll, live.acceptedByAll(t, next)...)
 	require.Equal(t, vault.VersionStatusWithdrawn, live.status(t, removing.Hash()))
 
-	applied := live.sendLineage(t, vlt.vaultID, rootEntry(vlt.first), live.entry(t, removing), live.entry(t, after))
+	applied := live.sendLineage(t, vlt.vaultID, live.entry(t, vlt.first), live.entry(t, removing), live.entry(t, after))
 	require.Equal(t, vault.HandlingLineageApplied, applied.Handling)
 	require.Equal(t, []vault.ChainChange{vault.ChainChangeConflictRecorded}, applied.Changes)
 	require.True(t, applied.Replaced)
@@ -1265,7 +1269,7 @@ func TestAVaultThisNodeWasReplacedInTakesNothingMore(t *testing.T) {
 			before := live.snapshot(t)
 			require.Equal(t, replacedFor(), live.invite(t, version))
 			require.Equal(t, replacedFor(),
-				live.sendLineage(t, vlt.vaultID, rootEntry(vlt.first), live.entry(t, version)))
+				live.sendLineage(t, vlt.vaultID, live.entry(t, vlt.first), live.entry(t, version)))
 			require.Equal(t, before, live.snapshot(t), "a frame about a vault the node left wrote something")
 			require.Len(t, live.requester.calls(), requests, "a vault the node was replaced in was asked about")
 		})

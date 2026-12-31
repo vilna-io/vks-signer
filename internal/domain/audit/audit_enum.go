@@ -121,8 +121,6 @@ const (
 	EventTypeMaterialQuarantined EventType = "material_quarantined"
 	// EventTypeMaterialActivated is a EventType of type MaterialActivated.
 	EventTypeMaterialActivated EventType = "material_activated"
-	// EventTypeDKGAttestationEmitted is a EventType of type DKGAttestationEmitted.
-	EventTypeDKGAttestationEmitted EventType = "dkg_attestation_emitted"
 	// EventTypeKeyAttestationEmitted is a EventType of type KeyAttestationEmitted.
 	EventTypeKeyAttestationEmitted EventType = "key_attestation_emitted"
 	// EventTypeActivationSigned is a EventType of type ActivationSigned.
@@ -184,7 +182,6 @@ func EventTypeValues() []EventType {
 		EventTypeMaterialPersisted,
 		EventTypeMaterialQuarantined,
 		EventTypeMaterialActivated,
-		EventTypeDKGAttestationEmitted,
 		EventTypeKeyAttestationEmitted,
 		EventTypeActivationSigned,
 		EventTypeCertificateAccepted,
@@ -244,7 +241,6 @@ var _EventTypeValue = map[string]EventType{
 	"material_persisted":            EventTypeMaterialPersisted,
 	"material_quarantined":          EventTypeMaterialQuarantined,
 	"material_activated":            EventTypeMaterialActivated,
-	"dkg_attestation_emitted":       EventTypeDKGAttestationEmitted,
 	"key_attestation_emitted":       EventTypeKeyAttestationEmitted,
 	"activation_signed":             EventTypeActivationSigned,
 	"certificate_accepted":          EventTypeCertificateAccepted,

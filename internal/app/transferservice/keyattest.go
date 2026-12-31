@@ -92,10 +92,9 @@ func (*Transfers) attestedShare(
 // replaces an attested share, so the manifest is answered at once. Nothing
 // is opened. The try's base can be a later certificate than the one the
 // share was attested under, so before anything is signed the
-// share's own public share is compared with the one a second-layout base
-// records for the seat (recordedShare): another one, or none, is
-// share_attested and nothing is signed. A first-layout base records none
-// and is not compared.
+// share's own public share is compared with the one the base records for
+// the seat (recordedShare): another one, or none, is share_attested and
+// nothing is signed.
 func (t *Transfers) attestHeld(
 	ctx context.Context, stored transfer.Try, share transfer.RestoredShare,
 ) (*transfer.Signed, transfer.Reason, error) {
@@ -110,7 +109,7 @@ func (t *Transfers) attestHeld(
 	}
 
 	if expected, recorded := recordedShare(base, stored.OwnSeat); !recorded ||
-		(expected != nil && !bytes.Equal(expected, share.OwnPublicShare)) {
+		!bytes.Equal(expected, share.OwnPublicShare) {
 		return nil, transfer.ReasonShareAttested, nil
 	}
 
@@ -339,10 +338,10 @@ func heldOnBase(held *account.Account, try transfer.Try) bool {
 }
 
 // ownPublicShare is the public part of the node's share of material, for
-// its seat: the cached value; else, from a second-layout base, the record
-// of the seat when it is the node's own statement -- its signer id, its
-// seat and its identity key the node's -- which the node signed from this
-// share at key generation; else read from the share itself, opened once
+// its seat: the cached value; else, from the base, the record of the seat
+// when it is the node's own statement -- its signer id, its seat and its
+// identity key the node's -- which the node signed from this share at key
+// generation; else read from the share itself, opened once
 // under the row's own binding and zeroed however the read ends. read is set
 // when the value did not come from the cache: the caller caches it before
 // anything else can end the try, so a later try of the account and epoch
@@ -443,15 +442,11 @@ func (t *Transfers) readOwnShare(ctx context.Context, material *account.Material
 	return public, nil
 }
 
-// ownRecord is the own public share a second-layout base records for seat,
-// when that record is the node's own: signed by the node's signer id for
-// its seat under its identity key. A record of anyone else is not trusted,
-// whatever it says; a first-layout base records none.
+// ownRecord is the own public share the base records for seat, when that
+// record is the node's own: signed by the node's signer id for its seat
+// under its identity key. A record of anyone else is not trusted, whatever
+// it says.
 func ownRecord(base *artifacts.AccountCertificate, seat string, self domainsigner.Identity) ([]byte, bool) {
-	if base.Version != artifacts.AccountCertificateVersion2 {
-		return nil, false
-	}
-
 	index := slices.IndexFunc(base.KeyAttestations, func(record *artifacts.KeyAttestation) bool {
 		return record != nil && record.Seat == seat
 	})
@@ -538,14 +533,10 @@ func (t *Transfers) keyAttestationLocked(
 	return back, "", err
 }
 
-// recordedShare is the own public share a second-layout base records for
-// the seat, which a held share must have; nil for a first-layout base, which
-// records none. False when a second-layout base records none for the seat.
+// recordedShare is the own public share the base records for the seat,
+// which a held share must have. False when the base records none for the
+// seat.
 func recordedShare(base *artifacts.AccountCertificate, seat string) ([]byte, bool) {
-	if base.Version != artifacts.AccountCertificateVersion2 {
-		return nil, true
-	}
-
 	index := slices.IndexFunc(base.KeyAttestations, func(attestation *artifacts.KeyAttestation) bool {
 		return attestation != nil && attestation.Seat == seat
 	})

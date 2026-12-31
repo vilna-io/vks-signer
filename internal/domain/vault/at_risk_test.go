@@ -34,26 +34,27 @@ func signer(id string) uuid.UUID { return uuid.MustParse(id) }
 func atRiskParticipant(id string) artifacts.Participant {
 	return artifacts.Participant{
 		SignerID:                 signer(id),
-		Seat:                     "",
+		Seat:                     artifacts.NewSeat(signer(id)),
 		IdentityKeyFingerprint:   fingerprintOf(signer(id), "identity"),
 		EncryptionKeyFingerprint: fingerprintOf(signer(id), "encryption"),
 	}
 }
 
-// firstVersion is a first-layout vault of A, B and C under rule.
+// firstVersion is the created first version of a vault of A, B and C under
+// rule.
 func firstVersion(t *testing.T, rule accessrule.Rule) artifacts.VaultManifest {
 	t.Helper()
 
 	manifest := artifacts.VaultManifest{
-		Version:           artifacts.VaultManifestVersion1,
+		Version:           artifacts.VaultManifestVersion2,
 		VaultID:           signer(atRiskVault),
 		Sequence:          0,
 		PreviousVaultHash: "",
-		Change:            "",
+		Change:            artifacts.ChangeCreated,
 		Participants: []artifacts.Participant{
 			atRiskParticipant(holderA), atRiskParticipant(holderB), atRiskParticipant(holderC),
 		},
-		AccessRule:      rule,
+		AccessRule:      rule.Canonicalize(),
 		CreatedAtUnixMs: 1,
 		ExpiresAtUnixMs: 2,
 	}
@@ -216,7 +217,7 @@ func TestAccountsLosingSigning(t *testing.T) {
 	// Every seat keeps its holder and D takes a seat of its own.
 	addedSeat := successor(t, first, nil)
 	addedD := atRiskParticipant(newcomerD)
-	addedD.Seat = artifacts.PartyName(signer(newcomerD))
+	addedD.Seat = artifacts.NewSeat(signer(newcomerD))
 	addedSeat.Participants = append(slices.Clone(addedSeat.Participants), addedD)
 	addedSeat.AccessRule.Optional = append(slices.Clone(addedSeat.AccessRule.Optional), signer(newcomerD))
 	require.NoError(t, addedSeat.Validate(), "the fixture must stay well-formed for the core")

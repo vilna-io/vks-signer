@@ -348,13 +348,15 @@ func TestARecordOfTheNodesSeatThatIsNotItsOwnIsNotTrusted(t *testing.T) {
 	}
 }
 
-// A base that records no own public share: the node opens its share once,
-// reads the public part and caches it; a second try of the same key epoch
-// under a fresh attempt reads the cache and opens nothing.
+// A base that records no own public share for the node's seat: the node
+// opens its share once, reads the public part and caches it; a second try of
+// the same key epoch under a fresh attempt reads the cache and opens
+// nothing.
 func TestAKeptHolderWhoseBaseRecordsNoShareReadsItOnce(t *testing.T) {
 	t.Parallel()
 
-	made := keptHolderWorldIn(t, earlierShape())
+	made := keptHolderWorld(t)
+	made.recordNoShare(t)
 	transfers, custody := made.keyWatched(t)
 
 	first := made.keyAttestationOf(t, admitManifest(t, transfers, manifestDoor(made.manifest(1), 0)))
@@ -371,6 +373,22 @@ func TestAKeptHolderWhoseBaseRecordsNoShareReadsItOnce(t *testing.T) {
 
 	require.Equal(t, custodyCalls{opened: 1, signed: 2}, custody.counts(), "a later try opened the share again")
 	require.True(t, bytes.Equal(first.OwnPublicShare, second.OwnPublicShare), "the second try names another share")
+}
+
+// recordNoShare rewrites the stored base so that the record of the node's
+// seat carries no own public share.
+func (w world) recordNoShare(t *testing.T) {
+	t.Helper()
+
+	seat := w.seat(t)
+
+	w.rebase(t, func(base *artifacts.AccountCertificate) {
+		for _, record := range base.KeyAttestations {
+			if record.Seat == seat {
+				record.OwnPublicShare = nil
+			}
+		}
+	})
 }
 
 // steppedVaults runs at on the call-th vault row lock taken through it,
@@ -415,7 +433,8 @@ func (s *steppedVaults) GetLockByVaultID(ctx context.Context, vaultID ids.VaultI
 func TestAnAbortedTryLeavesTheShareItOpenedCached(t *testing.T) {
 	t.Parallel()
 
-	made := keptHolderWorldIn(t, earlierShape())
+	made := keptHolderWorld(t)
+	made.recordNoShare(t)
 	plain, custody := made.keyWatched(t)
 
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)

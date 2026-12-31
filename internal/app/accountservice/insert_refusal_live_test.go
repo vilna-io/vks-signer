@@ -272,7 +272,7 @@ func TestKeyMaterialLosingItsInsertToOtherBytesIsRefusedAsAConflict(t *testing.T
 		},
 		Material:   other,
 		EpochState: account.EpochStateAttested,
-		AuditEvent: audit.EventTypeDKGAttestationEmitted,
+		AuditEvent: audit.EventTypeKeyAttestationEmitted,
 	})
 
 	require.ErrorIs(t, err, errorz.AccountMaterialConflict)

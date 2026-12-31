@@ -19,8 +19,8 @@ import (
 // the frame is taken again in a unit of its own, which locks that row first.
 var errJoinRaced = errors.New("another unit created the vault's row first")
 
-// Invited takes a later version of a vault a hub proposes: the second layout
-// at sequence 1 and above. It decides nothing on the node's behalf; it stores
+// Invited takes a later version of a vault a hub proposes: a version at
+// sequence 1 and above. It decides nothing on the node's behalf; it stores
 // what the node's managers are to decide, and answers what they or the node
 // decided already.
 //
@@ -522,9 +522,9 @@ func invitationFor(memory vault.Memory, hash string) (vault.Invitation, bool) {
 }
 
 // validLaterVersion reports whether manifest is a valid later version. The
-// layout and sequence checks beyond Validate guard against a caller other
-// than the router, which sends only second-layout versions of sequence 1 and
-// above; the vault is the one the memory was read for.
+// format and sequence checks beyond Validate guard against a caller other
+// than the router, which sends only versions of the node's manifest format
+// at sequence 1 and above; the vault is the one the memory was read for.
 func validLaterVersion(manifest artifacts.VaultManifest) bool {
 	return manifest.Version == artifacts.VaultManifestVersion2 && manifest.Sequence >= 1 &&
 		manifest.Validate() == nil

@@ -72,11 +72,6 @@ func currentShape() shape {
 	return shape{first: backuptest.FirstVersionV2, certify: backuptest.CertifiedAccount}
 }
 
-// earlierShape is the shape an earlier build made them in.
-func earlierShape() shape {
-	return shape{first: backuptest.FirstVersion, certify: backuptest.CertifiedAccountV1}
-}
-
 // node is one signer's database and the parties around it: self is the
 // node, others every other party, sorted by id.
 type node struct {
@@ -281,21 +276,7 @@ func record(
 func TestAFinalCertificateOfAnAccountWithoutStateIsKeptAsHistory(t *testing.T) {
 	t.Parallel()
 
-	aFinalCertificateIsKeptAsHistory(t, currentShape())
-}
-
-// An account an earlier build made, in a first-layout vault with a
-// first-layout certificate, is kept as history the same way.
-func TestALayoutOneCertificateOfAnEarlierBuildIsKeptAsHistory(t *testing.T) {
-	t.Parallel()
-
-	aFinalCertificateIsKeptAsHistory(t, earlierShape())
-}
-
-func aFinalCertificateIsKeptAsHistory(t *testing.T, made shape) {
-	t.Helper()
-
-	live := newNode(t, made)
+	live := newNode(t, currentShape())
 	vaultMade := live.joined(t)
 	certificate := vaultMade.account.Certificate
 
@@ -604,42 +585,36 @@ func TestADifferentCertificateOfAStoredEpochKeepsTheFirstRow(t *testing.T) {
 func TestAHeldAccountsCompleteCertificateIsKeptAsHistory(t *testing.T) {
 	t.Parallel()
 
-	for name, made := range map[string]shape{"second layout": currentShape(), "first layout": earlierShape()} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
+	live := newNode(t, currentShape())
+	holders := live.all[:3]
+	first := live.shape.first(t, holders, backuptest.AnyTwo(holders))
+	held := live.shape.certify(t, holders, first, chains(new(atomic.Int32)))
+	backuptest.StoreNode(t, live.database, live.self, first, &held)
+	certificate := held.Certificate
 
-			live := newNode(t, made)
-			holders := live.all[:3]
-			first := live.shape.first(t, holders, backuptest.AnyTwo(holders))
-			held := live.shape.certify(t, holders, first, chains(new(atomic.Int32)))
-			backuptest.StoreNode(t, live.database, live.self, first, &held)
-			certificate := held.Certificate
+	require.Equal(t, transfer.RecordedStored, record(t, live.histories(t), held.ID, frameOf(certificate)))
 
-			require.Equal(t, transfer.RecordedStored, record(t, live.histories(t), held.ID, frameOf(certificate)))
+	repo := postgres.NewHistoryRepo(live.worker)
 
-			repo := postgres.NewHistoryRepo(live.worker)
+	byHash, found, err := repo.ByHash(t.Context(), held.ID, certificate.Hash())
+	require.NoError(t, err)
+	require.True(t, found)
 
-			byHash, found, err := repo.ByHash(t.Context(), held.ID, certificate.Hash())
-			require.NoError(t, err)
-			require.True(t, found)
+	states, err := repo.States(t.Context(), held.ID)
+	require.NoError(t, err)
+	require.Equal(t, []transfer.HistoryState{{
+		KeyEpoch: certificate.KeyEpoch, VaultID: ids.VaultID(first.VaultID), VaultHash: certificate.VaultHash,
+		CertificateHash: certificate.Hash(),
+	}}, states)
 
-			states, err := repo.States(t.Context(), held.ID)
-			require.NoError(t, err)
-			require.Equal(t, []transfer.HistoryState{{
-				KeyEpoch: certificate.KeyEpoch, VaultID: ids.VaultID(first.VaultID), VaultHash: certificate.VaultHash,
-				CertificateHash: certificate.Hash(),
-			}}, states)
+	require.Equal(t, certificate.KeyEpoch, byHash.KeyEpoch)
+	require.Equal(t, ids.VaultID(first.VaultID), byHash.VaultID)
+	require.Equal(t, certificate.Hash(), byHash.CertificateHash)
+	require.Equal(t, certificate.EncodeFile(), byHash.File)
 
-			require.Equal(t, certificate.KeyEpoch, byHash.KeyEpoch)
-			require.Equal(t, ids.VaultID(first.VaultID), byHash.VaultID)
-			require.Equal(t, certificate.Hash(), byHash.CertificateHash)
-			require.Equal(t, certificate.EncodeFile(), byHash.File)
-
-			file, err := artifacts.DecodeAccountCertificateFile(byHash.File)
-			require.NoError(t, err)
-			require.Len(t, file.Acceptances, len(certificate.Acceptances))
-		})
-	}
+	file, err := artifacts.DecodeAccountCertificateFile(byHash.File)
+	require.NoError(t, err)
+	require.Len(t, file.Acceptances, len(certificate.Acceptances))
 }
 
 // acceptedAgain is certificate as a frame carries it, every acceptance signed

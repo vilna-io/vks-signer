@@ -40,8 +40,6 @@ func (s *Service) ownerProvisioningState(ctx context.Context, settings auth.Sett
 	switch settings.InitializationState {
 	case auth.InitializationStateFreshPending:
 		return true, nil
-	case auth.InitializationStateLegacyPending:
-		return false, auth.ErrStateConflict
 	case auth.InitializationStateProvisioned:
 		return false, s.verifyProvisionedOwner(ctx, settings)
 	default:

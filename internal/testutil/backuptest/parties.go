@@ -144,7 +144,7 @@ func (p Party) signDigests(
 }
 
 // participant is how a vault version pins the party: by its two real
-// fingerprints, on seat (empty for a first-layout version).
+// fingerprints, on seat.
 func (p Party) participant(seat string) artifacts.Participant {
 	return artifacts.Participant{
 		SignerID:                 p.ID.UUID(),

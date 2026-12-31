@@ -1394,11 +1394,16 @@ func repositoryTestVaultManifest(vaultID uuid.UUID) artifacts.VaultManifest {
 	second := uuid.Must(uuid.NewV7())
 
 	return artifacts.VaultManifest{
-		Version: artifacts.VaultManifestVersion1,
+		Version: artifacts.VaultManifestVersion2,
 		VaultID: vaultID,
+		Change:  artifacts.ChangeCreated,
 		Participants: []artifacts.Participant{
-			{SignerID: first, IdentityKeyFingerprint: repositoryTestFingerprint(first)},
-			{SignerID: second, IdentityKeyFingerprint: repositoryTestFingerprint(second)},
+			{SignerID: first, Seat: artifacts.NewSeat(first), IdentityKeyFingerprint: repositoryTestFingerprint(first)},
+			{
+				SignerID:               second,
+				Seat:                   artifacts.NewSeat(second),
+				IdentityKeyFingerprint: repositoryTestFingerprint(second),
+			},
 		},
 		AccessRule: accessrule.Rule{
 			Required:  []uuid.UUID{first},

@@ -33,8 +33,9 @@ type SuccessorLocal struct {
 // VerifySuccessorDraft checks a draft of a certificate that continues
 // predecessor, before this node signs its acceptance of it.
 //
-// vks-core's VerifySuccessorDraft runs first, and every one of its checks
-// must pass: predecessor is a final certificate, draft a layout-2 draft
+// Both must be of the one certificate format this signer verifies
+// (ofTheFormat). vks-core's VerifySuccessorDraft runs next, and every one of
+// its checks must pass: predecessor is a final certificate, draft a draft
 // that names predecessor by hash and continues its account, key, address,
 // key epoch, lineage, holders and own public shares. predecessor is the
 // certificate the node chose as the try's base; the core's check that draft
@@ -59,7 +60,12 @@ func VerifySuccessorDraft(
 		return werr.Wrapf(ErrCertificateInvalid, "no predecessor or no draft was given")
 	}
 
-	err := coreVerified(artifacts.VerifySuccessorDraft(predecessor, draft, chains))
+	err := bothOfTheFormat(predecessor, draft)
+	if err != nil {
+		return err
+	}
+
+	err = coreVerified(artifacts.VerifySuccessorDraft(predecessor, draft, chains))
 	if err != nil {
 		return err
 	}
@@ -81,6 +87,17 @@ func VerifySuccessorDraft(
 	}
 
 	return nil
+}
+
+// bothOfTheFormat refuses a predecessor or a successor of another
+// certificate format than the one this signer verifies.
+func bothOfTheFormat(predecessor, successor *artifacts.AccountCertificate) error {
+	err := ofTheFormat(predecessor)
+	if err != nil {
+		return werr.Wrapf(err, "the predecessor")
+	}
+
+	return ofTheFormat(successor)
 }
 
 // successorOfTry refuses a draft that is not about local's try: another
@@ -143,9 +160,10 @@ type SuccessorBinding struct {
 // predecessor before this node makes it the account's state, and returns
 // this node's own acceptance in it.
 //
-// vks-core's VerifySuccessor runs first, and every one of its checks must
-// pass: predecessor and final each verify, final is of the second layout,
-// names predecessor by hash and continues its account, key, address, key
+// Both must be of the one certificate format this signer verifies
+// (ofTheFormat). vks-core's VerifySuccessor runs next, and every one of its
+// checks must pass: predecessor and final each verify, final names
+// predecessor by hash and continues its account, key, address, key
 // epoch, lineage, holders and own public shares. The core cannot say whose
 // account and vault it is about, so the binding follows: final certifies
 // bound.AccountID, under a vault version on bound.Chain, with a lineage that
@@ -176,7 +194,12 @@ func VerifySuccessorFinal(
 			"the binding names no account, no verified vault version or no identity of this signer")
 	}
 
-	err := coreVerified(artifacts.VerifySuccessor(predecessor, final, chains))
+	err := bothOfTheFormat(predecessor, final)
+	if err != nil {
+		return nil, err
+	}
+
+	err = coreVerified(artifacts.VerifySuccessor(predecessor, final, chains))
 	if err != nil {
 		return nil, err
 	}

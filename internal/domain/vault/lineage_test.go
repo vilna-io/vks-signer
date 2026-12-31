@@ -75,9 +75,9 @@ func TestCompareLineage(t *testing.T) {
 	}
 }
 
-// A newcomer's lineage must verify, start at a first version -- of the first
-// layout, or a created version that names seats, accepted by every
-// participant -- and end at the version the proposal follows.
+// A newcomer's lineage must verify, start at a first version -- a created
+// version, accepted by every participant -- and end at the version the
+// proposal follows.
 func TestCheckNewcomerLineage(t *testing.T) {
 	t.Parallel()
 
@@ -88,23 +88,7 @@ func TestCheckNewcomerLineage(t *testing.T) {
 	onV0 := valid(t, ver0, seats{seatC: who.member(newcomerD)})
 	onV1 := valid(t, ver1, seats{seatC: who.member(newcomerD)})
 
-	created := artifacts.VaultManifest{
-		Version: artifacts.VaultManifestVersion2, VaultID: ver0.VaultID, Sequence: 0, PreviousVaultHash: "",
-		Change: artifacts.ChangeCreated,
-		Participants: []artifacts.Participant{
-			seated(who.member(holderA), artifacts.NewSeat(signer(holderA))),
-			seated(who.member(holderB), artifacts.NewSeat(signer(holderB))),
-			seated(who.member(holderC), artifacts.NewSeat(signer(holderC))),
-		},
-		AccessRule:      twoOfThree(),
-		CreatedAtUnixMs: ver0.CreatedAtUnixMs, ExpiresAtUnixMs: ver0.ExpiresAtUnixMs,
-	}
-	require.NoError(t, created.Validate())
-	onCreated := valid(t, created, seats{
-		artifacts.NewSeat(signer(holderC)): who.member(newcomerD),
-	})
-
-	root := artifacts.LineageEntry{Manifest: ver0, Acceptances: nil}
+	root := who.entry(t, ver0)
 
 	cases := []struct {
 		name     string
@@ -120,10 +104,9 @@ func TestCheckNewcomerLineage(t *testing.T) {
 		{"an entry without its acceptances", []artifacts.LineageEntry{
 			root, {Manifest: ver1, Acceptances: nil},
 		}, onV1, false},
-		{"a root that names seats, accepted by all", []artifacts.LineageEntry{who.entry(t, created)}, onCreated, true},
-		{"a root that names seats, without its acceptances", []artifacts.LineageEntry{
-			{Manifest: created, Acceptances: nil},
-		}, onCreated, false},
+		{"a root without its acceptances", []artifacts.LineageEntry{
+			{Manifest: ver0, Acceptances: nil},
+		}, onV0, false},
 	}
 
 	for _, tc := range cases {
@@ -146,4 +129,25 @@ func TestCheckNewcomerLineage(t *testing.T) {
 	err := vault.CheckNewcomerLineage([]artifacts.LineageEntry{who.entry(t, ver1)}, onV1)
 	require.ErrorIs(t, err, vault.ErrLineageMismatch)
 	require.ErrorContains(t, err, "the lineage root")
+}
+
+// A vault's first version is a created version of the one manifest format
+// the node knows. A later version of that format is not one, and neither is
+// a manifest that claims any other format number, created or not.
+func TestOnlyACreatedVersionIsAFirstVersion(t *testing.T) {
+	t.Parallel()
+
+	who := newCast(t)
+	created, _ := who.firstWithSeats(t)
+	require.True(t, vault.IsFirstVersion(created), "a created version is not taken for a first version")
+
+	later := valid(t, created, seats{})
+	require.False(t, vault.IsFirstVersion(later), "a later version is taken for a first version")
+
+	for _, format := range []uint64{0, artifacts.VaultManifestVersion2 - 1, artifacts.VaultManifestVersion2 + 1} {
+		claimed := created
+		claimed.Version = format
+
+		require.Falsef(t, vault.IsFirstVersion(claimed), "a manifest of format %d is taken for a first version", format)
+	}
 }

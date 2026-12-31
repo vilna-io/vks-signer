@@ -269,10 +269,10 @@ func TestTargetState(t *testing.T) {
 }
 
 // The holders' identity keys of a version, read as the proofs of a spent key
-// epoch are judged against them: from the certificate's attestations under a
-// first version (its key attestations in the second layout, its key
-// generation attestations in the first), from the verified acceptances of the
-// stored entry under a later version, and the node's own key in every case.
+// epoch are judged against them: from the certificate's key attestations
+// under a first version, from the verified acceptances of the stored entry
+// under a later version, and the node's own key in every case. A certificate
+// of any other format gives none.
 func TestHolderKeysReadsEachHoldersKeyFromItsSource(t *testing.T) {
 	t.Parallel()
 
@@ -291,7 +291,7 @@ func TestHolderKeysReadsEachHoldersKeyFromItsSource(t *testing.T) {
 		return keys
 	}
 
-	t.Run("a first version under a second-layout certificate", func(t *testing.T) {
+	t.Run("a first version under its certificate", func(t *testing.T) {
 		t.Parallel()
 
 		certificate := &artifacts.AccountCertificate{
@@ -309,22 +309,22 @@ func TestHolderKeysReadsEachHoldersKeyFromItsSource(t *testing.T) {
 		require.Equal(t, keysOf(holderA, holderB, holderC), keys)
 	})
 
-	t.Run("a first version under a first-layout certificate", func(t *testing.T) {
+	t.Run("a first version under a certificate of another format", func(t *testing.T) {
 		t.Parallel()
 
-		certificate := &artifacts.AccountCertificate{
-			Version:   artifacts.AccountCertificateVersion1,
-			VaultHash: chain.v0.Hash(),
-			DKGAttestations: []*artifacts.DKGAttestation{
-				{SignerID: signer(holderA), IdentityPublicKey: who.pubs[signer(holderA)]},
-				nil,
-				{SignerID: signer(holderB), IdentityPublicKey: who.pubs[signer(holderB)]},
-			},
-		}
+		for _, format := range []uint64{0, artifacts.AccountCertificateVersion2 - 1, artifacts.AccountCertificateVersion2 + 1} {
+			certificate := &artifacts.AccountCertificate{
+				Version:   format,
+				VaultHash: chain.v0.Hash(),
+				KeyAttestations: []*artifacts.KeyAttestation{
+					{SignerID: signer(holderA), IdentityPublicKey: who.pubs[signer(holderA)]},
+					{SignerID: signer(holderB), IdentityPublicKey: who.pubs[signer(holderB)]},
+				},
+			}
 
-		keys, err := vault.HolderKeys(first, certificate, self, selfKey)
-		require.NoError(t, err)
-		require.Equal(t, keysOf(holderA, holderB, holderC), keys)
+			_, err := vault.HolderKeys(first, certificate, self, selfKey)
+			require.ErrorIsf(t, err, errorz.BackendFailure, "a certificate of format %d gave holder keys", format)
+		}
 	})
 
 	t.Run("a first version without a certificate made under it", func(t *testing.T) {

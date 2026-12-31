@@ -129,10 +129,10 @@ func HolderKeys(
 }
 
 // firstVersionKeys are the holders' identity keys of a first version, from
-// the attestations of a certificate made under it: its key attestations in
-// the second layout, its key generation attestations in the first. Each
-// layout carries one kind only, and the certificate's verification bound
-// every attestation's key to its signer's fingerprint in the version.
+// the key attestations of a certificate made under it. The certificate's
+// verification bound every attestation's key to its signer's fingerprint in
+// the version. A certificate of any other format carries no key
+// attestations, and is refused rather than read as one that does.
 func firstVersionKeys(
 	current Version, certificate *artifacts.AccountCertificate,
 ) (map[accessrule.SignerID]identity.PublicKey, error) {
@@ -141,30 +141,17 @@ func firstVersionKeys(
 			"the account certificate is not made under the vault's first version")
 	}
 
-	if certificate.Version == artifacts.AccountCertificateVersion2 {
-		return keyAttestationKeys(certificate.KeyAttestations), nil
+	if certificate.Version != artifacts.AccountCertificateVersion2 {
+		return nil, werr.Wrapf(errorz.BackendFailure,
+			"the account certificate is not of the certificate format this signer verifies")
 	}
 
-	return dkgAttestationKeys(certificate.DKGAttestations), nil
+	return keyAttestationKeys(certificate.KeyAttestations), nil
 }
 
 // keyAttestationKeys are the identity keys the key attestations of a
-// second-layout certificate carry, by signer.
+// certificate carry, by signer.
 func keyAttestationKeys(attestations []*artifacts.KeyAttestation) map[accessrule.SignerID]identity.PublicKey {
-	keys := make(map[accessrule.SignerID]identity.PublicKey, len(attestations)+1)
-
-	for _, attestation := range attestations {
-		if attestation != nil {
-			keys[attestation.SignerID] = attestation.IdentityPublicKey
-		}
-	}
-
-	return keys
-}
-
-// dkgAttestationKeys are the identity keys the key generation attestations
-// of a first-layout certificate carry, by signer.
-func dkgAttestationKeys(attestations []*artifacts.DKGAttestation) map[accessrule.SignerID]identity.PublicKey {
 	keys := make(map[accessrule.SignerID]identity.PublicKey, len(attestations)+1)
 
 	for _, attestation := range attestations {

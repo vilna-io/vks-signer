@@ -34,10 +34,17 @@ type memberVault struct {
 func (l *chainLive) memberVault(t *testing.T) memberVault {
 	t.Helper()
 
-	b, c := l.holder(t), l.holder(t)
-	first := l.firstVersion(t, l.self, b, c)
+	second, third := l.holder(t), l.holder(t)
+	first := l.firstVersion(t, l.self, second, third)
+	vaultID := l.acceptedVault(t, first)
 
-	return memberVault{vaultID: l.acceptedVault(t, first), first: first, a: l.self, b: b, c: c}
+	// The vault's lineage brought every participant's acceptance of its
+	// first version, which the row keeps.
+	l.seed(t, vaultID, func(ctx context.Context) error {
+		return postgres.NewVaultRepo(l.owner).SetRootEntry(ctx, vaultID, l.entry(t, first), l.now)
+	})
+
+	return memberVault{vaultID: vaultID, first: first, a: l.self, b: second, c: third}
 }
 
 // refused runs a chain change and commits whatever it wrote, so a test can
@@ -260,8 +267,10 @@ func TestMakeFinalRefusesAnInvalidSuccessor(t *testing.T) {
 
 			return short
 		},
-		"a first version": func(_ *testing.T, f finalNext) artifacts.LineageEntry {
-			return rootEntry(f.vlt.first)
+		"a first version": func(t *testing.T, f finalNext) artifacts.LineageEntry {
+			t.Helper()
+
+			return f.live.entry(t, f.vlt.first)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -491,7 +500,7 @@ func (l *chainLive) removingVault(t *testing.T) (memberVault, artifacts.VaultMan
 			return err
 		}
 
-		return versions.HoldLineage(ctx, vlt.vaultID, []artifacts.LineageEntry{rootEntry(vlt.first)}, l.now)
+		return versions.HoldLineage(ctx, vlt.vaultID, []artifacts.LineageEntry{l.entry(t, vlt.first)}, l.now)
 	})
 
 	return vlt, removing
@@ -891,7 +900,7 @@ func TestTwoConflictsOfOneForkKeepTheBound(t *testing.T) {
 	live.stored(t, fork2, vault.VersionStatusWithdrawn)
 	reported := len(live.reporter.calls())
 
-	require.NoError(t, live.applyLineage(t, rootEntry(vlt.first), live.entry(t, fork1), live.entry(t, fork2)))
+	require.NoError(t, live.applyLineage(t, live.entry(t, vlt.first), live.entry(t, fork1), live.entry(t, fork2)))
 
 	require.Equal(t, map[string]vault.ChainChange{
 		fork1.Hash(): vault.ChainChangeConflictRecorded, fork2.Hash(): vault.ChainChangeConflictAtCap,
@@ -1101,7 +1110,7 @@ func TestAForkThatRemovedThisNodeReplacesIt(t *testing.T) {
 	fork1 := successor(t, vlt.first, live.now, map[uuid.UUID]chainHolder{vlt.b.id: live.holder(t)})
 	fork2 := successor(t, fork1, live.now, map[uuid.UUID]chainHolder{vlt.a.id: live.holder(t)})
 
-	require.NoError(t, live.applyLineage(t, rootEntry(vlt.first), live.entry(t, fork1), live.entry(t, fork2)))
+	require.NoError(t, live.applyLineage(t, live.entry(t, vlt.first), live.entry(t, fork1), live.entry(t, fork2)))
 
 	require.True(t, live.outcome.Replaced)
 	require.Equal(t, map[string]vault.ChainChange{
@@ -1223,7 +1232,7 @@ func (l *chainLive) lineageVault(t *testing.T) (memberVault, chainHolder, []arti
 	v1 := successor(t, vlt.first, l.now, map[uuid.UUID]chainHolder{vlt.c.id: h1})
 	v2 := successor(t, v1, l.now, map[uuid.UUID]chainHolder{h1.id: l.holder(t)})
 
-	return vlt, h1, []artifacts.LineageEntry{rootEntry(vlt.first), l.entry(t, v1), l.entry(t, v2)}
+	return vlt, h1, []artifacts.LineageEntry{l.entry(t, vlt.first), l.entry(t, v1), l.entry(t, v2)}
 }
 
 // A lineage that is a shorter start of the node's chain changes nothing.
@@ -1312,7 +1321,7 @@ func TestAForkBelowTheCurrentVersionNeverMovesTheNode(t *testing.T) {
 	live.stored(t, fork1, vault.VersionStatusWithdrawn)
 	before := live.finals(t, vlt.vaultID)
 
-	require.NoError(t, live.applyLineage(t, rootEntry(vlt.first), live.entry(t, fork1), live.entry(t, fork2)))
+	require.NoError(t, live.applyLineage(t, live.entry(t, vlt.first), live.entry(t, fork1), live.entry(t, fork2)))
 
 	require.Equal(t, before, live.finals(t, vlt.vaultID))
 	require.Equal(t, uint64(2), live.vault(t, vlt.vaultID).FinalSequence)
@@ -1367,7 +1376,7 @@ func TestAnUnverifiedLineageChangesNothing(t *testing.T) {
 		vaultservice.ChainOutcome, error,
 	) {
 		return vaultservice.ApplyMemberLineage(ctx, unit, m,
-			[]artifacts.LineageEntry{rootEntry(vlt.first), fork})
+			[]artifacts.LineageEntry{live.entry(t, vlt.first), fork})
 	})
 }
 
@@ -1385,7 +1394,7 @@ func TestAnUnanchoredLineageIsDropped(t *testing.T) {
 	next := successor(t, other, live.now, map[uuid.UUID]chainHolder{other.Participants[0].SignerID: live.holder(t)})
 	before := live.snapshot(t)
 
-	require.NoError(t, live.applyLineage(t, rootEntry(other), live.entry(t, next)))
+	require.NoError(t, live.applyLineage(t, live.entry(t, other), live.entry(t, next)))
 
 	require.Equal(t, before, live.snapshot(t))
 }
@@ -1417,10 +1426,10 @@ func TestALineageOnAVaultWithoutAFinalVersionIsDropped(t *testing.T) {
 
 		return live, map[string][]artifacts.LineageEntry{
 			"an invitation not accepted": {
-				rootEntry(invited),
+				live.entry(t, invited),
 				live.entry(t, successor(t, invited, live.now, map[uuid.UUID]chainHolder{third.id: live.holder(t)})),
 			},
-			"a vault being joined": {rootEntry(joining.v0), live.entry(t, joining.v1), live.entry(t, joining.v2b)},
+			"a vault being joined": {live.entry(t, joining.v0), live.entry(t, joining.v1), live.entry(t, joining.v2b)},
 		}
 	}
 

@@ -267,11 +267,11 @@ func (a *Announcements) findMatchingManifest(
 // Existing rows are returned before these checks so identical redelivery after
 // expiry still receives the committed state.
 //
-// A vault's first version is of the first layout, or a created version of
-// the second, which names seats (vault.IsFirstVersion); the seats are inside
-// the manifest the row keeps. Any other version of the second layout follows
-// a version before it, and announced here would be taken for the first
-// version of a vault never seen. The signer process routes a later version
+// A vault's first version is a created version, which names seats
+// (vault.IsFirstVersion); the seats are inside the manifest the row keeps.
+// Any other version follows a version before it, and announced here would be
+// taken for the first version of a vault never seen; a manifest of another
+// format is no version the node knows. The signer process routes a later version
 // to Versions.Invited instead, so one that reaches this gate is refused.
 func (a *Announcements) gateManifest(ctx context.Context, manifest artifacts.VaultManifest) error {
 	if !vault.IsFirstVersion(manifest) {

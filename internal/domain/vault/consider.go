@@ -344,9 +344,9 @@ func seatChanges(previous, version artifacts.VaultManifest) []seatChange {
 }
 
 // validLaterVersion: the proposal passes the library's validation, is of the
-// layout of later versions, lies within the deepest sequence the node stores
-// and belongs to the vault the memory holds. It runs first, so every later
-// rule reads seats and holders of a manifest that is valid.
+// manifest format the node knows, lies within the deepest sequence the node
+// stores and belongs to the vault the memory holds. It runs first, so every
+// later rule reads seats and holders of a manifest that is valid.
 func validLaterVersion(run *evaluation) (Verdict, bool) {
 	proposed, row := run.in.Proposed, run.in.Memory.Vault
 
@@ -359,7 +359,7 @@ func validLaterVersion(run *evaluation) (Verdict, bool) {
 	}
 
 	// Validate already refuses both today; the check stays as a second line
-	// in case the library's own layouts or sequence bound move.
+	// in case the library's own formats or sequence bound move.
 	if proposed.Version != artifacts.VaultManifestVersion2 || proposed.Sequence > MaxSequence {
 		return refused(ReasonManifestInvalid)
 	}
@@ -726,8 +726,8 @@ func isSelf(participant artifacts.Participant, self Self) bool {
 }
 
 // SameHolder reports whether two participants are one holder: the same signer
-// id and both fingerprints. The seat is not compared; a first-layout
-// participant stores none.
+// id and both fingerprints. The seat is not compared: it stays with the
+// version, whoever holds it.
 func SameHolder(a, b artifacts.Participant) bool {
 	return a.SignerID == b.SignerID &&
 		a.IdentityKeyFingerprint == b.IdentityKeyFingerprint &&

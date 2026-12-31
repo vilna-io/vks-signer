@@ -17,7 +17,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/cbmpc"
-	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
 )
 
 // ActivationNonceLen is the length of an activation challenge's one-time
@@ -37,111 +36,26 @@ type Account struct {
 	// Shares is each party's framed material, as CreateShare returned it. It
 	// is zeroed when the test ends.
 	Shares map[ids.SignerID]mpc.Material
-	// Certificate is final: the key generation attestations, an activation
+	// Certificate is final: every party's key attestation, an activation
 	// test for every minimal quorum and every participant's acceptance.
 	Certificate *artifacts.AccountCertificate
 	// Attested is each party's key attestation as its custodian signed it,
-	// the pair a node stores as its answer to the key generation. It is nil
-	// for an account certified in the first layout.
+	// the pair a node stores as its answer to the key generation.
 	Attested map[ids.SignerID]artifact.Signed
 }
 
-// CertifiedAccountV1 makes an EVM account of version and certifies it in
-// the first certificate layout, the way an earlier build's hub certified
-// one: key generation attestations, no seats, no own public shares and no
-// lineage. The key generation runs with each party's own backend over a
-// mesh of its own; every minimal quorum of the version's rule then signs
-// its activation challenge through SignDigests, again each member on its
-// own backend; every party signs its key generation and activation
-// attestations and its acceptance with its custodian. chains must serve the
-// EVM family, through which the address is derived.
-//
-// The certificate passes artifact.VerifyCertificate for every party under
-// its own local view, and artifact.VerifyFinalCertificate for any node that
-// verified version.
-func CertifiedAccountV1(
-	t *testing.T, parties []Party, version artifacts.VaultManifest, chains chain.Set,
-) Account {
-	t.Helper()
-
-	instant := now()
-	descriptor := parties[0].Backend.Descriptors()[0]
-
-	manifest := artifacts.AccountManifest{
-		Version:       artifacts.AccountManifestVersion,
-		AccountID:     uuid.Must(uuid.NewV7()),
-		VaultHash:     version.Hash(),
-		AddressFormat: protocol.AddressFormatEVM,
-		Protocol: artifacts.ProtocolBlock{
-			Suite:          descriptor.Suite,
-			Scheme:         descriptor.Scheme,
-			Curve:          descriptor.Curve,
-			Backend:        descriptor.Backend,
-			BackendVersion: descriptor.Version,
-		},
-		KeyEpoch:        0,
-		CreatedAtUnixMs: instant.Add(-time.Minute).UnixMilli(),
-		ExpiresAtUnixMs: instant.Add(accountWindow).UnixMilli(),
-	}
-	require.NoError(t, manifest.Validate())
-
-	shares, publicKey := generateKey(t, parties, version, descriptor.Suite)
-	address := deriveAddress(t, chains, manifest.AddressFormat, publicKey)
-
-	certificate := &artifacts.AccountCertificate{
-		Version:             artifacts.AccountCertificateVersion1,
-		AccountID:           manifest.AccountID,
-		VaultManifest:       version,
-		VaultHash:           version.Hash(),
-		AccountManifest:     manifest,
-		AccountManifestHash: manifest.Hash(),
-		KeyEpoch:            manifest.KeyEpoch,
-		DKGAttemptID:        uuid.Must(uuid.NewV7()),
-		PublicKey:           publicKey,
-		Address:             address,
-		DKGAttestations:     nil,
-		ActivationTests:     nil,
-		Acceptances:         nil,
-		CreatedAtUnixMs:     instant.UnixMilli(),
-
-		KeyAttestations:         nil,
-		PreviousCertificateHash: "",
-		Lineage:                 nil,
-	}
-
-	for _, party := range parties {
-		certificate.DKGAttestations = append(certificate.DKGAttestations,
-			dkgAttestation(t, party, certificate, instant))
-	}
-
-	quorums, err := version.AccessRule.MinimalQuorums()
-	require.NoError(t, err)
-
-	for _, quorum := range quorums {
-		certificate.ActivationTests = append(certificate.ActivationTests,
-			activationTest(t, parties, version, shares, certificate, quorum, descriptor.Suite, instant))
-	}
-
-	for _, party := range parties {
-		certificate.Acceptances = append(certificate.Acceptances,
-			certificateAcceptance(t, party, certificate, instant))
-	}
-
-	return Account{
-		ID: ids.AccountID(manifest.AccountID), Manifest: manifest, Shares: shares, Certificate: certificate,
-		Attested: nil,
-	}
-}
-
-// CertifiedAccount makes an EVM account of version and certifies it in the
-// second certificate layout, the way the product certifies a new account.
-// The key generation, the activation tests and the acceptances run as
-// CertifiedAccountV1 runs them; each party then attests the key with its
-// custodian, naming its seat in version and the own public share its
-// backend reads from its share, and the certificate carries the lineage of
-// version every party holds. version must be a version the parties hold:
-// FirstVersion, FirstVersionV2, AcceptFirstVersion or a Successor they are
-// seated in. chains must serve the EVM family.
+// CertifiedAccount makes an EVM account of version and certifies it the way
+// the product certifies a new account. The key generation runs with each
+// party's own backend over a mesh of its own; each party attests the key
+// with its custodian, naming its seat in version and the own public share
+// its backend reads from its share; every minimal quorum of the version's
+// rule then signs its activation challenge through SignDigests, again each
+// member on its own backend; every party signs its activation attestations
+// and its acceptance with its custodian; and the certificate carries the
+// lineage of version every party holds. version must be a version the
+// parties hold: FirstVersionV2, AcceptFirstVersion or a Successor they are
+// seated in. chains must serve the EVM family, through which the address is
+// derived.
 //
 // The certificate passes artifact.VerifyCertificate for every party under
 // its own local view, its seat and the attestation it signed (Attested)
@@ -256,6 +170,7 @@ func certifiedAt(
 
 	shares, publicKey := carried.shares, carried.publicKey
 
+	//nolint:exhaustruct_v5 // the certificate's format carries key attestations only.
 	certificate := &artifacts.AccountCertificate{
 		Version:                 artifacts.AccountCertificateVersion2,
 		AccountID:               manifest.AccountID,
@@ -267,7 +182,6 @@ func certifiedAt(
 		DKGAttemptID:            uuid.Must(uuid.NewV7()),
 		PublicKey:               publicKey,
 		Address:                 deriveAddress(t, chains, manifest.AddressFormat, publicKey),
-		DKGAttestations:         nil,
 		ActivationTests:         nil,
 		Acceptances:             nil,
 		CreatedAtUnixMs:         instant.UnixMilli(),
@@ -340,14 +254,13 @@ func accountManifest(
 	return manifest
 }
 
-// keyAttestation is party's signed statement of the key it holds a share
-// of, in the form a certificate of the second layout carries: its seat in
-// version, the own public share its backend reads from share, the key
-// generation as origin, or the key of the certificate a later certificate
-// continues, carried, or restored when restored is set. It is signed with
-// party's custodian, as the node signs the attestation it reports, and
-// returned both as the signed pair and decoded as the certificate carries
-// it.
+// keyAttestation is party's signed statement of the key it holds a share of,
+// in the form a certificate carries: its seat in version, the own public share
+// its backend reads from share, the key generation as origin, or the key of
+// the certificate a later certificate continues, carried, or restored when
+// restored is set. It is signed with party's custodian, as the node signs the
+// attestation it reports, and returned both as the signed pair and decoded as
+// the certificate carries it.
 func keyAttestation(
 	t *testing.T,
 	party Party,
@@ -448,31 +361,6 @@ func deriveAddress(t *testing.T, chains chain.Set, format protocol.AddressFormat
 	require.NoError(t, err)
 
 	return address
-}
-
-// dkgAttestation is party's signed statement of what the key generation
-// produced, in the form a certificate of the first layout carries. It is
-// signed with party's custodian through the test seam, since no production
-// path signs one.
-func dkgAttestation(
-	t *testing.T, party Party, certificate *artifacts.AccountCertificate, instant time.Time,
-) *artifacts.DKGAttestation {
-	t.Helper()
-
-	//nolint:exhaustruct_v5 // the custodian sets the version, the identity key and the signature.
-	attestation, err := keyprotector.SignDKGAttestationForTest(t.Context(), party.Custodian, artifacts.DKGAttestation{
-		AccountID:           certificate.AccountID,
-		AccountManifestHash: certificate.AccountManifestHash,
-		KeyEpoch:            certificate.KeyEpoch,
-		AttemptID:           certificate.DKGAttemptID,
-		PublicKey:           certificate.PublicKey,
-		Address:             certificate.Address,
-		SignerID:            party.ID.UUID(),
-		CreatedAtUnixMs:     instant.UnixMilli(),
-	})
-	require.NoError(t, err)
-
-	return attestation
 }
 
 // activationTest has quorum sign a fresh activation challenge, every member

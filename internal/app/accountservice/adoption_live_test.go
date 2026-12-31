@@ -120,7 +120,7 @@ func TestAFreshIdentifierFollowsOnlyAReplaceableAttempt(t *testing.T) {
 					},
 					Material:   nil,
 					EpochState: account.EpochStateAttested,
-					AuditEvent: audit.EventTypeDKGAttestationEmitted,
+					AuditEvent: audit.EventTypeKeyAttestationEmitted,
 				})
 				require.NoError(t, err)
 			},
@@ -338,7 +338,7 @@ func TestReplacementAdoptionAndLateOutcomeUseAccountThenAttemptOrder(t *testing.
 					Canonical: []byte("late attestation"), IdentitySignature: []byte("signature"),
 				},
 				EpochState: account.EpochStateAttested,
-				AuditEvent: audit.EventTypeDKGAttestationEmitted,
+				AuditEvent: audit.EventTypeKeyAttestationEmitted,
 			},
 		)
 		outcomeDone <- err

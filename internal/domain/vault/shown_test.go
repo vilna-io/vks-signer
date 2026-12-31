@@ -27,8 +27,8 @@ func newShownCast(t *testing.T) shownCast {
 
 	return shownCast{
 		first: first,
-		toD:   valid(t, first, seats{artifacts.PartyName(signer(holderC)): who.member(newcomerD)}),
-		toE:   valid(t, first, seats{artifacts.PartyName(signer(holderB)): who.member(newcomerE)}),
+		toD:   valid(t, first, seats{artifacts.NewSeat(signer(holderC)): who.member(newcomerD)}),
+		toE:   valid(t, first, seats{artifacts.NewSeat(signer(holderB)): who.member(newcomerE)}),
 	}
 }
 
@@ -125,16 +125,16 @@ func TestOwnSeatIsTheNewestSeatOfTheNode(t *testing.T) {
 	first := chainMemory(cast.first)
 	seat, ok := first.OwnSeat(ids.SignerID(signer(holderA)))
 	require.True(t, ok)
-	require.Equal(t, artifacts.PartyName(signer(holderA)), seat)
+	require.Equal(t, artifacts.NewSeat(signer(holderA)), seat)
 
 	joined := joinedMemory(cast.first, cast.toD)
 	seat, ok = joined.OwnSeat(ids.SignerID(signer(newcomerD)))
 	require.True(t, ok)
-	require.Equal(t, artifacts.PartyName(signer(holderC)), seat, "the newcomer holds the seat it took")
+	require.Equal(t, artifacts.NewSeat(signer(holderC)), seat, "the newcomer holds the seat it took")
 
 	seat, ok = joined.OwnSeat(ids.SignerID(signer(holderC)))
 	require.True(t, ok)
-	require.Equal(t, artifacts.PartyName(signer(holderC)), seat, "a replaced holder keeps the seat it last held")
+	require.Equal(t, artifacts.NewSeat(signer(holderC)), seat, "a replaced holder keeps the seat it last held")
 
 	_, ok = joined.OwnSeat(ids.SignerID(signer(newcomerE)))
 	require.False(t, ok)

@@ -25,10 +25,10 @@ import (
 )
 
 // A vault, an account inside it, and a certificate that stands up to
-// vks-core's own fifteen checks.
+// vks-core's own checks.
 //
-// Every signature below is a real one: the DKG attestations under each
-// participant's identity key, the activation self-test signature under the
+// Every signature below is a real one: the key attestations and the vault
+// acceptances under each participant's identity key, the activation self-test signature under the
 // account's own secp256k1 key, and each acceptance under its signer's identity
 // key. A fixture whose signatures did not verify would make every test here
 // pass for the wrong reason -- the first failing check would be a signature
@@ -87,6 +87,7 @@ func newCertFixture(t *testing.T) *certFixture {
 	for index, party := range parties {
 		participants[index] = artifacts.Participant{
 			SignerID:                 party.signerID,
+			Seat:                     artifacts.NewSeat(uuid.New()),
 			IdentityKeyFingerprint:   party.public.Fingerprint(),
 			EncryptionKeyFingerprint: party.encFingerprint,
 		}
@@ -94,16 +95,18 @@ func newCertFixture(t *testing.T) *certFixture {
 
 	// The demo access structure: one required party and two optional at
 	// threshold 1, so there are two minimal quorums and the certificate needs
-	// an activation test for each.
+	// an activation test for each. The vault's first version is created with
+	// a seat for every participant.
 	vaultManifest := artifacts.VaultManifest{
-		Version:      artifacts.VaultManifestVersion1,
+		Version:      artifacts.VaultManifestVersion2,
 		VaultID:      uuid.New(),
+		Change:       artifacts.ChangeCreated,
 		Participants: participants,
 		AccessRule: accessrule.Rule{
 			Required:  []accessrule.SignerID{parties[0].signerID},
 			Optional:  []accessrule.SignerID{parties[1].signerID, parties[2].signerID},
 			Threshold: 1,
-		},
+		}.Canonicalize(),
 		CreatedAtUnixMs: now.Add(-time.Hour).UnixMilli(),
 		ExpiresAtUnixMs: now.Add(time.Hour).UnixMilli(),
 	}
@@ -164,66 +167,6 @@ func newCertParty(t *testing.T) certParty {
 		signerID: uuid.New(), private: private, public: public,
 		encFingerprint: encPublic.Fingerprint(),
 	}
-}
-
-// draft is the certificate as the first round announces it: every attestation
-// and activation test present, no acceptances.
-func (f *certFixture) draft(t *testing.T) *artifacts.AccountCertificate {
-	t.Helper()
-
-	attestations := make([]*artifacts.DKGAttestation, 0, len(f.parties))
-
-	for _, party := range f.parties {
-		attestation, err := artifacts.NewDKGAttestation(party.private, artifacts.DKGAttestation{
-			AccountID:           f.account.AccountID,
-			AccountManifestHash: f.account.Hash(),
-			KeyEpoch:            f.account.KeyEpoch,
-			AttemptID:           f.dkgAttemptID,
-			PublicKey:           f.publicKey,
-			Address:             f.address,
-			SignerID:            party.signerID,
-			CreatedAtUnixMs:     f.now.UnixMilli(),
-		})
-		require.NoError(t, err)
-
-		attestations = append(attestations, attestation)
-	}
-
-	quorums, err := f.vault.AccessRule.MinimalQuorums()
-	require.NoError(t, err)
-
-	tests := make([]*artifacts.ActivationTest, 0, len(quorums))
-	for index, quorum := range quorums {
-		tests = append(tests, f.activationTest(t, index, quorum))
-	}
-
-	return &artifacts.AccountCertificate{
-		Version:             artifacts.AccountCertificateVersion1,
-		AccountID:           f.account.AccountID,
-		VaultManifest:       f.vault,
-		VaultHash:           f.vault.Hash(),
-		AccountManifest:     f.account,
-		AccountManifestHash: f.account.Hash(),
-		KeyEpoch:            f.account.KeyEpoch,
-		DKGAttemptID:        f.dkgAttemptID,
-		PublicKey:           f.publicKey,
-		Address:             f.address,
-		DKGAttestations:     attestations,
-		ActivationTests:     tests,
-		Acceptances:         nil,
-		CreatedAtUnixMs:     f.now.UnixMilli(),
-	}
-}
-
-// complete is the draft with one acceptance from every participant, which is
-// what the second round announces.
-func (f *certFixture) complete(t *testing.T) *artifacts.AccountCertificate {
-	t.Helper()
-
-	certificate := f.draft(t)
-	certificate.Acceptances = f.acceptancesFor(t, certificate, f.parties)
-
-	return certificate
 }
 
 func (f *certFixture) acceptancesFor(
@@ -311,21 +254,7 @@ func (f *certFixture) partyOf(t *testing.T, signerID uuid.UUID) certParty {
 	return certParty{}
 }
 
-// local is what this signer holds about the account the certificate describes:
-// the vault manifest a manager accepted here, and the key and address this
-// node's own ceremony produced.
-func (f *certFixture) local() artifact.Local {
-	return artifact.Local{
-		Vault:               f.vault,
-		AccountID:           ids.AccountID(f.account.AccountID),
-		AccountManifestHash: f.account.Hash(),
-		KeyEpoch:            f.account.KeyEpoch,
-		PublicKey:           f.publicKey,
-		Address:             f.address,
-	}
-}
-
-// ecdsaProfile is the key profile the fixture's suite selects. A DKG
+// ecdsaProfile is the key profile the fixture's suite selects. A key
 // attestation's own Verify takes it as a parameter rather than choosing one,
 // because the suite belongs to the account manifest -- an attestation that
 // picked its own profile could pick the one its key happens to be well-formed
@@ -339,10 +268,10 @@ func ecdsaProfile(t *testing.T) keyprofile.Profile {
 	return profile
 }
 
-// layoutTwo is the fixture's world certified in the second layout: the
-// vault's first version names a seat for every participant and carries every
-// participant's acceptance, and every participant attests the key with its
-// seat and an own public share of its own. parties[0] is this signer.
+// layoutTwo is the fixture's world certified: the vault's first version
+// carries every participant's acceptance, and every participant attests the
+// key with its seat and an own public share of its own. parties[0] is this
+// signer.
 // lineage is the vault's lineage up to the version the account is made
 // under: the first version alone, or with a later version after it
 // (newLaterLayoutTwo).
@@ -363,25 +292,13 @@ func newLayoutTwo(t *testing.T) *layoutTwo {
 
 	fixture := newCertFixture(t)
 
-	manifest := fixture.vault
-	manifest.Version = artifacts.VaultManifestVersion2
-	manifest.Change = artifacts.ChangeCreated
-	manifest.AccessRule = manifest.AccessRule.Canonicalize()
-	manifest.Participants = slices.Clone(manifest.Participants)
-
-	for index := range manifest.Participants {
-		manifest.Participants[index].Seat = artifacts.NewSeat(uuid.New())
-	}
-
-	require.NoError(t, manifest.Validate())
-
 	world := &layoutTwo{certFixture: fixture, lineage: nil, attestations: nil}
-	world.makeUnder(t, []artifacts.LineageEntry{accepted(t, fixture, manifest, fixture.parties)})
+	world.makeUnder(t, []artifacts.LineageEntry{accepted(t, fixture, fixture.vault, fixture.parties)})
 
 	return world
 }
 
-// newLaterLayoutTwo is the second-layout world one version later: the
+// newLaterLayoutTwo is the certified world one version later: the
 // vault's first version seats another holder where parties[2] sits, the
 // version after it gives that seat to parties[2], and the account is made
 // under the later version, so the certificate's lineage holds both.
@@ -516,30 +433,49 @@ func ownPublicShare(t *testing.T) []byte {
 	return key.PubKey().SerializeCompressed()
 }
 
-// draft is the second-layout certificate as the first round announces it:
-// every key attestation, the lineage of the vault's first version and every
-// activation test, no acceptances. Each call carries copies of the
+// draft is the certificate as the first round announces it: every key
+// attestation, the lineage of the vault up to the account's version and
+// every activation test, no acceptances. Each call carries copies of the
 // attestations, so a test that bends one bends its own certificate only.
 func (f *layoutTwo) draft(t *testing.T) *artifacts.AccountCertificate {
 	t.Helper()
 
-	certificate := f.certFixture.draft(t)
-	certificate.Version = artifacts.AccountCertificateVersion2
-	certificate.DKGAttestations = nil
-	certificate.Lineage = slices.Clone(f.lineage)
-	certificate.PreviousCertificateHash = ""
-	certificate.KeyAttestations = make([]*artifacts.KeyAttestation, 0, len(f.attestations))
+	quorums, err := f.vault.AccessRule.MinimalQuorums()
+	require.NoError(t, err)
 
-	for _, attestation := range f.attestations {
-		copied := *attestation
-		certificate.KeyAttestations = append(certificate.KeyAttestations, &copied)
+	tests := make([]*artifacts.ActivationTest, 0, len(quorums))
+	for index, quorum := range quorums {
+		tests = append(tests, f.activationTest(t, index, quorum))
 	}
 
-	return certificate
+	attestations := make([]*artifacts.KeyAttestation, 0, len(f.attestations))
+	for _, attestation := range f.attestations {
+		copied := *attestation
+		attestations = append(attestations, &copied)
+	}
+
+	return &artifacts.AccountCertificate{
+		Version:                 artifacts.AccountCertificateVersion2,
+		AccountID:               f.account.AccountID,
+		VaultManifest:           f.vault,
+		VaultHash:               f.vault.Hash(),
+		AccountManifest:         f.account,
+		AccountManifestHash:     f.account.Hash(),
+		KeyEpoch:                f.account.KeyEpoch,
+		DKGAttemptID:            f.dkgAttemptID,
+		PublicKey:               f.publicKey,
+		Address:                 f.address,
+		PreviousCertificateHash: "",
+		Lineage:                 slices.Clone(f.lineage),
+		KeyAttestations:         attestations,
+		ActivationTests:         tests,
+		Acceptances:             nil,
+		CreatedAtUnixMs:         f.now.UnixMilli(),
+	}
 }
 
-// complete is the second-layout draft with one acceptance from every
-// participant.
+// complete is the draft with one acceptance from every participant, which
+// is what the second round announces.
 func (f *layoutTwo) complete(t *testing.T) *artifacts.AccountCertificate {
 	t.Helper()
 
@@ -575,22 +511,28 @@ func (f *layoutTwo) laterChain() []string {
 	return append(f.chain(), later.Hash())
 }
 
-// local is what this signer holds about the second-layout account: the
-// first-layout local half, the seat and the attestation it stored, and its
-// chain of the vault.
+// local is what this signer holds about the account the certificate
+// describes: the vault manifest a manager accepted here, the key and address
+// this node's own ceremony produced, the seat and the key attestation it
+// stored, and its chain of the vault.
 func (f *layoutTwo) local() artifact.Local {
-	local := f.certFixture.local()
 	own := f.attestations[0]
 
-	local.Seat = own.Seat
-	local.KeyAttestation = artifact.Signed{Canonical: own.Canonical(), IdentitySignature: own.IdentitySignature}
-	local.Chain = f.chain()
-
-	return local
+	return artifact.Local{
+		Vault:               f.vault,
+		AccountID:           ids.AccountID(f.account.AccountID),
+		AccountManifestHash: f.account.Hash(),
+		KeyEpoch:            f.account.KeyEpoch,
+		PublicKey:           f.publicKey,
+		Address:             f.address,
+		Seat:                own.Seat,
+		KeyAttestation:      artifact.Signed{Canonical: own.Canonical(), IdentitySignature: own.IdentitySignature},
+		Chain:               f.chain(),
+	}
 }
 
-// binding is what a holder without the account matches the second-layout
-// certificate to: its account and the node's chain.
+// binding is what a holder without the account matches the certificate to:
+// its account and the node's chain.
 func (f *layoutTwo) binding(links []string) artifact.FinalBinding {
 	return artifact.FinalBinding{AccountID: ids.AccountID(f.account.AccountID), Chain: links}
 }

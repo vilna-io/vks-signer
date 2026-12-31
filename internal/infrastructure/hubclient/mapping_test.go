@@ -222,25 +222,6 @@ func TestAnArtifactTravelsByteForByte(t *testing.T) {
 	require.Equal(t, signature, attestation.GetIdentitySignature())
 }
 
-// A key generation reports its result in the key attestation frame only: no
-// response class this signer answers with lands in the DKG attestation frame.
-func TestNoResponseClassMapsToTheDKGAttestationFrame(t *testing.T) {
-	t.Parallel()
-
-	for _, class := range pairing.ResponseClassValues() {
-		wire, err := encodeSignerFrame(pairing.SignerFrame{
-			Kind: pairing.SignerFrameResponse,
-			Response: &pairing.ControlResponse{
-				Class:    class,
-				Artifact: pairing.SignedArtifact{Canonical: []byte{0x01}, IdentitySignature: []byte{0x02}},
-			},
-		}, testBackends())
-		require.NoErrorf(t, err, "response class %s is not mapped", class)
-		require.NotEqualf(t, relayv1.SignerFrame_DkgAttestation_case, wire.WhichPayload(),
-			"response class %s lands in the DKG attestation frame", class)
-	}
-}
-
 func TestEveryInboundClassIsMapped(t *testing.T) {
 	t.Parallel()
 

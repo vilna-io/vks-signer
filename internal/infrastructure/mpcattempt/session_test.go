@@ -324,61 +324,49 @@ func TestAReplacedNodeTakesPartInNoSessionOfItsVault(t *testing.T) {
 
 // TestKeyGenerationRunsOnlyUnderTheCurrentVersion checks that a key
 // generation starts under the vault's current final version whatever its
-// layout or depth -- a first version that names seats, a later version over a
-// first version of either layout -- and under no other: an account admitted
-// while the first version was current is refused once a later version is
-// final, before any peer is resolved.
+// depth -- the first version, a later version over it -- and under no other:
+// an account admitted while the first version was current is refused once a
+// later version is final, before any peer is resolved.
 func TestKeyGenerationRunsOnlyUnderTheCurrentVersion(t *testing.T) {
 	t.Parallel()
 
-	for _, seated := range []bool{false, true} {
-		for _, names := range []string{"the first version", "the later version", "the current first version"} {
-			for _, state := range []vault.State{vault.StateAccepted, vault.StateJoined} {
-				// A first version is current only in a vault this signer
-				// accepted, and only while no later version is final.
-				if names == "the current first version" && state == vault.StateJoined {
-					continue
-				}
-
-				root := "a first-layout"
-				if seated {
-					root = "a seated"
-				}
-
-				t.Run(root+" "+string(state)+" vault, account of "+names, func(t *testing.T) {
-					t.Parallel()
-
-					live := newMPCVault(t)
-					if seated {
-						live.seatFirstVersion(t)
-					}
-
-					live.parties[0].bindings.vault.State = state
-
-					if names != "the current first version" {
-						later := live.laterVersion(t, vault.VersionStatusFinal)
-						if names == "the later version" {
-							live.nameVersion(t, later.VaultHash)
-						}
-					}
-
-					party := newSessionParty(t, live)
-					err := sessions()[0].run(t, party, nil)
-
-					if names == "the first version" {
-						require.ErrorIs(t, err, mpc.ErrManifestMismatch)
-						require.Zero(t, party.lookups.Load(),
-							"the directory was asked before the key generation was refused")
-						require.Empty(t, party.order.taken(),
-							"a refused key generation resolved peers or started computing")
-
-						return
-					}
-
-					require.NoError(t, err, "a key generation under the current version was refused")
-					require.NotEmpty(t, party.order.taken(), "the key generation never started computing")
-				})
+	for _, names := range []string{"the first version", "the later version", "the current first version"} {
+		for _, state := range []vault.State{vault.StateAccepted, vault.StateJoined} {
+			// A first version is current only in a vault this signer
+			// accepted, and only while no later version is final.
+			if names == "the current first version" && state == vault.StateJoined {
+				continue
 			}
+
+			t.Run(string(state)+" vault, account of "+names, func(t *testing.T) {
+				t.Parallel()
+
+				live := newMPCVault(t)
+				live.parties[0].bindings.vault.State = state
+
+				if names != "the current first version" {
+					later := live.laterVersion(t, vault.VersionStatusFinal)
+					if names == "the later version" {
+						live.nameVersion(t, later.VaultHash)
+					}
+				}
+
+				party := newSessionParty(t, live)
+				err := sessions()[0].run(t, party, nil)
+
+				if names == "the first version" {
+					require.ErrorIs(t, err, mpc.ErrManifestMismatch)
+					require.Zero(t, party.lookups.Load(),
+						"the directory was asked before the key generation was refused")
+					require.Empty(t, party.order.taken(),
+						"a refused key generation resolved peers or started computing")
+
+					return
+				}
+
+				require.NoError(t, err, "a key generation under the current version was refused")
+				require.NotEmpty(t, party.order.taken(), "the key generation never started computing")
+			})
 		}
 	}
 }
@@ -402,30 +390,6 @@ func TestAKeyGenerationInAVaultWithAConflictRefusesAHolderTheForkRemoved(t *test
 	requireUntrusted(t, party, err)
 }
 
-// seatFirstVersion makes the vault's first version, on every party, a created
-// version of the second layout in which each participant holds a seat of its
-// own, and the account name it.
-func (v *mpcVault) seatFirstVersion(t *testing.T) {
-	t.Helper()
-
-	v.vault.Version = artifacts.VaultManifestVersion2
-	v.vault.Change = artifacts.ChangeCreated
-	v.vault.AccessRule = v.vault.AccessRule.Canonicalize()
-	v.vault.Participants = slices.Clone(v.vault.Participants)
-
-	for i := range v.vault.Participants {
-		v.vault.Participants[i].Seat = artifacts.NewSeat(uuid.New())
-	}
-
-	require.NoError(t, v.vault.Validate())
-
-	for _, party := range v.parties {
-		party.bindings.vault = v.storedVault()
-	}
-
-	v.nameVersion(t, v.vault.Hash())
-}
-
 // replace stores, on every party, a final version 1 of the vault in which the
 // newcomer holds the seat of the party at index, and records that party as
 // removed by it. The vault row's chain moves onto the new version.
@@ -433,7 +397,7 @@ func (v *mpcVault) replace(t *testing.T, index int, newcomer *mpcParty) {
 	t.Helper()
 
 	replaced := v.parties[index]
-	manifest := v.replacement(t, index, newcomer, artifacts.PartyName)
+	manifest := v.replacement(t, index, newcomer, artifacts.NewSeat)
 	require.NoError(t, artifacts.CheckSuccessor(v.vault, manifest))
 
 	version := vault.Version{
@@ -513,9 +477,9 @@ func (v *mpcVault) replacement(
 func (v *mpcVault) conflictReplacing(t *testing.T, index int, newcomer *mpcParty) {
 	t.Helper()
 
-	// The forking version keeps each first-layout seat by the name the first
-	// version gives it, which is what makes it a successor a lineage carries.
-	forking := v.replacement(t, index, newcomer, artifacts.PartyName)
+	// The forking version keeps each seat by the name the first version gives
+	// it, which is what makes it a successor a lineage carries.
+	forking := v.replacement(t, index, newcomer, artifacts.NewSeat)
 	require.NoError(t, artifacts.CheckSuccessor(v.vault, forking))
 
 	hash := forking.Hash()

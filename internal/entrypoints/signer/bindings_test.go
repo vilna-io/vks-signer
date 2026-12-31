@@ -116,12 +116,15 @@ func newGuardVault(t *testing.T, removed ...int) *guardVault {
 	}
 
 	manifest := artifacts.VaultManifest{
-		Version: artifacts.VaultManifestVersion1, VaultID: uuid.Must(uuid.NewV7()),
+		Version: artifacts.VaultManifestVersion2, VaultID: uuid.Must(uuid.NewV7()), Change: artifacts.ChangeCreated,
 		AccessRule:      ruleOf(holders[0], holders[1], holders[2]),
 		CreatedAtUnixMs: now.Add(-time.Hour).UnixMilli(), ExpiresAtUnixMs: now.Add(time.Hour).UnixMilli(),
 	}
 	for _, holder := range byID(first) {
-		manifest.Participants = append(manifest.Participants, holder.participant(""))
+		manifest.Participants = append(
+			manifest.Participants,
+			holder.participant(artifacts.NewSeat(holder.signerID.UUID())),
+		)
 	}
 	require.NoError(t, manifest.Validate())
 

@@ -20,10 +20,10 @@ import (
 // vaultInvitation persists a new manifest and replays any stored manager
 // decision. It never decides; an unanswered vault produces no response.
 //
-// A second-layout version of sequence 1 and above is a later version of a
-// vault, and takes the later-version path; every other manifest takes the
-// first-version path, which stores a first version of the first layout or a
-// created one of the second, which names seats, and refuses anything else.
+// A version of the node's manifest format at sequence 1 and above is a later
+// version of a vault, and takes the later-version path; every other manifest
+// takes the first-version path, which stores a created version, which names
+// seats, and refuses anything else.
 // vaultservice.Announce validates structure, signer identity, access rules
 // and expiry. This method decodes the artifact and maps identifier reuse to a
 // relay refusal.

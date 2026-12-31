@@ -256,7 +256,7 @@ func (s *framesStore) vault(t *testing.T) *framesVault {
 	now := framesNow()
 
 	first := artifacts.VaultManifest{
-		Version: artifacts.VaultManifestVersion1, VaultID: uuid.Must(uuid.NewV7()),
+		Version: artifacts.VaultManifestVersion2, VaultID: uuid.Must(uuid.NewV7()), Change: artifacts.ChangeCreated,
 		CreatedAtUnixMs: now.Add(-time.Hour).UnixMilli(), ExpiresAtUnixMs: now.Add(time.Hour).UnixMilli(),
 		AccessRule: accessrule.Rule{Threshold: 2},
 	}
@@ -265,10 +265,11 @@ func (s *framesStore) vault(t *testing.T) *framesVault {
 	slices.SortFunc(holders, func(x, y framesHolder) int { return bytes.Compare(x.id[:], y.id[:]) })
 
 	for _, holder := range holders {
-		first.Participants = append(first.Participants, holder.participant(""))
+		first.Participants = append(first.Participants, holder.participant(artifacts.NewSeat(holder.id)))
 		first.AccessRule.Optional = append(first.AccessRule.Optional, holder.id)
 	}
 
+	first.AccessRule = first.AccessRule.Canonicalize()
 	require.NoError(t, first.Validate())
 
 	proposal := framesSuccessor(t, first, now.Add(-time.Minute), holderC.id, taker)
@@ -297,7 +298,7 @@ func (s *framesStore) vault(t *testing.T) *framesVault {
 
 	vlt.frames[frameLineage] = pairing.Control{Class: pairing.ControlVaultLineage, Lineage: &pairing.VaultLineageFrame{
 		VaultID: vlt.vaultID, Versions: []pairing.VaultVersionFrame{
-			{ManifestCanonical: first.Canonical(), Acceptances: nil},
+			{ManifestCanonical: first.Canonical(), Acceptances: acceptancesOf(t, first, keys)},
 			{ManifestCanonical: proposal.Canonical(), Acceptances: accepted},
 		},
 	}}

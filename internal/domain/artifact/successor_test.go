@@ -15,7 +15,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 )
 
-// successorFixture is the second-layout world one transfer later: the
+// successorFixture is the certified world one transfer later: the
 // account's final certificate at key epoch 0 under the vault's first
 // version (predecessor), and the version after it that gives the seat of
 // parties[2] to a newcomer, with the account's manifest at key epoch 1
@@ -170,7 +170,7 @@ func (f *successorFixture) draftOf(
 		VaultManifest: f.next.vault, VaultHash: f.next.vault.Hash(), AccountManifest: f.next.account,
 		AccountManifestHash: f.next.account.Hash(), KeyEpoch: f.next.account.KeyEpoch,
 		DKGAttemptID: f.next.dkgAttemptID, PublicKey: f.next.publicKey, Address: f.next.address,
-		DKGAttestations: nil, ActivationTests: nil, Acceptances: nil, CreatedAtUnixMs: f.next.now.UnixMilli(),
+		ActivationTests: nil, Acceptances: nil, CreatedAtUnixMs: f.next.now.UnixMilli(),
 		KeyAttestations: nil, PreviousCertificateHash: previous, Lineage: slices.Clone(f.lineage),
 	}
 
@@ -591,9 +591,10 @@ func TestAFinalIsRefusedForEachBindingMismatch(t *testing.T) {
 
 // A certificate that continues another is verified on its own where the
 // node holds no file it continues: the history of an account the node does
-// not hold. Above key epoch 0 it must be of the second layout and name the
-// certificate it continues; at key epoch 0 it names none. A shape outside
-// that rule is refused before any core check runs.
+// not hold. It must be of the one certificate format the node verifies,
+// and above key epoch 0 name the certificate it continues; at key epoch 0 it
+// names none. A shape outside that rule is refused before any core check
+// runs.
 func TestAContinuingCertificateIsVerifiedOnItsOwnForTheHistory(t *testing.T) {
 	t.Parallel()
 
@@ -610,8 +611,8 @@ func TestAContinuingCertificateIsVerifiedOnItsOwnForTheHistory(t *testing.T) {
 			c.PreviousCertificateHash = ""
 		},
 		"key epoch 0 with a predecessor": func(c *artifacts.AccountCertificate) { c.KeyEpoch = 0 },
-		"the first layout above key epoch 0": func(c *artifacts.AccountCertificate) {
-			c.Version = artifacts.AccountCertificateVersion1
+		"another certificate format above key epoch 0": func(c *artifacts.AccountCertificate) {
+			c.Version = artifacts.AccountCertificateVersion2 - 1
 		},
 	} {
 		final := fixture.final(t)
@@ -620,5 +621,41 @@ func TestAContinuingCertificateIsVerifiedOnItsOwnForTheHistory(t *testing.T) {
 		err := artifact.VerifyFinalCertificate(final, bound, fixture.chains)
 		require.ErrorIsf(t, err, artifact.ErrCertificateInvalid, "%s was taken", name)
 		require.NotContainsf(t, err.Error(), "failed at check", "%s ran the core checks", name)
+	}
+}
+
+// A draft or a final certificate that continues a predecessor of another
+// certificate format than the one the node verifies is refused before any
+// core check runs: nothing of that format is judged as a predecessor.
+func TestASuccessorOfAPredecessorOfAnotherFormatIsRefused(t *testing.T) {
+	t.Parallel()
+
+	fixture := newSuccessorFixture(t)
+
+	for _, format := range []uint64{0, artifacts.AccountCertificateVersion2 - 1, artifacts.AccountCertificateVersion2 + 1} {
+		predecessor := *fixture.predecessor
+		predecessor.Version = format
+
+		err := artifact.VerifySuccessorDraft(&predecessor, fixture.draft(), fixture.successorLocal(), fixture.chains)
+		require.ErrorIsf(t, err, artifact.ErrCertificateInvalid, "a draft on format %d was taken", format)
+		require.ErrorContainsf(
+			t,
+			err,
+			"certificate format",
+			"a draft on format %d was refused for another reason",
+			format,
+		)
+
+		own, err := artifact.VerifySuccessorFinal(&predecessor, fixture.final(t), fixture.successorBinding(),
+			fixture.chains)
+		require.ErrorIsf(t, err, artifact.ErrCertificateInvalid, "a final on format %d was taken", format)
+		require.ErrorContainsf(
+			t,
+			err,
+			"certificate format",
+			"a final on format %d was refused for another reason",
+			format,
+		)
+		require.Nil(t, own)
 	}
 }

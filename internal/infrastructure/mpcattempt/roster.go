@@ -287,10 +287,7 @@ func expectedParticipants(
 // built its list from somewhere else still agrees with them.
 //
 // Seats rather than signer ids, because a seat is what a share is bound to and
-// it keeps its name when its holder changes. In a layout-1 vault the seat is
-// "urn:vks:signer:" followed by the signer id, and the canonical text of a
-// UUID sorts as its bytes do, so the order is the signer-id order key
-// generation has always used.
+// it keeps its name when its holder changes.
 //
 // Only key generation is ordered here. A signing or activation quorum keeps
 // the order the Hub named it in, which every member of it was given.

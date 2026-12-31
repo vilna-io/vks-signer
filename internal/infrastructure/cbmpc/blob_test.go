@@ -36,7 +36,16 @@ func TestBlobFramingIsByteIdenticalToTheSuiteItDeclares(t *testing.T) {
 	// framing being the one already named.
 	want := readGolden(t, goldenPath)
 
-	got := framedUnder(demoRule(), []byte("KEYBLOB"))
+	// The names the golden was captured under, spelled out: the framing is
+	// what it pins, whatever names a header carries.
+	got := cbmpc.EncodeBlobForTest(
+		[]string{"urn:vks:signer:00000000-0000-7000-8000-000000000001"},
+		[]string{
+			"urn:vks:signer:00000000-0000-7000-8000-000000000002",
+			"urn:vks:signer:00000000-0000-7000-8000-000000000003",
+		},
+		1, []byte("KEYBLOB"),
+	)
 	if !bytes.Equal(got, want) {
 		require.
 			// []byte(got) and not got: Blob's Format method redacts EVERY verb,
@@ -101,8 +110,8 @@ func TestBlobDoesNotLeakThroughFormattingOrJSON(t *testing.T) {
 // No runtime check validates a party name against the reserved set, because a
 // name is not a free string an operator types: it is the seat a signer holds in
 // a vault version the backend validated first, and a valid seat is one of two
-// fixed prefixes followed by a canonical UUID -- the derived "urn:vks:signer:"
-// seat of a layout-1 participant (ids.PartyName) or a "urn:vks:seat:" one. The
+// fixed prefixes followed by a canonical UUID -- "urn:vks:signer:", the form
+// of a signer's party name (ids.PartyName), or "urn:vks:seat:". The
 // reserved characters are unreachable by construction -- and a runtime check
 // nothing can trip is worse than no check at all, since it is counted as
 // protection while never running. What is left to prove is the construction,

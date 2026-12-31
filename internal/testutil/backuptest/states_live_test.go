@@ -274,19 +274,10 @@ func readNodeIdentity(t *testing.T, database *pgtest.Database, self ids.SignerID
 // the rule.
 type firstVersionBuilder func(*testing.T, []backuptest.Party, accessrule.Rule) artifacts.VaultManifest
 
-// forEachFirstVersion runs check once for a first version of either
-// layout: one of the first layout and a created one that names seats.
+// forEachFirstVersion runs check on the first version the product creates
+// a vault in, a created version that names seats.
 func forEachFirstVersion(t *testing.T, check func(*testing.T, firstVersionBuilder)) {
 	t.Helper()
 
-	for name, build := range map[string]firstVersionBuilder{
-		"a first-layout first version":     backuptest.FirstVersion,
-		"a first version that names seats": backuptest.FirstVersionV2,
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-
-			check(t, build)
-		})
-	}
+	check(t, backuptest.FirstVersionV2)
 }

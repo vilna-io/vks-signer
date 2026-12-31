@@ -95,11 +95,7 @@ local authorization and records `legacy_pending` for an existing identity;
 confirm that state with no owner. Migration 000016 adds audit actor metadata,
 and migration 000017 adds persisted signing participation completion. Apply the
 complete supported migration sequence before restart; do not downgrade after
-newer participation/auth state has been written. Use `build/auth/bootstrap-owner.sql`
-once. The script rejects fresh databases,
-existing owners, missing sentinels and wrong/dirty schema markers. Then start the
-worker and API, log in as `owner` with the temporary password, and complete
-activation. The initial optional TOTP policy is preserved by bootstrap.
+newer participation/auth state has been written.
 
 For an existing pending or active owner, use `build/auth/recover-owner.sql`.
 This also handles **explicit local preactivation reissue** after delivery loss;
@@ -109,12 +105,11 @@ owner's sessions and TOTP (including drafts), and emits only a technical notice.
 It preserves master key, identity, pairing, shares, decisions and history.
 Every explicit invocation issues a new generation, including a repeated invocation.
 
-Feed the protected verifier through stdin to COPY, not SQL interpolation. Choose
-one of the two script paths literally in the command below. Their input is exactly
-one tab-separated PHC/expiry row and the COPY terminator. They run a transaction,
-lock settings → owner → sessions, validate input, and roll back on any error.
-psql history/echo are disabled by the scripts and terse errors suppress COPY
-context. `printf` below is the Bash builtin; PHC is never an external argument.
+Feed the protected verifier through stdin to COPY, not SQL interpolation. The
+script's input is exactly one tab-separated PHC/expiry row and the COPY
+terminator. It runs a transaction, locks settings → owner → sessions, validates
+input, and rolls back on any error. psql history/echo are disabled by the script
+and terse errors suppress COPY context. `printf` below is the Bash builtin; PHC is never an external argument.
 
 ```bash
 set +x
@@ -133,14 +128,13 @@ rm -- "$phc_file"
 unset phc_file expires_at recovery_status
 ```
 
-For bootstrap replace only the script path with
-`build/auth/bootstrap-owner.sql`. On success, deliver the separately retained
-password privately to the owner; no PHC or password is emitted by SQL. If an old
-`owner-credentials.txt` remains, remove it while both processes are stopped; it is
-stale after recovery. A local reissue file, if operationally required, must be
-created exclusively in the same private directory with mode 0600, reflect the
-new UUID/version/expiry, and be delivered through the same protected channel.
-Do not reuse the automatic startup file as the source of a recovery credential.
+On success, deliver the separately retained password privately to the owner; no
+PHC or password is emitted by SQL. If an old `owner-credentials.txt` remains,
+remove it while both processes are stopped; it is stale after recovery. A local
+reissue file, if operationally required, must be created exclusively in the same
+private directory with mode 0600, reflect the new UUID/version/expiry, and be
+delivered through the same protected channel. Do not reuse the automatic startup
+file as the source of a recovery credential.
 
 Restart both processes, verify the new temporary login returns
 `activation_required`, and complete activation. Old bearer tokens, temporary

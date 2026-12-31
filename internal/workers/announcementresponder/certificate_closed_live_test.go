@@ -62,7 +62,7 @@ func TestDelayedDraftCertificateForClosedAccountIsRefusedWithoutAcceptance(t *te
 			return err
 		}
 
-		succeeded := sample.dkgAttemptRow(t)
+		succeeded, _ := sample.keyAttemptRow(t)
 		started, ended := testNow(), testNow()
 		succeeded.StartedAt = null.From(started)
 		succeeded.EndedAt = null.From(ended)

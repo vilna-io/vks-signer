@@ -110,6 +110,7 @@ func (p *mpcParty) SignActivationAttestation(
 func (p *mpcParty) participant() artifacts.Participant {
 	return artifacts.Participant{
 		SignerID:                 p.signerID.UUID(),
+		Seat:                     artifacts.NewSeat(p.signerID.UUID()),
 		IdentityKeyFingerprint:   p.public.Fingerprint(),
 		EncryptionKeyFingerprint: p.encPublic.Fingerprint(),
 	}
@@ -409,14 +410,15 @@ func newMPCVault(t *testing.T) *mpcVault {
 	accountID := ids.AccountID(uuid.New())
 
 	vaultManifest := artifacts.VaultManifest{
-		Version:      artifacts.VaultManifestVersion1,
+		Version:      artifacts.VaultManifestVersion2,
 		VaultID:      vaultID.UUID(),
+		Change:       artifacts.ChangeCreated,
 		Participants: participants,
 		AccessRule: accessrule.Rule{
 			Required:  []accessrule.SignerID{parties[0].signerID.UUID()},
 			Optional:  []accessrule.SignerID{parties[1].signerID.UUID(), parties[2].signerID.UUID()},
 			Threshold: 1,
-		},
+		}.Canonicalize(),
 		CreatedAtUnixMs: now.Add(-time.Hour).UnixMilli(),
 		ExpiresAtUnixMs: now.Add(time.Hour).UnixMilli(),
 	}

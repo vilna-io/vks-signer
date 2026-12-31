@@ -47,8 +47,14 @@ func manifestOver(
 	rule accessrule.Rule,
 ) artifacts.VaultManifest {
 	manifest := testManifest()
-	manifest.Participants = participants
+	manifest.Participants = slices.Clone(participants)
 	manifest.AccessRule = rule
+
+	for index, participant := range manifest.Participants {
+		if participant.Seat == "" {
+			manifest.Participants[index].Seat = artifacts.NewSeat(participant.SignerID)
+		}
+	}
 
 	return manifest
 }
@@ -431,10 +437,11 @@ func TestAFirstVersionWithSeatsIsStored(t *testing.T) {
 	require.Equal(t, created.Hash(), repo.item.VaultHash)
 }
 
-// At the door of a vault's first version, a manifest that names seats is
-// taken only as a well-formed created version: a replacement, a rule whose
-// lists are out of order and a seat derived from a signer id are each
-// refused as an invalid manifest, and nothing is stored.
+// At the door of a vault's first version, a manifest is taken only as a
+// well-formed created version: a replacement, a rule whose lists are out of
+// order, a seat derived from a signer id and a manifest of another format,
+// with no seats and no change, are each refused as an invalid manifest, and
+// nothing is stored.
 func TestAFirstVersionThatIsNotACreationIsRefused(t *testing.T) {
 	t.Parallel()
 
@@ -462,6 +469,20 @@ func TestAFirstVersionThatIsNotACreationIsRefused(t *testing.T) {
 
 			return created
 		},
+		"a manifest of another format": func(t *testing.T) artifacts.VaultManifest {
+			t.Helper()
+
+			other := layoutTwoManifest(t, 0)
+			other.Version = artifacts.VaultManifestVersion2 - 1
+			other.Change = ""
+			other.Participants = slices.Clone(other.Participants)
+
+			for index := range other.Participants {
+				other.Participants[index].Seat = ""
+			}
+
+			return other
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -481,9 +502,9 @@ func TestAFirstVersionThatIsNotACreationIsRefused(t *testing.T) {
 }
 
 // A later version takes the version path (Versions.Invited, which the signer
-// process routes every second-layout version of sequence 1 and above to),
-// never the first-version path: announced here it is refused, so it is not
-// mistaken for a new vault's first version.
+// process routes every version of sequence 1 and above to), never the
+// first-version path: announced here it is refused, so it is not mistaken for
+// a new vault's first version.
 func TestALayoutTwoLaterVersionTakesTheVersionPath(t *testing.T) {
 	t.Parallel()
 

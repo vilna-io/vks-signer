@@ -98,7 +98,7 @@ func (v Version) HeldAsVault() bool {
 // since it can no longer become final. A final or provisional first version
 // carries its lineage entry: the row's RootEntry, with the acceptances a
 // verified lineage brought, when it holds one, and otherwise the manifest
-// with no acceptances (always so for a first version of the first layout).
+// with no acceptances.
 // The status does not depend on the acceptances: the managers' acceptance
 // alone puts a first version on the chain. A nil row has no first version
 // and is not on the chain. A

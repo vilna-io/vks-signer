@@ -73,11 +73,8 @@ type StoredAcceptance struct {
 // final one) and Membership whether the node still holds a seat.
 //
 // RootEntry is the first version with the acceptances of every participant,
-// as a verified lineage brought them. Only a first version that names seats
-// (the second manifest layout) carries acceptances; for one of the first
-// layout RootEntry is always nil, and for one of the second it is nil until a
-// verified lineage brought them. Whoever rebuilds a lineage from the row
-// takes its root from here.
+// as a verified lineage brought them; it is nil until one did. Whoever
+// rebuilds a lineage from the row takes its root from here.
 type Vault struct {
 	VaultID    ids.VaultID
 	State      State
@@ -136,10 +133,9 @@ func NewVault(params Params, now time.Time) (*Vault, error) {
 // NewJoining is the row of a vault this node takes part in only from a later
 // version on: state joining, holding root -- the first entry of the verified
 // lineage that leads it to a proposal -- received now, with no decision, a
-// member whose chain reaches nothing yet. The row keeps the entry's
-// acceptances as its RootEntry when its first version names seats, and only
-// the manifest otherwise. The first version's own window may have closed long
-// ago; the row keeps it as it is.
+// member whose chain reaches nothing yet. The row keeps the entry, with its
+// acceptances, as its RootEntry. The first version's own window may have
+// closed long ago; the row keeps it as it is.
 func NewJoining(root artifacts.LineageEntry, now time.Time) *Vault {
 	manifest := root.Manifest
 
@@ -162,36 +158,22 @@ func NewJoining(root artifacts.LineageEntry, now time.Time) *Vault {
 }
 
 // RootEntryOf is what a row keeps of a first version's lineage entry: a copy
-// of the entry when its manifest names seats, which is when it carries
-// acceptances, and nil for a first version of the first layout.
+// of the entry, with the acceptances it carries.
 //
-// An entry that names seats is kept even without acceptances. A verified
-// lineage never carries such a root (the core requires every participant's
-// acceptance of it), so it reaches here only from a caller that skipped
-// verification; the storage refuses it then, rather than store a joining
-// root that no lineage rebuilt from the row could verify.
+// An entry is kept even without acceptances. A verified lineage never
+// carries such a root (the core requires every participant's acceptance of
+// it), so it reaches here only from a caller that skipped verification; the
+// storage refuses it then, rather than store a joining root that no lineage
+// rebuilt from the row could verify.
 func RootEntryOf(root artifacts.LineageEntry) *artifacts.LineageEntry {
-	if !namesSeats(root.Manifest) {
-		return nil
-	}
-
 	return cloneEntry(&root)
 }
 
-// AwaitsRootEntry reports whether the row's first version names seats while
-// the row holds none of that version's acceptances: a lineage rebuilt from
-// the row does not verify then, and only a verified lineage brings them. A
-// first version of the first layout carries no acceptances and awaits
-// nothing; neither does a nil row.
+// AwaitsRootEntry reports whether the row holds none of its first version's
+// acceptances: a lineage rebuilt from the row does not verify then, and only
+// a verified lineage brings them. A nil row awaits nothing.
 func (v *Vault) AwaitsRootEntry() bool {
-	return v != nil && v.RootEntry == nil && namesSeats(v.Manifest)
-}
-
-// namesSeats reports whether a version is of the second manifest layout,
-// whose participants hold named seats and whose first version carries every
-// participant's acceptance in a lineage.
-func namesSeats(manifest artifacts.VaultManifest) bool {
-	return manifest.Version == artifacts.VaultManifestVersion2
+	return v != nil && v.RootEntry == nil
 }
 
 // cloneEntry copies an entry with its own participant and acceptance

@@ -100,9 +100,13 @@ type fixture struct {
 	// AccountCertificate.Verify has to carry signatures that actually verify.
 	identities map[ids.SignerID]identity.PrivateKey
 	publics    map[ids.SignerID]identity.PublicKey
-	// root is the first version with every participant's acceptance, set
-	// when the vault's first version names seats (namingSeats).
-	root       *artifacts.LineageEntry
+	// root is the first version with every participant's acceptance, which
+	// the vault row keeps as its root entry (acceptFirstVersion).
+	root *artifacts.LineageEntry
+	// own is this signer's key attestation of the fixture's account, signed
+	// once on first use (ownAttestation), so the stored answer and every
+	// certificate of the account carry the same bytes.
+	own        *artifact.Signed
 	accountKey *dcrsecp256k1.PrivateKey
 	publicKey  []byte
 	address    string
@@ -140,6 +144,7 @@ func newFixture(t *testing.T) *fixture {
 
 		participants[index] = artifacts.Participant{
 			SignerID:                 id.UUID(),
+			Seat:                     artifacts.NewSeat(uuid.New()),
 			IdentityKeyFingerprint:   public.Fingerprint(),
 			EncryptionKeyFingerprint: fingerprint(byte(index) + 0x40),
 		}
@@ -149,11 +154,12 @@ func newFixture(t *testing.T) *fixture {
 		Required:  []accessrule.SignerID{roster[0].UUID()},
 		Optional:  []accessrule.SignerID{roster[1].UUID(), roster[2].UUID()},
 		Threshold: 1,
-	}
+	}.Canonicalize()
 
 	vaultManifest := artifacts.VaultManifest{
-		Version:         artifacts.VaultManifestVersion1,
+		Version:         artifacts.VaultManifestVersion2,
 		VaultID:         vaultID,
+		Change:          artifacts.ChangeCreated,
 		Participants:    participants,
 		AccessRule:      rule,
 		CreatedAtUnixMs: testNow().Add(-time.Hour).UnixMilli(),
@@ -207,7 +213,7 @@ func newFixture(t *testing.T) *fixture {
 	})
 	require.NoError(t, err)
 
-	return &fixture{
+	made := &fixture{
 		vaultID: vaultID, accountID: accountID, signerID: roster[0], roster: roster,
 		vaultManifest: vaultManifest, accountM: accountManifest,
 		addressFormat: protocol.AddressFormatEVM, suite: protocol.SuiteCBMPCEcdsaMPACv1,
@@ -215,6 +221,9 @@ func newFixture(t *testing.T) *fixture {
 		publicKey: publicKey, address: address,
 		intentPayload: payload,
 	}
+	made.acceptFirstVersion(t)
+
+	return made
 }
 
 func fingerprint(seed byte) identity.Fingerprint {
@@ -238,31 +247,18 @@ func hexOf(raw []byte) string {
 func (f *fixture) withAccessRule(t *testing.T, rule accessrule.Rule) {
 	t.Helper()
 
-	f.vaultManifest.AccessRule = rule
-	require.NoError(t, f.vaultManifest.Validate(), "vks-core does not accept the rewritten manifest")
-
-	f.accountM.VaultHash = f.vaultManifest.Hash()
-	require.NoError(t, f.accountM.Validate())
+	f.vaultManifest.AccessRule = rule.Canonicalize()
+	f.acceptFirstVersion(t)
 }
 
-// namingSeats gives the fixture vault a first version in the second
-// manifest layout: a seat for every participant, the rule's lists in the
-// order the layout requires and every participant's acceptance, which the
-// vault row keeps as its root entry. The account manifest follows it.
-func (f *fixture) namingSeats(t *testing.T) {
+// acceptFirstVersion has every participant accept the fixture vault's
+// first version, which the vault row keeps as its root entry, and makes the
+// account manifest and this signer's key attestation follow it.
+func (f *fixture) acceptFirstVersion(t *testing.T) {
 	t.Helper()
 
 	manifest := f.vaultManifest
-	manifest.Version = artifacts.VaultManifestVersion2
-	manifest.Change = artifacts.ChangeCreated
-	manifest.AccessRule = manifest.AccessRule.Canonicalize()
-	manifest.Participants = slices.Clone(manifest.Participants)
-
-	for index := range manifest.Participants {
-		manifest.Participants[index].Seat = artifacts.NewSeat(uuid.New())
-	}
-
-	require.NoError(t, manifest.Validate())
+	require.NoError(t, manifest.Validate(), "vks-core does not accept the fixture vault manifest")
 
 	root := artifacts.LineageEntry{Manifest: manifest, Acceptances: nil}
 
@@ -277,8 +273,8 @@ func (f *fixture) namingSeats(t *testing.T) {
 
 	require.NoError(t, artifacts.VerifyLineage([]artifacts.LineageEntry{root}))
 
-	f.vaultManifest = manifest
 	f.root = &root
+	f.own = nil
 	f.accountM.VaultHash = manifest.Hash()
 	require.NoError(t, f.accountM.Validate())
 }
@@ -504,7 +500,7 @@ func (f *fixture) transactionRow(state transactiondomain.State) *transactiondoma
 // ---------------------------------------------------------------------------
 // A certificate that stands up to AccountCertificate.Verify.
 //
-// Every signature below is a real one: the DKG attestations under each
+// Every signature below is a real one: the key attestations under each
 // participant's identity key, the activation self-test signature under the
 // account's own secp256k1 key, and each acceptance under its signer's
 // identity key. A fixture whose signatures did not verify would make every
@@ -514,29 +510,6 @@ func (f *fixture) transactionRow(state transactiondomain.State) *transactiondoma
 
 func (*fixture) dkgAttemptID() uuid.UUID {
 	return uuid.MustParse("99999999-9999-4999-8999-999999999999")
-}
-
-// dkgAttestation is this signer's OWN signed DKG result, exactly as
-// mpcattempt.Execution.RunDKG would have produced it and exactly as this
-// package's certificate handler reads it back from an attempt's response
-// bytes.
-func (f *fixture) dkgAttestation(t *testing.T) *artifacts.DKGAttestation {
-	t.Helper()
-
-	attestation, err := artifacts.NewDKGAttestation(f.identities[f.signerID], artifacts.DKGAttestation{
-		Version:             artifacts.DKGAttestationVersion,
-		AccountID:           f.accountID,
-		AccountManifestHash: f.accountM.Hash(),
-		KeyEpoch:            0,
-		AttemptID:           f.dkgAttemptID(),
-		PublicKey:           f.publicKey,
-		Address:             f.address,
-		SignerID:            f.signerID.UUID(),
-		CreatedAtUnixMs:     testNow().UnixMilli(),
-	})
-	require.NoError(t, err)
-
-	return attestation
 }
 
 // keyAttestation is this signer's OWN signed key attestation for attempt, as
@@ -569,13 +542,28 @@ func (f *fixture) keyAttestation(t *testing.T, attempt ids.AttemptID) artifact.S
 	return artifact.Signed{Canonical: attestation.Canonical(), IdentitySignature: attestation.IdentitySignature}
 }
 
+// ownAttestation is this signer's key attestation of the fixture's account
+// under its key generation attempt, signed once.
+func (f *fixture) ownAttestation(t *testing.T) artifact.Signed {
+	t.Helper()
+
+	if f.own == nil {
+		signed := f.keyAttestation(t, ids.AttemptID(f.dkgAttemptID()))
+		f.own = &signed
+	}
+
+	return *f.own
+}
+
 // keyAttemptRow is the succeeded key generation attempt of this signer whose
-// stored answer is its key attestation.
+// stored answer is its key attestation (ownAttestation), the bytes the
+// certificate handler decodes to build the local half of a certificate
+// check.
 func (f *fixture) keyAttemptRow(t *testing.T) (*account.Attempt, artifact.Signed) {
 	t.Helper()
 
 	attempt := ids.AttemptID(f.dkgAttemptID())
-	attestation := f.keyAttestation(t, attempt)
+	attestation := f.ownAttestation(t)
 
 	row := f.attemptRow(attempt, account.AttemptKindDKG, account.AttemptStateSucceeded)
 	row.ResponseBytes = artifact.SignedResponse(attestation).Encode()
@@ -584,46 +572,20 @@ func (f *fixture) keyAttemptRow(t *testing.T) (*account.Attempt, artifact.Signed
 	return row, attestation
 }
 
-// dkgAttemptRow is the succeeded DKG attempt this signer holds, its response
-// bytes exactly what the certificate handler decodes to build the local half
-// of a certificate check.
-func (f *fixture) dkgAttemptRow(t *testing.T) *account.Attempt {
-	t.Helper()
-
-	attestation := f.dkgAttestation(t)
-	response := artifact.Response{Canonical: attestation.Canonical(), IdentitySignature: attestation.IdentitySignature}
-
-	row := f.attemptRow(ids.AttemptID(f.dkgAttemptID()), account.AttemptKindDKG, account.AttemptStateSucceeded)
-	row.ResponseBytes = response.Encode()
-	hash := artifact.Hash(row.ResponseBytes)
-	row.ResponseHash = null.From(hash)
-
-	return row
-}
-
 // certificate builds a complete, self-verifying certificate over the
-// fixture's own account.
+// fixture's own account, carrying this signer's own key attestation.
 func (f *fixture) certificate(t *testing.T) *artifacts.AccountCertificate {
 	t.Helper()
 
-	attestations := make([]*artifacts.DKGAttestation, 0, len(f.roster))
+	return f.certificateV2(t, f.ownAttestation(t))
+}
 
-	for _, id := range f.roster {
-		attestation, err := artifacts.NewDKGAttestation(f.identities[id], artifacts.DKGAttestation{
-			Version:             artifacts.DKGAttestationVersion,
-			AccountID:           f.accountID,
-			AccountManifestHash: f.accountM.Hash(),
-			KeyEpoch:            0,
-			AttemptID:           f.dkgAttemptID(),
-			PublicKey:           f.publicKey,
-			Address:             f.address,
-			SignerID:            id.UUID(),
-			CreatedAtUnixMs:     testNow().UnixMilli(),
-		})
-		require.NoError(t, err)
-
-		attestations = append(attestations, attestation)
-	}
+// certificateV2 is the certificate of the fixture's account with own, the
+// attestation this signer stored, for its own seat, a key attestation of
+// every other participant with an own public share of its own, and the
+// lineage of the vault's first version.
+func (f *fixture) certificateV2(t *testing.T, own artifact.Signed) *artifacts.AccountCertificate {
+	t.Helper()
 
 	quorums, err := f.vaultManifest.AccessRule.MinimalQuorums()
 	require.NoError(t, err)
@@ -634,56 +596,40 @@ func (f *fixture) certificate(t *testing.T) *artifacts.AccountCertificate {
 		tests = append(tests, f.activationTest(t, index, quorum))
 	}
 
-	return &artifacts.AccountCertificate{
-		Version:             artifacts.AccountCertificateVersion1,
-		AccountID:           f.accountID,
-		VaultManifest:       f.vaultManifest,
-		VaultHash:           f.vaultManifest.Hash(),
-		AccountManifest:     f.accountM,
-		AccountManifestHash: f.accountM.Hash(),
-		KeyEpoch:            0,
-		DKGAttemptID:        f.dkgAttemptID(),
-		PublicKey:           f.publicKey,
-		Address:             f.address,
-		DKGAttestations:     attestations,
-		ActivationTests:     tests,
-		Acceptances:         nil,
-		CreatedAtUnixMs:     testNow().UnixMilli(),
-	}
-}
-
-// certificateV2 is the certificate of the fixture's account in the second
-// layout: own, the attestation this signer stored, for its own seat, a key
-// attestation of every other participant with an own public share of its
-// own, and the lineage of the vault's first version.
-func (f *fixture) certificateV2(t *testing.T, own artifact.Signed) *artifacts.AccountCertificate {
-	t.Helper()
-
-	certificate := f.certificate(t)
-	certificate.Version = artifacts.AccountCertificateVersion2
-	certificate.DKGAttestations = nil
-	certificate.PreviousCertificateHash = ""
-	certificate.Lineage = []artifacts.LineageEntry{{Manifest: f.vaultManifest, Acceptances: nil}}
-
-	if f.root != nil {
-		certificate.Lineage = []artifacts.LineageEntry{*f.root}
-	}
+	attestations := make([]*artifacts.KeyAttestation, 0, len(f.roster))
 
 	for _, id := range f.roster {
 		if id == f.signerID {
-			attestation, err := artifacts.DecodeKeyAttestation(own.Canonical)
-			require.NoError(t, err)
+			attestation, decodeErr := artifacts.DecodeKeyAttestation(own.Canonical)
+			require.NoError(t, decodeErr)
 
 			attestation.IdentitySignature = own.IdentitySignature
-			certificate.KeyAttestations = append(certificate.KeyAttestations, attestation)
+			attestations = append(attestations, attestation)
 
 			continue
 		}
 
-		certificate.KeyAttestations = append(certificate.KeyAttestations, f.keyAttestationOf(t, id))
+		attestations = append(attestations, f.keyAttestationOf(t, id))
 	}
 
-	return certificate
+	return &artifacts.AccountCertificate{
+		Version:                 artifacts.AccountCertificateVersion2,
+		AccountID:               f.accountID,
+		VaultManifest:           f.vaultManifest,
+		VaultHash:               f.vaultManifest.Hash(),
+		AccountManifest:         f.accountM,
+		AccountManifestHash:     f.accountM.Hash(),
+		KeyEpoch:                0,
+		DKGAttemptID:            f.dkgAttemptID(),
+		PublicKey:               f.publicKey,
+		Address:                 f.address,
+		PreviousCertificateHash: "",
+		Lineage:                 []artifacts.LineageEntry{*f.root},
+		KeyAttestations:         attestations,
+		ActivationTests:         tests,
+		Acceptances:             nil,
+		CreatedAtUnixMs:         testNow().UnixMilli(),
+	}
 }
 
 // keyAttestationOf is participant id's attestation of the fixture's key,
@@ -1128,16 +1074,8 @@ func (f *fixture) laterVersion(t *testing.T, status vault.VersionStatus) vault.V
 	manifest.Sequence = 1
 	manifest.PreviousVaultHash = f.vaultManifest.Hash()
 	manifest.Change = artifacts.ChangeReplacement
+	// A successor keeps the seats of the version it follows.
 	manifest.Participants = slices.Clone(f.vaultManifest.Participants)
-
-	// A successor keeps the seats of the version it follows: a first version
-	// of the first layout derives each holder's seat from its signer id, and
-	// one that names seats keeps them.
-	for i := range manifest.Participants {
-		if manifest.Participants[i].Seat == "" {
-			manifest.Participants[i].Seat = artifacts.PartyName(manifest.Participants[i].SignerID)
-		}
-	}
 
 	require.NoError(t, manifest.Validate())
 

@@ -180,6 +180,7 @@ func (s *liveSigner) transferWorker(
 func (s *liveSigner) participant() artifacts.Participant {
 	return artifacts.Participant{
 		SignerID:                 s.signerID.UUID(),
+		Seat:                     artifacts.NewSeat(s.signerID.UUID()),
 		IdentityKeyFingerprint:   s.public.Fingerprint(),
 		EncryptionKeyFingerprint: s.encPublic.Fingerprint(),
 	}
@@ -510,19 +511,20 @@ func newLiveVaultWithRule(t *testing.T, rule func([]*liveSigner) accessrule.Rule
 	}
 
 	vaultManifest := artifacts.VaultManifest{
-		Version:      artifacts.VaultManifestVersion1,
+		Version:      artifacts.VaultManifestVersion2,
 		VaultID:      vaultID.UUID(),
+		Change:       artifacts.ChangeCreated,
 		Participants: participants,
 		AccessRule: accessrule.Rule{
 			Required:  []accessrule.SignerID{signers[0].signerID.UUID()},
 			Optional:  optionalOf(signers),
 			Threshold: 1,
-		},
+		}.Canonicalize(),
 		CreatedAtUnixMs: productNow().Add(-time.Hour).UnixMilli(),
 		ExpiresAtUnixMs: productNow().Add(time.Hour).UnixMilli(),
 	}
 	if rule != nil {
-		vaultManifest.AccessRule = rule(signers)
+		vaultManifest.AccessRule = rule(signers).Canonicalize()
 	}
 
 	require.NoError(t, vaultManifest.Validate(), "the live vault manifest must be valid")

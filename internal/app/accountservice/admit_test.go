@@ -257,14 +257,15 @@ func (admitTestManager) DoConsistentRead(ctx context.Context, fn func(context.Co
 }
 
 // admittedVault is one vault row behind the manifest's own hash, its first
-// version of the first layout.
+// version.
 func admittedVault(manifestVaultHash string, state vault.State) *vault.Vault {
 	return &vault.Vault{
 		VaultID:   ids.VaultID(uuid.Must(uuid.NewV7())),
 		State:     state,
 		VaultHash: manifestVaultHash,
 		Manifest: artifacts.VaultManifest{
-			Version:      artifacts.VaultManifestVersion1,
+			Version:      artifacts.VaultManifestVersion2,
+			Change:       artifacts.ChangeCreated,
 			Participants: []artifacts.Participant{{SignerID: uuid.Must(uuid.NewV7())}},
 		},
 		Membership: vault.MembershipMember,

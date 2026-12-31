@@ -22,35 +22,21 @@ import (
 func TestSignedRoundTripsEveryArtifactOfThisSigner(t *testing.T) {
 	t.Parallel()
 
-	fixture := newCertFixture(t)
+	fixture := newLayoutTwo(t)
 	party := fixture.parties[0]
 
 	certificate := fixture.complete(t)
 	keyAttestation := fixture.keyAttestation(t, party, fixture.dkgAttemptID, ownPublicShare(t))
 
 	// One entry per signed artifact this signer produces or stores: the
-	// manager's two decisions, the three the signer process signs itself, the
-	// DKG attestation an earlier build stored, and the terminal result, which
-	// carries no signature at all.
+	// manager's two decisions, the three the signer process signs itself and
+	// the terminal result, which carries no signature at all.
 	cases := map[string]struct {
 		canonical []byte
 		signature []byte
 		verify    func(t *testing.T, canonicalBytes, signature []byte)
 	}{
-		"vault acceptance": vaultAcceptanceCase(t, fixture, party),
-		"DKG attestation": {
-			canonical: certificate.DKGAttestations[0].Canonical(),
-			signature: certificate.DKGAttestations[0].IdentitySignature,
-			verify: func(t *testing.T, canonicalBytes, signature []byte) {
-				t.Helper()
-
-				decoded, err := artifacts.DecodeDKGAttestation(canonicalBytes)
-				require.NoError(t, err)
-
-				decoded.IdentitySignature = signature
-				require.NoError(t, decoded.Verify(fixture.partyOf(t, decoded.SignerID).public, ecdsaProfile(t)))
-			},
-		},
+		"vault acceptance": vaultAcceptanceCase(t, fixture.certFixture, party),
 		"key attestation": {
 			canonical: keyAttestation.Canonical(),
 			signature: keyAttestation.IdentitySignature,
@@ -90,8 +76,8 @@ func TestSignedRoundTripsEveryArtifactOfThisSigner(t *testing.T) {
 				require.NoError(t, decoded.Verify(fixture.partyOf(t, decoded.SignerID).public))
 			},
 		},
-		"transaction approval": transactionApprovalCase(t, fixture, party),
-		"transaction result":   transactionResultCase(t, fixture),
+		"transaction approval": transactionApprovalCase(t, fixture.certFixture, party),
+		"transaction result":   transactionResultCase(t, fixture.certFixture),
 	}
 
 	for name, tc := range cases {
@@ -121,7 +107,7 @@ func TestSignedRoundTripsEveryArtifactOfThisSigner(t *testing.T) {
 func TestResponseRoundTripsTheQuorumSignatureBesideTheAttestation(t *testing.T) {
 	t.Parallel()
 
-	fixture := newCertFixture(t)
+	fixture := newLayoutTwo(t)
 	test := fixture.complete(t).ActivationTests[0]
 
 	response := artifact.Response{

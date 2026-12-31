@@ -13,8 +13,8 @@ import (
 
 // The byte bounds a relay frame is held to must never refuse a genuine
 // version: the largest one the core accepts -- every participant the access
-// rule allows, the deepest sequence, the longest seat names -- and a decision
-// on it fit with room to spare.
+// rule allows, the deepest sequence, seats as a created version names them
+// -- and a decision on it fit with room to spare.
 func TestTheLargestGenuineVersionFitsTheFrameBounds(t *testing.T) {
 	t.Parallel()
 
@@ -27,8 +27,8 @@ func TestTheLargestGenuineVersionFitsTheFrameBounds(t *testing.T) {
 	largest.Sequence = vault.MaxSequence
 
 	for i := range largest.Participants {
-		require.True(t, strings.HasPrefix(largest.Participants[i].Seat, "urn:vks:signer:"),
-			"the fixture's seats must be the longest form the core names")
+		require.True(t, strings.HasPrefix(largest.Participants[i].Seat, artifacts.SeatPrefix),
+			"the fixture's seats must be the form a created version names")
 	}
 
 	require.NoError(t, largest.Validate(), "the fixture must stay well-formed for the core")

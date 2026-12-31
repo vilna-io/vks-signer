@@ -68,20 +68,13 @@ func CompareLineage(chain []Version, entries []artifacts.LineageEntry) LineageCo
 	}
 }
 
-// IsFirstVersion reports whether manifest is of a form a vault's first
-// version takes: the first layout, or a created version of the second, which
-// names seats. Any other version of the second layout follows a version
-// before it. It judges the form alone; whether the manifest is valid stays
-// with Validate.
+// IsFirstVersion reports whether manifest is of the form a vault's first
+// version takes: a created version, which names seats. Any other version
+// follows a version before it, and a manifest of any other format is no
+// version the node knows. It judges the form alone; whether the manifest is
+// valid stays with Validate.
 func IsFirstVersion(manifest artifacts.VaultManifest) bool {
-	switch manifest.Version {
-	case artifacts.VaultManifestVersion1:
-		return true
-	case artifacts.VaultManifestVersion2:
-		return manifest.Change == artifacts.ChangeCreated
-	default:
-		return false
-	}
+	return manifest.Version == artifacts.VaultManifestVersion2 && manifest.Change == artifacts.ChangeCreated
 }
 
 // CheckNewcomerLineage reports whether entries is a lineage a node joining

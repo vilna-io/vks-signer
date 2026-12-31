@@ -97,24 +97,25 @@ func threshold(needed int, holders ...string) accessrule.Rule {
 	return accessrule.Rule{Required: nil, Optional: optional, Threshold: needed}
 }
 
-// first is a first-layout version of the vault held by holders under rule,
-// created two days before the proposals.
+// first is the created first version of the vault held by holders under
+// rule, each on the seat its signer id names, created two days before the
+// proposals.
 func (c *cast) first(t *testing.T, rule accessrule.Rule, holders ...string) artifacts.VaultManifest {
 	t.Helper()
 
 	participants := make([]artifacts.Participant, 0, len(holders))
 	for _, holder := range holders {
-		participants = append(participants, c.member(holder))
+		participants = append(participants, seated(c.member(holder), artifacts.NewSeat(signer(holder))))
 	}
 
 	manifest := artifacts.VaultManifest{
-		Version:           artifacts.VaultManifestVersion1,
+		Version:           artifacts.VaultManifestVersion2,
 		VaultID:           signer(considerVault),
 		Sequence:          0,
 		PreviousVaultHash: "",
-		Change:            "",
+		Change:            artifacts.ChangeCreated,
 		Participants:      participants,
-		AccessRule:        rule,
+		AccessRule:        rule.Canonicalize(),
 		CreatedAtUnixMs:   proposalCreated().Add(-2 * day).UnixMilli(),
 		ExpiresAtUnixMs:   proposalCreated().Add(-day).UnixMilli(),
 	}
@@ -510,7 +511,7 @@ func TestConsider(t *testing.T) {
 	seatsChanged := next(ver0, seats{seatC: who.member(newcomerD)})
 	for index := range seatsChanged.Participants {
 		if seatsChanged.Participants[index].SignerID == signer(newcomerD) {
-			seatsChanged.Participants[index].Seat = artifacts.PartyName(signer(newcomerD))
+			seatsChanged.Participants[index].Seat = artifacts.NewSeat(signer(newcomerD))
 		}
 	}
 	require.NoError(t, seatsChanged.Validate())
@@ -754,7 +755,7 @@ func TestConsiderNamesWhatAVersionChanges(t *testing.T) {
 	proposal := valid(t, ver0, seats{seatB: who.member(newcomerE), seatC: who.member(newcomerD)})
 	input := member(chainMemory(ver0), proposal, who.self(holderA))
 
-	wantRemoved := []artifacts.Participant{who.member(holderB), who.member(holderC)}
+	wantRemoved := []artifacts.Participant{seated(who.member(holderB), seatB), seated(who.member(holderC), seatC)}
 	wantNewcomers := []artifacts.Participant{seated(who.member(newcomerD), seatC), seated(who.member(newcomerE), seatB)}
 
 	considered := vault.Consider(input)
@@ -784,7 +785,8 @@ func TestRemovedByNamesOnlyTheReplacedHolders(t *testing.T) {
 	require.NoError(t, artifacts.CheckSuccessor(ver0, proposal))
 
 	removed := vault.RemovedBy(ver0, proposal)
-	require.Equal(t, []artifacts.Participant{who.member(holderB), who.member(holderC)}, removed)
+	require.Equal(t, []artifacts.Participant{seated(who.member(holderB), seatB), seated(who.member(holderC), seatC)},
+		removed)
 	require.Equal(t, vault.Consider(member(chainMemory(ver0), proposal, who.self(holderA))).Removed, removed)
 
 	require.Empty(t, vault.RemovedBy(ver0, ver0), "a version keeping every holder removes no one")
@@ -800,30 +802,14 @@ func TestConsiderNewcomer(t *testing.T) {
 
 	ver0 := who.first(t, twoOfThree(), holderA, holderB, holderC)
 	seatB, seatC := seatOf(t, ver0, holderB), seatOf(t, ver0, holderC)
-	lineage := []artifacts.LineageEntry{{Manifest: ver0, Acceptances: nil}}
+	lineage := []artifacts.LineageEntry{who.entry(t, ver0)}
 	joinsOnC := valid(t, ver0, seats{seatC: who.member(newcomerD)})
 
 	otherRoot := ver0
 	otherRoot.CreatedAtUnixMs++
 	require.NoError(t, otherRoot.Validate())
-	otherLineage := []artifacts.LineageEntry{{Manifest: otherRoot, Acceptances: nil}}
+	otherLineage := []artifacts.LineageEntry{who.entry(t, otherRoot)}
 	joinsOtherRoot := valid(t, otherRoot, seats{seatOf(t, otherRoot, holderC): who.member(newcomerD)})
-
-	created := artifacts.VaultManifest{
-		Version: artifacts.VaultManifestVersion2, VaultID: signer(considerVault), Sequence: 0, PreviousVaultHash: "",
-		Change: artifacts.ChangeCreated,
-		Participants: []artifacts.Participant{
-			seated(who.member(holderA), artifacts.NewSeat(signer(holderA))),
-			seated(who.member(holderB), artifacts.NewSeat(signer(holderB))),
-			seated(who.member(holderC), artifacts.NewSeat(signer(holderC))),
-		},
-		AccessRule:      twoOfThree(),
-		CreatedAtUnixMs: ver0.CreatedAtUnixMs, ExpiresAtUnixMs: ver0.ExpiresAtUnixMs,
-	}
-	require.NoError(t, created.Validate())
-	joinsLayoutTwoRoot := valid(t, created, seats{
-		artifacts.NewSeat(signer(holderC)): who.member(newcomerD),
-	})
 
 	unsigned := []artifacts.LineageEntry{
 		{Manifest: ver0, Acceptances: nil},
@@ -844,7 +830,7 @@ func TestConsiderNewcomer(t *testing.T) {
 	five := who.first(t, threshold(3, holderA, holderB, holderC, fourthHolder, fifthHolder),
 		holderA, holderB, holderC, fourthHolder, fifthHolder)
 	fiveV1 := valid(t, five, seats{seatOf(t, five, fifthHolder): who.member(newcomerE)})
-	fiveLineage := []artifacts.LineageEntry{{Manifest: five, Acceptances: nil}, who.entry(t, fiveV1)}
+	fiveLineage := []artifacts.LineageEntry{who.entry(t, five), who.entry(t, fiveV1)}
 	require.NoError(t, artifacts.VerifyLineage(fiveLineage))
 	joinsFive := valid(t, fiveV1, seats{seatOf(t, five, holderC): who.member(newcomerD)})
 	fifthReturns := valid(t, fiveV1, seats{
@@ -852,7 +838,7 @@ func TestConsiderNewcomer(t *testing.T) {
 		seatOf(t, five, fourthHolder): who.member(fifthHolder),
 	})
 
-	fiveRoot := []artifacts.LineageEntry{{Manifest: five, Acceptances: nil}}
+	fiveRoot := []artifacts.LineageEntry{who.entry(t, five)}
 	joinsFiveWithE := valid(t, five, seats{
 		seatOf(t, five, holderC):      who.member(newcomerD),
 		seatOf(t, five, fourthHolder): who.member(newcomerE),
@@ -878,11 +864,8 @@ func TestConsiderNewcomer(t *testing.T) {
 			vault.OutcomeNeedLineage, vault.ReasonLineageMismatch},
 		{"newcomer, lineage ends elsewhere", newcomer(vault.Memory{}, joinsOnC, otherLineage, self),
 			vault.OutcomeRefused, vault.ReasonLineageMismatch},
-		{"a root that names seats, accepted by all", newcomer(vault.Memory{}, joinsLayoutTwoRoot,
-			[]artifacts.LineageEntry{who.entry(t, created)}, self),
-			vault.OutcomeConsidered, ""},
-		{"a root that names seats, without its acceptances", newcomer(vault.Memory{}, joinsLayoutTwoRoot,
-			[]artifacts.LineageEntry{{Manifest: created, Acceptances: nil}}, self),
+		{"a root without its acceptances", newcomer(vault.Memory{}, joinsOnC,
+			[]artifacts.LineageEntry{{Manifest: ver0, Acceptances: nil}}, self),
 			vault.OutcomeRefused, vault.ReasonLineageMismatch},
 		{"newcomer, lineage that does not verify", newcomer(vault.Memory{},
 			valid(t, unsigned[1].Manifest, seats{seatC: who.member(newcomerD)}), unsigned, self),
@@ -1059,10 +1042,10 @@ func TestConsiderEvaluatesTheRulesInOrder(t *testing.T) {
 	})
 
 	newcomerSelf := who.self(newcomerD)
-	lineage := []artifacts.LineageEntry{{Manifest: ver0, Acceptances: nil}}
+	lineage := []artifacts.LineageEntry{who.entry(t, ver0)}
 	otherRoot := ver0
 	otherRoot.CreatedAtUnixMs++
-	otherLineage := []artifacts.LineageEntry{{Manifest: otherRoot, Acceptances: nil}}
+	otherLineage := []artifacts.LineageEntry{who.entry(t, otherRoot)}
 	earlier := sibling(replaceC)
 	decided := proposed(joiningMemory(ver0), earlier, vault.VersionStatusWithdrawn, managerRejected(earlier.Hash()))
 
@@ -1070,7 +1053,7 @@ func TestConsiderEvaluatesTheRulesInOrder(t *testing.T) {
 
 	notNamed := valid(t, ver0, seats{seatC: who.member(newcomerE)})
 	notNamedNotFresh := valid(t, ver1, seats{seatB: who.member(holderC)})
-	twoVersionLineage := []artifacts.LineageEntry{{Manifest: ver0, Acceptances: nil}, who.entry(t, ver1)}
+	twoVersionLineage := []artifacts.LineageEntry{who.entry(t, ver0), who.entry(t, ver1)}
 	liveJoining := acceptedBy(joiningMemory(ver0), earlier, vault.VersionStatusPending)
 
 	runConsiderCases(t, []considerCase{

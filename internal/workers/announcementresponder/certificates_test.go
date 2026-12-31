@@ -25,15 +25,15 @@ import (
 	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
 )
 
-// withDKGAttempt arms the Attempt lookup that answers the succeeded DKG
-// attempt row a certificate handler reads back to build its own local half of
-// a certificate check (the public key and address THIS signer's DKG
-// produced): exactly deliveries calls, one per certificate announcement the
-// test drives.
+// withDKGAttempt arms the Attempt lookup that answers the succeeded key
+// generation attempt row a certificate handler reads back to build its own
+// local half of a certificate check (the public key, address, seat and key
+// attestation THIS signer's key generation produced): exactly deliveries
+// calls, one per certificate announcement the test drives.
 func withDKGAttempt(t *testing.T, self *harness, sample *fixture, deliveries int) {
 	t.Helper()
 
-	row := sample.dkgAttemptRow(t)
+	row, _ := sample.keyAttemptRow(t)
 	self.ceremonies.EXPECT().Attempt(mock.Anything, ids.AttemptID(sample.dkgAttemptID())).
 		Return(row, true, nil).Times(deliveries)
 }
@@ -50,35 +50,32 @@ func withAcceptedCertificateFixture(t *testing.T, deliveries int) (*harness, *fi
 	return self, sample
 }
 
-// The local half of a certificate check reads whichever attestation this
-// signer stored for the certificate's key generation. A DKG attestation, which
-// an account certified in the first layout holds, still gives the public key
-// and address and names no seat; a key attestation gives them, the seat it
-// names and the stored attestation itself, byte for byte.
-func TestTheLocalHalfReadsBothAttestations(t *testing.T) {
+// The local half of a certificate check reads the key attestation this
+// signer stored for the certificate's key generation: the public key, the
+// address, the seat it names and the stored attestation itself, byte for
+// byte. A stored answer that is not a key attestation is this signer's own
+// storage fault.
+func TestTheLocalHalfReadsTheStoredKeyAttestation(t *testing.T) {
 	t.Parallel()
 
-	t.Run("a stored DKG attestation", func(t *testing.T) {
+	t.Run("a stored answer that is not a key attestation", func(t *testing.T) {
 		t.Parallel()
 
 		self := newHarness(t)
 		sample := newFixture(t)
 		withAcceptedVault(self, sample)
-		withDKGAttempt(t, self, sample, 1)
+
+		row, _ := sample.keyAttemptRow(t)
+		row.ResponseBytes = artifact.Response{
+			Canonical: []byte("no key attestation"), IdentitySignature: []byte("signature"),
+		}.Encode()
+		self.ceremonies.EXPECT().Attempt(mock.Anything, row.AttemptID).Return(row, true, nil).Once()
 
 		certificate := sample.certificate(t)
 
-		local, err := self.worker.LocalCertificateForTest(
+		_, err := self.worker.LocalCertificateForTest(
 			t.Context(), sample.activeAccountRow(certificate.Hash()), certificate)
-		require.NoError(t, err)
-
-		require.Equal(t, sample.publicKey, local.PublicKey)
-		require.Equal(t, sample.address, local.Address)
-		require.Equal(t, sample.vaultManifest.Canonical(), local.Vault.Canonical())
-		require.Equal(t, ids.AccountID(sample.accountID), local.AccountID)
-		require.Empty(t, local.Seat)
-		require.Empty(t, local.KeyAttestation.Canonical)
-		require.Empty(t, local.KeyAttestation.IdentitySignature)
+		require.ErrorIs(t, err, errorz.StorageFailure)
 	})
 
 	t.Run("a stored key attestation", func(t *testing.T) {
@@ -99,6 +96,8 @@ func TestTheLocalHalfReadsBothAttestations(t *testing.T) {
 
 		require.Equal(t, sample.publicKey, local.PublicKey)
 		require.Equal(t, sample.address, local.Address)
+		require.Equal(t, sample.vaultManifest.Canonical(), local.Vault.Canonical())
+		require.Equal(t, ids.AccountID(sample.accountID), local.AccountID)
 		require.Equal(t, seat, local.Seat)
 		require.Equal(t, attestation, local.KeyAttestation)
 	})
@@ -277,7 +276,6 @@ func withLayoutTwoCertificateFixture(t *testing.T, deliveries int) (*harness, *f
 
 	self := newHarness(t)
 	sample := newFixture(t)
-	sample.namingSeats(t)
 	self.accounts.value = sample.accountRow(account.StateProvisioning)
 	withAcceptedVault(self, sample)
 
@@ -287,9 +285,9 @@ func withLayoutTwoCertificateFixture(t *testing.T, deliveries int) (*harness, *f
 	return self, sample, own
 }
 
-// A certificate of the second layout that carries this signer's own
-// attestation and a lineage that is its chain of the vault is accepted in
-// the draft round and makes the account active in the complete round.
+// A certificate that carries this signer's own attestation and a lineage that
+// is its chain of the vault is accepted in the draft round and makes the
+// account active in the complete round.
 func TestALayoutTwoCertificateIsAcceptedAndActivatesTheAccount(t *testing.T) {
 	t.Parallel()
 
@@ -353,7 +351,6 @@ func TestALayoutTwoCertificateThatIsNotThisSignersOwnIsRefused(t *testing.T) {
 			// The certificate is coherent; this signer's chain of the vault
 			// starts at another first version.
 			other := newFixture(t)
-			other.namingSeats(t)
 
 			zero, onChain := vault.VersionZero(other.vaultRow(vault.StateAccepted))
 			require.True(t, onChain)
@@ -382,28 +379,6 @@ func TestALayoutTwoCertificateThatIsNotThisSignersOwnIsRefused(t *testing.T) {
 			// signed".
 		})
 	}
-}
-
-// An account whose key generation this signer answered with a key
-// attestation is certified in the second layout only: a first-layout
-// certificate of it, even one every core check accepts, is refused.
-func TestALayoutOneCertificateOfAKeyAttestedAccountIsRefused(t *testing.T) {
-	t.Parallel()
-
-	self := newHarness(t)
-	sample := newFixture(t)
-	self.accounts.value = sample.accountRow(account.StateProvisioning)
-	withAcceptedVault(self, sample)
-
-	row, _ := sample.keyAttemptRow(t)
-	self.ceremonies.EXPECT().Attempt(mock.Anything, row.AttemptID).Return(row, true, nil).Once()
-
-	certificate := sample.certificate(t)
-	require.True(t, certificate.VerifyDraft(testChains).OK())
-
-	frame := self.announce(t, sample.certificateControl(certificate, nil))
-
-	requireRefusal(t, frame, pairing.ErrorStaleAttempt)
 }
 
 // fakeHistories answers every certificate with answer and records the

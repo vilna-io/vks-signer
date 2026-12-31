@@ -66,7 +66,7 @@ const (
 
 	// MaxDecisionCanonicalBytes is the longest canonical vault decision -- an
 	// acceptance or a rejection of one version -- a relay frame may carry. A
-	// genuine one is about 120 bytes: a layout number, a version hash, a
+	// genuine one is about 120 bytes: a format number, a version hash, a
 	// signer id, the decision word and a timestamp.
 	MaxDecisionCanonicalBytes = 1024
 )

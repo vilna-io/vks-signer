@@ -115,7 +115,7 @@ func TestAFinalVersionSeatingAFormerParticipantEndsTheSameByNoticeOrLineage(t *t
 			t.Helper()
 
 			return live.sendLineage(t, vlt.vaultID,
-				rootEntry(vlt.first), live.entry(t, next), live.entry(t, returning))
+				live.entry(t, vlt.first), live.entry(t, next), live.entry(t, returning))
 		},
 	}
 

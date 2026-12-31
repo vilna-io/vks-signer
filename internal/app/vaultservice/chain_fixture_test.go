@@ -351,18 +351,18 @@ func (l *chainLive) changed() map[string]vault.ChainChange {
 
 // ── manifests and entries ────────────────────────────────────────────────
 
-// firstVersion is a first-layout version held by the holders, any two of
-// them signing.
+// firstVersion is the created first version held by the holders, each on
+// the seat its id names, any two of them signing.
 func (l *chainLive) firstVersion(t *testing.T, holders ...chainHolder) artifacts.VaultManifest {
 	t.Helper()
 
 	manifest := artifacts.VaultManifest{
-		Version: artifacts.VaultManifestVersion1, VaultID: uuid.Must(uuid.NewV7()),
+		Version: artifacts.VaultManifestVersion2, VaultID: uuid.Must(uuid.NewV7()), Change: artifacts.ChangeCreated,
 		CreatedAtUnixMs: l.now.Add(-time.Hour).UnixMilli(), ExpiresAtUnixMs: l.now.Add(time.Hour).UnixMilli(),
 	}
 
 	for _, holder := range byID(holders) {
-		manifest.Participants = append(manifest.Participants, holder.participant(""))
+		manifest.Participants = append(manifest.Participants, holder.participant(artifacts.NewSeat(holder.id)))
 		manifest.AccessRule.Optional = append(manifest.AccessRule.Optional, holder.id)
 	}
 
@@ -442,11 +442,6 @@ func (l *chainLive) entry(t *testing.T, manifest artifacts.VaultManifest) artifa
 // hashOf is a sha256-shaped hash of a label.
 func hashOf(label string) string { return artifact.Hash([]byte(label)) }
 
-// rootEntry is a first version as a lineage carries it: no acceptances.
-func rootEntry(manifest artifacts.VaultManifest) artifacts.LineageEntry {
-	return artifacts.LineageEntry{Manifest: manifest, Acceptances: nil}
-}
-
 func byID(holders []chainHolder) []chainHolder {
 	sorted := slices.Clone(holders)
 	slices.SortFunc(sorted, func(a, b chainHolder) int { return bytes.Compare(a.id[:], b.id[:]) })
@@ -503,18 +498,27 @@ func (l *chainLive) decidedVault(t *testing.T, first artifacts.VaultManifest, st
 }
 
 // joiningVault stores the row of a vault this node joins through a later
-// version, holding root as its first version.
+// version, holding root as its first version with every participant's
+// acceptance, as a verified lineage brings it.
 func (l *chainLive) joiningVault(t *testing.T, root artifacts.VaultManifest) ids.VaultID {
 	t.Helper()
 
 	vaultID := ids.VaultID(root.VaultID)
-	at := l.now.Add(-time.Minute)
+	receivedAt := l.now.Add(-time.Minute)
+	rootEntry := l.entry(t, root)
 
 	require.NoError(t, l.ownerUnit.Do(t.Context(), func(ctx context.Context) error {
 		inserted, err := postgres.NewVaultRepo(l.owner).InsertJoining(ctx, &vault.Vault{
-			VaultID: vaultID, State: vault.StateJoining, VaultHash: root.Hash(), Manifest: root,
-			ReceivedAt: at, ExpiresAt: time.UnixMilli(root.ExpiresAtUnixMs).UTC(), CreatedAt: at, UpdatedAt: at,
+			VaultID:    vaultID,
+			State:      vault.StateJoining,
+			VaultHash:  root.Hash(),
+			Manifest:   root,
+			ReceivedAt: receivedAt,
+			ExpiresAt:  time.UnixMilli(root.ExpiresAtUnixMs).UTC(),
+			CreatedAt:  receivedAt,
+			UpdatedAt:  receivedAt,
 			Membership: vault.MembershipMember,
+			RootEntry:  &rootEntry,
 		})
 		require.True(t, inserted)
 

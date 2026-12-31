@@ -401,8 +401,7 @@ func firstKeyEpoch(committed commitment) error {
 }
 
 // currentVersion refuses a key generation under any vault version but this
-// signer's current final one, of either manifest layout and at any depth
-// (vault.AdmitsKeyGeneration).
+// signer's current final one, at any depth (vault.AdmitsKeyGeneration).
 //
 // Admission already refused an account naming such a version, and this is
 // the same rule where the native work starts: an account admitted while its

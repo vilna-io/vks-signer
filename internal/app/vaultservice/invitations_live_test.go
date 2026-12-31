@@ -311,8 +311,8 @@ func TestTheStatesFilterUsesTheShownState(t *testing.T) {
 	stuck := live.invited(t,
 		successor(t, conflicted.first, live.now, map[uuid.UUID]chainHolder{conflicted.b.id: live.holder(t)}))
 	live.seed(t, conflicted.vaultID, func(ctx context.Context) error {
-		own := rootEntry(conflicted.first)
-		other := rootEntry(live.firstVersionOf(t, conflicted.vaultID.UUID(), live.self, live.holder(t)))
+		own := live.entry(t, conflicted.first)
+		other := live.entry(t, live.firstVersionOf(t, conflicted.vaultID.UUID(), live.self, live.holder(t)))
 		_, err := postgres.NewVaultVersionRepo(live.owner).InsertConflict(ctx, conflicted.vaultID, vault.Conflict{
 			OwnVaultHash: own.Manifest.Hash(), ConflictingVaultHash: other.Manifest.Hash(),
 			Own: own, Conflicting: other, RecordedAt: live.now,
@@ -429,7 +429,7 @@ func TestTheVaultReadShowsItsRemovalOffersAndItsOwnSeat(t *testing.T) {
 
 	member := live.memberVault(t)
 	calm := reads.vault(t, member.vaultID)
-	require.Equal(t, artifacts.PartyName(live.self.id), calm.OwnSeat)
+	require.Equal(t, artifacts.NewSeat(live.self.id), calm.OwnSeat)
 	require.Equal(t, "member", calm.Membership)
 	require.Equal(t, member.first.Hash(), calm.CurrentVaultHash)
 	require.Zero(t, calm.Sequence)
@@ -454,7 +454,7 @@ func TestTheVaultReadShowsItsRemovalOffersAndItsOwnSeat(t *testing.T) {
 			gives++
 			require.Equal(t, live.self.id, previous.SignerID)
 			require.Equal(t, newcomer.id, seat.Holder.SignerID)
-			require.Equal(t, artifacts.PartyName(live.self.id), seat.Seat)
+			require.Equal(t, artifacts.NewSeat(live.self.id), seat.Seat)
 		}
 	}
 

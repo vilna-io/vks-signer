@@ -627,30 +627,6 @@ func TestOwnKeyAttestationIsSignedByThisSigner(t *testing.T) {
 	require.ErrorIs(t, err, errorz.BackendFailure, "a generated key naming a base certificate was signed")
 }
 
-// The test seam signs a DKG attestation with this signer's identity key and
-// id, as the attestations of a first-layout certificate are.
-func TestTheDKGAttestationSeamSignsWithThisSigner(t *testing.T) {
-	t.Parallel()
-
-	custodian, bundle := openTestSigner(t, newSignerDataDir(t))
-
-	attestation, err := SignDKGAttestationForTest(t.Context(), custodian, artifacts.DKGAttestation{
-		AccountID:           uuid.New(),
-		AccountManifestHash: artifact.Hash([]byte("an account manifest")),
-		AttemptID:           uuid.New(),
-		PublicKey:           []byte("an account key"),
-		Address:             "an address",
-		SignerID:            uuid.New(),
-		CreatedAtUnixMs:     1,
-	})
-	require.NoError(t, err)
-
-	require.Equal(t, bundle.SignerID.UUID(), attestation.SignerID)
-	require.Equal(t, bundle.IdentityPublicKey, attestation.IdentityPublicKey)
-	require.NoError(t, identity.Verify(bundle.IdentityPublicKey, canonical.DomainDKGAttestation,
-		attestation.Canonical(), attestation.IdentitySignature))
-}
-
 // The API process never seals a share of a transfer: its custodian has
 // neither the transfer capability nor its sealing method.
 func TestTheAPICustodianHasNoRestoreCapability(t *testing.T) {

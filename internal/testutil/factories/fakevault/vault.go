@@ -27,8 +27,9 @@ const demoRosterSize = 3
 // wall-clock time, so a window that starts now is valid now.
 const manifestTTL = 24 * time.Hour
 
-// Manifest builds one valid VaultManifest: freshly minted vault and signer
-// ids, ascending participant ids (Canonical's own roster order), fingerprints
+// Manifest builds one valid VaultManifest, a created first version: freshly
+// minted vault and signer ids, ascending participant ids (Canonical's own
+// roster order), each participant on the seat its id names, fingerprints
 // derived from those ids so a roster of fresh ids is automatically a roster of
 // distinct well-formed fingerprints, and a window that starts now.
 func Manifest() *artifacts.VaultManifest {
@@ -47,11 +48,11 @@ func Manifest() *artifacts.VaultManifest {
 	createdAt := time.Now()
 
 	manifest := &artifacts.VaultManifest{
-		Version:           artifacts.VaultManifestVersion1,
+		Version:           artifacts.VaultManifestVersion2,
 		VaultID:           vaultID,
 		Sequence:          0,
 		PreviousVaultHash: "",
-		Change:            "",
+		Change:            artifacts.ChangeCreated,
 		Participants:      participants,
 		AccessRule: accessrule.Rule{
 			Required:  []accessrule.SignerID{participants[0].SignerID},
@@ -94,15 +95,16 @@ func New(id ids.VaultID, manifest artifacts.VaultManifest, receivedAt, expiresAt
 	return built
 }
 
-// participant mints one roster entry: a fresh signer id with the two
-// well-formed "sha256:<64 hex>" fingerprints manifest validation demands,
-// derived from the id so a roster of fresh ids never collides.
+// participant mints one roster entry: a fresh signer id on the seat it
+// names, with the two well-formed "sha256:<64 hex>" fingerprints manifest
+// validation demands, derived from the id so a roster of fresh ids never
+// collides.
 func participant() artifacts.Participant {
 	signerID := ids.NewSignerID()
 
 	return artifacts.Participant{
 		SignerID:                 signerID.UUID(),
-		Seat:                     "",
+		Seat:                     artifacts.NewSeat(signerID.UUID()),
 		IdentityKeyFingerprint:   fingerprint(signerID.UUID(), "identity"),
 		EncryptionKeyFingerprint: fingerprint(signerID.UUID(), "encryption"),
 	}

@@ -14,16 +14,15 @@ import (
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 )
 
-// Successor is the second-layout version that follows previous with the
-// seat of replaces given to newcomer, every other seat kept by its holder in
-// keep, and the access rule kept by seat. Every participant of the new
-// version signs its acceptance with its own identity, so the entry passes
-// VerifyAcceptances.
+// Successor is the version that follows previous with the seat of replaces
+// given to newcomer, every other seat kept by its holder in keep, and the
+// access rule kept by seat. Every participant of the new version signs its
+// acceptance with its own identity, so the entry passes VerifyAcceptances.
 //
-// previous must be a version the kept holders hold: FirstVersion, or an
-// earlier Successor they were seated in. Every holder of the new version
-// then knows the lineage from the vault's first version up to it, and the
-// newcomer alone is invited on the lineage up to previous, through which
+// previous must be a version the kept holders hold: FirstVersionV2, or an
+// earlier Successor they were seated in. Every holder of the new version then
+// knows the lineage from the vault's first version up to it, and the newcomer
+// alone is invited on the lineage up to previous, through which
 // StoreFinalSuccessor joins it to the vault. Seats can be replaced in a row
 // this way, the same seat included.
 func Successor(

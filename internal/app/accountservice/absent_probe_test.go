@@ -198,7 +198,7 @@ func TestAdmissions_MissingAccountRaceDoesNotDeadlock(t *testing.T) {
 					IdentitySignature: []byte("signature"),
 				},
 				EpochState: account.EpochStateAttested,
-				AuditEvent: audit.EventTypeDKGAttestationEmitted,
+				AuditEvent: audit.EventTypeKeyAttestationEmitted,
 			},
 		)
 		outcomeDone <- err

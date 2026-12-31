@@ -131,11 +131,21 @@ func validManifest() artifacts.VaultManifest {
 	second := uuid.Must(uuid.NewV7())
 
 	return artifacts.VaultManifest{
-		Version: artifacts.VaultManifestVersion1,
+		Version: artifacts.VaultManifestVersion2,
 		VaultID: uuid.Must(uuid.NewV7()),
+		Change:  artifacts.ChangeCreated,
 		Participants: []artifacts.Participant{
-			{SignerID: first, IdentityKeyFingerprint: fingerprintOf(first, "identity")},
-			{SignerID: second, IdentityKeyFingerprint: fingerprintOf(second, "identity")},
+			{
+				SignerID:                 first,
+				Seat:                     artifacts.NewSeat(first),
+				IdentityKeyFingerprint:   fingerprintOf(first, "identity"),
+				EncryptionKeyFingerprint: fingerprintOf(first, "encryption"),
+			},
+			{
+				SignerID: second, Seat: artifacts.NewSeat(second),
+				IdentityKeyFingerprint:   fingerprintOf(second, "identity"),
+				EncryptionKeyFingerprint: fingerprintOf(second, "encryption"),
+			},
 		},
 		AccessRule: accessrule.Rule{
 			Required:  []uuid.UUID{first},

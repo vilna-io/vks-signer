@@ -345,10 +345,10 @@ func firstVersionOf(manifest artifacts.VaultManifest, vaultID ids.VaultID) error
 	return nil
 }
 
-// rootEntryFor encodes the root entry a vault row keeps, refusing one that
-// carries no acceptances: only a first version that names seats has a root
-// entry. A nil entry is stored as none. Which first version the entry must
-// be is the caller's check.
+// rootEntryFor encodes the root entry a vault row keeps, refusing one of
+// another manifest format than the node's or one that carries no
+// acceptances. A nil entry is stored as none. Which first version the entry
+// must be is the caller's check.
 func rootEntryFor(entry *artifacts.LineageEntry) ([]byte, error) {
 	if entry == nil {
 		return nil, nil
@@ -356,15 +356,14 @@ func rootEntryFor(entry *artifacts.LineageEntry) ([]byte, error) {
 
 	if entry.Manifest.Version != artifacts.VaultManifestVersion2 || len(entry.Acceptances) == 0 {
 		return nil, werr.Wrapf(errorz.StorageFailure,
-			"a root entry is a first version that names seats, with its acceptances")
+			"a root entry is a first version of the node's manifest format, with its acceptances")
 	}
 
 	return entry.Canonical(), nil
 }
 
 // JoiningRoot replaces the first version of a joining vault with the
-// manifest of root, and its root entry with root when the manifest names
-// seats; a first version of the first layout leaves the row none.
+// manifest of root, and its root entry with root.
 func (*Encoder) JoiningRoot(
 	vaultID ids.VaultID,
 	root artifacts.LineageEntry,

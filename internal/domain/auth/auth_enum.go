@@ -113,8 +113,6 @@ func ParseConfirmationKind(name string) (ConfirmationKind, error) {
 const (
 	// InitializationStateFreshPending is a InitializationState of type fresh_pending.
 	InitializationStateFreshPending InitializationState = "fresh_pending"
-	// InitializationStateLegacyPending is a InitializationState of type legacy_pending.
-	InitializationStateLegacyPending InitializationState = "legacy_pending"
 	// InitializationStateProvisioned is a InitializationState of type provisioned.
 	InitializationStateProvisioned InitializationState = "provisioned"
 )
@@ -125,7 +123,6 @@ var ErrInvalidInitializationState = errors.New("not a valid InitializationState"
 func InitializationStateValues() []InitializationState {
 	return []InitializationState{
 		InitializationStateFreshPending,
-		InitializationStateLegacyPending,
 		InitializationStateProvisioned,
 	}
 }
@@ -143,9 +140,8 @@ func (x InitializationState) IsValid() bool {
 }
 
 var _InitializationStateValue = map[string]InitializationState{
-	"fresh_pending":  InitializationStateFreshPending,
-	"legacy_pending": InitializationStateLegacyPending,
-	"provisioned":    InitializationStateProvisioned,
+	"fresh_pending": InitializationStateFreshPending,
+	"provisioned":   InitializationStateProvisioned,
 }
 
 // ParseInitializationState attempts to convert a string to a InitializationState.

@@ -99,6 +99,7 @@ func (l *liveVaults) manifest() artifacts.VaultManifest {
 	// impersonation.
 	manifest.Participants = append(slices.Clone(manifest.Participants), artifacts.Participant{
 		SignerID:                 l.identity.metadata.SignerID.UUID(),
+		Seat:                     artifacts.NewSeat(l.identity.metadata.SignerID.UUID()),
 		IdentityKeyFingerprint:   l.identity.metadata.IdentityFingerprint,
 		EncryptionKeyFingerprint: l.identity.metadata.EncryptionFingerprint,
 	})

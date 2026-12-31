@@ -193,27 +193,6 @@ func TestAuthSchemaLifecycle(t *testing.T) {
 	}
 }
 
-func TestAuthMigrationMarker(t *testing.T) {
-	t.Parallel()
-	testDB := newTestDatabase(t)
-	conn := testDB.owner
-	testDB.clone.Migrate(t, "goto", "14")
-	id := uuid.New()
-	_, err := conn.Exec(
-		t.Context(),
-		`INSERT INTO signer_identity(singleton,signer_id,party_name,identity_public_key,identity_fingerprint,encryption_public_key,encryption_fingerprint,sealed_identity_key,sealed_encryption_key,created_at,updated_at) VALUES(true,$1,$2,'key',$3,'key',$3,'key','key',$4,$4)`,
-		id,
-		"urn:vks:signer:"+id.String(),
-		hashValue('1'),
-		time.Now(),
-	)
-	require.NoError(t, err)
-	testDB.clone.Migrate(t, "up")
-	var state string
-	require.NoError(t, conn.QueryRow(t.Context(), `SELECT initialization_state FROM auth_settings`).Scan(&state))
-	require.Equal(t, "legacy_pending", state)
-}
-
 func TestAuthLocksAndDeletion(t *testing.T) {
 	t.Parallel()
 	testDB := newTestDatabase(t)

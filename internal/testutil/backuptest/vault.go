@@ -21,50 +21,15 @@ const (
 	anyThree = 3
 )
 
-// FirstVersion is a first-layout version of a vault, as an earlier build
-// created every vault, held by parties under their real fingerprints and
-// governed by rule, for example two of three:
+// FirstVersionV2 is a first version of a new vault, the shape the product
+// creates a vault in: created, each party on a seat of its own, the rule's
+// lists in the order the manifest format requires, and an acceptance by
+// every party. It is held by parties under their real fingerprints, with
+// the accepted version as the root entry of each party's lineages, so a
+// Successor built on it carries a lineage that verifies. A rule is given
+// as, for example, two of three:
 //
 //	accessrule.Rule{Optional: []accessrule.SignerID{a, b, c}, Threshold: anyTwo}
-//
-// The parties must be sorted by signer id, as NewParties returns them.
-func FirstVersion(t *testing.T, parties []Party, rule accessrule.Rule) artifacts.VaultManifest {
-	t.Helper()
-
-	instant := now()
-	participants := make([]artifacts.Participant, 0, len(parties))
-
-	for _, party := range parties {
-		participants = append(participants, party.participant(""))
-	}
-
-	manifest := artifacts.VaultManifest{
-		Version:           artifacts.VaultManifestVersion1,
-		VaultID:           uuid.Must(uuid.NewV7()),
-		Sequence:          0,
-		PreviousVaultHash: "",
-		Change:            "",
-		Participants:      participants,
-		AccessRule:        rule,
-		CreatedAtUnixMs:   instant.Add(-time.Minute).UnixMilli(),
-		ExpiresAtUnixMs:   instant.Add(versionWindow).UnixMilli(),
-	}
-	require.NoError(t, manifest.Validate())
-
-	for _, party := range parties {
-		party.lineages.hold([]artifacts.LineageEntry{{Manifest: manifest, Acceptances: nil}})
-	}
-
-	return manifest
-}
-
-// FirstVersionV2 is a first version of a new vault in the second manifest
-// layout, the shape the product creates a vault in: created, each party on
-// a seat of its own, the rule's lists in the order the layout requires, and
-// an acceptance by every party. Like FirstVersion it is held by parties
-// under their real fingerprints, with the accepted version as the root
-// entry of each party's lineages, so a Successor built on it carries a
-// lineage that verifies.
 //
 // The parties must be sorted by signer id, as NewParties returns them.
 func FirstVersionV2(t *testing.T, parties []Party, rule accessrule.Rule) artifacts.VaultManifest {
@@ -93,10 +58,9 @@ func FirstVersionV2(t *testing.T, parties []Party, rule accessrule.Rule) artifac
 }
 
 // AcceptFirstVersion has every one of parties accept manifest, a created
-// version of the second layout whose participants they are, and hold it as
-// FirstVersionV2 holds the version it makes. It is for a test that makes
-// the manifest itself, such as a hub's own version of a vault with keys it
-// chose.
+// version whose participants they are, and hold it as FirstVersionV2 holds the
+// version it makes. It is for a test that makes the manifest itself, such as a
+// hub's own version of a vault with keys it chose.
 //
 // The parties must be the manifest's participants, sorted by signer id.
 func AcceptFirstVersion(t *testing.T, parties []Party, manifest artifacts.VaultManifest) artifacts.VaultManifest {

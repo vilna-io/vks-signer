@@ -1,7 +1,6 @@
 package mpcattempt_test
 
 import (
-	"bytes"
 	"slices"
 	"testing"
 	"time"
@@ -33,40 +32,11 @@ func TestUsableForRefusesAbandoned(t *testing.T) {
 // parties by position, so two nodes that ordered one roster differently would
 // fail the protocol with no diagnosable cause.
 //
-// The order is by seat. In a layout-1 vault a seat is "urn:vks:signer:"
-// followed by the signer id, and the canonical text of a UUID sorts as its
-// bytes do, so the order is the signer-id order key generation always used.
+// The order is by seat, not by signer id.
 func TestKeyGenerationRosterIsOrderedBySeat(t *testing.T) {
 	t.Parallel()
 
-	t.Run("layout 1 keeps the signer-id order", func(t *testing.T) {
-		t.Parallel()
-
-		// Fresh ids every round: the claim is about how any two UUIDs
-		// compare, so one fixed roster would prove it for that roster only.
-		const rounds = 32
-
-		for range rounds {
-			version := *fakevault.Manifest()
-
-			want := make([]ids.SignerID, len(version.Participants))
-			for i, participant := range version.Participants {
-				want[i] = ids.SignerID(participant.SignerID)
-			}
-
-			slices.SortFunc(want, func(a, b ids.SignerID) int {
-				left, right := a.UUID(), b.UUID()
-
-				return bytes.Compare(left[:], right[:])
-			})
-
-			got, err := mpcattempt.KeyGenerationRoster(version)
-			require.NoError(t, err)
-			require.Equal(t, want, got)
-		}
-	})
-
-	t.Run("layout 2 orders by seat, not by signer id", func(t *testing.T) {
+	t.Run("the order is by seat, not by signer id", func(t *testing.T) {
 		t.Parallel()
 
 		version := seatedVersion()
@@ -185,12 +155,10 @@ func capturingExecution(t *testing.T, live *mpcVault, backend recordingBackend) 
 	})
 }
 
-// seatedVersion is a valid layout-2 first version whose seats run opposite
-// to its signer ids.
+// seatedVersion is a valid first version whose seats run opposite to its
+// signer ids.
 func seatedVersion() artifacts.VaultManifest {
 	version := *fakevault.Manifest()
-	version.Version = artifacts.VaultManifestVersion2
-	version.Change = artifacts.ChangeCreated
 
 	seats := []string{
 		artifacts.NewSeat(uuid.MustParse("00000000-0000-7000-8000-0000000000f3")),
@@ -369,16 +337,8 @@ func (v *mpcVault) laterVersion(t *testing.T, status vault.VersionStatus) vault.
 	manifest.Sequence = 1
 	manifest.PreviousVaultHash = v.vault.Hash()
 	manifest.Change = artifacts.ChangeReplacement
+	// A successor keeps the seats of the version it follows.
 	manifest.Participants = slices.Clone(v.vault.Participants)
-
-	// A successor keeps the seats of the version it follows: a first version
-	// of the first layout derives each holder's seat from its signer id, and
-	// one that names seats keeps them.
-	for i := range manifest.Participants {
-		if manifest.Participants[i].Seat == "" {
-			manifest.Participants[i].Seat = artifacts.PartyName(manifest.Participants[i].SignerID)
-		}
-	}
 
 	require.NoError(t, manifest.Validate())
 

@@ -166,7 +166,7 @@ func (l *chainLive) joinPath(t *testing.T, vaultID uuid.UUID, created time.Time)
 	path.root = l.firstVersionOf(t, vaultID, path.x, path.y, path.z)
 	path.v1 = successor(t, path.root, l.now, map[uuid.UUID]chainHolder{path.z.id: path.w})
 	path.proposal = successor(t, path.v1, created, map[uuid.UUID]chainHolder{path.w.id: l.self})
-	path.lineage = []artifacts.LineageEntry{rootEntry(path.root), l.entry(t, path.v1)}
+	path.lineage = []artifacts.LineageEntry{l.entry(t, path.root), l.entry(t, path.v1)}
 	path.vaultID = ids.VaultID(vaultID)
 
 	return path
@@ -457,7 +457,7 @@ func TestADeeperVersionRequestsALineage(t *testing.T) {
 	require.Equal(t, before, live.snapshot(t), "asking for a lineage stored something")
 	require.Equal(t, []ids.VaultID{vlt.vaultID}, live.requester.calls())
 
-	applied := live.sendLineage(t, vlt.vaultID, rootEntry(vlt.first), live.entry(t, next))
+	applied := live.sendLineage(t, vlt.vaultID, live.entry(t, vlt.first), live.entry(t, next))
 	require.Equal(t, vault.HandlingLineageApplied, applied.Handling)
 	require.Equal(t, []vault.ChainChange{vault.ChainChangeMadeFinal}, applied.Changes)
 	require.Equal(t, vault.VersionStatusFinal, live.status(t, next.Hash()))
@@ -749,7 +749,7 @@ func TestAHostileLineageIsDroppedWithoutATrace(t *testing.T) {
 		},
 		{
 			"an unaccepted version after the chain", vlt.vaultID,
-			[]artifacts.LineageEntry{rootEntry(vlt.first), {Manifest: member, Acceptances: nil}},
+			[]artifacts.LineageEntry{live.entry(t, vlt.first), {Manifest: member, Acceptances: nil}},
 			vault.DropReasonUnverified,
 		},
 	}
@@ -792,7 +792,7 @@ func TestALineageForAVaultItCannotTakeIsDropped(t *testing.T) {
 
 	before := live.snapshot(t)
 	require.Equal(t, vault.DroppedFor(vault.DropReasonNotJoinable),
-		live.sendLineage(t, ids.VaultID(invited.VaultID), rootEntry(invited)))
+		live.sendLineage(t, ids.VaultID(invited.VaultID), live.entry(t, invited)))
 	require.Equal(t, vault.DroppedFor(vault.DropReasonLiveAcceptance),
 		live.sendLineage(t, path.vaultID, path.lineage...))
 	require.Equal(t, before, live.snapshot(t))
@@ -898,7 +898,7 @@ func TestAVersionStoredWithoutAnInvitationIsNotOfferedAgain(t *testing.T) {
 	vlt := live.memberVault(t)
 	next := successor(t, vlt.first, live.now, map[uuid.UUID]chainHolder{vlt.c.id: live.holder(t)})
 	require.Equal(t, vault.HandlingLineageApplied,
-		live.sendLineage(t, vlt.vaultID, rootEntry(vlt.first), live.entry(t, next)).Handling)
+		live.sendLineage(t, vlt.vaultID, live.entry(t, vlt.first), live.entry(t, next)).Handling)
 
 	before := live.snapshot(t)
 	require.Equal(t, vault.DroppedFor(vault.DropReasonVersionStored), live.invite(t, next))
@@ -918,7 +918,7 @@ func TestAnExpiredProposalOnAVersionTheVaultDoesNotHoldIsDropped(t *testing.T) {
 
 	branch := successor(t, path.root, live.now.Add(time.Millisecond),
 		map[uuid.UUID]chainHolder{path.y.id: path.w})
-	branchLineage := []artifacts.LineageEntry{rootEntry(path.root), live.entry(t, branch)}
+	branchLineage := []artifacts.LineageEntry{live.entry(t, path.root), live.entry(t, branch)}
 	late := successor(t, branch, live.now.Add(-2*time.Hour), map[uuid.UUID]chainHolder{path.w.id: live.self})
 
 	require.Equal(t, vault.HandlingLineageHeld, live.sendLineage(t, path.vaultID, path.lineage...).Handling)
@@ -1142,7 +1142,7 @@ func TestANewProposalLetsTheEarlierLineageEntriesGo(t *testing.T) {
 
 	branch := successor(t, path.root, live.now.Add(time.Millisecond),
 		map[uuid.UUID]chainHolder{path.y.id: path.w})
-	branchLineage := []artifacts.LineageEntry{rootEntry(path.root), live.entry(t, branch)}
+	branchLineage := []artifacts.LineageEntry{live.entry(t, path.root), live.entry(t, branch)}
 	next := successor(t, branch, live.now, map[uuid.UUID]chainHolder{path.w.id: live.self})
 
 	require.Equal(t, vault.HandlingLineageHeld, live.sendLineage(t, path.vaultID, path.lineage...).Handling)

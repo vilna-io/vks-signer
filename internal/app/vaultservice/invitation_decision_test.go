@@ -841,7 +841,7 @@ func TestANewcomerAcceptanceReverifiesItsLineage(t *testing.T) {
 
 	_, err := live.owner.Client(t.Context()).Exec(t.Context(),
 		`UPDATE vault_versions SET entry_canonical = $1 WHERE vault_hash = $2`,
-		rootEntry(altered.v1).Canonical(), altered.v1.Hash())
+		artifacts.LineageEntry{Manifest: altered.v1, Acceptances: nil}.Canonical(), altered.v1.Hash())
 	require.NoError(t, err)
 
 	live.requireRefusedUnsigned(t, decisions, errorz.InvitationWithdrawn, func() error {
@@ -1087,8 +1087,8 @@ func TestEachRefusalOfADecisionOnALaterVersion(t *testing.T) {
 				member, invitation := pending(t, live)
 				body := decisions.marks(t, invitation.InvitationID)
 				live.seed(t, member.vaultID, func(ctx context.Context) error {
-					own := rootEntry(member.first)
-					other := rootEntry(live.firstVersionOf(t, member.vaultID.UUID(), live.self, live.holder(t)))
+					own := live.entry(t, member.first)
+					other := live.entry(t, live.firstVersionOf(t, member.vaultID.UUID(), live.self, live.holder(t)))
 					_, err := postgres.NewVaultVersionRepo(live.owner).InsertConflict(ctx, member.vaultID,
 						vault.Conflict{
 							OwnVaultHash: own.Manifest.Hash(), ConflictingVaultHash: other.Manifest.Hash(),

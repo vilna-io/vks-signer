@@ -132,6 +132,7 @@ func (p *relayParty) OpenEnvelope(
 func (p *relayParty) participant() artifacts.Participant {
 	return artifacts.Participant{
 		SignerID:                 p.signerID.UUID(),
+		Seat:                     artifacts.NewSeat(p.signerID.UUID()),
 		IdentityKeyFingerprint:   p.public.Fingerprint(),
 		EncryptionKeyFingerprint: p.encPublic.Fingerprint(),
 	}
@@ -344,14 +345,15 @@ func newRelayVault(t *testing.T, how relayWiring) *relayVault {
 	vaultID := ids.VaultID(uuid.Must(uuid.NewV7()))
 
 	vaultManifest := artifacts.VaultManifest{
-		Version:      artifacts.VaultManifestVersion1,
+		Version:      artifacts.VaultManifestVersion2,
 		VaultID:      vaultID.UUID(),
+		Change:       artifacts.ChangeCreated,
 		Participants: participants,
 		AccessRule: accessrule.Rule{
 			Required:  []accessrule.SignerID{parties[0].signerID.UUID()},
 			Optional:  relayOptionalOf(parties),
 			Threshold: 1,
-		},
+		}.Canonicalize(),
 		CreatedAtUnixMs: productNow().Add(-time.Hour).UnixMilli(),
 		ExpiresAtUnixMs: productNow().Add(time.Hour).UnixMilli(),
 	}

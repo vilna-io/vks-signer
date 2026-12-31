@@ -207,16 +207,19 @@ func liveVaultManifest() artifacts.VaultManifest {
 	received := liveNow().Add(-time.Hour)
 
 	return artifacts.VaultManifest{
-		Version: artifacts.VaultManifestVersion1,
+		Version: artifacts.VaultManifestVersion2,
 		VaultID: uuid.Must(uuid.NewV7()),
+		Change:  artifacts.ChangeCreated,
 		Participants: []artifacts.Participant{
 			{
 				SignerID:                 first,
+				Seat:                     artifacts.NewSeat(first),
 				IdentityKeyFingerprint:   liveFingerprint(0x11),
 				EncryptionKeyFingerprint: liveFingerprint(0x21),
 			},
 			{
 				SignerID:                 second,
+				Seat:                     artifacts.NewSeat(second),
 				IdentityKeyFingerprint:   liveFingerprint(0x12),
 				EncryptionKeyFingerprint: liveFingerprint(0x22),
 			},
@@ -322,13 +325,11 @@ func (l *admitLive) anotherVault(t *testing.T) string {
 }
 
 // seatedVault seeds an accepted vault whose first version is a created
-// version of the second layout, each participant on a seat of its own.
+// version, each participant on a seat of a fresh id.
 func (l *admitLive) seatedVault(t *testing.T) string {
 	t.Helper()
 
 	manifest := liveVaultManifest()
-	manifest.Version = artifacts.VaultManifestVersion2
-	manifest.Change = artifacts.ChangeCreated
 
 	for i := range manifest.Participants {
 		manifest.Participants[i].Seat = artifacts.NewSeat(uuid.Must(uuid.NewV7()))
@@ -627,18 +628,16 @@ func TestKeyGenerationUnderAnEarlierVersionIsRefused(t *testing.T) {
 }
 
 // A key is generated under the node's current final version whatever its
-// layout or depth: a first version that names seats, and a later version over
-// a first version of either layout, in a vault this signer accepted and in one
-// it joined. The other guards hold under the second layout as they do under
-// the first: a version that is no longer current, a vault this signer was
-// replaced in and a roster naming a removed participant are refused.
-func TestKeyGenerationRunsUnderTheCurrentVersionOfAnyLayout(t *testing.T) {
+// depth: a first version, and a later version over one, in a vault this
+// signer accepted and in one it joined. The other guards hold as well: a
+// version that is no longer current, a vault this signer was replaced in and
+// a roster naming a removed participant are refused.
+func TestKeyGenerationRunsUnderTheCurrentVersionAtAnyDepth(t *testing.T) {
 	t.Parallel()
 
 	live := newAdmitLive(t, 1000)
 
 	seated := live.seatedVault(t)
-	overFirstLayout := live.laterVersion(t, live.vaultHash, vault.VersionStatusFinal, 0)
 	superseded := live.seatedVault(t)
 	overSeated := live.laterVersion(t, superseded, vault.VersionStatusFinal, 0)
 	require.Equal(t, artifacts.VaultManifestVersion2, overSeated.Manifest.Version)
@@ -654,10 +653,9 @@ func TestKeyGenerationRunsUnderTheCurrentVersionOfAnyLayout(t *testing.T) {
 	require.True(t, onChain)
 
 	admitted := map[string]string{
-		"a first version that names seats":                seated,
-		"a later version over a first-layout version":     overFirstLayout.VaultHash,
-		"a later version over a version that names seats": overSeated.VaultHash,
-		"the version a joined vault was joined with":      joinedCurrent.VaultHash,
+		"a first version":                            seated,
+		"a later version over a first version":       overSeated.VaultHash,
+		"the version a joined vault was joined with": joinedCurrent.VaultHash,
 	}
 
 	for name, currentHash := range admitted {
@@ -678,9 +676,9 @@ func TestKeyGenerationRunsUnderTheCurrentVersionOfAnyLayout(t *testing.T) {
 	live.removeParticipant(t, removing, 1)
 
 	for name, named := range map[string]string{
-		"a first version that names seats, no longer current": superseded,
-		"a vault this signer was replaced in":                 replaced,
-		"a roster naming a removed participant":               removing,
+		"a first version no longer current":     superseded,
+		"a vault this signer was replaced in":   replaced,
+		"a roster naming a removed participant": removing,
 	} {
 		_, err := live.service.Admit(t.Context(), live.manifestFor(t, named))
 		require.ErrorIs(t, err, errorz.VaultStateInvalid, "%s took an account", name)
@@ -773,7 +771,8 @@ func TestKeyGenerationInAVaultWithAConflictRefusesAParticipantTheOtherVersionRem
 	manifest := liveVaultManifest()
 	third := uuid.MustParse("01993c3c-0000-7000-8000-0000000000c1")
 	manifest.Participants = append(manifest.Participants, artifacts.Participant{
-		SignerID: third, IdentityKeyFingerprint: liveFingerprint(0x13), EncryptionKeyFingerprint: liveFingerprint(0x23),
+		SignerID: third, Seat: artifacts.NewSeat(third), IdentityKeyFingerprint: liveFingerprint(0x13),
+		EncryptionKeyFingerprint: liveFingerprint(0x23),
 	})
 	manifest.AccessRule.Optional = append(manifest.AccessRule.Optional, third)
 
@@ -844,16 +843,8 @@ func (l *admitLive) laterVersion(t *testing.T, firstHash string, status vault.Ve
 	manifest.PreviousVaultHash = firstHash
 	manifest.Change = artifacts.ChangeReplacement
 	manifest.CreatedAtUnixMs += time.Duration(nonce * int(time.Minute)).Milliseconds()
+	// A successor keeps the seats of the version it follows.
 	manifest.Participants = slices.Clone(parent.Manifest.Participants)
-
-	// A successor keeps the seats of the version it follows: a first version
-	// of the first layout derives each holder's seat from its signer id, and
-	// one that names seats keeps them.
-	for i := range manifest.Participants {
-		if manifest.Participants[i].Seat == "" {
-			manifest.Participants[i].Seat = artifacts.PartyName(manifest.Participants[i].SignerID)
-		}
-	}
 
 	require.NoError(t, manifest.Validate())
 

@@ -72,7 +72,7 @@ func TestReconcileLeavesTerminalAttemptsAlone(t *testing.T) {
 		},
 		Material:   nil,
 		EpochState: account.EpochStateAttested,
-		AuditEvent: audit.EventTypeDKGAttestationEmitted,
+		AuditEvent: audit.EventTypeKeyAttestationEmitted,
 	})
 	require.NoError(t, err)
 
@@ -130,7 +130,7 @@ func TestAnAttestedShareSurvivesARestart(t *testing.T) {
 		},
 		Material:   live.material(seeded, account.MaterialStatePending),
 		EpochState: account.EpochStateAttested,
-		AuditEvent: audit.EventTypeDKGAttestationEmitted,
+		AuditEvent: audit.EventTypeKeyAttestationEmitted,
 	})
 	require.NoError(t, err)
 

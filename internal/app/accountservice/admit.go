@@ -213,11 +213,10 @@ func (s *Lifecycle) admittedVault(
 }
 
 // currentVersion admits a new account only under the vault's current final
-// version, of either manifest layout and at any depth
-// (vault.AdmitsKeyGeneration). An account under an earlier version of the
-// vault — the first version of a vault this signer joined later included,
-// one it never took part in — would get its key from holders the vault no
-// longer has.
+// version, at any depth (vault.AdmitsKeyGeneration). An account under an
+// earlier version of the vault — the first version of a vault this signer
+// joined later included, one it never took part in — would get its key from
+// holders the vault no longer has.
 //
 // Nor does a vault this signer no longer holds a seat in, or a version whose
 // roster names a participant this signer knows was removed from the vault:

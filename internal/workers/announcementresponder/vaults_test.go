@@ -348,8 +348,8 @@ func TestAccountManifestPastItsWindowIsRefusedBeforeDKG(t *testing.T) {
 	require.Empty(t, self.admissions.started, "an expired account manifest reached admission")
 }
 
-// laterManifest is a second-layout version of the fixture vault at sequence,
-// following its first version.
+// laterManifest is a version of the fixture vault at sequence, following its
+// first version.
 func (f *fixture) laterManifest(t *testing.T, sequence uint64) artifacts.VaultManifest {
 	t.Helper()
 
@@ -373,9 +373,9 @@ func (f *fixture) laterManifest(t *testing.T, sequence uint64) artifacts.VaultMa
 	return later
 }
 
-// An invitation to a second-layout version of sequence 1 or above takes the
-// later-version path, and the decision stored for it is answered as the
-// node's vault acceptance, with the stored bytes: nothing is signed again.
+// An invitation to a version of sequence 1 or above takes the later-version
+// path, and the decision stored for it is answered as the node's vault
+// acceptance, with the stored bytes: nothing is signed again.
 func TestALaterVersionInvitationTakesTheVersionPath(t *testing.T) {
 	t.Parallel()
 
@@ -420,10 +420,9 @@ func TestALaterVersionWithoutAStoredDecisionIsNotAnswered(t *testing.T) {
 	}
 }
 
-// A first-layout invitation keeps the first-version path, and so does a
-// second-layout version of sequence 0, a created version that names seats:
-// it is stored there, and the managers' decision stored for it is answered
-// as the node's vault acceptance.
+// An invitation to a created version of sequence 0, which names seats,
+// keeps the first-version path: it is stored there, and the managers'
+// decision stored for it is answered as the node's vault acceptance.
 func TestAFirstVersionInvitationKeepsTheFirstVersionPath(t *testing.T) {
 	t.Parallel()
 

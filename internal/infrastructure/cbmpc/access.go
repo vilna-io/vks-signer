@@ -17,8 +17,6 @@ import (
 // The names are vault seats. A seat is the position a share of the key is
 // bound to, and it outlives the signer holding it: when a vault version hands
 // a seat to a new signer, the share made for that seat is still named by it.
-// In a layout-1 vault the seat of a signer is "urn:vks:signer:" followed by
-// its id, which is the name every party of such a vault has always had.
 //
 // It is unexported and it stays that way. The vault manifest is what this
 // signer's ceremonies are described in -- it is what managers accept, what

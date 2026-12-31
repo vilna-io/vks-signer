@@ -71,10 +71,10 @@ type Session struct {
 	IdleExpiresAt      time.Time
 }
 
-// InitializationState is how far this signer's local access got: no owner yet,
-// an owner provisioned over an older install, or the initial owner in place.
+// InitializationState is how far this signer's local access got: no owner
+// yet, or the initial owner in place.
 //
-// ENUM(fresh_pending, legacy_pending, provisioned)
+// ENUM(fresh_pending, provisioned)
 type InitializationState string
 
 // UserOrderBy is the closed storage-order vocabulary for the user list.

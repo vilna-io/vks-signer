@@ -96,7 +96,7 @@ func TestProvisionFreshOwnerIsOneDurableTransition(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestProvisionRejectsLegacyMissingAndExpired(t *testing.T) {
+func TestProvisionRejectsMissingAndExpired(t *testing.T) {
 	t.Parallel()
 	db := pgtest.Clone(t)
 	pool := db.Pool(t, pgtest.Owner, 3)
@@ -120,15 +120,6 @@ func TestProvisionRejectsLegacyMissingAndExpired(t *testing.T) {
 	_, err := service.ProvisionFreshOwner(
 		t.Context(),
 		authservice.PendingOwner{UserID: user, PasswordHash: "test:hash", ExpiresAt: now},
-	)
-	require.Error(t, err)
-	_, err = pool.Exec(t.Context(), "UPDATE auth_settings SET initialization_state='legacy_pending'")
-	require.NoError(t, err)
-	_, err = service.InitialOwnerNeeded(t.Context())
-	require.Error(t, err)
-	_, err = service.ProvisionFreshOwner(
-		t.Context(),
-		authservice.PendingOwner{UserID: user, PasswordHash: "test:hash", ExpiresAt: now.Add(time.Hour)},
 	)
 	require.Error(t, err)
 	_, err = pool.Exec(t.Context(), "DELETE FROM auth_settings")

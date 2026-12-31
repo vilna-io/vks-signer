@@ -2,7 +2,6 @@ package cbmpc_test
 
 import (
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -81,9 +80,8 @@ const suiteCheckMessage = "was sealed under suite"
 // limits/manager joins it. Minimal quorums are {owner,limits} and
 // {owner,manager}; {limits,manager} is the forbidden set.
 //
-// The three ids are FIXED rather than freshly generated, because the golden
-// framing in testdata was captured under exactly these names -- so this
-// roster and blob_test.go's rule describe one vault.
+// The three ids are FIXED rather than freshly generated, so every version
+// built over them, and its hash, is the same from run to run.
 func demoRoster() []ids.SignerID {
 	return []ids.SignerID{
 		ids.SignerID(uuid.MustParse("00000000-0000-7000-8000-000000000001")),
@@ -116,39 +114,45 @@ const (
 	versionExpiresAtUnixMs = versionCreatedAtUnixMs + 24*60*60*1000
 )
 
-// demoVersion is the demo vault as the layout-1 manifest its managers
-// accepted: demoRoster under demoRule.
+// demoVersion is the demo vault's first version as its managers accepted
+// it: demoRoster under demoRule.
 func demoVersion() artifacts.VaultManifest { return versionOf(demoRule()) }
 
-// versionOf is the layout-1 vault manifest whose participants are exactly the
-// signers rule names, in the ascending order Validate demands, with
-// fingerprints derived from each id. It does not validate what it builds: a
-// test that hands the backend an invalid version does so on purpose.
+// versionOf is the created vault version whose participants are exactly the
+// signers rule names, the participants and the rule's lists in the ascending
+// order Validate demands, each on the seat seatOf names, with fingerprints
+// derived from each id. It does not
+// validate what it builds: a test that hands the backend an invalid version
+// does so on purpose.
 func versionOf(rule accessrule.Rule) artifacts.VaultManifest {
 	members := slices.Concat(rule.Required, rule.Optional)
 	slices.SortFunc(members, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
 
 	participants := make([]artifacts.Participant, len(members))
 	for i, id := range members {
-		participants[i] = participantOf(id, "")
+		participants[i] = participantOf(id, seatOf(id))
 	}
 
 	return artifacts.VaultManifest{
-		Version:           artifacts.VaultManifestVersion1,
+		Version:           artifacts.VaultManifestVersion2,
 		VaultID:           demoVaultID,
 		Sequence:          0,
 		PreviousVaultHash: "",
-		Change:            "",
+		Change:            artifacts.ChangeCreated,
 		Participants:      participants,
-		AccessRule:        rule,
+		AccessRule:        rule.Canonicalize(),
 		CreatedAtUnixMs:   versionCreatedAtUnixMs,
 		ExpiresAtUnixMs:   versionExpiresAtUnixMs,
 	}
 }
 
-// participantOf is one roster entry holding seat (empty in layout 1), with
-// two well-formed fingerprints derived from the id so that no two keys of
-// any version built here collide.
+// seatOf is the seat a signer holds in a version versionOf builds: the seat
+// named by its own id, so the seats sort as the signer ids do.
+func seatOf(id uuid.UUID) string { return artifacts.NewSeat(id) }
+
+// participantOf is one roster entry holding seat, with two well-formed
+// fingerprints derived from the id so that no two keys of any version built
+// here collide.
 func participantOf(id uuid.UUID, seat string) artifacts.Participant {
 	return artifacts.Participant{
 		SignerID:                 id,
@@ -164,20 +168,19 @@ func fingerprintOf(id uuid.UUID, role string) identity.Fingerprint {
 	return identity.Fingerprint("sha256:" + hex.EncodeToString(digest[:]))
 }
 
-// framedUnder frames keyBlob under a header naming rule's signers by their
-// layout-1 names, which is how every material this adapter wrote for a
-// layout-1 vault is framed. The rule need not be valid: a header no vault
-// could have is one of the things these tests feed the backend.
+// framedUnder frames keyBlob under a header naming rule's signers by the
+// seats a version versionOf builds gives them, which is how this adapter
+// frames the material of a key generated under that version. The rule need
+// not be valid: a header no vault could have is one of the things these
+// tests feed the backend.
 func framedUnder(rule accessrule.Rule, keyBlob []byte) cbmpc.Blob {
-	return cbmpc.EncodeBlobForTest(
-		layoutOneNames(rule.Required), layoutOneNames(rule.Optional), rule.Threshold, keyBlob,
-	)
+	return cbmpc.EncodeBlobForTest(seatsOf(rule.Required), seatsOf(rule.Optional), rule.Threshold, keyBlob)
 }
 
-func layoutOneNames(members []uuid.UUID) []string {
+func seatsOf(members []uuid.UUID) []string {
 	names := make([]string, len(members))
 	for i, id := range members {
-		names[i] = ids.PartyName(ids.SignerID(id))
+		names[i] = seatOf(id)
 	}
 
 	return names
@@ -310,7 +313,7 @@ func TestCreateShareBindsTheMaterialToTheManifestPartyNames(t *testing.T) {
 
 	want := make([]string, 0, len(roster))
 	for _, id := range roster {
-		want = append(want, ids.PartyName(id))
+		want = append(want, seatOf(id.UUID()))
 	}
 
 	slices.Sort(want)
@@ -1225,189 +1228,6 @@ func (r refusingTransport) Receive(from ids.SignerID) ([]byte, error) {
 	return nil, errors.New("the wire was touched by a call that should have refused first")
 }
 
-// oldPartyName is how a party of a layout-1 vault was named before parties
-// were named by seat: "urn:vks:signer:" followed by its signer id. It is
-// spelled out here rather than taken from ids.PartyName or SeatOf, so the
-// tests below compare the seat path against the old naming as a literal, not
-// against whatever the production helpers say today.
-func oldPartyName(id ids.SignerID) string { return "urn:vks:signer:" + id.String() }
-
-func oldPartyNames(members []uuid.UUID) []string {
-	names := make([]string, len(members))
-	for i, id := range members {
-		names[i] = oldPartyName(ids.SignerID(id))
-	}
-
-	return names
-}
-
-// sharesUnderOldNames generates a key for rule over roster the way key
-// generation did before parties were named by seat, without going through
-// the adapter's naming at all: cb-mpc is called directly with the job's
-// party names and the access tree's leaves spelled out by oldPartyName, in
-// roster order, and every share is framed under a header carrying those same
-// names. What comes back is what such a signer has stored.
-//
-// The tree has the shape accessTree builds (every required leaf, then a
-// threshold node over the optional leaves, under an AND root), because the
-// tree a share is signed with has to be the one it was generated under.
-func sharesUnderOldNames(
-	t *testing.T, roster []ids.SignerID, rule accessrule.Rule,
-) map[ids.SignerID]cbmpc.CreateShareResult {
-	t.Helper()
-
-	names := make([]string, len(roster))
-	for i, id := range roster {
-		names[i] = oldPartyName(id)
-	}
-
-	required, optional := oldPartyNames(rule.Required), oldPartyNames(rule.Optional)
-	slices.Sort(required)
-	slices.Sort(optional)
-
-	tree := oldNamesTree(required, optional, rule.Threshold)
-	wire := newIndexMesh(len(roster))
-	blobs := make([][]byte, len(roster))
-	errs := make([]error, len(roster))
-
-	var workers sync.WaitGroup
-
-	for i := range roster {
-		workers.Go(func() {
-			job := cbmpclib.JobMP{Self: i, PartyNames: names, Transport: wire[i]}
-
-			blob, _, err := cbmpclib.ECDSAMPDKGAC(t.Context(), job, cbmpclib.CurveSecp256k1, nil, tree, names)
-			if err == nil {
-				blobs[i] = slices.Clone(blob)
-				cbmpclib.Zeroize(blob)
-			}
-
-			errs[i] = err
-		})
-	}
-
-	workers.Wait()
-
-	shares := make(map[ids.SignerID]cbmpc.CreateShareResult, len(roster))
-
-	for i, id := range roster {
-		require.NoErrorf(t, errs[i], "key generation under the old names failed for %s", id)
-
-		material := secret.WrapBuf(cbmpc.EncodeBlobForTest(required, optional, rule.Threshold, blobs[i]))
-		cbmpclib.Zeroize(blobs[i])
-		t.Cleanup(material.Zero)
-
-		key, err := cbmpc.New().PublicKey(t.Context(), builtSuite, material)
-		require.NoErrorf(t, err, "PublicKey(%s)", id)
-
-		shares[id] = cbmpc.CreateShareResult{Material: material, PublicKey: key}
-	}
-
-	assertOnePublicKey(t, roster, shares)
-
-	return shares
-}
-
-// oldNamesTree is the access tree over literal party names.
-func oldNamesTree(required, optional []string, threshold int) *cbmpclib.AccessStructure {
-	leaf := func(name string) cbmpclib.AccessStructureNode {
-		return cbmpclib.AccessStructureNode{Type: cbmpclib.AccessNodeLeaf, LeafName: name, ThresholdK: 0, Children: nil}
-	}
-
-	nodes := make([]cbmpclib.AccessStructureNode, 0, len(required)+len(optional)+2)
-	root := make([]int, 0, len(required)+1)
-
-	for _, name := range required {
-		nodes = append(nodes, leaf(name))
-		root = append(root, len(nodes)-1)
-	}
-
-	if len(optional) > 0 {
-		children := make([]int, 0, len(optional))
-
-		for _, name := range optional {
-			nodes = append(nodes, leaf(name))
-			children = append(children, len(nodes)-1)
-		}
-
-		nodes = append(nodes, cbmpclib.AccessStructureNode{
-			Type: cbmpclib.AccessNodeThreshold, LeafName: "", ThresholdK: threshold, Children: children,
-		})
-		root = append(root, len(nodes)-1)
-	}
-
-	nodes = append(nodes, cbmpclib.AccessStructureNode{
-		Type: cbmpclib.AccessNodeAnd, LeafName: "", ThresholdK: 0, Children: root,
-	})
-
-	return &cbmpclib.AccessStructure{Nodes: nodes, Root: len(nodes) - 1}
-}
-
-// indexMesh is the in-process wire for a job cb-mpc drives directly: it is
-// addressed by party index, which is what cb-mpc's own transport speaks.
-type indexMesh struct {
-	self  int
-	inbox []chan []byte
-	peers []*indexMesh
-}
-
-func newIndexMesh(parties int) []*indexMesh {
-	wire := make([]*indexMesh, parties)
-	for i := range wire {
-		inbox := make([]chan []byte, parties)
-		for j := range inbox {
-			inbox[j] = make(chan []byte, meshInboxSize)
-		}
-
-		wire[i] = &indexMesh{self: i, inbox: inbox, peers: nil}
-	}
-
-	for _, party := range wire {
-		party.peers = wire
-	}
-
-	return wire
-}
-
-func (m *indexMesh) Send(ctx context.Context, toParty int, msg []byte) error {
-	select {
-	case m.peers[toParty].inbox[m.self] <- slices.Clone(msg):
-		return nil
-	case <-ctx.Done():
-		return werr.Wrapf(ctx.Err(), "party %d: send to %d", m.self, toParty)
-	case <-time.After(meshTimeout):
-		return werr.Wrapf(errMesh, "party %d: send to %d blocked for %s", m.self, toParty, meshTimeout)
-	}
-}
-
-func (m *indexMesh) Receive(ctx context.Context, fromParty int) ([]byte, error) {
-	select {
-	case msg := <-m.inbox[fromParty]:
-		return msg, nil
-	case <-ctx.Done():
-		return nil, werr.Wrapf(ctx.Err(), "party %d: receive from %d", m.self, fromParty)
-	case <-time.After(meshTimeout):
-		return nil, werr.Wrapf(errMesh, "party %d: receive from %d blocked for %s", m.self, fromParty, meshTimeout)
-	}
-}
-
-func (m *indexMesh) ReceiveAll(ctx context.Context, fromParties []int) ([][]byte, error) {
-	msgs := make([][]byte, len(fromParties))
-
-	for i, party := range fromParties {
-		msg, err := m.Receive(ctx, party)
-		if err != nil {
-			return nil, err
-		}
-
-		msgs[i] = msg
-	}
-
-	return msgs, nil
-}
-
-func (*indexMesh) Close() error { return nil }
-
 // assertQuorumSigns runs one signing session under version and checks that
 // the receiver's one signature verifies under publicKey.
 func assertQuorumSigns(
@@ -1440,10 +1260,9 @@ func newcomer() ids.SignerID {
 	return ids.SignerID(uuid.MustParse("00000000-0000-7000-8000-000000000004"))
 }
 
-// replacementVersion is the demo vault's second version, in layout 2: the
-// newcomer holds the owner's seat, the other two keep theirs, and the rule
-// still requires the owner's seat and one of the other two. The inherited
-// seats are spelled out as the old party names.
+// replacementVersion is the demo vault's second version: the newcomer holds
+// the owner's seat, the other two keep theirs, and the rule still requires
+// the owner's seat and one of the other two.
 func replacementVersion() artifacts.VaultManifest {
 	roster := demoRoster()
 
@@ -1454,9 +1273,9 @@ func replacementVersion() artifacts.VaultManifest {
 		PreviousVaultHash: demoVersion().Hash(),
 		Change:            artifacts.ChangeReplacement,
 		Participants: []artifacts.Participant{
-			participantOf(roster[limits].UUID(), oldPartyName(roster[limits])),
-			participantOf(roster[manager].UUID(), oldPartyName(roster[manager])),
-			participantOf(newcomer().UUID(), oldPartyName(roster[owner])),
+			participantOf(roster[limits].UUID(), seatOf(roster[limits].UUID())),
+			participantOf(roster[manager].UUID(), seatOf(roster[manager].UUID())),
+			participantOf(newcomer().UUID(), seatOf(roster[owner].UUID())),
 		},
 		AccessRule: accessrule.Rule{
 			Required:  []uuid.UUID{newcomer().UUID()},
@@ -1468,64 +1287,14 @@ func replacementVersion() artifacts.VaultManifest {
 	}
 }
 
-// TestALayoutOneVersionKeepsTheNamesItsSharesWereMadeWith is the
-// compatibility promise of naming parties by seat: in a layout-1 vault the
-// seat of a signer is exactly the name its id gave it before, so shares made
-// under the old names keep passing the same-ceremony check and keep signing,
-// and shares made now are framed under the same header bytes.
-//
-// The shares are generated under the old names spelled out literally, with
-// cb-mpc called directly, so the adapter's own naming has no part in making
-// them. The signature is what proves the job's names as well as the header's:
-// cb-mpc binds every share to the party name it was generated under and
-// refuses a job that names the party otherwise.
-func TestALayoutOneVersionKeepsTheNamesItsSharesWereMadeWith(t *testing.T) {
-	t.Parallel()
-
-	roster := demoRoster()
-	version := demoVersion()
-	require.NoError(t, version.Validate())
-
-	for _, id := range roster {
-		seat, ok := version.SeatOf(id.UUID())
-		require.Truef(t, ok, "%s holds no seat in its own layout-1 vault", id)
-		require.Equalf(t, oldPartyName(id), seat, "the layout-1 seat of %s is not its old party name", id)
-	}
-
-	old := sharesUnderOldNames(t, roster, demoRule())
-	publicKey := old[roster[owner]].PublicKey
-
-	assertQuorumSigns(t, old, []ids.SignerID{roster[owner], roster[limits]}, version, publicKey)
-	assertQuorumSigns(t, old, []ids.SignerID{roster[manager], roster[owner]}, version, publicKey)
-
-	// The stored header of a layout-1 vault is pinned by the framing golden,
-	// which is the header followed by a placeholder key blob. A key generated
-	// now through the seat path must be framed under exactly those header
-	// bytes. Only this adapter's own framing is cut here: the four header
-	// lines before the key blob, never the key blob itself.
-	golden := readGolden(t, goldenPath)
-	header, found := bytes.CutSuffix(golden, []byte("KEYBLOB"))
-	require.True(t, found, "the framing golden no longer ends in its placeholder key blob")
-
-	fresh := runDKGUnder(t, roster, version)
-
-	for _, id := range roster {
-		lines := splitFraming(t, fresh[id].Material)[:blobHeaderLines]
-		got := append(bytes.Join(lines, []byte("\n")), '\n')
-
-		require.Truef(t, bytes.Equal(got, header),
-			"%s: a key generated now is framed under a different header than a layout-1 vault stores", id)
-	}
-}
-
-// TestALayoutTwoVersionNamesPartiesBySeat covers the two ways a layout-2
-// version names a party by something other than its signer id.
+// TestALayoutTwoVersionNamesPartiesBySeat covers the two ways a version
+// names a party by its seat rather than its signer id.
 //
 // A newcomer on an inherited seat signs with the share made for that seat,
-// under the seat's old name: the header check compares the seat rule, the
-// tree's leaves are seats, and the job calls the newcomer by the seat, or
-// cb-mpc would refuse the share. A vault created in layout 2 names its parties
-// by "urn:vks:seat:" seats, which share no prefix with a signer id.
+// under the seat's name: the header check compares the seat rule, the tree's
+// leaves are seats, and the job calls the newcomer by the seat, or cb-mpc
+// would refuse the share. A created vault names its parties by
+// "urn:vks:seat:" seats, which need not sort as the signer ids do.
 func TestALayoutTwoVersionNamesPartiesBySeat(t *testing.T) {
 	t.Parallel()
 
@@ -1543,9 +1312,9 @@ func TestALayoutTwoVersionNamesPartiesBySeat(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, seatRule.Equal(first), "the replacement does not keep the first version's seat rule")
 
-		// The owner's share, made under the owner's old name, now held by
-		// the newcomer.
-		old := sharesUnderOldNames(t, roster, demoRule())
+		// The owner's share, made under the owner's seat, now held by the
+		// newcomer.
+		old := runDKG(t, roster, demoRule())
 		publicKey := old[roster[owner]].PublicKey
 		shares := map[ids.SignerID]cbmpc.CreateShareResult{
 			newcomer():      old[roster[owner]],
@@ -1586,8 +1355,8 @@ func TestALayoutTwoVersionNamesPartiesBySeat(t *testing.T) {
 	})
 }
 
-// createdLayoutTwoVersion is a first version created in layout 2, whose seats
-// are in the opposite order to its signer ids, and the roster in seat order.
+// createdLayoutTwoVersion is a created first version whose seats are in the
+// opposite order to its signer ids, and the roster in seat order.
 func createdLayoutTwoVersion() (artifacts.VaultManifest, []ids.SignerID) {
 	first := uuid.MustParse("00000000-0000-7000-8000-000000000011")
 	second := uuid.MustParse("00000000-0000-7000-8000-000000000012")
@@ -1690,7 +1459,7 @@ func TestAnInvalidVersionIsRefusedBeforeNaming(t *testing.T) {
 		version func() artifacts.VaultManifest
 		want    error
 	}{
-		"an unsupported layout": {
+		"an unsupported manifest format": {
 			version: func() artifacts.VaultManifest {
 				version := demoVersion()
 				version.Version = 3
@@ -1699,10 +1468,10 @@ func TestAnInvalidVersionIsRefusedBeforeNaming(t *testing.T) {
 			},
 			want: artifacts.ErrUnsupported,
 		},
-		"a layout-1 version that stores a seat": {
+		"a created version on a seat named by a signer id": {
 			version: func() artifacts.VaultManifest {
 				version := demoVersion()
-				version.Participants[0].Seat = artifacts.NewSeat(uuid.MustParse("00000000-0000-7000-8000-0000000000f1"))
+				version.Participants[0].Seat = ids.PartyName(ids.SignerID(version.Participants[0].SignerID))
 
 				return version
 			},

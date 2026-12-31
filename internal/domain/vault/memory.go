@@ -203,17 +203,15 @@ func (m Memory) LiveAcceptances() []LiveAcceptance {
 // participant from the vault.
 func (m Memory) IsRemoved(id ids.SignerID) bool { return isRemoved(m.Removed, id) }
 
-// NewcomerLineage reads back the lineage that leads a joining node to a
-// stored proposal, root entry first: the first version the vault row holds,
-// with the acceptances stored for it (none for a first version of the first
-// layout, and none yet when they were not stored), then each provisional
-// version on the way to the proposal's previous version. The walk starts at
-// the proposal's previous hash and follows each
-// provisional row's previous hash until it reaches the root, one sequence
-// lower at each step. It answers false when the vault is not joining, the
-// proposal is not stored exactly once as a proposal, or the walk does not
-// reach the root at sequence 0 through provisional rows, each stored exactly
-// once with its entry.
+// NewcomerLineage reads back the lineage that leads a joining node to a stored
+// proposal, root entry first: the first version the vault row holds, with the
+// acceptances stored for it (none yet when they were not stored), then each
+// provisional version on the way to the proposal's previous version. The walk
+// starts at the proposal's previous hash and follows each provisional row's
+// previous hash until it reaches the root, one sequence lower at each step. It
+// answers false when the vault is not joining, the proposal is not stored
+// exactly once as a proposal, or the walk does not reach the root at sequence
+// 0 through provisional rows, each stored exactly once with its entry.
 //
 // The entries are returned as stored, not verified: whoever relies on the
 // lineage verifies it again.

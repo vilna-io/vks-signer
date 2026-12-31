@@ -310,11 +310,9 @@ func (r *VaultRepo) ReplaceJoiningRoot(
 // verified. In any other state (an invitation still open, rejected or
 // expired, a joining row, which takes its entry with its first version) the
 // call stores nothing and is no error, and so is a later entry of the same
-// first version, whatever its bytes. A first version of the first layout
-// carries no acceptances: such an entry is never stored, and the call is a
-// no-op for it without reading the row. Otherwise an entry of another first
-// version than the row's, or of a vault with no row, is a storage failure
-// and writes nothing.
+// first version, whatever its bytes. An entry without acceptances, of
+// another first version than the row's, or of a vault with no row, is a
+// storage failure and writes nothing.
 func (r *VaultRepo) SetRootEntry(
 	ctx context.Context,
 	vaultID ids.VaultID,
@@ -322,10 +320,6 @@ func (r *VaultRepo) SetRootEntry(
 	changedAt time.Time,
 ) error {
 	client := r.TxClient(ctx)
-
-	if entry.Manifest.Version != artifacts.VaultManifestVersion2 {
-		return nil
-	}
 
 	params, err := r.encoder.RootEntry(vaultID, entry, changedAt)
 	if err != nil {

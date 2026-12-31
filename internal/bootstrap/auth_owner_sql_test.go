@@ -37,7 +37,12 @@ func recoveryPHC(password string) string {
 		base64.RawStdEncoding.EncodeToString(key),
 	)
 }
-func TestOwnerSQLBootstrapRecovery(t *testing.T) {
+
+// The owner recovery script replaces the owner's credentials and touches
+// nothing else: identity, pairing, key material, decisions and audit keep
+// their bytes, every session and personal factor of the owner goes, and the
+// recovered owner activates again.
+func TestOwnerSQLRecovery(t *testing.T) {
 	t.Parallel()
 	db := pgtest.Clone(t)
 	pool := db.Pool(t, pgtest.Owner, 3)
@@ -74,11 +79,7 @@ func TestOwnerSQLBootstrapRecovery(t *testing.T) {
 			require.Error(t, err, "%s", out)
 		}
 	}
-	run("bootstrap-owner.sql", phc, false) // Fresh mode must not bootstrap over existing state.
-	_, err = pool.Exec(t.Context(), "UPDATE auth_settings SET initialization_state='legacy_pending'")
-	require.NoError(t, err)
-	run("bootstrap-owner.sql", phc, true)
-	run("bootstrap-owner.sql", phc, false)
+	seedPendingOwner(t, pool, phc)
 	var owner string
 	var version int64
 	require.NoError(
@@ -262,6 +263,27 @@ func TestOwnerCLIProfileInteroperability(t *testing.T) {
 	valid, err = hasher.Verify(t.Context(), ownerCLIGoldenPHC, []byte("another synthetic password"))
 	require.NoError(t, err)
 	require.False(t, valid)
+}
+
+// seedPendingOwner provisions the initial owner as fresh provisioning
+// leaves it: pending activation under a temporary password whose verifier is
+// phc, at credential generation 1, with the initialization marker
+// provisioned.
+func seedPendingOwner(t *testing.T, pool *pgxpool.Pool, phc string) {
+	t.Helper()
+	var owner string
+	require.NoError(t, pool.QueryRow(
+		t.Context(),
+		`INSERT INTO auth_users(user_id,login,role,state,password_phc,temporary_expires_at,credentials_version,created_at,updated_at)
+		 VALUES(gen_random_uuid(),'owner','owner','pending',$1,now()+interval '1 hour',1,now(),now()) RETURNING user_id::text`,
+		phc,
+	).Scan(&owner))
+	_, err := pool.Exec(
+		t.Context(),
+		"UPDATE auth_settings SET initialization_state='provisioned',initial_owner_id=$1,provisioned_at=now() WHERE id=1",
+		owner,
+	)
+	require.NoError(t, err)
 }
 
 func seedPreservedOwnerState(t *testing.T, pool *pgxpool.Pool) {

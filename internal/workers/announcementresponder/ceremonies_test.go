@@ -137,11 +137,12 @@ func TestControlAccountManifestResendsAStoredAttestationWithoutRunningAnything(t
 	// ceremony again".
 }
 
-// A succeeded key generation whose stored answer is a DKG attestation is not
-// resent in the key attestation frame: the Hub would read one artifact as
-// another. The repeat is answered as a stale attempt, so the Hub replaces it,
-// nothing runs and nothing is written, and the worker keeps answering.
-func TestARepeatOfAnAttemptAnEarlierBuildCompletedIsNotAnsweredAsAKeyAttestation(t *testing.T) {
+// A stored key generation answer that is not a key attestation is this
+// signer's own storage fault, not a stale attempt: the repeat is reported as
+// a storage failure, so it stays visible and due, and the Hub is told
+// nothing it could read as a verdict on the attempt. The error is returned,
+// never raised: the session and the process go on.
+func TestARepeatWhoseStoredAnswerIsNotAKeyAttestationIsAStorageFault(t *testing.T) {
 	t.Parallel()
 
 	self := newHarness(t)
@@ -150,39 +151,9 @@ func TestARepeatOfAnAttemptAnEarlierBuildCompletedIsNotAnsweredAsAKeyAttestation
 
 	self.accounts.value = sample.accountRow(account.StateProvisioning)
 
-	succeeded := sample.dkgAttemptRow(t)
-	self.admissions.attempt = succeeded
-
-	for range 2 {
-		frame := self.announce(t, sample.accountManifestControl(succeeded.AttemptID))
-
-		refusal := requireRefusal(t, frame, pairing.ErrorStaleAttempt)
-		require.Equal(t, succeeded.AttemptID, refusal.AttemptID)
-		require.Nil(t, frame.Response, "a stored DKG attestation was answered as a response")
-	}
-
-	// No Begin, RunDKG, Succeed, Fail or evidence expectation is armed: an
-	// unexpected call fails the test by name, which is how the mocks spell
-	// "the repeat ran or recorded something".
-}
-
-// A stored key generation answer that is neither a key attestation nor a DKG
-// attestation is this signer's own storage fault, not a stale attempt: the
-// repeat is reported as a storage failure, so it stays visible and due, and
-// the Hub is told nothing it could read as a verdict on the attempt. The
-// error is returned, never raised: the session and the process go on.
-func TestARepeatWhoseStoredAnswerIsNeitherAttestationIsAStorageFault(t *testing.T) {
-	t.Parallel()
-
-	self := newHarness(t)
-	sample := newFixture(t)
-	withAcceptedVault(self, sample)
-
-	self.accounts.value = sample.accountRow(account.StateProvisioning)
-
-	succeeded := sample.dkgAttemptRow(t)
+	succeeded, _ := sample.keyAttemptRow(t)
 	succeeded.ResponseBytes = artifact.Response{
-		Canonical: []byte("neither attestation"), IdentitySignature: []byte("signature"),
+		Canonical: []byte("no key attestation"), IdentitySignature: []byte("signature"),
 	}.Encode()
 	self.admissions.attempt = succeeded
 

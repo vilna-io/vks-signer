@@ -337,7 +337,7 @@ func standing(value *vault.Vault) view.VaultStandingInput {
 
 	return view.VaultStandingInput{
 		Memory:  vault.Memory{Vault: value, Chain: []vault.Version{zero}},
-		OwnSeat: artifacts.PartyName(value.Manifest.Participants[0].SignerID), ReplacementOpen: false,
+		OwnSeat: artifacts.NewSeat(value.Manifest.Participants[0].SignerID), ReplacementOpen: false,
 	}
 }
 
@@ -579,8 +579,11 @@ func newVersionCast(t *testing.T) versionCast {
 	t.Helper()
 
 	participant := func(seed byte) artifacts.Participant {
+		id := uuid.Must(uuid.NewV7())
+
 		return artifacts.Participant{
-			SignerID:                 uuid.Must(uuid.NewV7()),
+			SignerID:                 id,
+			Seat:                     artifacts.NewSeat(id),
 			IdentityKeyFingerprint:   protocolFingerprint(t, seed),
 			EncryptionKeyFingerprint: protocolFingerprint(t, seed+1),
 		}
@@ -606,7 +609,7 @@ func newVersionCast(t *testing.T) versionCast {
 	cast := versionCast{a: participant(10), b: participant(20), c: participant(30), d: participant(40)}
 
 	cast.first = artifacts.VaultManifest{
-		Version: artifacts.VaultManifestVersion1, VaultID: uuid.Must(uuid.NewV7()),
+		Version: artifacts.VaultManifestVersion2, VaultID: uuid.Must(uuid.NewV7()), Change: artifacts.ChangeCreated,
 		Participants: sorted(cast.a, cast.b, cast.d),
 		AccessRule: accessrule.Rule{
 			Required: []accessrule.SignerID{cast.a.SignerID}, Optional: signerIDs(cast.b, cast.d), Threshold: 1,
@@ -616,9 +619,9 @@ func newVersionCast(t *testing.T) versionCast {
 	require.NoError(t, cast.first.Validate())
 
 	keptA, keptD, newC := cast.a, cast.d, cast.c
-	keptA.Seat = artifacts.PartyName(cast.a.SignerID)
-	keptD.Seat = artifacts.PartyName(cast.d.SignerID)
-	newC.Seat = artifacts.PartyName(cast.b.SignerID)
+	keptA.Seat = artifacts.NewSeat(cast.a.SignerID)
+	keptD.Seat = artifacts.NewSeat(cast.d.SignerID)
+	newC.Seat = artifacts.NewSeat(cast.b.SignerID)
 
 	cast.next = artifacts.VaultManifest{
 		Version: artifacts.VaultManifestVersion2, VaultID: cast.first.VaultID, Sequence: 1,
@@ -683,11 +686,11 @@ func TestInvitationShowsSeatsTheirPreviousHoldersAndTheRemovedParticipants(t *te
 			require.False(t, seat.Required)
 			require.False(t, seat.PreviousHolder.Valid)
 		case cast.a.SignerID:
-			require.Equal(t, artifacts.PartyName(cast.a.SignerID), seat.Seat)
+			require.Equal(t, artifacts.NewSeat(cast.a.SignerID), seat.Seat)
 			require.True(t, seat.Required)
 			require.False(t, seat.PreviousHolder.Valid, "a seat that keeps its holder names no previous holder")
 		case cast.c.SignerID:
-			require.Equal(t, artifacts.PartyName(cast.b.SignerID), seat.Seat, "the seat keeps its name")
+			require.Equal(t, artifacts.NewSeat(cast.b.SignerID), seat.Seat, "the seat keeps its name")
 			require.False(t, seat.Required)
 			previous, ok := seat.PreviousHolder.Get()
 			require.True(t, ok)
@@ -822,7 +825,7 @@ func TestTheFirstVersionInvitationIsTheVaultsOwn(t *testing.T) {
 	require.Len(t, got.Seats, 3)
 
 	for _, seat := range got.Seats {
-		require.Equal(t, artifacts.PartyName(seat.Holder.SignerID), seat.Seat)
+		require.Equal(t, artifacts.NewSeat(seat.Holder.SignerID), seat.Seat)
 		require.False(t, seat.PreviousHolder.Valid)
 	}
 }
@@ -854,7 +857,7 @@ func TestTheVaultShowsWhereItStandsNow(t *testing.T) {
 	}
 
 	got := view.ToVaultView(view.VaultStandingInput{
-		Memory: memory, OwnSeat: artifacts.PartyName(cast.b.SignerID), ReplacementOpen: false,
+		Memory: memory, OwnSeat: artifacts.NewSeat(cast.b.SignerID), ReplacementOpen: false,
 	})
 
 	require.Equal(t, "joined", got.State, "the encoder shows a joined vault as accepted")
@@ -862,7 +865,7 @@ func TestTheVaultShowsWhereItStandsNow(t *testing.T) {
 	require.Len(t, got.Participants, 3, "the first version's participants")
 	require.Equal(t, uint64(1), got.Sequence)
 	require.Equal(t, cast.next.Hash(), got.CurrentVaultHash)
-	require.Equal(t, artifacts.PartyName(cast.b.SignerID), got.OwnSeat)
+	require.Equal(t, artifacts.NewSeat(cast.b.SignerID), got.OwnSeat)
 	require.Equal(t, "replaced", got.Membership)
 	require.True(t, got.VersionConflict)
 	require.False(t, got.ReplacementInProgress)
@@ -898,7 +901,7 @@ func TestTheVaultShowsItsRemovalOffers(t *testing.T) {
 
 	got := view.ToVaultView(view.VaultStandingInput{
 		Memory:  vault.Memory{Vault: row, Chain: []vault.Version{zero}, Versions: []vault.Version{offer, stale}},
-		OwnSeat: artifacts.PartyName(cast.b.SignerID), ReplacementOpen: false,
+		OwnSeat: artifacts.NewSeat(cast.b.SignerID), ReplacementOpen: false,
 	})
 
 	require.Len(t, got.RemovalOffers, 1)
@@ -939,7 +942,7 @@ func TestTheVaultShowsTheRemovalRecordOnItsCurrentVersion(t *testing.T) {
 	shown := func(records ...vault.RemovalRecord) view.RemovalRecordView {
 		got := view.ToVaultView(view.VaultStandingInput{
 			Memory:  vault.Memory{Vault: row, Chain: []vault.Version{zero}, Removals: records},
-			OwnSeat: artifacts.PartyName(cast.a.SignerID), ReplacementOpen: false,
+			OwnSeat: artifacts.NewSeat(cast.a.SignerID), ReplacementOpen: false,
 		})
 
 		record, ok := got.RemovalRecord.Get()
@@ -972,7 +975,7 @@ func TestAReplacedVaultShowsNoRemovalOffer(t *testing.T) {
 
 	got := view.ToVaultView(view.VaultStandingInput{
 		Memory:  vault.Memory{Vault: row, Chain: []vault.Version{zero}, Versions: []vault.Version{offer}},
-		OwnSeat: artifacts.PartyName(cast.b.SignerID), ReplacementOpen: false,
+		OwnSeat: artifacts.NewSeat(cast.b.SignerID), ReplacementOpen: false,
 	})
 
 	require.Empty(t, got.RemovalOffers)

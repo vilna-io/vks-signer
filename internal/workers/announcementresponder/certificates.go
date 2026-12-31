@@ -328,8 +328,7 @@ func (w *Worker) resolveCertificateLocal(
 // from the certificate's own claims about them.
 //
 // The stored attestation is a key attestation, which also gives the seat and
-// the attestation itself, or, for an account whose key generation stored one,
-// a DKG attestation (ownAttestation).
+// the attestation itself (ownAttestation).
 func (w *Worker) localCertificate(
 	ctx context.Context, existing *account.Account, certificate *artifacts.AccountCertificate,
 ) (artifact.Local, error) {
@@ -402,32 +401,26 @@ func (w *Worker) chainOf(ctx context.Context, vaultID ids.VaultID) ([]string, er
 }
 
 // ownAttestation reads the attested half of the local view from this
-// signer's stored key generation answer: a key attestation, or else a DKG
-// attestation. A stored answer that is neither is a storage fault.
+// signer's stored key generation answer, a key attestation. A stored answer
+// that is not one is a storage fault.
 func ownAttestation(response artifact.Response) (artifact.Local, error) {
 	var none artifact.Local
 
-	keyAttestation, keyErr := artifacts.DecodeKeyAttestation(response.Canonical)
-	if keyErr == nil {
-		//nolint:exhaustruct_v5 // the caller sets the stored bindings.
-		return artifact.Local{
-			PublicKey: keyAttestation.PublicKey,
-			Address:   keyAttestation.Address,
-			Seat:      keyAttestation.Seat,
-			KeyAttestation: artifact.Signed{
-				Canonical: response.Canonical, IdentitySignature: response.IdentitySignature,
-			},
-		}, nil
+	keyAttestation, err := artifacts.DecodeKeyAttestation(response.Canonical)
+	if err != nil {
+		return none, werr.Wrapf(errors.Join(errorz.StorageFailure, err),
+			"this signer's own key generation answer is not a key attestation")
 	}
 
-	dkgAttestation, dkgErr := artifacts.DecodeDKGAttestation(response.Canonical)
-	if dkgErr != nil {
-		return none, werr.Wrapf(errors.Join(errorz.StorageFailure, keyErr, dkgErr),
-			"this signer's own key generation answer is neither a key attestation nor a DKG attestation")
-	}
-
-	//nolint:exhaustruct_v5 // the caller sets the stored bindings; a DKG attestation names no seat.
-	return artifact.Local{PublicKey: dkgAttestation.PublicKey, Address: dkgAttestation.Address}, nil
+	//nolint:exhaustruct_v5 // the caller sets the stored bindings.
+	return artifact.Local{
+		PublicKey: keyAttestation.PublicKey,
+		Address:   keyAttestation.Address,
+		Seat:      keyAttestation.Seat,
+		KeyAttestation: artifact.Signed{
+			Canonical: response.Canonical, IdentitySignature: response.IdentitySignature,
+		},
+	}, nil
 }
 
 // verifyCertificate runs the verification the announced round allows, and

@@ -41,7 +41,7 @@ type VaultVersions interface {
 // VersionReader resolves a vault version by its own hash: the first version
 // from the vault row, a later one from the versions this signer stored; and
 // reads this signer's chain of final versions of a vault, which the lineage
-// of a certificate in the second layout is placed against.
+// of a certificate is placed against.
 //
 // It exists to discharge artifact.CheckAccountManifest's wall-clock check
 // before an account manifest is ever admitted, and to supply the certificate
@@ -503,7 +503,7 @@ func settle(
 			return nil, false, nil
 		}
 
-		answered, decodeErr := answerAttempt(class, attempt.ResponseBytes, control)
+		answered, decodeErr := answerAttempt(class, attempt.ResponseBytes)
 
 		return answered, false, decodeErr
 
