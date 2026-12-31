@@ -52,25 +52,21 @@ func StorableEpoch(keyEpoch uint64) bool {
 // the greater of the base's key epoch and the greatest key epoch the node
 // signed an acceptance of the account at, raised by the valid proofs of spent
 // key epochs (RaisedFloor) under the access rule of the version the manifest
-// names. A proof of the node's own acceptance is a proof like any other. The
-// ceiling is EpochWindow above the floor, and never above the greatest
-// storable key epoch: a floor at or past it leaves no key epoch to admit.
+// names; nil proofs raise nothing. A proof of the node's own acceptance is a
+// proof like any other. The ceiling is EpochWindow above the floor, and never
+// above the greatest storable key epoch: a floor at or past it leaves no key
+// epoch to admit.
 //
 //nolint:revive // confusing-results: the two bounds of one window, floor first, and named results are refused.
 func Window(
-	baseKeyEpoch uint64, greatestAccepted *uint64, proofs map[ids.SignerID]uint64, rule accessrule.Rule,
+	baseKeyEpoch uint64, greatestAccepted *uint64, proofs *VerifiedProofs, rule accessrule.Rule,
 ) (uint64, uint64) {
 	floor := baseKeyEpoch
 	if greatestAccepted != nil && *greatestAccepted > floor {
 		floor = *greatestAccepted
 	}
 
-	spent := make([]SpentEpoch, 0, len(proofs))
-	for signer, keyEpoch := range proofs {
-		spent = append(spent, SpentEpoch{Signer: signer, KeyEpoch: keyEpoch})
-	}
-
-	floor = RaisedFloor(floor, spent, func(signers []ids.SignerID) bool {
+	floor = RaisedFloor(floor, proofs.spent(), func(signers []ids.SignerID) bool {
 		return rule.Authorizes(signerUUIDs(signers))
 	})
 

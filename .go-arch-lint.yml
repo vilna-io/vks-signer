@@ -351,7 +351,7 @@ deps:
   infrastructure_hubenrollment:
     mayDependOn: [domain]
   infrastructure_hubclient:
-    # reason: the decoder holds a change manifest and its proofs to the bounds the change rules own
+    # reason: the decoder holds every account manifest and the proofs of a change to the bounds the transfer package declares
     mayDependOn: [domain, domain_transfer]
   infrastructure_hubsupport:
     mayDependOn: [domain]

@@ -2,6 +2,7 @@ package transfer_test
 
 import (
 	"bytes"
+	"encoding/binary"
 	"math"
 	"slices"
 	"testing"
@@ -20,16 +21,18 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 )
 
-// changeCast is the vault of the cases: the account's base stands on v0, held
-// by a, b and c under two of three; v1, the node's current final version,
-// gives c's seat to n; v2 gives that seat to m. The node is a, a holder that
-// stays.
+// changeCast is the vault of the cases: the account's base stands on the
+// base version, held by a, b and c under two of three; the current version,
+// the node's current final one, gives c's seat to n; the later version gives
+// that seat to m. The node is a, a holder that stays.
 type changeCast struct {
 	a, b, c, n, m ids.SignerID
 	seats         map[ids.SignerID]string
 	vaultID       ids.VaultID
 	accountID     ids.AccountID
-	v0, v1, v2    vault.Version
+	base          vault.Version
+	current       vault.Version
+	later         vault.Version
 	now           time.Time
 }
 
@@ -44,9 +47,9 @@ func newChangeCast() changeCast {
 	}
 
 	seatA, seatB, seatC := artifacts.NewSeat(uuid.New()), artifacts.NewSeat(uuid.New()), artifacts.NewSeat(uuid.New())
-	cast.v0 = cast.version(0, map[ids.SignerID]string{cast.a: seatA, cast.b: seatB, cast.c: seatC})
-	cast.v1 = cast.version(1, map[ids.SignerID]string{cast.a: seatA, cast.b: seatB, cast.n: seatC})
-	cast.v2 = cast.version(2, map[ids.SignerID]string{cast.a: seatA, cast.b: seatB, cast.m: seatC})
+	cast.base = cast.version(0, map[ids.SignerID]string{cast.a: seatA, cast.b: seatB, cast.c: seatC})
+	cast.current = cast.version(1, map[ids.SignerID]string{cast.a: seatA, cast.b: seatB, cast.n: seatC})
+	cast.later = cast.version(2, map[ids.SignerID]string{cast.a: seatA, cast.b: seatB, cast.m: seatC})
 
 	return cast
 }
@@ -88,13 +91,13 @@ func ascending(signers ...ids.SignerID) []ids.SignerID {
 }
 
 // validChange is a change the node admits as a holder that stays: key epoch
-// 1 from the base at 0, run by a and b, on the node's current final version
-// v1, with every count and limit to spare.
+// 1 from the base at 0, run by a and b, on the node's current final version,
+// with every count and limit to spare.
 func (c changeCast) validChange() transfer.ChangeInput {
 	manifest := artifacts.AccountManifest{
 		Version:         artifacts.AccountManifestVersion,
 		AccountID:       c.accountID.UUID(),
-		VaultHash:       c.v1.VaultHash,
+		VaultHash:       c.current.VaultHash,
 		AddressFormat:   protocol.AddressFormatEVM,
 		Suite:           protocol.SuiteCBMPCEcdsaMPACv1,
 		KeyEpoch:        1,
@@ -103,17 +106,17 @@ func (c changeCast) validChange() transfer.ChangeInput {
 	}
 
 	baseManifest := manifest
-	baseManifest.VaultHash, baseManifest.KeyEpoch = c.v0.VaultHash, 0
+	baseManifest.VaultHash, baseManifest.KeyEpoch = c.base.VaultHash, 0
 
-	base := &artifacts.AccountCertificate{
+	certificate := &artifacts.AccountCertificate{
 		AccountID:       c.accountID.UUID(),
-		VaultManifest:   c.v0.Manifest,
-		VaultHash:       c.v0.VaultHash,
+		VaultManifest:   c.base.Manifest,
+		VaultHash:       c.base.VaultHash,
 		AccountManifest: baseManifest,
 		KeyEpoch:        0,
 	}
 
-	current, baseVersion := c.v1, c.v0
+	current, baseVersion := c.current, c.base
 
 	return transfer.ChangeInput{
 		Frame: transfer.ChangeFrame{
@@ -135,13 +138,14 @@ func (c changeCast) validChange() transfer.ChangeInput {
 		RunOfAttempt:     nil,
 		Current:          &current,
 		Target:           transfer.VersionStandingCurrent,
-		Base:             base,
+		BaseStanding:     transfer.VersionStandingLeft,
+		Base:             certificate,
 		BaseIsLatest:     true,
 		BaseVersion:      &baseVersion,
 		ActiveShare:      true,
 		Held:             nil,
 		GreatestAccepted: nil,
-		ProofSigners:     nil,
+		Proofs:           nil,
 		Counts:           account.Counts{Runs: 0, SelfTests: 0, Acceptances: 0},
 		Counted:          3,
 		MaxAccounts:      10,
@@ -154,7 +158,8 @@ func atKeyEpoch(input *transfer.ChangeInput, keyEpoch uint64) {
 	input.Frame.Manifest = input.Frame.Decoded.Canonical()
 }
 
-// asNewHolder makes the node n, which holds c's seat in v1 and no seat in the
+// asNewHolder makes the node n, which holds c's seat in the current version
+// and no seat in the
 // base's version, and so no share of the base.
 func (c changeCast) asNewHolder(input *transfer.ChangeInput) {
 	input.Self, input.ActiveShare = c.n, false
@@ -169,8 +174,60 @@ func sameRun(input *transfer.ChangeInput) *transfer.RunRef {
 	}
 }
 
-func proof() pairing.SignedArtifact {
-	return pairing.SignedArtifact{Canonical: []byte("acceptance"), IdentitySignature: []byte("signature")}
+// validProof is a proof of a spent key epoch that checkProof verifies: it
+// names its signer and key epoch.
+func validProof(signer ids.SignerID, keyEpoch uint64) pairing.SignedArtifact {
+	return proofSigned(signer, keyEpoch, "valid")
+}
+
+// forgedProof is a proof that checkProof does not verify.
+func forgedProof(signer ids.SignerID, keyEpoch uint64) pairing.SignedArtifact {
+	return proofSigned(signer, keyEpoch, "forged")
+}
+
+func proofSigned(signer ids.SignerID, keyEpoch uint64, signature string) pairing.SignedArtifact {
+	id := signer.UUID()
+
+	return pairing.SignedArtifact{
+		Canonical:         binary.BigEndian.AppendUint64(id[:], keyEpoch),
+		IdentitySignature: []byte(signature),
+	}
+}
+
+// checkProof is the node's verification of a validProof or forgedProof.
+func checkProof(proof pairing.SignedArtifact) (transfer.SpentEpoch, bool) {
+	signer, err := uuid.FromBytes(proof.Canonical[:16])
+	if err != nil {
+		return transfer.SpentEpoch{Signer: ids.SignerID{}, KeyEpoch: 0}, false
+	}
+
+	spent := transfer.SpentEpoch{Signer: ids.SignerID(signer), KeyEpoch: binary.BigEndian.Uint64(proof.Canonical[16:])}
+
+	return spent, string(proof.IdentitySignature) == "valid"
+}
+
+// unverifiedProofs lists proofs in the frame the node has not verified.
+func unverifiedProofs(input *transfer.ChangeInput, proofs ...pairing.SignedArtifact) {
+	input.Frame.Proofs = proofs
+}
+
+// verifiedProofs lists proofs in the frame and has the node verify them, as
+// it does once a judgement asks.
+func verifiedProofs(input *transfer.ChangeInput, proofs ...pairing.SignedArtifact) {
+	input.Frame.Proofs = proofs
+	input.Proofs = transfer.VerifyProofs(proofs, checkProof)
+}
+
+func refused(reason transfer.Reason) transfer.ChangeDecision {
+	return transfer.ChangeDecision{Outcome: transfer.OutcomeRefused, Role: "", Reason: reason}
+}
+
+func admitted(role transfer.Role) transfer.ChangeDecision {
+	return transfer.ChangeDecision{Outcome: transfer.OutcomeAdmitted, Role: role, Reason: ""}
+}
+
+func outcome(outcome transfer.Outcome) transfer.ChangeDecision {
+	return transfer.ChangeDecision{Outcome: outcome, Role: "", Reason: ""}
 }
 
 // Every rule of a change admission, from the valid change with one field
@@ -180,12 +237,6 @@ func TestJudgeChange(t *testing.T) {
 	t.Parallel()
 
 	cast := newChangeCast()
-	refused := func(reason transfer.Reason) transfer.ChangeDecision {
-		return transfer.ChangeDecision{Role: "", Reason: reason, Repeat: false}
-	}
-	admitted := func(role transfer.Role) transfer.ChangeDecision {
-		return transfer.ChangeDecision{Role: role, Reason: "", Repeat: false}
-	}
 
 	cases := []struct {
 		name   string
@@ -226,6 +277,34 @@ func TestJudgeChange(t *testing.T) {
 				input.Frame.Manifest = bytes.Repeat([]byte{0x5a}, transfer.MaxManifestCanonicalBytes+1)
 			},
 			refused(transfer.ReasonManifestInvalid),
+		},
+		{
+			"a change with a T of five passes the order rule",
+			func(input *transfer.ChangeInput) {
+				input.Frame.Quorum = ascending(cast.a, cast.b, cast.c, cast.n, cast.m)
+			},
+			refused(transfer.ReasonQuorumInvalid),
+		},
+		{
+			"a change with the manifest at the size bound",
+			func(input *transfer.ChangeInput) {
+				input.Frame.Manifest = bytes.Repeat([]byte{0x5a}, transfer.MaxManifestCanonicalBytes)
+			},
+			admitted(transfer.RoleStays),
+		},
+		{
+			"a change whose manifest's window is exactly 30 days",
+			func(input *transfer.ChangeInput) {
+				input.Frame.Decoded.ExpiresAtUnixMs = input.Frame.Decoded.CreatedAtUnixMs + transfer.MaxManifestWindowMs
+			},
+			admitted(transfer.RoleStays),
+		},
+		{
+			"a change whose manifest was created exactly 5 minutes ahead",
+			func(input *transfer.ChangeInput) {
+				input.Frame.Decoded.CreatedAtUnixMs = cast.now.Add(5 * time.Minute).UnixMilli()
+			},
+			admitted(transfer.RoleStays),
 		},
 		{
 			"a change whose manifest did not decode",
@@ -295,7 +374,7 @@ func TestJudgeChange(t *testing.T) {
 		{
 			"a repeat of the node's run",
 			func(input *transfer.ChangeInput) { input.RunOfAttempt = sameRun(input) },
-			transfer.ChangeDecision{Role: "", Reason: "", Repeat: true},
+			outcome(transfer.OutcomeRepeat),
 		},
 		{
 			"a repeat with T not ascending is refused",
@@ -378,9 +457,49 @@ func TestJudgeChange(t *testing.T) {
 		{
 			"a change to a version not later than the base's",
 			func(input *transfer.ChangeInput) {
-				input.Base.VaultHash, input.Base.VaultManifest = cast.v1.VaultHash, cast.v1.Manifest
-				input.BaseVersion = new(cast.v1)
+				input.Base.VaultHash, input.Base.VaultManifest = cast.current.VaultHash, cast.current.Manifest
+				input.BaseVersion = new(cast.current)
 			},
+			refused(transfer.ReasonVersionNotLater),
+		},
+		{
+			"a change whose base's version is the manifest's own",
+			func(input *transfer.ChangeInput) { input.BaseStanding = transfer.VersionStandingCurrent },
+			refused(transfer.ReasonVersionNotLater),
+		},
+		{
+			"a change whose base's version is not final for the node",
+			func(input *transfer.ChangeInput) { input.BaseStanding = transfer.VersionStandingNotYet },
+			refused(transfer.ReasonVersionNotLater),
+		},
+		{
+			"a change whose base's version is off the node's chain",
+			func(input *transfer.ChangeInput) { input.BaseStanding = transfer.VersionStandingOffChain },
+			refused(transfer.ReasonVersionNotLater),
+		},
+		{
+			"a change whose base's version stands nowhere the caller named",
+			func(input *transfer.ChangeInput) { input.BaseStanding = "" },
+			refused(transfer.ReasonVersionNotLater),
+		},
+		{
+			"a change whose base's version is withdrawn",
+			func(input *transfer.ChangeInput) { input.BaseVersion.Status = vault.VersionStatusWithdrawn },
+			refused(transfer.ReasonVersionNotLater),
+		},
+		{
+			"a change whose base's version is pending",
+			func(input *transfer.ChangeInput) { input.BaseVersion.Status = vault.VersionStatusPending },
+			refused(transfer.ReasonVersionNotLater),
+		},
+		{
+			"a change whose base's version is a removal offer",
+			func(input *transfer.ChangeInput) { input.BaseVersion.Status = vault.VersionStatusRemovalOffer },
+			refused(transfer.ReasonVersionNotLater),
+		},
+		{
+			"a change whose base's version is a lineage entry of a proposal",
+			func(input *transfer.ChangeInput) { input.BaseVersion.Status = vault.VersionStatusProvisional },
 			refused(transfer.ReasonVersionNotLater),
 		},
 		{
@@ -429,23 +548,65 @@ func TestJudgeChange(t *testing.T) {
 			admitted(transfer.RoleNew),
 		},
 		{
+			"a change with proofs the node has not verified asks for them",
+			func(input *transfer.ChangeInput) { unverifiedProofs(input, validProof(cast.b, 0)) },
+			outcome(transfer.OutcomeVerifyProofs),
+		},
+		{
+			"a change with verified proofs is admitted",
+			func(input *transfer.ChangeInput) { verifiedProofs(input, validProof(cast.b, 0)) },
+			admitted(transfer.RoleStays),
+		},
+		{
 			"a change with a proof that did not verify",
-			func(input *transfer.ChangeInput) { input.Frame.Proofs = []pairing.SignedArtifact{proof()} },
+			func(input *transfer.ChangeInput) {
+				verifiedProofs(input, validProof(cast.b, 0), forgedProof(cast.n, 0))
+			},
 			refused(transfer.ReasonProofInvalid),
 		},
 		{
 			"a change with two proofs of one signer",
 			func(input *transfer.ChangeInput) {
-				input.Frame.Proofs = []pairing.SignedArtifact{proof(), proof()}
-				input.ProofSigners = map[ids.SignerID]uint64{cast.b: 0}
+				verifiedProofs(input, validProof(cast.b, 0), validProof(cast.b, 1))
 			},
 			refused(transfer.ReasonProofInvalid),
 		},
 		{
-			"a change with valid proofs",
+			"a change with proofs verified over another list",
 			func(input *transfer.ChangeInput) {
-				input.Frame.Proofs = []pairing.SignedArtifact{proof()}
-				input.ProofSigners = map[ids.SignerID]uint64{cast.b: 0}
+				verifiedProofs(input, validProof(cast.b, 0))
+				input.Frame.Proofs = nil
+			},
+			refused(transfer.ReasonProofInvalid),
+		},
+		{
+			"a change with unverified proofs that fails an earlier rule is refused by it",
+			func(input *transfer.ChangeInput) {
+				unverifiedProofs(input, validProof(cast.b, 0))
+				input.Frame.Quorum = ascending(cast.a)
+			},
+			refused(transfer.ReasonQuorumInvalid),
+		},
+		{
+			"a change with unverified proofs at the floor asks before the key epoch is judged",
+			func(input *transfer.ChangeInput) {
+				unverifiedProofs(input, validProof(cast.b, 0))
+				input.GreatestAccepted = new(uint64(1))
+			},
+			outcome(transfer.OutcomeVerifyProofs),
+		},
+		{
+			"a change below the floor its verified proofs raise",
+			func(input *transfer.ChangeInput) {
+				verifiedProofs(input, validProof(cast.a, 5), validProof(cast.b, 5))
+			},
+			refused(transfer.ReasonEpochRefused),
+		},
+		{
+			"a change above the floor its verified proofs raise",
+			func(input *transfer.ChangeInput) {
+				verifiedProofs(input, validProof(cast.a, 5), validProof(cast.b, 5))
+				atKeyEpoch(input, 6)
 			},
 			admitted(transfer.RoleStays),
 		},
@@ -466,12 +627,12 @@ func TestJudgeChange(t *testing.T) {
 		},
 		{
 			"a change with the run limit spent",
-			func(input *transfer.ChangeInput) { input.Counts.Runs = transfer.MaxRunsPerCount },
+			func(input *transfer.ChangeInput) { input.Counts.Runs = account.MaxRunsPerCount },
 			refused(transfer.ReasonRunLimit),
 		},
 		{
 			"a change with one run left",
-			func(input *transfer.ChangeInput) { input.Counts.Runs = transfer.MaxRunsPerCount - 1 },
+			func(input *transfer.ChangeInput) { input.Counts.Runs = account.MaxRunsPerCount - 1 },
 			admitted(transfer.RoleStays),
 		},
 		{
@@ -513,7 +674,7 @@ func TestJudgeChange(t *testing.T) {
 
 			got := transfer.JudgeChange(input)
 			require.Equal(t, tc.want, got)
-			require.Equal(t, tc.want.Reason == "" && !tc.want.Repeat, got.Admitted())
+			require.Equal(t, tc.want.Outcome == transfer.OutcomeAdmitted, got.Admitted())
 		})
 	}
 }
@@ -525,81 +686,81 @@ func TestABaseTwoVersionsBehindIsAdmitted(t *testing.T) {
 
 	cast := newChangeCast()
 	input := cast.validChange()
-	input.Current = new(cast.v2)
-	input.Frame.Decoded.VaultHash = cast.v2.VaultHash
+	input.Current = new(cast.later)
+	input.Frame.Decoded.VaultHash = cast.later.VaultHash
 	input.Frame.Manifest = input.Frame.Decoded.Canonical()
 	input.Frame.Quorum = ascending(cast.a, cast.b)
 
-	require.Equal(t, transfer.ChangeDecision{Role: transfer.RoleStays, Reason: "", Repeat: false},
-		transfer.JudgeChange(input))
+	require.Equal(t, admitted(transfer.RoleStays), transfer.JudgeChange(input))
 }
 
 // The rules run in their order and the first that fails decides: each rule
 // broken, from the last to the first, on top of every later one already
-// broken, is the reason. The expiry rule comes after the attempt id's, so a
-// repeat is recognised before it.
+// broken, is the reason. A stayer and a new holder each reach every rule but
+// the other's own, no_share and over_limit, so both are run. The expiry rule
+// comes after the attempt id's, so a repeat is recognised before it.
 func TestTheFirstFailingRuleDecides(t *testing.T) {
 	t.Parallel()
 
 	cast := newChangeCast()
-	input := cast.validChange()
 
-	breaks := []struct {
-		reason transfer.Reason
-		change func(input *transfer.ChangeInput)
-	}{
-		{
-			transfer.ReasonOverLimit,
-			func(input *transfer.ChangeInput) { cast.asNewHolder(input); input.Counted = input.MaxAccounts },
+	breaks := map[transfer.Reason]func(input *transfer.ChangeInput){
+		transfer.ReasonOverLimit:    func(input *transfer.ChangeInput) { input.Counted = input.MaxAccounts },
+		transfer.ReasonRunLimit:     func(input *transfer.ChangeInput) { input.Counts.Runs = account.MaxRunsPerCount },
+		transfer.ReasonEpochRefused: func(input *transfer.ChangeInput) { input.GreatestAccepted = new(uint64(1)) },
+		transfer.ReasonProofInvalid: func(input *transfer.ChangeInput) {
+			verifiedProofs(input, forgedProof(cast.b, 0))
 		},
-		{transfer.ReasonRunLimit, func(input *transfer.ChangeInput) { input.Counts.Runs = transfer.MaxRunsPerCount }},
-		{transfer.ReasonEpochRefused, func(input *transfer.ChangeInput) { input.GreatestAccepted = new(uint64(1)) }},
-		{transfer.ReasonProofInvalid, func(input *transfer.ChangeInput) {
-			input.Frame.Proofs = []pairing.SignedArtifact{proof()}
-		}},
-		{transfer.ReasonNoShare, func(input *transfer.ChangeInput) { input.Self, input.ActiveShare = cast.a, false }},
-		{transfer.ReasonQuorumInvalid, func(input *transfer.ChangeInput) { input.Frame.Quorum = ascending(cast.a) }},
-		{transfer.ReasonVersionNotLater, func(input *transfer.ChangeInput) { input.BaseVersion.Sequence = 1 }},
-		{transfer.ReasonAccountChanged, func(input *transfer.ChangeInput) {
+		transfer.ReasonNoShare:         func(input *transfer.ChangeInput) { input.ActiveShare = false },
+		transfer.ReasonQuorumInvalid:   func(input *transfer.ChangeInput) { input.Frame.Quorum = ascending(cast.a) },
+		transfer.ReasonVersionNotLater: func(input *transfer.ChangeInput) { input.BaseVersion.Sequence = 1 },
+		transfer.ReasonAccountChanged: func(input *transfer.ChangeInput) {
 			input.Base.AccountManifest.AddressFormat = protocol.AddressFormatTron
-		}},
-		{transfer.ReasonBaseMoved, func(input *transfer.ChangeInput) { input.BaseIsLatest = false }},
-		{transfer.ReasonBaseNotYet, func(input *transfer.ChangeInput) { input.Base = nil }},
-		{transfer.ReasonNoSeat, func(input *transfer.ChangeInput) { input.Self = cast.c }},
-		{
-			transfer.ReasonVersionOffChain,
-			func(input *transfer.ChangeInput) { input.Target = transfer.VersionStandingOffChain },
 		},
-		{transfer.ReasonVersionLeft, func(input *transfer.ChangeInput) { input.Target = transfer.VersionStandingLeft }},
-		{
-			transfer.ReasonVersionNotYet,
-			func(input *transfer.ChangeInput) { input.Target = transfer.VersionStandingNotYet },
+		transfer.ReasonBaseMoved:       func(input *transfer.ChangeInput) { input.BaseIsLatest = false },
+		transfer.ReasonBaseNotYet:      func(input *transfer.ChangeInput) { input.Base = nil },
+		transfer.ReasonNoSeat:          func(input *transfer.ChangeInput) { input.Self = cast.c },
+		transfer.ReasonVersionOffChain: func(input *transfer.ChangeInput) { input.Target = transfer.VersionStandingOffChain },
+		transfer.ReasonVersionLeft:     func(input *transfer.ChangeInput) { input.Target = transfer.VersionStandingLeft },
+		transfer.ReasonVersionNotYet:   func(input *transfer.ChangeInput) { input.Target = transfer.VersionStandingNotYet },
+		transfer.ReasonExpired: func(input *transfer.ChangeInput) {
+			input.Now = time.UnixMilli(input.Frame.DeadlineUnixMs)
 		},
-		{
-			transfer.ReasonExpired,
-			func(input *transfer.ChangeInput) { input.Now = time.UnixMilli(input.Frame.DeadlineUnixMs) },
+		transfer.ReasonAttemptReused: func(input *transfer.ChangeInput) {
+			input.RunOfAttempt = sameRun(input)
+			input.RunOfAttempt.AccountID = ids.AccountID(uuid.New())
 		},
-		{transfer.ReasonAttemptReused, func(input *transfer.ChangeInput) {
-			input.RunOfAttempt = &transfer.RunRef{
-				AccountID: ids.AccountID(uuid.New()), RequestHash: input.RequestHash, Kind: account.AttemptKindChange,
-			}
-		}},
-		{transfer.ReasonSuiteUnsupported, func(input *transfer.ChangeInput) { input.Suites = nil }},
-		{transfer.ReasonManifestInvalid, func(input *transfer.ChangeInput) {
+		transfer.ReasonSuiteUnsupported: func(input *transfer.ChangeInput) { input.Suites = nil },
+		transfer.ReasonManifestInvalid: func(input *transfer.ChangeInput) {
 			input.Frame.Manifest = bytes.Repeat([]byte{0x5a}, transfer.MaxManifestCanonicalBytes+1)
-		}},
-		{transfer.ReasonQuorumNotAscending, func(input *transfer.ChangeInput) { input.Frame.Quorum = nil }},
-		{transfer.ReasonFrameMismatch, func(input *transfer.ChangeInput) { input.Frame.KeyEpoch = 9 }},
+		},
+		transfer.ReasonQuorumNotAscending: func(input *transfer.ChangeInput) { input.Frame.Quorum = nil },
+		transfer.ReasonFrameMismatch:      func(input *transfer.ChangeInput) { input.Frame.KeyEpoch = 9 },
 	}
 
-	order := transfer.ReasonValues()
-	require.Len(t, breaks, len(order), "every reason is broken once")
+	require.Len(t, breaks, len(transfer.ReasonValues()), "every reason is broken")
 
-	for i, broken := range breaks {
-		require.Equal(t, order[len(order)-1-i], broken.reason, "the breaks run from the last rule to the first")
+	chains := map[string]struct {
+		start       func(input *transfer.ChangeInput)
+		unreachable transfer.Reason
+	}{
+		"a stayer":     {start: func(*transfer.ChangeInput) {}, unreachable: transfer.ReasonOverLimit},
+		"a new holder": {start: cast.asNewHolder, unreachable: transfer.ReasonNoShare},
+	}
 
-		broken.change(&input)
-		require.Equal(t, broken.reason, transfer.JudgeChange(input).Reason)
+	for name, chain := range chains {
+		input := cast.validChange()
+		chain.start(&input)
+		require.True(t, transfer.JudgeChange(input).Admitted(), "%s: the chain starts from an admitted change", name)
+
+		for _, reason := range slices.Backward(transfer.ReasonValues()) {
+			if reason == chain.unreachable {
+				continue
+			}
+
+			breaks[reason](&input)
+			require.Equal(t, refused(reason), transfer.JudgeChange(input), "%s: %s", name, reason)
+		}
 	}
 }
 
@@ -610,9 +771,9 @@ func TestARepeatAtTheRunLimitIsARepeat(t *testing.T) {
 
 	input := newChangeCast().validChange()
 	input.RunOfAttempt = sameRun(&input)
-	input.Counts.Runs = transfer.MaxRunsPerCount
+	input.Counts.Runs = account.MaxRunsPerCount
 
-	require.True(t, transfer.JudgeChange(input).Repeat)
+	require.Equal(t, outcome(transfer.OutcomeRepeat), transfer.JudgeChange(input))
 }
 
 // A repeat of the node's run is answered from that run after its window
@@ -625,6 +786,6 @@ func TestARepeatAfterItsWindowIsARepeat(t *testing.T) {
 	input.Now = time.UnixMilli(input.Frame.Decoded.ExpiresAtUnixMs + 1)
 
 	decision := transfer.JudgeChange(input)
-	require.True(t, decision.Repeat)
+	require.Equal(t, outcome(transfer.OutcomeRepeat), decision)
 	require.False(t, decision.Admitted())
 }

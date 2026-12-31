@@ -284,16 +284,32 @@ var transferVerdicts = map[transfer.Reason]pairing.Verdict{
 	transfer.ReasonOverLimit:          pairing.Refused(pairing.RefusalReasonAccountLimit),
 }
 
-// refuseChange answers a change manifest's subject with the verdict the
-// reason it was refused for earns. why is this node's own words for the
-// operator: it is logged, never sent.
-func refuseChange(reason transfer.Reason, why string, about announcement) *pairing.SignerFrame {
-	verdict := transferVerdicts[reason]
+// refuseChange answers a change manifest's subject with the verdict its
+// refusal earns. Only a refusal is answered here: an admitted change is
+// answered by its run, a repeat from the run it repeats, and a decision that
+// asks for the frame's proofs to be verified is judged again once they are,
+// so none of them is a verdict, and asking for one is the caller's defect,
+// returned as such. A reason this table does not name is the same defect.
+// why is this node's own words for the operator: it is logged, never sent.
+func refuseChange(decision transfer.ChangeDecision, why string, about announcement) (*pairing.SignerFrame, error) {
+	switch decision.Outcome {
+	case transfer.OutcomeRefused:
+		verdict, known := transferVerdicts[decision.Reason]
+		if !known {
+			return nil, werr.Wrapf(errorz.BackendFailure, "a change refused for %q, a reason with no verdict",
+				decision.Reason)
+		}
 
-	log.Debug().Str("subject", string(about.subject.Kind)).Str("verdict", verdict.String()).
-		Str("reason", reason.String()).Str("why", why).Msg("refusing the subject of a hub frame")
+		log.Debug().Str("subject", string(about.subject.Kind)).Str("verdict", verdict.String()).
+			Str("reason", decision.Reason.String()).Str("why", why).Msg("refusing the subject of a hub frame")
 
-	return answerFrame(about.subject, verdict)
+		return answerFrame(about.subject, verdict), nil
+	case transfer.OutcomeAdmitted, transfer.OutcomeRepeat, transfer.OutcomeVerifyProofs:
+		return nil, werr.Wrapf(errorz.BackendFailure, "a change judged %s is no refusal to answer", decision.Outcome)
+	default:
+		return nil, werr.Wrapf(errorz.BackendFailure, "a change judged %q, an outcome this build does not name",
+			decision.Outcome)
+	}
 }
 
 // heldState names what this node lacks of the state a key generation, a

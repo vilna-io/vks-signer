@@ -9,7 +9,6 @@ import (
 	"github.com/vilna-io/vks-core/protocol"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
-	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
@@ -19,9 +18,20 @@ import (
 // at most the participants of a version.
 const MaxQuorumSize = accessrule.MaxParticipants
 
-// MaxRunsPerCount is the most change runs of one account the node admits
-// within one window of its run count.
-const MaxRunsPerCount int32 = 32
+// The bounds of a change manifest's window. A run, the share held for it and
+// the account's place under the account limit all live until the manifest's
+// expiry, which the hub chooses, so the node bounds how far ahead the hub can
+// place it. They are the bounds the node holds a later vault version to
+// (artifacts.RevisionMaxWindowMs and artifacts.RevisionMaxFutureSkewMs),
+// applied to an account manifest.
+const (
+	// MaxManifestWindowMs is the longest window a change manifest may
+	// declare, ExpiresAtUnixMs - CreatedAtUnixMs: 30 days.
+	MaxManifestWindowMs int64 = 30 * 24 * 60 * 60 * 1000
+	// MaxManifestFutureSkewMs is how far ahead of the node's clock a change
+	// manifest's CreatedAtUnixMs may lie: 5 minutes.
+	MaxManifestFutureSkewMs int64 = 5 * 60 * 1000
+)
 
 // ChangeFrame is a change manifest as the hub delivered it: the frame's own
 // fields, the manifest's canonical bytes and their decoding, absent when they
@@ -67,6 +77,9 @@ type ChangeInput struct {
 	Current *vault.Version
 	// Target is how the manifest's version stands on the node's chain.
 	Target VersionStanding
+	// BaseStanding is how the version of the base certificate stands on the
+	// node's chain, read the way Target is.
+	BaseStanding VersionStanding
 	// Base is the final certificate the node stores at the frame's base key
 	// epoch, nil when it stores none.
 	Base *artifacts.AccountCertificate
@@ -83,12 +96,11 @@ type ChangeInput struct {
 	// GreatestAccepted is the greatest key epoch the node signed a
 	// certificate acceptance of the account at, nil when it signed none.
 	GreatestAccepted *uint64
-	// ProofSigners are the frame's proofs of a spent key epoch that verified
-	// under the node's record of the manifest's version, by signer: one
-	// entry per signer, so two proofs of one signer leave fewer entries than
-	// proofs. The caller verifies them once the rules before them hold; nil
-	// until then.
-	ProofSigners map[ids.SignerID]uint64
+	// Proofs are the frame's proofs of a spent key epoch as the node verified
+	// them (VerifyProofs), nil while it has not. The node verifies them only
+	// when a judgement without them asked for it (OutcomeVerifyProofs): once
+	// every rule before the proof rule passed.
+	Proofs *VerifiedProofs
 	// Counts are the account's window counts at Now.
 	Counts account.Counts
 	// Counted is how many accounts the node holds under its account limit,
@@ -96,19 +108,18 @@ type ChangeInput struct {
 	Counted, MaxAccounts int64
 }
 
-// ChangeDecision is the judgement of a change manifest. Reason is empty for
-// a change the node admits, with the node's Role in it. Repeat reports a
-// frame that repeats the request of the node's run under its attempt id: it
-// is answered from that run, and nothing else is judged.
+// ChangeDecision is the judgement of a change manifest: its Outcome, the
+// Reason of a refusal and the node's Role in a change it admits. Reason is
+// set only with OutcomeRefused, and Role only with OutcomeAdmitted.
 type ChangeDecision struct {
-	Role   Role
-	Reason Reason
-	Repeat bool
+	Outcome Outcome
+	Role    Role
+	Reason  Reason
 }
 
 // Admitted reports whether the decision admits the change as a new run.
 func (d ChangeDecision) Admitted() bool {
-	return d.Reason == "" && !d.Repeat
+	return d.Outcome == OutcomeAdmitted
 }
 
 // rule is one rule of a change admission: the reason a manifest that fails it
@@ -123,25 +134,42 @@ type rule struct {
 // repeats the request of the node's run under its attempt id is recognised
 // once the rules of the frame alone hold, before any rule of time or state,
 // so a repeat is answered from its run however the node's state moved since.
-// It reads no clock and no storage: everything it judges is in the input.
+// A frame that lists proofs of a spent key epoch the node has not verified
+// yet is judged up to the proof rule and, when every rule before it passed,
+// asks for them to be verified (OutcomeVerifyProofs); a frame that lists
+// none never asks. It reads no clock and no storage: everything it judges is
+// in the input.
 func JudgeChange(input ChangeInput) ChangeDecision {
 	if reason, failed := firstFailing(&input, frameRules()); failed {
-		return ChangeDecision{Role: "", Reason: reason, Repeat: false}
+		return refused(reason)
 	}
 
 	if input.RunOfAttempt != nil {
 		if repeats(&input) {
-			return ChangeDecision{Role: "", Reason: "", Repeat: true}
+			return ChangeDecision{Outcome: OutcomeRepeat, Role: "", Reason: ""}
 		}
 
-		return ChangeDecision{Role: "", Reason: ReasonAttemptReused, Repeat: false}
+		return refused(ReasonAttemptReused)
 	}
 
 	if reason, failed := firstFailing(&input, stateRules()); failed {
-		return ChangeDecision{Role: "", Reason: reason, Repeat: false}
+		return refused(reason)
 	}
 
-	return ChangeDecision{Role: roleOf(&input), Reason: "", Repeat: false}
+	if len(input.Frame.Proofs) > 0 && input.Proofs == nil {
+		return ChangeDecision{Outcome: OutcomeVerifyProofs, Role: "", Reason: ""}
+	}
+
+	if reason, failed := firstFailing(&input, provenRules()); failed {
+		return refused(reason)
+	}
+
+	return ChangeDecision{Outcome: OutcomeAdmitted, Role: roleOf(&input), Reason: ""}
+}
+
+// refused is the decision that refuses a change for reason.
+func refused(reason Reason) ChangeDecision {
+	return ChangeDecision{Outcome: OutcomeRefused, Role: "", Reason: reason}
 }
 
 // firstFailing is the reason of the first rule the input does not hold.
@@ -166,8 +194,8 @@ func frameRules() []rule {
 	}
 }
 
-// stateRules are the rules of time and of the node's records, judged for a
-// frame that is no repeat.
+// stateRules are the rules of time and of the node's records up to the proof
+// rule, judged for a frame that is no repeat.
 func stateRules() []rule {
 	return []rule{
 		{ReasonExpired, live},
@@ -181,6 +209,13 @@ func stateRules() []rule {
 		{ReasonVersionNotLater, versionLater},
 		{ReasonQuorumInvalid, quorumValid},
 		{ReasonNoShare, shareHeld},
+	}
+}
+
+// provenRules are the proof rule and the rules after it, judged once the
+// frame's proofs are verified or it lists none.
+func provenRules() []rule {
+	return []rule{
 		{ReasonProofInvalid, proofsValid},
 		{ReasonEpochRefused, epochAdmitted},
 		{ReasonRunLimit, runsLeft},
@@ -207,8 +242,7 @@ func quorumAscending(input *ChangeInput) bool {
 
 // manifestValid holds for a manifest within its size bound that decoded and
 // validates, at a storable key epoch, with a window of at most
-// artifact.TransferMaxWindowMs, created at most
-// artifact.TransferMaxFutureSkewMs ahead of Now, whose expiry the attempt's
+// MaxManifestWindowMs, created at most MaxManifestFutureSkewMs ahead of Now, whose expiry the attempt's
 // deadline does not pass.
 func manifestValid(input *ChangeInput) bool {
 	manifest := input.Frame.Decoded
@@ -222,8 +256,8 @@ func manifestValid(input *ChangeInput) bool {
 	window := manifest.ExpiresAtUnixMs - manifest.CreatedAtUnixMs
 
 	return input.Frame.DeadlineUnixMs <= manifest.ExpiresAtUnixMs &&
-		window > 0 && window <= artifact.TransferMaxWindowMs &&
-		manifest.CreatedAtUnixMs <= input.Now.UnixMilli()+artifact.TransferMaxFutureSkewMs &&
+		window > 0 && window <= MaxManifestWindowMs &&
+		manifest.CreatedAtUnixMs <= input.Now.UnixMilli()+MaxManifestFutureSkewMs &&
 		StorableEpoch(manifest.KeyEpoch)
 }
 
@@ -303,14 +337,20 @@ func accountKept(input *ChangeInput) bool {
 		manifest.Suite == base.AccountManifest.Suite
 }
 
-// versionLater holds when the node's record of the base's version is the
-// version the base stands in, of the manifest's vault, and lies before the
-// manifest's version on the chain, by any number of versions.
+// versionLater holds when the version of the base certificate is a final
+// version of the node's own chain below the manifest's version, by any number
+// of versions: it stands as a version the node left, the node's record of it
+// is the version the base stands in, final, of the manifest's vault, and at a
+// lower sequence. A version off the chain, one not final yet, and the
+// manifest's own version are refused, whatever their sequence.
 func versionLater(input *ChangeInput) bool {
 	base := input.BaseVersion
+	if base == nil || input.BaseStanding != VersionStandingLeft {
+		return false
+	}
 
-	return base != nil && base.VaultHash == input.Base.VaultHash &&
-		base.VaultID == input.Current.VaultID && base.Sequence < input.Current.Sequence
+	return base.VaultHash == input.Base.VaultHash && base.VaultID == input.Current.VaultID &&
+		base.Sequence < input.Current.Sequence && base.OnChain()
 }
 
 // quorumValid holds when every member of T holds a seat in the base's version
@@ -334,24 +374,29 @@ func shareHeld(input *ChangeInput) bool {
 	return input.ActiveShare || roleOf(input) == RoleNew
 }
 
-// proofsValid holds when every proof the frame lists verified, one per
-// signer.
+// proofsValid holds for a frame that lists no proofs, and for one whose every
+// proof the node verified, one per signer.
 func proofsValid(input *ChangeInput) bool {
-	return len(input.ProofSigners) == len(input.Frame.Proofs)
+	if input.Proofs == nil {
+		return len(input.Frame.Proofs) == 0
+	}
+
+	return input.Proofs.allValid(len(input.Frame.Proofs))
 }
 
 // epochAdmitted holds when the key epoch lies above the floor and at most at
 // the ceiling of Window, under the access rule of the manifest's version.
 func epochAdmitted(input *ChangeInput) bool {
-	floor, ceiling := Window(input.Frame.BaseKeyEpoch, input.GreatestAccepted, input.ProofSigners,
+	floor, ceiling := Window(input.Frame.BaseKeyEpoch, input.GreatestAccepted, input.Proofs,
 		input.Current.Manifest.AccessRule)
 
 	return floor < input.Frame.KeyEpoch && input.Frame.KeyEpoch <= ceiling
 }
 
-// runsLeft holds while the account's run count is below MaxRunsPerCount.
+// runsLeft holds while the account's run count is below
+// account.MaxRunsPerCount.
 func runsLeft(input *ChangeInput) bool {
-	return input.Counts.Runs < MaxRunsPerCount
+	return input.Counts.Runs < account.MaxRunsPerCount
 }
 
 // accountsLeft holds for a node that stays, for a new holder whose row of the

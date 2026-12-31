@@ -511,10 +511,39 @@ func TestEveryChangeReasonHasOneVerdict(t *testing.T) {
 		require.NoError(t, verdict.Validate(), "reason %s", reason)
 		require.Contains(t, contractRow, verdict, "reason %s earns a verdict its row does not list", reason)
 
-		frame := refuseChange(reason, "a test", about)
+		decision := transfer.ChangeDecision{Outcome: transfer.OutcomeRefused, Role: "", Reason: reason}
+		frame, err := refuseChange(decision, "a test", about)
+		require.NoError(t, err, "reason %s", reason)
 		require.NotNil(t, frame, "reason %s", reason)
 		require.Equal(t, subject, frame.Answer.Subject, "reason %s", reason)
 		require.Equal(t, verdict, frame.Answer.Verdict, "reason %s", reason)
 		require.False(t, frame.Answer.FromBytesAlone, "reason %s", reason)
 	}
+}
+
+// Only a refusal of a change is answered from the table: an admission, a
+// repeat, a decision that asks for the proofs to be verified, a refusal of a
+// reason the table does not name and an outcome this build does not name
+// build no answer and are reported as the caller's defect.
+func TestAChangeThatIsNoRefusalBuildsNoAnswer(t *testing.T) {
+	t.Parallel()
+
+	subject, err := pairing.AttemptSubject(ids.AccountID(uuid.New()), ids.AttemptID(uuid.New()))
+	require.NoError(t, err)
+
+	about := announcement{Control: pairing.Control{Class: pairing.ControlAccountManifest}, subject: subject}
+
+	for name, decision := range map[string]transfer.ChangeDecision{
+		"an admission":           {Outcome: transfer.OutcomeAdmitted, Role: transfer.RoleStays, Reason: ""},
+		"a repeat":               {Outcome: transfer.OutcomeRepeat, Role: "", Reason: ""},
+		"an ask for the proofs":  {Outcome: transfer.OutcomeVerifyProofs, Role: "", Reason: ""},
+		"a refusal of no reason": {Outcome: transfer.OutcomeRefused, Role: "", Reason: ""},
+		"an unnamed outcome":     {Outcome: "", Role: "", Reason: transfer.ReasonNoSeat},
+	} {
+		frame, err := refuseChange(decision, "a test", about)
+		require.ErrorIs(t, err, errorz.BackendFailure, name)
+		require.Nil(t, frame, name)
+	}
+
+	require.Len(t, transfer.OutcomeValues(), 4, "an outcome has no case here")
 }

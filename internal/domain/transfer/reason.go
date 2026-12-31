@@ -9,10 +9,9 @@ package transfer
 //     strictly ascending by signer id bytes;
 //   - manifest_invalid: the manifest is longer than
 //     MaxManifestCanonicalBytes, does not validate, names a key epoch the
-//     node cannot store, declares a window longer than
-//     artifact.TransferMaxWindowMs, was created more than
-//     artifact.TransferMaxFutureSkewMs ahead of the node's clock, or the
-//     attempt's deadline lies past the manifest's expiry;
+//     node cannot store, declares a window longer than MaxManifestWindowMs,
+//     was created more than MaxManifestFutureSkewMs ahead of the node's
+//     clock, or the attempt's deadline lies past the manifest's expiry;
 //   - suite_unsupported: the node does not run the manifest's suite;
 //   - attempt_reused: the node holds a run under the attempt id for another
 //     request;
@@ -27,17 +26,17 @@ package transfer
 //     the account;
 //   - account_changed: the manifest changes the base's account id, address
 //     format or suite;
-//   - version_not_later: the manifest's version is not later on the node's
-//     chain than the base's version;
+//   - version_not_later: the base's version is not a final version of the
+//     node's chain below the manifest's version;
 //   - quorum_invalid: a member of T holds no seat in the base's version or in
 //     the manifest's version, or T does not satisfy the base version's rule;
 //   - no_share: the node stays and holds no active share at the base key
 //     epoch;
-//   - proof_invalid: a proof of a spent key epoch did not verify, or two have
-//     one signer;
+//   - proof_invalid: a proof of a spent key epoch did not verify when the
+//     node verified it, or two have one signer;
 //   - epoch_refused: the key epoch is not above the floor, or more than
 //     EpochWindow above it;
-//   - run_limit: the account's run count reached MaxRunsPerCount;
+//   - run_limit: the account's run count reached account.MaxRunsPerCount;
 //   - over_limit: the node is new to the account, holds it in no
 //     provisioning or active row, and its account count reached its limit.
 //

@@ -49,3 +49,26 @@ type Counts struct {
 	SelfTests   int32
 	Acceptances int32
 }
+
+// The budgets of one account's window counts (Counts), each the most the
+// node takes within one window of its count.
+const (
+	// MaxRunsPerCount is the most change runs of one account the node admits.
+	MaxRunsPerCount int32 = 32
+	// MaxSelfTestsPerCount bounds the self-tests of one account the node
+	// adopts: one per minimal quorum of the version that contains the node,
+	// per run, and a version of five participants has at most ten minimal
+	// quorums.
+	MaxSelfTestsPerCount int32 = 10 * MaxRunsPerCount
+	// MaxAcceptancesPerCount is the most acceptances of one account above key
+	// epoch 0 the node signs within one count's life. It bounds the audit
+	// chain, which gains one event per acceptance, and how fast a hub that
+	// colludes with one holder can raise the node's floor: on that holder's word
+	// one acceptance raises it by at most transfer.SpentEpochReach plus
+	// transfer.EpochWindow, so the 16 of one count raise it by at most
+	// 16 × (2^32 + 16). Two counts can meet at one's end, so a short span can
+	// hold twice as many; over time the rate is 16 per AcceptanceCountLifetime,
+	// and the greatest storable key epoch stays out of reach for millions of
+	// years.
+	MaxAcceptancesPerCount int32 = 16
+)

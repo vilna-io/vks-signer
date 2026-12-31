@@ -9,6 +9,7 @@ import (
 	"github.com/vilna-io/vks-core/accessrule"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 )
 
@@ -173,20 +174,20 @@ func TestWindow(t *testing.T) {
 
 	sig := newFloorSigners()
 	accepted := func(keyEpoch uint64) *uint64 { return &keyEpoch }
-	proofs := func(pairs ...transfer.SpentEpoch) map[ids.SignerID]uint64 {
-		byID := make(map[ids.SignerID]uint64, len(pairs))
+	proofs := func(pairs ...transfer.SpentEpoch) *transfer.VerifiedProofs {
+		listed := make([]pairing.SignedArtifact, 0, len(pairs))
 		for _, pair := range pairs {
-			byID[pair.Signer] = pair.KeyEpoch
+			listed = append(listed, validProof(pair.Signer, pair.KeyEpoch))
 		}
 
-		return byID
+		return transfer.VerifyProofs(listed, checkProof)
 	}
 
 	cases := []struct {
 		name             string
 		base             uint64
 		greatestAccepted *uint64
-		proofs           map[ids.SignerID]uint64
+		proofs           *transfer.VerifiedProofs
 		floor, ceiling   uint64
 	}{
 		{"the base alone", 3, nil, nil, 3, 19},
