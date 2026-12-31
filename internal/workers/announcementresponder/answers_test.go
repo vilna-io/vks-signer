@@ -289,10 +289,29 @@ func TestEveryHandlingHasOneAnswer(t *testing.T) {
 		require.True(t, known, "drop reason %s has no reply", drop)
 	}
 
-	frames := []vaultFrame{frameInvitation, frameClientStop, frameRevision}
-	require.Len(t, vaultFrameReasons, len(frames), "a frame kind has no row")
+	// The rows of the contract's table, written out here and not read from
+	// the code: the invitation, and the revision notice and lineage, whose
+	// row a client's stop shares.
+	everyVaultReason := []pairing.Verdict{
+		pairing.NotYet(pairing.NotYetReasonVersionUndecided),
+		pairing.NotYet(pairing.NotYetReasonVaultVersionBehind),
+		pairing.Refused(pairing.RefusalReasonNotParticipant),
+		pairing.Refused(pairing.RefusalReasonCheckFailed),
+		pairing.Refused(pairing.RefusalReasonVersionLeft),
+	}
+	contractRows := map[vaultFrame][]pairing.Verdict{
+		frameInvitation: everyVaultReason,
+		frameClientStop: everyVaultReason,
+		frameRevision:   everyVaultReason,
+	}
 
-	for _, frame := range frames {
+	require.Len(t, vaultFrameReasons, len(contractRows), "a frame kind has no row")
+
+	for frame, row := range contractRows {
+		require.ElementsMatch(t, row, vaultFrameReasons[frame], "frame %d lists other reasons than its row", frame)
+	}
+
+	for frame, row := range contractRows {
 		for _, handled := range allVaultOutcomes() {
 			reply := vaultReplyFor(handled, frame)
 			name := fmt.Sprintf("%s/%s/%s on frame %d", handled.Handling, handled.Reason, handled.Drop, frame)
@@ -300,7 +319,7 @@ func TestEveryHandlingHasOneAnswer(t *testing.T) {
 			switch reply.kind {
 			case replyVerdict:
 				require.NoError(t, reply.verdict.Validate(), name)
-				require.Contains(t, vaultFrameReasons[frame], reply.verdict, name)
+				require.Contains(t, row, reply.verdict, name)
 			case replyDecision:
 				require.NotEqual(t, frameRevision, frame, name)
 			case replyNone:
@@ -333,7 +352,12 @@ func TestAVaultOutcomeEarnsItsVerdict(t *testing.T) {
 		{vault.HandledAs(vault.HandlingAnsweredStored), frameInvitation, vaultDecision},
 		{vault.Handled{Handling: vault.HandlingDeferred, Reason: vault.ReasonSiblingLive}, frameInvitation, undecided},
 		{requested, frameInvitation, vaultBehind},
-		{vault.HandledAs(vault.HandlingLineageHeld), frameRevision, vaultBehind},
+		{vault.HandledAs(vault.HandlingLineageHeld), frameRevision, vaultSilent},
+		{vault.HandledAs(vault.HandlingStoredPending), frameRevision, undecided},
+		{vault.HandledAs(vault.HandlingRemovalOfferStored), frameRevision, undecided},
+		{refused(vault.ReasonSiblingLive), frameClientStop, undecided},
+		{refused(vault.ReasonOwnSeatLost), frameRevision, vaultNotMember},
+		{refused(vault.ReasonForkBelow), frameRevision, vaultLeft},
 		{vault.DroppedFor(vault.DropReasonLineageNotHeld), frameInvitation, vaultBehind},
 		{refused(vault.ReasonOwnSeatLost), frameInvitation, vaultNotMember},
 		{vault.DroppedFor(vault.DropReasonNoVault), frameInvitation, vaultNotMember},
@@ -346,8 +370,9 @@ func TestAVaultOutcomeEarnsItsVerdict(t *testing.T) {
 		{vault.DroppedFor(vault.DropReasonUnproven), frameRevision, vaultCheckFailed},
 		{vault.DroppedFor(vault.DropReasonUnverified), frameRevision, vaultCheckFailed},
 		{vault.DroppedFor(vault.DropReasonHeldLineageBusy), frameRevision, vaultOverload},
-		{vault.DroppedFor(vault.DropReasonNoVault), frameRevision, vaultSilent},
-		{refused(vault.ReasonMembershipReplaced), frameRevision, vaultSilent},
+		{vault.DroppedFor(vault.DropReasonNoVault), frameRevision, vaultNotMember},
+		{refused(vault.ReasonMembershipReplaced), frameRevision, vaultLeft},
+		{refused(vault.ReasonMembershipReplaced), frameClientStop, vaultLeft},
 		{vault.DroppedFor(vault.DropReasonLiveAcceptance), frameRevision, vaultSilent},
 		{vault.HandledAs(vault.HandlingNoticeApplied), frameRevision, vaultSilent},
 		{refused(vault.ReasonNotPending), frameClientStop, vaultSilent},

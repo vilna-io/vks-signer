@@ -676,7 +676,8 @@ func TestAKeyGenerationCommitsItsShareAndAnswersNoTerminalCode(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, material, "signer %d committed no share", index)
 		require.Equal(t, account.MaterialStatePending, material.State)
-		require.NotEmpty(t, material.SealedBytes)
+		sealed := len(material.SealedBytes) // a count: the sealed share is never an assertion's argument
+		require.Positive(t, sealed)
 
 		if publicKey == nil {
 			publicKey = material.PublicKey

@@ -558,6 +558,23 @@ func TestConsider(t *testing.T) {
 	rekeyedSelf := self
 	rekeyedSelf.EncryptionFingerprint = fingerprintOf(signer(holderA), "another encryption key")
 
+	reidentifiedSelf := self
+	reidentifiedSelf.IdentityFingerprint = fingerprintOf(signer(holderA), "another identity key")
+
+	// The node's seat left out of the proposal altogether: the participant on
+	// it, the seat and its place in the access rule all gone.
+	withoutOwnSeat := next(ver0, nil)
+	withoutOwnSeat.Participants = slices.DeleteFunc(slices.Clone(withoutOwnSeat.Participants),
+		func(participant artifacts.Participant) bool { return participant.Seat == seatA })
+	withoutOwnSeat.AccessRule = accessrule.Rule{
+		Required: slices.DeleteFunc(slices.Clone(withoutOwnSeat.AccessRule.Required),
+			func(id uuid.UUID) bool { return id == signer(holderA) }),
+		Optional: slices.DeleteFunc(slices.Clone(withoutOwnSeat.AccessRule.Optional),
+			func(id uuid.UUID) bool { return id == signer(holderA) }),
+		Threshold: 1,
+	}.Canonicalize()
+	require.NoError(t, withoutOwnSeat.Validate())
+
 	conflicted := chainMemory(ver0)
 	conflicted.Conflicts = []vault.Conflict{{
 		OwnVaultHash: hashOf("own"), ConflictingVaultHash: hashOf("conflicting"), RecordedAt: storedAt(),
@@ -676,6 +693,14 @@ func TestConsider(t *testing.T) {
 		}), self), vault.OutcomeRefused, vault.ReasonHolderNotFresh},
 		{"own seat kept under keys that are not the node's", member(base, replaceC, rekeyedSelf),
 			vault.OutcomeRefused, vault.ReasonOwnKeysChanged},
+		{"own seat kept under an identity key that is not the node's", member(base, replaceC, reidentifiedSelf),
+			vault.OutcomeRefused, vault.ReasonOwnKeysChanged},
+		// The core refuses a proposal without one of the current seats before
+		// the node's own seat is looked at, so the seat missing from the
+		// proposal is a changed shape; keepsOwnSeat refuses it own_seat_lost
+		// only behind that rule.
+		{"own seat left out of the proposal", member(base, withoutOwnSeat, self),
+			vault.OutcomeRefused, vault.ReasonShapeChanged},
 		{"conflict recorded", member(conflicted, replaceC, self), vault.OutcomeRefused, vault.ReasonConflictRecorded},
 		{"replaced node", member(replaced, replaceC, self), vault.OutcomeRefused, vault.ReasonMembershipReplaced},
 		{"withdrawn version", member(proposed(base, replaceC, vault.VersionStatusWithdrawn), replaceC, self),

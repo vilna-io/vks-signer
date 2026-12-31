@@ -642,19 +642,44 @@ func permute(prefix []int, each func([]int)) {
 	}
 }
 
-// requireNoDecisionf requires a frame about the vault to be answered at most
-// with a verdict: nobody decided anything, so no decision of the node and no
-// stream error may answer it.
-func requireNoDecisionf(t *testing.T, answer *pairing.SignerFrame, format string, args ...any) {
+// framesAnswer is the answer each frame of a run earns, before and after p1
+// is final for the node -- once the lineage that carries it accepted by all,
+// or the notice that it was, has been delivered: nobody decided anything, so
+// no frame is answered with a decision or a stream error. The lineage and
+// that notice are applied, and earn nothing. An invitation the node stored
+// before p1 was final waits for the managers on every delivery. Once p1 is
+// final, a first invitation to p1 is a version the node holds already
+// without an invitation, which it will not take as one, and a first
+// invitation to its sibling continues a version the node left. The two notices about the sibling prove
+// nothing and fail their checks.
+func framesAnswer(frame int, finalSeen, storedBeforeFinal bool) string {
+	switch {
+	case (frame == frameInvitation || frame == frameSiblingInvitation) && (!finalSeen || storedBeforeFinal):
+		return "not_yet:version_undecided"
+	case frame == frameInvitation:
+		return "refused:check_failed"
+	case frame == frameSiblingInvitation:
+		return "refused:version_left"
+	case frame == frameSiblingMisKinded || frame == frameSiblingFabricated:
+		return "refused:check_failed"
+	default:
+		return "silence"
+	}
+}
+
+// answerOf names what a frame was answered: silence, or its verdict.
+func answerOf(t *testing.T, answer *pairing.SignerFrame) string {
 	t.Helper()
 
 	if answer == nil {
-		return
+		return "silence"
 	}
 
-	require.Equal(t, pairing.SignerFrameAnswer, answer.Kind, append([]any{format}, args...)...)
-	require.NotNil(t, answer.Answer, append([]any{format}, args...)...)
-	require.Nil(t, answer.Answer.Stored, append([]any{format}, args...)...)
+	require.Equal(t, pairing.SignerFrameAnswer, answer.Kind, "a frame was answered with a decision or a stream error")
+	require.NotNil(t, answer.Answer)
+	require.Nil(t, answer.Answer.Stored)
+
+	return answer.Answer.Verdict.String()
 }
 
 // Every order of the frames, each frame delivered twice, leaves the member
@@ -709,6 +734,9 @@ func (l *framesLane) run(t *testing.T, order []int) chainState {
 
 	vlt := l.store.vault(t)
 
+	finalSeen := false
+	storedBeforeFinal := map[int]bool{}
+
 	for _, frame := range order {
 		unbelieved := frame == frameSiblingMisKinded || frame == frameSiblingFabricated
 
@@ -719,7 +747,11 @@ func (l *framesLane) run(t *testing.T, order []int) chainState {
 
 		answer, err := l.worker.Announce(t.Context(), vlt.frames[frame], nil)
 		require.NoError(t, err, "order %v, frame %d", order, frame)
-		requireNoDecisionf(t, answer, "order %v, frame %d", order, frame)
+		require.Equal(t, framesAnswer(frame, finalSeen, storedBeforeFinal[frame]), answerOf(t, answer),
+			"order %v, frame %d", order, frame)
+
+		storedBeforeFinal[frame] = storedBeforeFinal[frame] || !finalSeen
+		finalSeen = finalSeen || frame == frameLineage || frame == frameAccepted
 
 		if unbelieved {
 			require.Equal(t, before, l.store.snapshot(t, vlt.vaultID),

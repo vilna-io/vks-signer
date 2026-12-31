@@ -234,7 +234,10 @@ func TestClosingAnAccountBeingMovedInIsCheckFailed(t *testing.T) {
 	after := live.readMovedIn(t, accountID)
 	require.Equal(t, before.account, after.account, "the refused closure changed the account row")
 	require.Equal(t, before.epochs, after.epochs, "the refused closure changed an epoch row")
-	require.Len(t, after.shares, len(before.shares), "the refused closure changed the number of shares")
+	// Counted as ints: the shares themselves are never an assertion's
+	// argument.
+	held, kept := len(before.shares), len(after.shares)
+	require.Equal(t, held, kept, "the refused closure changed the number of shares")
 
 	for index, share := range after.shares {
 		was := before.shares[index]

@@ -145,6 +145,8 @@ func TestCloseRefusesActiveAccount(t *testing.T) {
 	require.ErrorIs(t, err, errorz.AccountStateInvalid)
 	require.Equal(t, account.StateActive, harness.accounts.stored.State)
 	require.Zero(t, harness.accounts.updates)
+	require.Zero(t, harness.materials.calls, "the refused closure touched the account's shares")
+	require.Zero(t, harness.epochs.calls, "the refused closure touched the account's epochs")
 	require.Len(t, harness.auditor.events, 1)
 	require.Equal(t, audit.EventTypeAccountCloseRefused, harness.auditor.events[0].eventType)
 }

@@ -252,22 +252,41 @@ func TestAConflictingLineageIsCheckFailed(t *testing.T) {
 	}
 }
 
-// A notice about a vault the node holds no row of is answered with nothing:
-// the notice's row of the contract's table lists only vault_version_behind
-// and check_failed, and keeps silence otherwise.
-func TestANoticeOfAnUnknownVaultIsSilent(t *testing.T) {
+// A notice about a vault the node holds no row of is refused not_participant
+// about the version the notice's manifest is.
+func TestANoticeOfAnUnknownVaultIsNotParticipant(t *testing.T) {
 	t.Parallel()
 
 	self := newHarness(t)
 	sample := newFixture(t)
+	later := sample.laterManifest(t, 1)
 	self.versions.handled = vault.DroppedFor(vault.DropReasonNoVault)
 
 	frame := self.announce(t, pairing.Control{Class: pairing.ControlVaultRevisionNotice, Notice: &pairing.VaultNotice{
-		ManifestCanonical: sample.laterManifest(t, 1).Canonical(), Outcome: pairing.NoticeOutcomeAcceptedByAll,
+		ManifestCanonical: later.Canonical(), Outcome: pairing.NoticeOutcomeAcceptedByAll,
 	}})
 
-	require.Nil(t, frame, "a notice of an unknown vault was answered")
+	refusal := requireRefused(t, frame, pairing.RefusalReasonNotParticipant)
+	requireSubject(t, refusal, vaultSubjectOf(t, later))
 	require.Len(t, self.versions.notices, 1)
+}
+
+// A lineage a new participant keeps until the version it leads to arrives is
+// its ordinary first step, and is answered with nothing.
+func TestAHeldLineageIsSilent(t *testing.T) {
+	t.Parallel()
+
+	self := newHarness(t)
+	sample := newFixture(t)
+	self.versions.handled = vault.HandledAs(vault.HandlingLineageHeld)
+
+	lineage := &pairing.VaultLineageFrame{
+		VaultID:  ids.VaultID(sample.vaultID),
+		Versions: []pairing.VaultVersionFrame{{ManifestCanonical: sample.vaultManifest.Canonical(), Acceptances: nil}},
+	}
+
+	require.Nil(t, self.announce(t, pairing.Control{Class: pairing.ControlVaultLineage, Lineage: lineage}),
+		"a kept lineage was answered")
 }
 
 // laterInvitation is the invitation to a later version.

@@ -1148,8 +1148,10 @@ func TestAnAccountNamingAVersionOffTheChainAuthorisesNothing(t *testing.T) {
 		},
 	}
 
+	// A withdrawn version never becomes final, and is refused instead
+	// (TestAKeyGenerationUnderAWithdrawnVersionIsCheckFailed).
 	for _, status := range vault.VersionStatusValues() {
-		if status == vault.VersionStatusFinal {
+		if status == vault.VersionStatusFinal || status == vault.VersionStatusWithdrawn {
 			continue
 		}
 
@@ -1328,6 +1330,30 @@ func TestASelfTestWithoutTheShareYetIsNotYetBehind(t *testing.T) {
 		epoch.State = state
 		self.epochOf(t, epoch)
 
-		requireRefused(t, self.announce(t, sample.activationControl(attemptID(t))), pairing.RefusalReasonNoShare)
+		attempt := attemptID(t)
+		refusal := requireRefused(t, self.announce(t, sample.activationControl(attempt)), pairing.RefusalReasonNoShare)
+		requireSubject(t, refusal, attemptSubjectOf(t, sample.accountID, attempt))
 	}
+}
+
+// A key generation under a later vault version this signer holds as
+// withdrawn -- rejected, revoked or replaced -- is refused check_failed: the
+// version never becomes final. Nothing is admitted.
+func TestAKeyGenerationUnderAWithdrawnVersionIsCheckFailed(t *testing.T) {
+	t.Parallel()
+
+	self := newHarness(t)
+	sample := newFixture(t)
+	withAcceptedVault(self, sample)
+
+	later := sample.laterVersion(t, vault.VersionStatusWithdrawn)
+	self.acceptedVaults.later = map[string]vault.Version{later.VaultHash: later}
+	sample.accountM.VaultHash = later.VaultHash
+	require.NoError(t, sample.accountM.Validate())
+
+	attempt := attemptID(t)
+	refusal := requireRefused(t, self.announce(t, sample.accountManifestControl(attempt)),
+		pairing.RefusalReasonCheckFailed)
+	requireSubject(t, refusal, attemptSubjectOf(t, sample.accountID, attempt))
+	require.Empty(t, self.admissions.started, "a manifest under a withdrawn version reached admission")
 }

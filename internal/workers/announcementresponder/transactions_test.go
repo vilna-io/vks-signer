@@ -808,11 +808,15 @@ func TestASigningAttemptWithoutTheAccountOrTheIntentIsRefused(t *testing.T) {
 	sample := newFixture(t)
 	self.willFindNoTransaction(t)
 
-	requireRefused(t, self.announce(t, sample.signingControl(attemptID(t))), pairing.RefusalReasonNotParticipant)
+	attempt := attemptID(t)
+	refusal := requireRefused(t, self.announce(t, sample.signingControl(attempt)), pairing.RefusalReasonNotParticipant)
+	requireSubject(t, refusal, attemptSubjectOf(t, sample.accountID, attempt))
 
 	self = newHarness(t)
 	withActiveAccount(self, sample)
 	self.willFindNoTransaction(t)
 
-	requireRefused(t, self.announce(t, sample.signingControl(attemptID(t))), pairing.RefusalReasonCheckFailed)
+	attempt = attemptID(t)
+	refusal = requireRefused(t, self.announce(t, sample.signingControl(attempt)), pairing.RefusalReasonCheckFailed)
+	requireSubject(t, refusal, attemptSubjectOf(t, sample.accountID, attempt))
 }

@@ -486,7 +486,9 @@ func vaultVerdict(verdict pairing.Verdict) vaultReply {
 // vaultHandlingReplies is what each outcome of the later-version path earns
 // before the frame kind is applied. Refused and deferred outcomes are refined
 // by their rule (vaultReasonReplies) and dropped ones by their drop reason
-// (vaultDropReplies); they have no row here.
+// (vaultDropReplies); they have no row here. A lineage the node keeps until
+// the version it leads to arrives is a new participant's ordinary first step,
+// and earns nothing.
 //
 //nolint:gochecknoglobals,exhaustive // an immutable table; refused, deferred and dropped are refined below.
 var vaultHandlingReplies = map[vault.Handling]vaultReply{
@@ -494,7 +496,7 @@ var vaultHandlingReplies = map[vault.Handling]vaultReply{
 	vault.HandlingAnsweredStored:     vaultDecision,
 	vault.HandlingNoRoom:             vaultCheckFailed,
 	vault.HandlingLineageRequested:   vaultBehind,
-	vault.HandlingLineageHeld:        vaultBehind,
+	vault.HandlingLineageHeld:        vaultSilent,
 	vault.HandlingLineageApplied:     vaultSilent,
 	vault.HandlingNoticeApplied:      vaultSilent,
 	vault.HandlingExpiryRecorded:     vaultSilent,
@@ -541,13 +543,13 @@ var vaultReasonReplies = map[vault.Reason]vaultReply{
 
 // vaultDropReplies is what a frame the node acted on in no way earns, for
 // each drop reason. A frame about a vault the node holds no row of names a
-// vault it takes no part in; a lineage the node cannot place yet, and an
-// expired version of a vault it is joining whose predecessor it does not
-// hold, wait for versions it does not hold yet; a lineage that meets a live
-// acceptance of the node joining the vault waits for its managers; a lineage
-// another unit holds is taken on its next delivery. A frame whose version is
-// stored already, or stands nowhere the frame could move it, leaves nothing
-// to say. Every other drop is a check the frame failed.
+// vault it takes no part in; an expired version of a vault it is joining
+// whose predecessor it does not hold waits for versions it does not hold
+// yet; a lineage another unit holds is taken on its next delivery. A frame
+// whose version is stored already, or stands nowhere the frame could move
+// it, and a lineage that meets a live acceptance of the node joining the
+// vault -- its managers decided -- leave nothing to say. Every other drop is
+// a check the frame failed.
 //
 //nolint:gochecknoglobals // an immutable table from one closed set to another.
 var vaultDropReplies = map[vault.DropReason]vaultReply{
@@ -555,7 +557,7 @@ var vaultDropReplies = map[vault.DropReason]vaultReply{
 	vault.DropReasonUnverified:      vaultCheckFailed,
 	vault.DropReasonOtherVault:      vaultCheckFailed,
 	vault.DropReasonRootMismatch:    vaultCheckFailed,
-	vault.DropReasonLiveAcceptance:  vaultUndecided,
+	vault.DropReasonLiveAcceptance:  vaultSilent,
 	vault.DropReasonNotJoinable:     vaultCheckFailed,
 	vault.DropReasonHeldLineageBusy: vaultOverload,
 	vault.DropReasonEntryStored:     vaultSilent,
@@ -565,6 +567,18 @@ var vaultDropReplies = map[vault.DropReason]vaultReply{
 	vault.DropReasonUnproven:        vaultCheckFailed,
 	vault.DropReasonUnplaced:        vaultSilent,
 	vault.DropReasonNotOffered:      vaultCheckFailed,
+}
+
+// revisionReasons is what the row of a revision notice and a lineage lists;
+// a client's stop is a notice outcome and has the same row.
+//
+//nolint:gochecknoglobals // an immutable list over closed sets.
+var revisionReasons = []pairing.Verdict{
+	pairing.NotYet(pairing.NotYetReasonVaultVersionBehind),
+	pairing.NotYet(pairing.NotYetReasonVersionUndecided),
+	pairing.Refused(pairing.RefusalReasonNotParticipant),
+	pairing.Refused(pairing.RefusalReasonCheckFailed),
+	pairing.Refused(pairing.RefusalReasonVersionLeft),
 }
 
 // vaultFrameReasons is, for each frame kind, the verdicts its row of the
@@ -580,14 +594,8 @@ var vaultFrameReasons = map[vaultFrame][]pairing.Verdict{
 		pairing.Refused(pairing.RefusalReasonCheckFailed),
 		pairing.Refused(pairing.RefusalReasonVersionLeft),
 	},
-	frameClientStop: {
-		pairing.NotYet(pairing.NotYetReasonVaultVersionBehind),
-		pairing.Refused(pairing.RefusalReasonCheckFailed),
-	},
-	frameRevision: {
-		pairing.NotYet(pairing.NotYetReasonVaultVersionBehind),
-		pairing.Refused(pairing.RefusalReasonCheckFailed),
-	},
+	frameClientStop: revisionReasons,
+	frameRevision:   revisionReasons,
 }
 
 // handledReply is what one outcome of the later-version path earns, before
@@ -615,7 +623,8 @@ func handledReply(handled vault.Handled) vaultReply {
 //
 // An invitation keeps no silence: an outcome that says nothing elsewhere is
 // a version the node will not take as an invitation, a check it failed. A
-// revision frame says only what its row lists, and nothing otherwise; only a
+// revision frame says only what its row lists, and nothing otherwise: a
+// frame the node applied or already holds, and a lineage it keeps. Only a
 // client's stop is answered with the node's decision, and only with one the
 // node stored.
 func vaultReplyFor(handled vault.Handled, frame vaultFrame) vaultReply {
