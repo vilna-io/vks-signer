@@ -87,17 +87,15 @@ func (h *Handler) ConfirmVaultRemoval(
 }
 
 // removalRefusal maps a refused removal record onto the responses the
-// operation declares: vault.not_found, the restore mark, and
-// vault.removal_not_allowed with its reason as the detail -- one of the
-// reasons the contract names, which the service chose from a closed set and
-// nothing the caller sent. A refusal without such a reason, and anything
-// unclassified, travels as a handler error.
+// operation declares: vault.not_found and vault.removal_not_allowed with its
+// reason as the detail -- one of the reasons the contract names, which the
+// service chose from a closed set and nothing the caller sent. A refusal
+// without such a reason, and anything unclassified, travels as a handler
+// error.
 func removalRefusal(err error) (oas.ConfirmVaultRemovalRes, error) {
 	switch {
 	case errors.Is(err, errorz.VaultNotFound):
 		return problem.NotFoundAs(errorz.Resolve(errorz.VaultNotFound)), nil
-	case errors.Is(err, errorz.VaultRestoredFromBackup):
-		return problem.Conflict(errorz.Resolve(errorz.VaultRestoredFromBackup)), nil
 	case errors.Is(err, errorz.VaultRemovalNotAllowed):
 		resolved := errorz.Resolve(err)
 

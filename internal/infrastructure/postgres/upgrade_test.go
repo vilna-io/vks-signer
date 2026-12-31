@@ -115,7 +115,6 @@ func TestThePreviousReleasesVaultsReadThroughTheVersionRepositories(t *testing.T
 				require.Equal(t, value.VaultHash, row.VaultHash)
 				require.Zero(t, row.FinalSequence)
 				require.Equal(t, vault.MembershipMember, row.Membership)
-				require.False(t, row.RestoredFromBackup)
 
 				memory, err := workerVersions.LoadMemory(ctx, value.VaultID)
 				require.NoError(t, err)

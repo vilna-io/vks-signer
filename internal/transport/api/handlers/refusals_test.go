@@ -116,7 +116,6 @@ func TestEveryLaterVersionRefusalIsTypedWithItsCode(t *testing.T) {
 		errorz.InvitationNotPending:          http.StatusConflict,
 		errorz.InvitationWithdrawn:           http.StatusConflict,
 		errorz.InvitationSiblingLive:         http.StatusConflict,
-		errorz.VaultRestoredFromBackup:       http.StatusConflict,
 		errorz.InvitationExpired:             http.StatusUnprocessableEntity,
 		errorz.InvitationMarksMissing:        http.StatusUnprocessableEntity,
 		errorz.InvitationAccountsUnconfirmed: http.StatusUnprocessableEntity,
@@ -151,9 +150,8 @@ func TestEveryRevocationRefusalIsTypedWithItsCodeAndReason(t *testing.T) {
 	t.Parallel()
 
 	for code, status := range map[*errorz.Error]int{
-		errorz.InvitationNotFound:      http.StatusNotFound,
-		errorz.VaultRestoredFromBackup: http.StatusConflict,
-		errorz.InvitationMarksMissing:  http.StatusUnprocessableEntity,
+		errorz.InvitationNotFound:     http.StatusNotFound,
+		errorz.InvitationMarksMissing: http.StatusUnprocessableEntity,
 	} {
 		got := problemOf(t, revocationRefusal, werr.Wrapf(code, "refused"))
 		require.Equal(t, status, got.status, code.Code())
@@ -186,8 +184,7 @@ func TestEveryRemovalRefusalIsTypedWithItsCodeAndReason(t *testing.T) {
 	t.Parallel()
 
 	for code, status := range map[*errorz.Error]int{
-		errorz.VaultNotFound:           http.StatusNotFound,
-		errorz.VaultRestoredFromBackup: http.StatusConflict,
+		errorz.VaultNotFound: http.StatusNotFound,
 	} {
 		got := problemOf(t, removalRefusal, werr.Wrapf(code, "refused"))
 		require.Equal(t, status, got.status, code.Code())

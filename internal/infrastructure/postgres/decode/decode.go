@@ -75,7 +75,7 @@ func (*Decoder) Vault(row sqlc.Vault) (*vault.Vault, error) {
 		DecidedAt: pgconv.UTCNullable(row.DecidedAt), Acceptance: nil,
 		CreatedAt: pgconv.UTC(row.CreatedAt), UpdatedAt: pgconv.UTC(row.UpdatedAt),
 		FinalSequence: uint64(row.FinalSequence), Membership: vault.Membership(row.Membership),
-		RestoredFromBackup: row.RestoredFromBackup, RootEntry: nil,
+		RootEntry: nil,
 	}
 	if row.RootEntryCanonical != nil {
 		result.RootEntry, err = storedEntry(row.RootEntryCanonical, row.VaultHash)
@@ -585,51 +585,4 @@ func (*Decoder) Pins(rows []sqlc.BackupPin) []backup.Pin {
 	}
 
 	return result
-}
-
-// roundKey names one round of one account.
-type roundKey struct {
-	account uuid.UUID
-	round   uuid.UUID
-}
-
-// ConfirmedRounds joins the confirmed rounds of a vault with their key sets
-// and the seats of the copies the node holds of them, and refuses a round
-// whose key set does not have the hash stored with it.
-func (*Decoder) ConfirmedRounds(
-	vaultID ids.VaultID,
-	rounds []sqlc.BackupRoundSelectConfirmedByVaultRow,
-	keys []sqlc.BackupRoundKey,
-	seats []sqlc.BackupCopySelectConfirmedSeatsByVaultRow,
-) ([]backup.ConfirmedRound, error) {
-	keysOf := make(map[roundKey][]sqlc.BackupRoundKey, len(rounds))
-	for _, row := range keys {
-		key := roundKey{account: row.AccountID, round: row.RoundID}
-		keysOf[key] = append(keysOf[key], row)
-	}
-
-	seatsOf := make(map[roundKey][]string, len(rounds))
-	for _, row := range seats {
-		key := roundKey{account: row.AccountID, round: row.RoundID}
-		seatsOf[key] = append(seatsOf[key], row.Seat)
-	}
-
-	result := make([]backup.ConfirmedRound, 0, len(rounds))
-
-	for _, row := range rounds {
-		key := roundKey{account: row.AccountID, round: row.RoundID}
-
-		set, err := keySet(vaultID.UUID(), row.VaultHash, row.KeySetHash, keysOf[key])
-		if err != nil {
-			return nil, err
-		}
-
-		result = append(result, backup.ConfirmedRound{
-			AccountID: ids.AccountID(row.AccountID), RoundID: ids.RoundID(row.RoundID), VaultHash: row.VaultHash,
-			Keys: set.Entries, Seats: seatsOf[key], CertificateHash: row.CertificateHash,
-			CertificateFile: bytes.Clone(row.CertificateFile),
-		})
-	}
-
-	return result, nil
 }

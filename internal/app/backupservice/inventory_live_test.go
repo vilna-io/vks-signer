@@ -144,24 +144,6 @@ func TestANodeWithOnlyAPendingVersionGetsNoInventory(t *testing.T) {
 	}
 }
 
-// A vault marked restored from a backup is still listed, and the list
-// names what the node holds now, no more and no less.
-func TestARestoredVaultIsListedTruthfully(t *testing.T) {
-	t.Parallel()
-
-	live := newNode(t)
-	vaultID := ids.VaultID(live.joined(t).Manifest.VaultID)
-	accountID := newAccountID()
-	want := live.holdCopies(t, vaultID, accountID, newSeat(), newSeat())
-	live.markRestored(t, vaultID)
-
-	list, reason, err := live.rounds(t, time.Now).Inventory(t.Context(), vaultID, accountID)
-	require.NoError(t, err)
-	require.Empty(t, reason)
-	require.NotNil(t, list, "the restored mark stopped the list")
-	require.ElementsMatch(t, want, list.Backups)
-}
-
 // One list carries at most pairing.MaxInventoryEntries copies. A node that
 // holds one more sends no list rather than one cut short; a node that holds
 // exactly that many sends them all.

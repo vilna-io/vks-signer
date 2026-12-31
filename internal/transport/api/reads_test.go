@@ -679,7 +679,7 @@ func TestTheListCountsTheAccountsAtRiskAndOneInvitationNamesThem(t *testing.T) {
 			InvitationID: uuid.Must(uuid.NewV7()), Kind: "replacement",
 			VaultID: uuid.MustParse("01993c3c-0000-7000-8000-0000000000e9"), Sequence: 1,
 			VaultHash: "sha256:" + strings.Repeat(string("0123456789abcdef"[seed%16]), 64),
-			State:     "pending", AccountsLosingSigning: atRisk, AccountsLosingRestorability: []uuid.UUID{},
+			State:     "pending", AccountsLosingSigning: atRisk,
 			AccountsAtRiskHash: "sha256:" + strings.Repeat("7a", 32),
 		}
 	}

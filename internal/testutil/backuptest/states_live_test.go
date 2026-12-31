@@ -52,7 +52,6 @@ func theFirstVersionBuildersStoreTheStatesTheyName(t *testing.T, firstVersion fi
 		require.Equal(t, builder.state, row.State)
 		require.Equal(t, version.Hash(), row.VaultHash)
 		require.Equal(t, vault.MembershipMember, row.Membership)
-		require.False(t, row.RestoredFromBackup)
 
 		if builder.decision == "" {
 			require.Nil(t, row.Acceptance, builder.state)

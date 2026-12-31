@@ -552,7 +552,7 @@ func TestDeleteEmptyRoundsKeepsTheStartedAndTheNewestConfirmed(t *testing.T) {
 }
 
 // A key entry rewritten after its round was stored changes the set the
-// round names: the round no longer loads, for the worker nor the API.
+// round names: the round no longer loads.
 func TestARoundWhoseKeySetWasAlteredDoesNotLoad(t *testing.T) {
 	t.Parallel()
 
@@ -572,13 +572,6 @@ func TestARoundWhoseKeySetWasAlteredDoesNotLoad(t *testing.T) {
 		_, _, roundErr := store.backups.Round(ctx, fixture.account, roundAt(2))
 
 		return roundErr
-	})
-	require.ErrorIs(t, err, errorz.StorageFailure)
-
-	err = store.apiUnit.DoConsistentRead(t.Context(), func(ctx context.Context) error {
-		_, roundsErr := store.apiBackups.ConfirmedRounds(ctx, fixture.vault.VaultID)
-
-		return roundsErr
 	})
 	require.ErrorIs(t, err, errorz.StorageFailure)
 }
@@ -641,10 +634,9 @@ func TestBackupRowsKeepTheirBounds(t *testing.T) {
 		fixture.account.UUID()))
 }
 
-// The API reads the restorability facts: the held issues of a vault, its
-// own included, and its confirmed rounds with their key sets, held seats,
-// certificate hashes and certificate files. It cannot read a copy.
-func TestTheAPIRoleReadsRestorabilityFacts(t *testing.T) {
+// The API reads the held issues of a vault, its own included. It cannot read
+// a copy.
+func TestTheAPIRoleReadsHeldIssuesAndNoCopy(t *testing.T) {
 	t.Parallel()
 
 	store := newBackupStore(t, newTestDatabaseOnShared(t))
@@ -660,56 +652,19 @@ func TestTheAPIRoleReadsRestorabilityFacts(t *testing.T) {
 	store.putSeen(t, seen)
 
 	held := store.backupAccount(t, accepted)
-	notHeld := store.backupAccount(t, accepted)
-	hash := hashOf("version one")
+	held.attested(t, roundAt(2), hashOf("version one"), "a-seat")
 
-	held.attested(t, roundAt(2), hash, "a-seat", "Z-seat")
-	held.confirm(t, roundAt(2))
-	held.attested(t, roundAt(3), hash, "a-seat")
-
-	withFile := notHeld.started(roundAt(4), hash)
-	withFile.CertificateFile = []byte("certificate file")
-	notHeld.do(t, func(ctx context.Context) error { return store.backups.InsertRound(ctx, withFile) })
-	notHeld.attest(t, roundAt(4), "b-seat")
-	notHeld.confirm(t, roundAt(4))
-
-	var (
-		issues    backup.HeldIssues
-		confirmed []backup.ConfirmedRound
-	)
+	var issues backup.HeldIssues
 
 	require.NoError(t, store.apiUnit.DoConsistentRead(t.Context(), func(ctx context.Context) error {
 		var err error
 
 		issues, err = store.apiKeys.HeldIssues(ctx, accepted.VaultID, self)
-		if err != nil {
-			return err
-		}
-
-		confirmed, err = store.apiBackups.ConfirmedRounds(ctx, accepted.VaultID)
 
 		return err
 	}))
 
 	require.Equal(t, backup.HeldIssues{self: {1, 2}, peer: {2, 3}}, issues)
-
-	want := []backup.ConfirmedRound{
-		{
-			AccountID: held.account, RoundID: roundAt(2), VaultHash: hash, Keys: held.keySet(hash).Entries,
-			Seats: []string{"Z-seat", "a-seat"}, CertificateHash: hashOf("certificate " + held.account.String()),
-			CertificateFile: nil,
-		},
-		{
-			AccountID: notHeld.account, RoundID: roundAt(4), VaultHash: hash, Keys: notHeld.keySet(hash).Entries,
-			Seats: []string{"b-seat"}, CertificateHash: hashOf("certificate " + notHeld.account.String()),
-			CertificateFile: []byte("certificate file"),
-		},
-	}
-	if want[0].AccountID.Compare(want[1].AccountID) > 0 {
-		want[0], want[1] = want[1], want[0]
-	}
-
-	require.Equal(t, want, confirmed)
 
 	_, err := store.apiBackups.Copies(t.Context(), held.account, roundAt(2))
 	postgresError, ok := errorsAsPg(err)

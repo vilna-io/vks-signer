@@ -86,7 +86,6 @@ type Service struct {
 	repo         Repository
 	invitations  InvitationStore
 	accounts     VaultAccounts
-	backups      BackupFacts
 	respMapper   RespMapper
 	now          func() time.Time
 }
@@ -103,7 +102,6 @@ type Params struct {
 	Repo         Repository
 	Invitations  InvitationStore
 	Accounts     VaultAccounts
-	BackupFacts  BackupFacts
 	RespMapper   RespMapper
 	Now          func() time.Time
 }
@@ -111,8 +109,8 @@ type Params struct {
 // New composes management access. The authorizer and the human-attributing
 // auditor are required: a decision with no one to ask or no one to name is
 // refused at composition rather than at the first request. So are the
-// invitation store, the accounts and the backup facts: a vault or an
-// invitation read without them would have nothing to show where it stands
+// invitation store and the accounts: a vault or an invitation read without
+// them would have nothing to show where it stands
 // or what it puts at risk.
 func New(params Params) (*Service, error) {
 	if params.Authorizer == nil {
@@ -124,9 +122,6 @@ func New(params Params) (*Service, error) {
 	if params.Invitations == nil || params.Accounts == nil {
 		return nil, werr.Wrapf(errorz.BackendFailure, "the invitation store and the accounts are required")
 	}
-	if params.BackupFacts == nil {
-		return nil, werr.Wrapf(errorz.BackendFailure, "the backup facts are required")
-	}
 
 	return &Service{
 		authorizer:   params.Authorizer,
@@ -137,7 +132,6 @@ func New(params Params) (*Service, error) {
 		repo:         params.Repo,
 		invitations:  params.Invitations,
 		accounts:     params.Accounts,
-		backups:      params.BackupFacts,
 		respMapper:   params.RespMapper,
 		now:          params.Now,
 	}, nil

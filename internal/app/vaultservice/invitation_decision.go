@@ -38,10 +38,9 @@ func (s *Service) AcceptInvitation(
 
 // RejectInvitation commits the managers' rejection of one invitation and
 // answers with the invitation as their list now shows it. Owners only. A
-// later version is rejected only in a vault not marked as restored from a
-// backup, while its invitation waits for a decision, the node holds no
-// acceptance of its own of the version, the version can still become final
-// for the node and its deadline has not come.
+// later version is rejected only while its invitation waits for a decision,
+// the node holds no acceptance of its own of the version, the version can
+// still become final for the node and its deadline has not come.
 func (s *Service) RejectInvitation(
 	ctx context.Context, principal auth.Principal, invitationID ids.InvitationID,
 ) (InvitationResp, error) {
@@ -189,7 +188,7 @@ func (s *Service) decideLater(
 	}
 
 	if first.settled {
-		return s.decidedLater(ctx, request.invitationID, request.self.SignerID)
+		return s.decidedLater(ctx, request.invitationID)
 	}
 
 	proposed := proposedDecision{
@@ -210,7 +209,7 @@ func (s *Service) decideLater(
 	}
 
 	if request.decision != vault.DecisionAccepted {
-		return s.answerCommitted(ctx, request.invitationID, request.self.SignerID, "the rejection")
+		return s.answerCommitted(ctx, request.invitationID, "the rejection")
 	}
 
 	return resp, nil
@@ -222,9 +221,9 @@ func (s *Service) decideLater(
 // answers a repeat of the decision whose read fails: backend.failure joined
 // to the cause, so the first answer and every retry carry one class.
 func (s *Service) answerCommitted(
-	ctx context.Context, invitationID ids.InvitationID, self ids.SignerID, decision string,
+	ctx context.Context, invitationID ids.InvitationID, decision string,
 ) (InvitationResp, error) {
-	resp, err := s.readInvitation(ctx, invitationID, null.From(vault.InvitationKindReplacement), null.From(self))
+	resp, err := s.readInvitation(ctx, invitationID, null.From(vault.InvitationKindReplacement))
 	if err != nil {
 		return InvitationResp{}, werr.Wrapf(errors.Join(errorz.BackendFailure, err),
 			"%s is recorded; reading the invitation to answer with", decision)
@@ -268,7 +267,7 @@ func (s *Service) judgeUnlocked(
 			return werr.Wrapf(err, "reading the vault of the invitation")
 		}
 
-		judged, err = judgeLater(ctx, memory, request, now, newInvitationReader(s, null.From(request.self.SignerID)))
+		judged, err = judgeLater(ctx, memory, request, now, newInvitationReader(s))
 
 		return err
 	})
@@ -331,7 +330,7 @@ func (s *Service) commitLaterIn(
 	}
 
 	now := decisionInstant(s.now())
-	reader := newInvitationReader(s, null.From(request.self.SignerID))
+	reader := newInvitationReader(s)
 
 	judged, err := judgeLater(ctx, memory, request, now, reader)
 	if err != nil {
@@ -413,10 +412,8 @@ func (s *Service) storeLater(
 
 // decidedLater answers a decision committed before this call with the
 // invitation as it stands. Nothing was written by this call.
-func (s *Service) decidedLater(
-	ctx context.Context, invitationID ids.InvitationID, self ids.SignerID,
-) (InvitationResp, error) {
-	resp, err := s.readInvitation(ctx, invitationID, null.From(vault.InvitationKindReplacement), null.From(self))
+func (s *Service) decidedLater(ctx context.Context, invitationID ids.InvitationID) (InvitationResp, error) {
+	resp, err := s.readInvitation(ctx, invitationID, null.From(vault.InvitationKindReplacement))
 	if err != nil {
 		return InvitationResp{}, werr.Wrapf(errors.Join(errorz.BackendFailure, err), "reading the decided invitation")
 	}
@@ -432,9 +429,6 @@ func (s *Service) decidedLater(
 //   - the invitation is stored for this vault (invitation.not_found);
 //   - the node did not give up its seat in the vault: nothing more is
 //     recorded there (invitation.withdrawn);
-//   - the vault is not marked as restored from a backup: such a node may
-//     have signed decisions it no longer remembers, so it decides nothing
-//     there (vault.restored_from_backup);
 //   - a decision of the managers is stored: the same one is answered as it
 //     stands (settled), another one, or the node's own rejection, is
 //     invitation.not_pending; so is a rejection of a version the node holds
@@ -524,16 +518,10 @@ func judgeLaterState(memory vault.Memory, request laterRequest, now time.Time) (
 }
 
 // judgeVaultDecides refuses every decision in a vault this node gave up its
-// seat in, where nothing more is recorded, and in a vault marked as
-// restored from a backup, where the node may have signed decisions it no
-// longer remembers.
+// seat in, where nothing more is recorded.
 func judgeVaultDecides(memory vault.Memory) error {
 	if leftVault(memory) {
 		return werr.Wrapf(errorz.InvitationWithdrawn, "this signer gave up its seat in the vault")
-	}
-
-	if memory.Vault.RestoredFromBackup {
-		return werr.Wrapf(errorz.VaultRestoredFromBackup, "this signer was restored from a backup")
 	}
 
 	return nil
@@ -657,8 +645,6 @@ func judgeConsidered(memory vault.Memory, version vault.Version, self vault.Self
 			"another acceptance of this signer is live on the same previous version")
 	case verdict.Outcome == vault.OutcomeExpiredOnly:
 		return werr.Wrapf(errorz.InvitationExpired, "the version's deadline has passed")
-	case verdict.Reason == vault.ReasonRestoredFromBackup:
-		return werr.Wrapf(errorz.VaultRestoredFromBackup, "this signer was restored from a backup")
 	default:
 		return werr.Wrapf(errorz.InvitationWithdrawn, "the version can no longer become final for this signer")
 	}

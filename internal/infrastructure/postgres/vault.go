@@ -174,22 +174,6 @@ func (r *VaultRepo) ExpireSweep(ctx context.Context, now time.Time, limit int32)
 	return affected, nil
 }
 
-// RestoredVaults lists the vaults marked as restored from a backup, but those
-// the node gave up its seat in.
-func (r *VaultRepo) RestoredVaults(ctx context.Context) ([]ids.VaultID, error) {
-	rows, err := r.sql.VaultSelectRestored(ctx, r.Client(ctx))
-	if err != nil {
-		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "listing restored vaults")
-	}
-
-	vaultIDs := make([]ids.VaultID, 0, len(rows))
-	for _, row := range rows {
-		vaultIDs = append(vaultIDs, ids.VaultID(row))
-	}
-
-	return vaultIDs, nil
-}
-
 // AdvanceFinal moves the node's chain of a vault one version deeper, onto the
 // final version stored at sequence. Zero rows: the vault is not on the node's
 // chain, its chain does not end one version short of sequence, or no final
@@ -383,26 +367,6 @@ func (r *VaultRepo) SetMembership(
 	})
 	if err != nil {
 		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "recording vault membership")
-	}
-
-	return affected, nil
-}
-
-// SetRestoredFromBackup marks or clears a vault as restored from a backup.
-// Zero rows when nothing changes.
-func (r *VaultRepo) SetRestoredFromBackup(
-	ctx context.Context,
-	vaultID ids.VaultID,
-	marked bool,
-	changedAt time.Time,
-) (int64, error) {
-	client := r.TxClient(ctx)
-
-	affected, err := r.sql.VaultSetRestoredFromBackup(ctx, client, sqlc.VaultSetRestoredFromBackupParams{
-		RestoredFromBackup: marked, UpdatedAt: pgconv.Timestamptz(changedAt), VaultID: vaultID.UUID(),
-	})
-	if err != nil {
-		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "recording vault restore mark")
 	}
 
 	return affected, nil

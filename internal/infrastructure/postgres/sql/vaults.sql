@@ -111,15 +111,6 @@ WHERE vault_id IN (
     FOR UPDATE SKIP LOCKED
 );
 
--- The vaults marked as restored whose lineage the node asks for. A vault the
--- node gave up its seat in is left out: the node has nothing to learn there.
--- name: VaultSelectRestored :many
-SELECT vault_id
-FROM vaults
-WHERE restored_from_backup
-  AND membership <> 'replaced'
-ORDER BY vault_id;
-
 -- The node's chain grows one version at a time, and only onto a final
 -- version the node stored at that depth.
 -- name: VaultAdvanceFinal :execrows
@@ -335,13 +326,6 @@ SET membership = sqlc.arg('membership'),
 WHERE vault_id = sqlc.arg('vault_id')
   AND membership <> sqlc.arg('membership')
   AND membership <> 'replaced';
-
--- name: VaultSetRestoredFromBackup :execrows
-UPDATE vaults
-SET restored_from_backup = sqlc.arg('restored_from_backup'),
-    updated_at = sqlc.arg('updated_at')
-WHERE vault_id = sqlc.arg('vault_id')
-  AND restored_from_backup <> sqlc.arg('restored_from_backup');
 
 -- The node-wide bounds (undecided joining vaults, the node's own rejections
 -- in joining vaults, held lineages) count rows across vaults, so the vault

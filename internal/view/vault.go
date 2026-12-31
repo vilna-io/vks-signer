@@ -40,7 +40,6 @@ type VaultView struct {
 	Membership            string
 	ReplacementInProgress bool
 	VersionConflict       bool
-	RestoredFromBackup    bool
 	RemovalRecord         null.Null[RemovalRecordView]
 	RemovalOffers         []RemovalOfferView
 }
@@ -121,7 +120,6 @@ func ToVaultView(standing VaultStandingInput) VaultView {
 		Membership:            string(value.Membership),
 		ReplacementInProgress: standing.ReplacementOpen,
 		VersionConflict:       len(standing.Memory.Conflicts) > 0,
-		RestoredFromBackup:    value.RestoredFromBackup,
 		RemovalRecord:         null.Null[RemovalRecordView]{},
 		RemovalOffers:         []RemovalOfferView{},
 	}

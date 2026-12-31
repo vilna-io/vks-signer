@@ -273,9 +273,6 @@ func versionUnitBound(
 		{"VaultRepo.SetMembership", func(ctx context.Context) {
 			_, _ = vaults.SetMembership(ctx, vaultID, vault.MembershipReplaced, now)
 		}},
-		{"VaultRepo.SetRestoredFromBackup", func(ctx context.Context) {
-			_, _ = vaults.SetRestoredFromBackup(ctx, vaultID, true, now)
-		}},
 	}
 }
 
@@ -315,7 +312,6 @@ func backupUnitBound(handle postgres.Handle, vaultID ids.VaultID, now time.Time)
 		{"BackupRepo.DeleteEmptyRounds", func(ctx context.Context) {
 			_, _ = backups.DeleteEmptyRounds(ctx, accountID, roundID)
 		}},
-		{"BackupRepo.ConfirmedRounds", func(ctx context.Context) { _, _ = backups.ConfirmedRounds(ctx, vaultID) }},
 	}
 }
 

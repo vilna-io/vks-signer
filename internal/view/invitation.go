@@ -24,32 +24,30 @@ const warningKeepsRemovedParticipant = "keeps_removed_participant"
 // computed from them. PreviousVaultHash is empty for a first version; an
 // empty Decision means none was recorded.
 //
-// AccountsLosingSigning and AccountsLosingRestorability are the two parts of
-// one at-risk list, each ascending, an account in one part only, and
+// AccountsLosingSigning is the at-risk list, ascending, and
 // AccountsAtRiskHash is that list's hash (vault.AtRiskHash): what the
 // managers confirm when they accept the version.
 type InvitationView struct {
-	InvitationID                uuid.UUID
-	Kind                        string
-	VaultID                     uuid.UUID
-	Sequence                    uint64
-	VaultHash                   string
-	PreviousVaultHash           string
-	State                       string
-	Seats                       []InvitationSeatView
-	RemovedParticipants         []uuid.UUID
-	Warnings                    []InvitationWarningView
-	AccountsLosingSigning       []uuid.UUID
-	AccountsLosingRestorability []uuid.UUID
-	AccountsAtRiskHash          string
-	AccessRule                  VaultAccessRuleView
-	ReceivedAt                  time.Time
-	ExpiresAt                   time.Time
-	Decision                    string
-	DecidedAt                   null.Null[time.Time]
-	RevokedAt                   null.Null[time.Time]
-	ExpiryNotice                null.Null[ExpiryNoticeView]
-	RevocableFrom               null.Null[time.Time]
+	InvitationID          uuid.UUID
+	Kind                  string
+	VaultID               uuid.UUID
+	Sequence              uint64
+	VaultHash             string
+	PreviousVaultHash     string
+	State                 string
+	Seats                 []InvitationSeatView
+	RemovedParticipants   []uuid.UUID
+	Warnings              []InvitationWarningView
+	AccountsLosingSigning []uuid.UUID
+	AccountsAtRiskHash    string
+	AccessRule            VaultAccessRuleView
+	ReceivedAt            time.Time
+	ExpiresAt             time.Time
+	Decision              string
+	DecidedAt             null.Null[time.Time]
+	RevokedAt             null.Null[time.Time]
+	ExpiryNotice          null.Null[ExpiryNoticeView]
+	RevocableFrom         null.Null[time.Time]
 }
 
 // InvitationSeatView is one seat of a version with its holder there, and the
@@ -101,27 +99,26 @@ type InvitationFactsInput struct {
 func ToInvitationView(detail vault.InvitationDetail, facts InvitationFactsInput) InvitationView {
 	row := detail.Row
 	projection := InvitationView{
-		InvitationID:                row.InvitationID.UUID(),
-		Kind:                        string(row.Kind),
-		VaultID:                     row.VaultID.UUID(),
-		Sequence:                    row.Sequence,
-		VaultHash:                   row.VaultHash,
-		PreviousVaultHash:           "",
-		State:                       string(row.ShownState),
-		Seats:                       nil,
-		RemovedParticipants:         []uuid.UUID{},
-		Warnings:                    []InvitationWarningView{},
-		AccountsLosingSigning:       []uuid.UUID{},
-		AccountsLosingRestorability: []uuid.UUID{},
-		AccountsAtRiskHash:          vault.AtRiskHash(nil),
-		AccessRule:                  newVaultAccessRule(detail.Manifest.AccessRule),
-		ReceivedAt:                  row.ReceivedAt,
-		ExpiresAt:                   row.ExpiresAt,
-		Decision:                    "",
-		DecidedAt:                   detail.DecidedAt,
-		RevokedAt:                   detail.RevokedAt,
-		ExpiryNotice:                null.Null[ExpiryNoticeView]{},
-		RevocableFrom:               null.Null[time.Time]{},
+		InvitationID:          row.InvitationID.UUID(),
+		Kind:                  string(row.Kind),
+		VaultID:               row.VaultID.UUID(),
+		Sequence:              row.Sequence,
+		VaultHash:             row.VaultHash,
+		PreviousVaultHash:     "",
+		State:                 string(row.ShownState),
+		Seats:                 nil,
+		RemovedParticipants:   []uuid.UUID{},
+		Warnings:              []InvitationWarningView{},
+		AccountsLosingSigning: []uuid.UUID{},
+		AccountsAtRiskHash:    vault.AtRiskHash(nil),
+		AccessRule:            newVaultAccessRule(detail.Manifest.AccessRule),
+		ReceivedAt:            row.ReceivedAt,
+		ExpiresAt:             row.ExpiresAt,
+		Decision:              "",
+		DecidedAt:             detail.DecidedAt,
+		RevokedAt:             detail.RevokedAt,
+		ExpiryNotice:          null.Null[ExpiryNoticeView]{},
+		RevocableFrom:         null.Null[time.Time]{},
 	}
 
 	if decision, ok := detail.Decision.Get(); ok {
@@ -140,7 +137,6 @@ func ToInvitationView(detail vault.InvitationDetail, facts InvitationFactsInput)
 	projection.RemovedParticipants = removedIDs(previous, detail.Manifest)
 	projection.Warnings = keptRemovedWarnings(detail.Manifest, facts.RemovedByAcceptances)
 	projection.AccountsLosingSigning = accountsFor(facts.AccountsAtRisk, vault.AtRiskReasonSigning)
-	projection.AccountsLosingRestorability = accountsFor(facts.AccountsAtRisk, vault.AtRiskReasonRestorability)
 	projection.AccountsAtRiskHash = vault.AtRiskHash(facts.AccountsAtRisk)
 
 	if detail.ExpiryNotice != nil {

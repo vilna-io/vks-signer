@@ -1231,9 +1231,8 @@ func TestAStoredConflictIsReportedByTheNextSession(t *testing.T) {
 	var plane *workersannouncementresponder.VaultPlane
 
 	live := newChainLive(t, func(live *chainLive) {
-		plane = workersannouncementresponder.NewVaultPlane(workersannouncementresponder.VaultPlaneReads{
-			Restored: postgres.NewVaultRepo(live.worker), Recorded: postgres.NewVaultVersionRepo(live.worker),
-		}, func() time.Time { return live.now })
+		plane = workersannouncementresponder.NewVaultPlane(postgres.NewVaultVersionRepo(live.worker),
+			func() time.Time { return live.now })
 		live.reportTo = plane
 	})
 

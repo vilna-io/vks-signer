@@ -562,9 +562,6 @@ func TestConsider(t *testing.T) {
 		OwnVaultHash: hashOf("own"), ConflictingVaultHash: hashOf("conflicting"), RecordedAt: storedAt(),
 	}}
 
-	restored := chainMemory(ver0)
-	restored.Vault.RestoredFromBackup = true
-
 	replaced := chainMemory(ver0)
 	replaced.Vault.Membership = vault.MembershipReplaced
 
@@ -682,7 +679,6 @@ func TestConsider(t *testing.T) {
 		{"own seat kept under keys that are not the node's", member(base, replaceC, rekeyedSelf),
 			vault.OutcomeRefused, vault.ReasonOwnSeatLost},
 		{"conflict recorded", member(conflicted, replaceC, self), vault.OutcomeRefused, vault.ReasonConflictRecorded},
-		{"marked restored", member(restored, replaceC, self), vault.OutcomeRefused, vault.ReasonRestoredFromBackup},
 		{"replaced node", member(replaced, replaceC, self), vault.OutcomeRefused, vault.ReasonMembershipReplaced},
 		{"withdrawn version", member(proposed(base, replaceC, vault.VersionStatusWithdrawn), replaceC, self),
 			vault.OutcomeRefused, vault.ReasonWithdrawn},
@@ -954,8 +950,6 @@ func TestConsiderNewcomer(t *testing.T) {
 				nodeRejected(forgettable.Hash())),
 				joinsOtherRoot, otherLineage, self),
 			vault.OutcomeConsidered, ""},
-		{"newcomer, marked restored", newcomer(restoredJoining(ver0), joinsOnC, lineage, self),
-			vault.OutcomeRefused, vault.ReasonRestoredFromBackup},
 		{"newcomer, withdrawn proposal",
 			newcomer(proposed(joiningMemory(ver0), joinsOnC, vault.VersionStatusWithdrawn), joinsOnC, lineage, self),
 			vault.OutcomeRefused, vault.ReasonWithdrawn},
@@ -1008,7 +1002,6 @@ func TestConsiderEvaluatesTheRulesInOrder(t *testing.T) {
 
 	everything := func(memory vault.Memory) vault.Memory {
 		memory.Vault.Membership = vault.MembershipReplaced
-		memory.Vault.RestoredFromBackup = true
 		memory.Conflicts = []vault.Conflict{{OwnVaultHash: hashOf("own"), ConflictingVaultHash: hashOf("other")}}
 
 		return memory
@@ -1020,12 +1013,8 @@ func TestConsiderEvaluatesTheRulesInOrder(t *testing.T) {
 	withdrawnAndReplaced := proposed(chainMemory(ver0), replaceC, vault.VersionStatusWithdrawn)
 	withdrawnAndReplaced.Vault.Membership = vault.MembershipReplaced
 
-	withdrawnAndRestored := proposed(chainMemory(ver0), replaceC, vault.VersionStatusWithdrawn)
-	withdrawnAndRestored.Vault.RestoredFromBackup = true
-
-	restoredAndConflicted := chainMemory(ver0)
-	restoredAndConflicted.Vault.RestoredFromBackup = true
-	restoredAndConflicted.Conflicts = []vault.Conflict{{OwnVaultHash: hashOf("own")}}
+	withdrawnAndConflicted := proposed(chainMemory(ver0), replaceC, vault.VersionStatusWithdrawn)
+	withdrawnAndConflicted.Conflicts = []vault.Conflict{{OwnVaultHash: hashOf("own")}}
 
 	conflictedOnV1 := chainMemory(ver0, ver1)
 	conflictedOnV1.Conflicts = []vault.Conflict{{OwnVaultHash: hashOf("own")}}
@@ -1054,10 +1043,8 @@ func TestConsiderEvaluatesTheRulesInOrder(t *testing.T) {
 			vault.OutcomeRefused, vault.ReasonFirstVersion},
 		{"replaced membership over withdrawn", member(withdrawnAndReplaced, replaceC, self),
 			vault.OutcomeRefused, vault.ReasonMembershipReplaced},
-		{"withdrawn over restored", member(withdrawnAndRestored, replaceC, self),
+		{"withdrawn over conflict", member(withdrawnAndConflicted, replaceC, self),
 			vault.OutcomeRefused, vault.ReasonWithdrawn},
-		{"restored over conflict", member(restoredAndConflicted, replaceC, self),
-			vault.OutcomeRefused, vault.ReasonRestoredFromBackup},
 		{"conflict over fork below", member(conflictedOnV1, replaceC, self),
 			vault.OutcomeRefused, vault.ReasonConflictRecorded},
 		{"fork below over successor failure", member(chainMemory(ver0, ver1), forkWithoutChange, self),
@@ -1085,7 +1072,6 @@ func TestConsiderEvaluatesTheRulesInOrder(t *testing.T) {
 	decided := proposed(joiningMemory(ver0), earlier, vault.VersionStatusWithdrawn, managerRejected(earlier.Hash()))
 
 	withdrawnJoining := proposed(joiningMemory(ver0), replaceC, vault.VersionStatusWithdrawn)
-	withdrawnJoining.Vault.RestoredFromBackup = true
 
 	notNamed := valid(t, ver0, seats{seatC: who.member(newcomerE)})
 	notNamedNotFresh := valid(t, ver1, seats{seatB: who.member(holderC)})
@@ -1093,11 +1079,8 @@ func TestConsiderEvaluatesTheRulesInOrder(t *testing.T) {
 	liveJoining := acceptedBy(joiningMemory(ver0), earlier, vault.VersionStatusPending)
 
 	runConsiderCases(t, []considerCase{
-		{"newcomer: withdrawn over restored", newcomer(withdrawnJoining, replaceC, lineage, newcomerSelf),
+		{"newcomer: withdrawn over a missing lineage", newcomer(withdrawnJoining, replaceC, nil, newcomerSelf),
 			vault.OutcomeRefused, vault.ReasonWithdrawn},
-		{"newcomer: restored over a missing lineage",
-			newcomer(restoredJoining(ver0), replaceC, nil, newcomerSelf),
-			vault.OutcomeRefused, vault.ReasonRestoredFromBackup},
 		{"newcomer: lineage mismatch over root mismatch", newcomer(decided, replaceC, otherLineage, newcomerSelf),
 			vault.OutcomeRefused, vault.ReasonLineageMismatch},
 		{"newcomer: root mismatch over successor failure", newcomer(decided, next(otherRoot, nil), otherLineage,
@@ -1114,13 +1097,6 @@ func TestConsiderEvaluatesTheRulesInOrder(t *testing.T) {
 		{"newcomer: live acceptance over past deadline", at(newcomer(liveJoining, replaceC, lineage, newcomerSelf),
 			time.UnixMilli(replaceC.ExpiresAtUnixMs)), vault.OutcomeDeferred, vault.ReasonSiblingLive},
 	})
-}
-
-func restoredJoining(root artifacts.VaultManifest) vault.Memory {
-	memory := joiningMemory(root)
-	memory.Vault.RestoredFromBackup = true
-
-	return memory
 }
 
 // Nothing a hub can send makes the evaluator panic, and none of it is shown

@@ -17,10 +17,9 @@ type Handler interface {
 	// `request.invalid` for either kind. Problems: 404 `invitation.not_found`; 409
 	// `invitation.not_pending`, `invitation.withdrawn`, `invitation.sibling_live` (this signer already
 	// holds a live acceptance or removal record for another version replacing the same previous version),
-	// `vault.restored_from_backup`, and for kind `vault` `vault.decision_conflict`, `vault.not_invited`,
-	// `vault.immutable_mismatch`; 422 `invitation.expired`, `invitation.marks_missing`,
-	// `invitation.accounts_unconfirmed`, and for kind `vault` `vault.expired`. Access: authenticated owner
-	// only. Operator and limited sessions forbidden.
+	// and for kind `vault` `vault.decision_conflict`, `vault.not_invited`, `vault.immutable_mismatch`; 422
+	// `invitation.expired`, `invitation.marks_missing`, `invitation.accounts_unconfirmed`, and for kind
+	// `vault` `vault.expired`. Access: authenticated owner only. Operator and limited sessions forbidden.
 	//
 	// POST /invitations/{invitation_id}/actions/accept
 	AcceptInvitation(ctx context.Context, req OptAcceptInvitationRequest, params AcceptInvitationParams) (AcceptInvitationRes, error)
@@ -91,9 +90,9 @@ type Handler interface {
 	// version is rejected. While it stands, this signer accepts no other version that follows the same
 	// previous version. Once that version takes effect, this signer is no longer a participant of the
 	// vault, and the other signers refuse signing sessions that include it. Problems: 404
-	// `vault.not_found`; 409 `vault.restored_from_backup`; 422 `vault.removal_not_allowed`, whose `detail`
-	// equals exactly one of the tokens `unknown_hash`, `not_current`, `withdrawn` or `sibling_live`.
-	// Access: authenticated owner only. Operator and limited sessions forbidden.
+	// `vault.not_found`; 422 `vault.removal_not_allowed`, whose `detail` equals exactly one of the tokens
+	// `unknown_hash`, `not_current`, `withdrawn` or `sibling_live`. Access: authenticated owner only.
+	// Operator and limited sessions forbidden.
 	//
 	// POST /vaults/{vault_id}/actions/confirm-removal
 	ConfirmVaultRemoval(ctx context.Context, req *ConfirmRemovalRequest, params ConfirmVaultRemovalParams) (ConfirmVaultRemovalRes, error)
@@ -292,12 +291,10 @@ type Handler interface {
 	ListVaults(ctx context.Context, params ListVaultsParams) (ListVaultsRes, error)
 	// RejectInvitation implements rejectInvitation operation.
 	//
-	// Commit the local owner's rejection of a pending invitation and return it updated. A signer restored
-	// from a backup may have signed a decision it no longer remembers, so it decides nothing in a vault
-	// until the restored-from-backup mark is cleared; an invitation whose version this signer already
-	// accepted is decided and cannot be rejected, only revoked. Problems: 404 `invitation.not_found`; 409
-	// `invitation.not_pending`, `invitation.withdrawn`, `vault.restored_from_backup`, and for kind `vault`
-	// `vault.decision_conflict`, `vault.not_invited`, `vault.immutable_mismatch`; 422
+	// Commit the local owner's rejection of a pending invitation and return it updated. An invitation
+	// whose version this signer already accepted is decided and cannot be rejected, only revoked.
+	// Problems: 404 `invitation.not_found`; 409 `invitation.not_pending`, `invitation.withdrawn`, and for
+	// kind `vault` `vault.decision_conflict`, `vault.not_invited`, `vault.immutable_mismatch`; 422
 	// `invitation.expired`, and for kind `vault` `vault.expired`. Access: authenticated owner only.
 	// Operator and limited sessions forbidden.
 	//
@@ -335,12 +332,10 @@ type Handler interface {
 	// final for participants that never see the rejection. Never revoke a version that every participant
 	// in fact accepted; wait for it to become final instead. Allowed only for an accepted invitation that
 	// is neither final nor withdrawn, after the hub's expiry notice arrived and from `revocable_from` on.
-	// A signer restored from a backup cannot tell whether the version took effect while it was away, so it
-	// revokes nothing in a vault until the restored-from-backup mark is cleared. Problems: 404
-	// `invitation.not_found`; 409 `vault.restored_from_backup`; 422 `invitation.marks_missing` when
-	// `participants_checked` is not `true`, and `invitation.revocation_not_allowed`, whose `detail` equals
-	// exactly one of the tokens `final`, `withdrawn`, `no_expiry_notice`, `too_early` or `not_accepted`.
-	// Access: authenticated owner only. Operator and limited sessions forbidden.
+	// Problems: 404 `invitation.not_found`; 422 `invitation.marks_missing` when `participants_checked` is
+	// not `true`, and `invitation.revocation_not_allowed`, whose `detail` equals exactly one of the tokens
+	// `final`, `withdrawn`, `no_expiry_notice`, `too_early` or `not_accepted`. Access: authenticated owner
+	// only. Operator and limited sessions forbidden.
 	//
 	// POST /invitations/{invitation_id}/actions/revoke
 	RevokeInvitation(ctx context.Context, req *RevokeInvitationRequest, params RevokeInvitationParams) (RevokeInvitationRes, error)

@@ -175,8 +175,6 @@ func currentFor(memory vault.Memory, vaultHash string, self ids.SignerID) (vault
 		return none, refuse(backup.RefusalNoSeat)
 	case memory.Vault.Membership != vault.MembershipMember:
 		return none, refuse(backup.RefusalNotMember)
-	case memory.Vault.RestoredFromBackup:
-		return none, refuse(backup.RefusalRestored)
 	default:
 		return current, nil
 	}

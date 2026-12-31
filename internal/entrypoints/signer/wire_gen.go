@@ -72,7 +72,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	vaultRecords := vaultservice.ProvideVaultRecords(vaultVersionRepo)
 	heldLineages := vaultservice.ProvideHeldLineages(vaultVersionRepo)
 	chainVaults := vaultservice.ProvideChainVaults(vaultRepo)
-	vaultPlaneStore := announcementresponder2.ProvideVaultPlaneStore(vaultRepo, vaultVersionRepo)
+	vaultPlaneStore := announcementresponder2.ProvideVaultPlaneStore(vaultVersionRepo)
 	vaultPlane := announcementresponder2.NewVaultPlane(vaultPlaneStore, v)
 	conflictReporter := announcementresponder2.ProvideConflictReporter(vaultPlane)
 	lineageRequester := announcementresponder2.ProvideLineageRequester(vaultPlane)

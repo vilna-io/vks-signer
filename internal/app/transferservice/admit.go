@@ -598,7 +598,7 @@ func (t *Transfers) ground(
 		return found, nil, werr.Wrapf(errorz.StorageFailure, "the node holds no row of the base's vault")
 	}
 
-	if changed := checkAccount(memory, manifest, base, found.target); changed != "" {
+	if changed := checkAccount(manifest, base, found.target); changed != "" {
 		return decidedBy(found, refused(changed))
 	}
 
@@ -872,20 +872,14 @@ func activeCertificateOf(
 	return certificate, nil
 }
 
-// checkAccount refuses a vault marked restored from a backup, a manifest
-// that changes the base's account -- its id, its address format or any of
-// its protocol -- and a target, the version the node stores under the
-// manifest's hash, of another vault than the base's.
+// checkAccount refuses a manifest that changes the base's account -- its id,
+// its address format or any of its protocol -- and a target, the version the
+// node stores under the manifest's hash, of another vault than the base's.
 func checkAccount(
-	memory vault.Memory,
 	manifest artifacts.AccountManifest,
 	base *artifacts.AccountCertificate,
 	target *vault.Version,
 ) transfer.Reason {
-	if restoredMarked(memory) {
-		return transfer.ReasonRestoredVault
-	}
-
 	kept := base.AccountManifest
 	if manifest.AccountID != kept.AccountID || manifest.AddressFormat != kept.AddressFormat ||
 		manifest.Protocol != kept.Protocol {
@@ -897,13 +891,6 @@ func checkAccount(
 	}
 
 	return ""
-}
-
-// restoredMarked reports whether the node marked the vault as restored from
-// a backup: it then takes part in no transfer of the vault's accounts,
-// whichever frame asks.
-func restoredMarked(memory vault.Memory) bool {
-	return memory.Vault != nil && memory.Vault.RestoredFromBackup
 }
 
 // standing judges the target version on the node's memory of the vault, and

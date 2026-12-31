@@ -26,7 +26,6 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
-	signed "github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/backup"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
@@ -465,9 +464,9 @@ func TestEveryInboundClassIsMapped(t *testing.T) {
 			kind:  pairing.HubFrameControl, class: pairing.ControlVaultLineage,
 		},
 		{
-			name:  "own decisions",
+			name:  "own decisions, which this build does not read",
 			build: func() *relayv1.HubFrame { return ownDecisionsFrame(id[:], wireOwnDecisions(1)) },
-			kind:  pairing.HubFrameControl, class: pairing.ControlOwnDecisions,
+			kind:  pairing.HubFrameUnknown,
 		},
 	}
 
@@ -1994,7 +1993,6 @@ func TestNoticeOutcomesDecode(t *testing.T) {
 			require.Equal(t, pairing.ControlVaultRevisionNotice, frame.Control.Class)
 			require.NotNil(t, frame.Control.Notice)
 			require.Nil(t, frame.Control.Lineage)
-			require.Nil(t, frame.Control.OwnDecisions)
 
 			notice := frame.Control.Notice
 			require.Equal(t, tc.outcome, notice.Outcome)
@@ -2011,9 +2009,8 @@ func TestNoticeOutcomesDecode(t *testing.T) {
 	}
 }
 
-// A lineage and an own-decision list carry every byte they were sent, in
-// order, and the vault they name.
-func TestALineageAndOwnDecisionsDecodeWhole(t *testing.T) {
+// A lineage carries every byte it was sent, in order, and the vault it names.
+func TestALineageDecodesWhole(t *testing.T) {
 	t.Parallel()
 
 	vaultID := uuid.New()
@@ -2022,7 +2019,6 @@ func TestALineageAndOwnDecisionsDecodeWhole(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, pairing.ControlVaultLineage, frame.Control.Class)
 	require.Nil(t, frame.Control.Notice)
-	require.Nil(t, frame.Control.OwnDecisions)
 
 	lineage := frame.Control.Lineage
 	require.Equal(t, ids.VaultID(vaultID), lineage.VaultID)
@@ -2034,18 +2030,6 @@ func TestALineageAndOwnDecisionsDecodeWhole(t *testing.T) {
 	}
 
 	require.Equal(t, wireDecision(1).GetIdentityPublicKey(), lineage.Versions[2].Acceptances[0].IdentityPublicKey)
-
-	frame, err = decodeHubFrame(ownDecisionsFrame(vaultID[:], wireOwnDecisions(2)))
-	require.NoError(t, err)
-	require.Equal(t, pairing.ControlOwnDecisions, frame.Control.Class)
-	require.Nil(t, frame.Control.Lineage)
-
-	own := frame.Control.OwnDecisions
-	require.Equal(t, ids.VaultID(vaultID), own.VaultID)
-	require.Equal(t, []pairing.SignedArtifact{
-		{Canonical: []byte{'o', 0, 0}, IdentitySignature: bytes.Repeat([]byte{0x07}, 64)},
-		{Canonical: []byte{'o', 1, 0}, IdentitySignature: bytes.Repeat([]byte{0x07}, 64)},
-	}, own.Decisions)
 }
 
 // The contract accepts a vault id of sixteen zero bytes, which names no vault
@@ -2054,7 +2038,7 @@ func TestANilVaultIdIsUndecodable(t *testing.T) {
 	t.Parallel()
 
 	nilID := make([]byte, 16)
-	lineage, own := pairing.ControlVaultLineage, pairing.ControlOwnDecisions
+	lineage := pairing.ControlVaultLineage
 
 	cases := map[string]struct {
 		wire  *relayv1.HubFrame
@@ -2067,11 +2051,6 @@ func TestANilVaultIdIsUndecodable(t *testing.T) {
 		"a lineage naming no vault":  {lineageFrame(nil, wireVersions(1)), lineage, false},
 		"a lineage with a fifteen-byte vault": {
 			lineageFrame(nilID[:15], wireVersions(1)), lineage, false,
-		},
-		"own decisions of the nil vault": {ownDecisionsFrame(nilID, wireOwnDecisions(1)), own, true},
-		"own decisions naming no vault":  {ownDecisionsFrame(nil, wireOwnDecisions(1)), own, false},
-		"own decisions with a seventeen-byte vault": {
-			ownDecisionsFrame(append(bytes.Clone(nilID), 1), wireOwnDecisions(1)), own, false,
 		},
 	}
 
@@ -2101,7 +2080,6 @@ func requireUndecodableControl(t *testing.T, frame pairing.HubFrame, err error, 
 	require.Equal(t, class, frame.Control.Class)
 	require.Nil(t, frame.Control.Notice, "a refused frame must not be half-decoded")
 	require.Nil(t, frame.Control.Lineage, "a refused frame must not be half-decoded")
-	require.Nil(t, frame.Control.OwnDecisions, "a refused frame must not be half-decoded")
 }
 
 // Counts at each bound decode and one past each bound do not; so do empty
@@ -2112,7 +2090,7 @@ func TestHostileVaultFramesAreRefusedWhole(t *testing.T) {
 	t.Parallel()
 
 	cases := map[string]hostileCase{}
-	for _, group := range []map[string]hostileCase{hostileNotices(), hostileLineages(), hostileOwnDecisions()} {
+	for _, group := range []map[string]hostileCase{hostileNotices(), hostileLineages()} {
 		maps.Copy(cases, group)
 	}
 
@@ -2271,33 +2249,6 @@ func hostileLineages() map[string]hostileCase {
 	}
 }
 
-func hostileOwnDecisions() map[string]hostileCase {
-	own := pairing.ControlOwnDecisions
-	vaultID := uuid.New()
-	one := func(canonical, signature []byte) *relayv1.HubFrame {
-		return ownDecisionsFrame(vaultID[:], []*relayv1.VaultAcceptance{relayv1.VaultAcceptance_builder{
-			AcceptanceCanonical: canonical, IdentitySignature: signature,
-		}.Build()})
-	}
-	signature := make([]byte, 64)
-
-	return map[string]hostileCase{
-		"an empty own-decision list":   refused(own, ownDecisionsFrame(nil, nil)),
-		"an own-decision list of none": kept(own, ownDecisionsFrame(vaultID[:], nil)),
-		"the most own decisions": kept(own,
-			ownDecisionsFrame(vaultID[:], wireOwnDecisions(vault.MaxOwnDecisions))),
-		"one own decision too many": refused(own,
-			ownDecisionsFrame(vaultID[:], wireOwnDecisions(vault.MaxOwnDecisions+1))),
-		"an own decision at its bound":   kept(own, one(make([]byte, vault.MaxDecisionCanonicalBytes), signature)),
-		"an own decision past its bound": refused(own, one(overLong(vault.MaxDecisionCanonicalBytes, 'd'), signature)),
-		"an own decision with no bytes":  refused(own, one(nil, signature)),
-		"an own decision unsigned":       refused(own, one([]byte("d"), nil)),
-		"an own decision short-signed":   refused(own, one([]byte("d"), make([]byte, 63))),
-		"an own decision as a nil element": refused(own,
-			ownDecisionsFrame(vaultID[:], []*relayv1.VaultAcceptance{nil})),
-	}
-}
-
 // A frame the contract's own rules refuse reaches the decoder through the
 // refusal path too, and leaves it refused whole: the decoder's bounds are not
 // a second opinion the session may lose.
@@ -2315,17 +2266,7 @@ func TestAVaultFrameOutsideTheContractIsRefusedWhole(t *testing.T) {
 		"a lineage one version too long": {
 			lineageFrame(vaultID[:], wireVersions(artifacts.MaxLineageLength+1)), false,
 		},
-		"an empty notice":               {noticeFrame(&relayv1.VaultRevisionNotice{}), false},
-		"own decisions naming no vault": {ownDecisionsFrame(nil, nil), false},
-		"own decisions with an empty recovery key": {
-			withRecoveryKeys(vaultID, recoveryKey(nil, make([]byte, 64))), true,
-		},
-		"own decisions with a recovery key signed short": {
-			withRecoveryKeys(vaultID, recoveryKey([]byte("key"), make([]byte, 63))), true,
-		},
-		"own decisions with more recovery keys than the contract allows": {
-			withRecoveryKeys(vaultID, recoveryKeys(vault.MaxOwnDecisions+1)...), true,
-		},
+		"an empty notice": {noticeFrame(&relayv1.VaultRevisionNotice{}), false},
 	}
 
 	for name, tc := range cases {
@@ -2342,33 +2283,8 @@ func TestAVaultFrameOutsideTheContractIsRefusedWhole(t *testing.T) {
 			require.Equal(t, pairing.HubFrameControl, frame.Kind)
 			require.Nil(t, frame.Control.Notice, "a frame outside the contract carried its notice inland")
 			require.Nil(t, frame.Control.Lineage, "a frame outside the contract carried its lineage inland")
-			require.Nil(t, frame.Control.OwnDecisions, "a frame outside the contract carried its decisions inland")
 		})
 	}
-}
-
-// withRecoveryKeys is a well-formed own-decision list of one vault beside the
-// given recovery key announcements, which this signer's decoder does not read.
-func withRecoveryKeys(vaultID uuid.UUID, keys ...*relayv1.RecoveryKeyAnnouncement) *relayv1.HubFrame {
-	frame := &relayv1.HubFrame{}
-	frame.SetOwnDecisions(relayv1.OwnDecisions_builder{
-		VaultId: vaultID[:], Decisions: wireOwnDecisions(2), RecoveryKeys: keys,
-	}.Build())
-
-	return frame
-}
-
-func recoveryKey(canonical, signature []byte) *relayv1.RecoveryKeyAnnouncement {
-	return relayv1.RecoveryKeyAnnouncement_builder{Canonical: canonical, IdentitySignature: signature}.Build()
-}
-
-func recoveryKeys(count int) []*relayv1.RecoveryKeyAnnouncement {
-	keys := make([]*relayv1.RecoveryKeyAnnouncement, 0, count)
-	for range count {
-		keys = append(keys, recoveryKey([]byte("key"), make([]byte, 64)))
-	}
-
-	return keys
 }
 
 func signedDecision(tag byte) pairing.SignedVaultDecision {
@@ -2501,6 +2417,9 @@ const (
 	// planeRestore payloads are the frames of restores of seats: each must
 	// reach the transfers through the backup plane.
 	planeRestore framePlane = "restore"
+	// planeUnread payloads are ones this build does not act on: each decodes
+	// as a frame this build does not know.
+	planeUnread framePlane = "unread"
 )
 
 // hubFramePlanes sorts every payload the contract declares. A payload the
@@ -2526,7 +2445,7 @@ func hubFramePlanes() map[protoreflect.Name]framePlane {
 		"vault_invitation":             planeRevision,
 		"vault_revision_notice":        planeRevision,
 		"vault_lineage":                planeRevision,
-		"own_decisions":                planeRevision,
+		"own_decisions":                planeUnread,
 		"backup_inventory_request":     planeBackup,
 		"backup_round_start":           planeBackup,
 		"share_backups":                planeBackup,
@@ -2559,9 +2478,9 @@ func payloadsOf(t *testing.T, plane framePlane) []protoreflect.FieldDescriptor {
 	return matching
 }
 
-// Announcing later vault versions makes a hub send four payloads: a proposal
-// of a later version, a notice of where one stands, a vault's lineage and the
-// node's own decisions. Each one is decoded and reaches the later-version
+// Announcing later vault versions makes a hub send three payloads: a proposal
+// of a later version, a notice of where one stands and a vault's lineage.
+// Each one is decoded and reaches the later-version
 // path through the worker's own dispatch -- not a stub, not a refusal.
 func TestEveryRevisionFrameHasAHandler(t *testing.T) {
 	t.Parallel()
@@ -2605,10 +2524,6 @@ func TestEveryRevisionFrameHasAHandler(t *testing.T) {
 				})
 			},
 			want: "Lineage",
-		},
-		"own_decisions": {
-			build: func(*testing.T) *relayv1.HubFrame { return ownDecisionsFrame(vaultID[:], wireOwnDecisions(1)) },
-			want:  "OwnDecisions",
 		},
 	}
 
@@ -2963,12 +2878,6 @@ func (r *recordingVersions) Lineage(context.Context, ids.VaultID, []artifacts.Li
 
 func (r *recordingVersions) Notice(context.Context, pairing.VaultNotice) (vault.Handled, error) {
 	r.calls = append(r.calls, "Notice")
-
-	return vault.HandledAs(vault.HandlingIgnored), nil
-}
-
-func (r *recordingVersions) OwnDecisions(context.Context, ids.VaultID, []signed.Signed) (vault.Handled, error) {
-	r.calls = append(r.calls, "OwnDecisions")
 
 	return vault.HandledAs(vault.HandlingIgnored), nil
 }

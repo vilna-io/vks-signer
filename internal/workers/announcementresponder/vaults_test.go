@@ -546,25 +546,6 @@ func TestALineageFrameReachesTheVersionPath(t *testing.T) {
 	require.Len(t, self.versions.lineages, 1, "an undecodable lineage reached the version path")
 }
 
-// The node's own decisions a hub returns reach the later-version path as
-// they came, and are not answered.
-func TestAnOwnDecisionsFrameReachesTheVersionPath(t *testing.T) {
-	t.Parallel()
-
-	self := newHarness(t)
-	sample := newFixture(t)
-	decisions := []pairing.SignedArtifact{{Canonical: []byte("a decision"), IdentitySignature: []byte("signed")}}
-
-	require.Nil(t, self.announce(t, pairing.Control{
-		Class:        pairing.ControlOwnDecisions,
-		OwnDecisions: &pairing.OwnDecisionsFrame{VaultID: ids.VaultID(sample.vaultID), Decisions: decisions},
-	}))
-
-	require.Equal(t, []ids.VaultID{ids.VaultID(sample.vaultID)}, self.versions.vaultIDs)
-	require.Equal(t, [][]artifact.Signed{{{Canonical: []byte("a decision"), IdentitySignature: []byte("signed")}}},
-		self.versions.decisions)
-}
-
 // A first version announced for a vault the node is only joining is refused
 // as a conflict, and its evidence names no vault: nothing that cannot be
 // deleted may name a vault whose managers have not decided.

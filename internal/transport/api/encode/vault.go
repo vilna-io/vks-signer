@@ -69,7 +69,6 @@ func ToVault(value view.VaultView) (oas.Vault, error) {
 		Membership:            value.Membership,
 		ReplacementInProgress: value.ReplacementInProgress,
 		VersionConflict:       value.VersionConflict,
-		RestoredFromBackup:    value.RestoredFromBackup,
 		RemovalRecord:         optRemovalRecord(value.RemovalRecord),
 		RemovalOffers:         offers,
 	}, nil

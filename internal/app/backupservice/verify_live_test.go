@@ -652,22 +652,16 @@ func TestAVersionThatMovesBeforeTheUnitDiscardsTheAttestation(t *testing.T) {
 }
 
 // Verifying a round repeats the judgement of taking part a start makes,
-// from the node's own stored state: a node that gave up its seat, was
-// marked restored or lost its seat in a final successor after the round
-// started checks nothing, attests nothing and stores nothing for it. Each
-// state has a test of its own, so each test holds one database.
+// from the node's own stored state: a node that gave up its seat or lost
+// its seat in a final successor after the round started checks nothing,
+// attests nothing and stores nothing for it. Each state has a test of its
+// own, so each test holds one database.
 func TestAVerifyAfterTheSeatWasGivenUpIsRefused(t *testing.T) {
 	t.Parallel()
 
 	requireNoPartTaken(t, backup.RefusalNotMember, func(live *world) {
 		backuptest.GiveUpSeat(t, live.database, live.self, live.leaving(t))
 	})
-}
-
-func TestAVerifyAfterTheVaultWasMarkedRestoredIsRefused(t *testing.T) {
-	t.Parallel()
-
-	requireNoPartTaken(t, backup.RefusalRestored, func(live *world) { live.markRestored(t, live.vaultID) })
 }
 
 func TestAVerifyAfterTheSeatWasLostInAFinalSuccessorIsRefused(t *testing.T) {

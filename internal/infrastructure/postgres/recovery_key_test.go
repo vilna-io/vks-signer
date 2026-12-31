@@ -233,11 +233,11 @@ func TestVaultsWithKeyListsEveryVaultOnce(t *testing.T) {
 
 // The vaults due a key are those the node holds a seat in through a final
 // version: an accepted first version or a joined later one. An invitation,
-// a rejected or expired one, an undecided joining vault, a seat given up, a
-// vault restored from a backup and a vault with a key are passed over. A page
+// a rejected or expired one, an undecided joining vault, a seat given up and
+// a vault with a key are passed over. A page
 // lists the vaults after the given id in the order of their ids, the zero id
 // starting from the first, and the limit bounds it.
-func TestVaultsWithoutKeySkipsRestoredReplacedAndUndecided(t *testing.T) {
+func TestVaultsWithoutKeySkipsReplacedAndUndecided(t *testing.T) {
 	t.Parallel()
 
 	store := newBackupStore(t, newTestDatabase(t))
@@ -257,13 +257,6 @@ func TestVaultsWithoutKeySkipsRestoredReplacedAndUndecided(t *testing.T) {
 	replaced := store.acceptedVault(t)
 	store.asWorker(t, replaced.VaultID, func(ctx context.Context) error {
 		_, err := store.vaults.SetMembership(ctx, replaced.VaultID, vault.MembershipReplaced, store.now)
-
-		return err
-	})
-
-	restored := store.acceptedVault(t)
-	store.asWorker(t, restored.VaultID, func(ctx context.Context) error {
-		_, err := store.vaults.SetRestoredFromBackup(ctx, restored.VaultID, true, store.now)
 
 		return err
 	})

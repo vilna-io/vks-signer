@@ -40,15 +40,19 @@ func (l *chainLive) stop(t *testing.T, manifest artifacts.VaultManifest) vault.H
 	return l.notify(t, manifest, pairing.NoticeOutcomeClientStopped)
 }
 
-// sweep is one batch of the deadline sweep at the fixture's clock.
-func (l *chainLive) sweep(t *testing.T, limit int32) int64 {
+// sweep is one batch of the deadline sweep at the fixture's clock, of at
+// most sweepBatch invitations.
+func (l *chainLive) sweep(t *testing.T) int64 {
 	t.Helper()
 
-	moved, err := l.rejections.ExpireSweep(t.Context(), l.now, limit)
+	moved, err := l.rejections.ExpireSweep(t.Context(), l.now, sweepBatch)
 	require.NoError(t, err)
 
 	return moved
 }
+
+// sweepBatch is the most invitations one sweep of the tests moves.
+const sweepBatch = 10
 
 // requireOwnRejection checks that the version's invitation carries this
 // node's own signed rejection of it, decided at the instant given, and that
@@ -274,7 +278,7 @@ func TestTheWorkersRejectionIsRefusedWhenADecisionExists(t *testing.T) {
 
 			if cause == vault.RejectionCauseDeadline {
 				live.now = live.now.Add(2 * time.Hour)
-				require.Zero(t, live.sweep(t, 10), "an invitation the managers accepted was moved")
+				require.Zero(t, live.sweep(t), "an invitation the managers accepted was moved")
 			} else {
 				handled = live.stop(t, next)
 			}
@@ -335,7 +339,7 @@ func TestTheDeadlineRejectsAnUndecidedInvitation(t *testing.T) {
 	require.Equal(t, vault.HandlingStoredPending, live.invite(t, next).Handling)
 
 	live.requireNothingWritten(t, func() {
-		require.Zero(t, live.sweep(t, 10))
+		require.Zero(t, live.sweep(t))
 
 		handled, err := live.rejections.Reject(t.Context(), next.Hash(), vault.RejectionCauseDeadline)
 		require.NoError(t, err)
@@ -345,12 +349,12 @@ func TestTheDeadlineRejectsAnUndecidedInvitation(t *testing.T) {
 	deadline := time.UnixMilli(next.ExpiresAtUnixMs).UTC()
 	live.now = deadline
 
-	require.Equal(t, int64(1), live.sweep(t, 10))
+	require.Equal(t, int64(1), live.sweep(t))
 	live.requireOwnRejection(t, next, deadline)
 	require.Equal(t, []string{event(audit.EventTypeVaultVersionRejected, next.Hash(), vlt.vaultID)}, live.events(t))
 
 	live.now = live.now.Add(time.Hour)
-	live.requireNothingWritten(t, func() { require.Zero(t, live.sweep(t, 10)) })
+	live.requireNothingWritten(t, func() { require.Zero(t, live.sweep(t)) })
 }
 
 // ── a version first seen after its deadline ─────────────────────────────
@@ -422,7 +426,7 @@ func TestAVersionFirstSeenAfterItsDeadlineIsRejectedByTheNode(t *testing.T) {
 		live.requireRefusedUnsigned(t, decisions, errorz.InvitationExpired, decide)
 	}
 
-	require.Equal(t, int64(1), live.sweep(t, 10))
+	require.Equal(t, int64(1), live.sweep(t))
 	stored := live.requireOwnRejection(t, late, live.now)
 	require.Equal(t, []string{event(audit.EventTypeVaultVersionRejected, late.Hash(), vlt.vaultID)}, live.events(t))
 
@@ -436,7 +440,7 @@ func TestAVersionFirstSeenAfterItsDeadlineIsRejectedByTheNode(t *testing.T) {
 
 	live.requireNothingWritten(t, func() {
 		require.Equal(t, answeredWith(stored), live.invite(t, late))
-		require.Zero(t, live.sweep(t, 10))
+		require.Zero(t, live.sweep(t))
 	})
 
 	const month = 31 * 24 * time.Hour
@@ -446,7 +450,7 @@ func TestAVersionFirstSeenAfterItsDeadlineIsRejectedByTheNode(t *testing.T) {
 
 	live.requireNothingWritten(t, func() {
 		require.Equal(t, refusedAs(vault.ReasonWindowTooLong), live.invite(t, tooLong))
-		require.Zero(t, live.sweep(t, 10))
+		require.Zero(t, live.sweep(t))
 	})
 	require.Equal(t, 1, live.signer.calls())
 }
@@ -465,7 +469,7 @@ func TestAnExistingJoiningVaultRejectsALateVersion(t *testing.T) {
 	require.Equal(t, vault.HandledAs(vault.HandlingStoredPending), live.invite(t, late))
 	require.Zero(t, live.newcomerRejections(t))
 
-	require.Equal(t, int64(1), live.sweep(t, 10), "the stored proposal on time was moved as well")
+	require.Equal(t, int64(1), live.sweep(t), "the stored proposal on time was moved as well")
 	stored := live.requireOwnRejection(t, late, live.now)
 	require.Equal(t, 1, live.newcomerRejections(t))
 	require.Equal(t, []string{event(audit.EventTypeVaultVersionRejected, stored.ArtifactHash, ids.VaultID{})},
@@ -494,7 +498,7 @@ func TestALateVersionWithNoRejectionSlotIsShownExpired(t *testing.T) {
 
 	late := live.late(t, vlt, time.Minute)
 	require.Equal(t, vault.HandledAs(vault.HandlingStoredPending), live.invite(t, late))
-	require.Equal(t, int64(1), live.sweep(t, 10))
+	require.Equal(t, int64(1), live.sweep(t))
 
 	invitation := live.invitationOf(t, late.Hash())
 	require.Equal(t, vault.InvitationStateExpired, invitation.State)
@@ -505,34 +509,7 @@ func TestALateVersionWithNoRejectionSlotIsShownExpired(t *testing.T) {
 	require.Equal(t, vault.MaxOwnRejectionsPerPredecessor, live.signer.calls())
 	require.Equal(t, vault.MaxOwnRejectionsPerPredecessor,
 		live.rows(t, "vault_invitations", "node_rejected_at IS NOT NULL"), "a rejection was evicted for nothing")
-	live.requireNothingWritten(t, func() { require.Zero(t, live.sweep(t, 10)) })
-}
-
-// A vault marked as restored from a backup signs nothing for a late version:
-// the version is not taken at all, and one stored before the mark is marked
-// expired by the sweep with no decision.
-func TestARestoredNodeSignsNothingOnALateVersion(t *testing.T) {
-	t.Parallel()
-
-	live := newChainLive(t)
-	reads := live.reads(t, nil)
-	vlt := live.memberVault(t)
-	storedFirst := live.late(t, vlt, time.Minute)
-	require.Equal(t, vault.HandledAs(vault.HandlingStoredPending), live.invite(t, storedFirst))
-	live.markRestored(t, vlt.vaultID)
-
-	live.requireNothingWritten(t, func() {
-		require.Equal(t, refusedAs(vault.ReasonRestoredFromBackup), live.invite(t, live.late(t, vlt, time.Minute)))
-	})
-
-	require.Equal(t, int64(1), live.sweep(t, 10))
-
-	invitation := live.invitationOf(t, storedFirst.Hash())
-	require.Equal(t, vault.InvitationStateExpired, invitation.State)
-	require.Nil(t, invitation.Latest())
-	requireShown(t, reads, invitation.InvitationID, "expired")
-	require.Zero(t, live.signer.calls())
-	require.Empty(t, live.events(t))
+	live.requireNothingWritten(t, func() { require.Zero(t, live.sweep(t)) })
 }
 
 // No late version is rejected where the node does not reject on its own: in
@@ -568,7 +545,7 @@ func TestALateVersionTheNodeIsBoundOnIsNotRejected(t *testing.T) {
 
 		require.Equal(t, vault.HandledAs(vault.HandlingHashOnlyUpdated), live.invite(t, late))
 		require.Zero(t, live.rows(t, "vault_invitations", "vault_hash = $1", late.Hash()))
-		live.requireNothingWritten(t, func() { require.Zero(t, live.sweep(t, 10)) })
+		live.requireNothingWritten(t, func() { require.Zero(t, live.sweep(t)) })
 	})
 
 	t.Run("a removal offer", func(t *testing.T) {
@@ -585,7 +562,7 @@ func TestALateVersionTheNodeIsBoundOnIsNotRejected(t *testing.T) {
 		live.now = live.now.Add(2 * time.Hour)
 		live.requireNothingWritten(t, func() {
 			require.Equal(t, vault.DroppedFor(vault.DropReasonVersionStored), live.invite(t, removing))
-			require.Zero(t, live.sweep(t, 10))
+			require.Zero(t, live.sweep(t))
 		})
 		require.Zero(t, live.signer.calls())
 	})
@@ -607,14 +584,14 @@ func TestALateVersionAnnouncedAgainIsRejectedOnce(t *testing.T) {
 		require.Equal(t, vault.HandledAs(vault.HandlingAnsweredStored), live.invite(t, late))
 	})
 
-	require.Equal(t, int64(1), live.sweep(t, 10))
+	require.Equal(t, int64(1), live.sweep(t))
 	stored := live.requireOwnRejection(t, late, live.now)
 
 	for range 2 {
 		live.requireNothingWritten(t, func() {
 			require.Equal(t, answeredWith(stored), live.invite(t, late))
 			require.Equal(t, answeredWith(stored), live.stop(t, late))
-			require.Zero(t, live.sweep(t, 10))
+			require.Zero(t, live.sweep(t))
 		})
 
 		live.now = live.now.Add(23 * time.Hour)
@@ -622,89 +599,6 @@ func TestALateVersionAnnouncedAgainIsRejectedOnce(t *testing.T) {
 
 	require.Equal(t, 1, live.signer.calls())
 	require.Len(t, live.rejectionEvents(t), 1)
-}
-
-// The sweep signs nothing in a vault marked as restored from a backup -- the
-// node cannot know what it decided there before the backup -- and marks its
-// overdue invitations expired with no decision in the same pass, while a due
-// invitation of another vault is rejected. A stop there signs nothing either.
-func TestARestoredVaultIsSkippedByTheSweepAndMarkedExpired(t *testing.T) {
-	t.Parallel()
-
-	live := newChainLive(t)
-	restored := live.memberVault(t)
-	member := live.memberVault(t)
-
-	inRestored := successor(t, restored.first, live.now.Add(-time.Minute),
-		map[uuid.UUID]chainHolder{restored.c.id: live.holder(t)})
-	stoppedThere, _ := live.nextOf(t, restored)
-	inMember, _ := live.nextOf(t, member)
-	live.invited(t, inRestored)
-	live.invited(t, stoppedThere)
-	live.invited(t, inMember)
-	live.markRestored(t, restored.vaultID)
-
-	live.requireNothingWritten(t, func() {
-		require.Equal(t, refusedAs(vault.ReasonRestoredFromBackup), live.stop(t, stoppedThere))
-	})
-
-	// One invitation per statement: the restored vault's are not in the batch
-	// the node signs for, so the member's is rejected in the first pass, and
-	// the restored vault's are marked expired one per pass beside it.
-	live.now = live.now.Add(2 * time.Hour)
-	require.Equal(t, int64(2), live.sweep(t, 1), "the restored vault held up the sweep")
-	require.Equal(t, int64(1), live.sweep(t, 1))
-	require.Zero(t, live.sweep(t, 1))
-
-	live.requireOwnRejection(t, inMember, live.now)
-	require.Equal(t, 1, live.signer.calls(), "the node signed in a restored vault")
-
-	for _, unsigned := range []artifacts.VaultManifest{inRestored, stoppedThere} {
-		invitation := live.invitationOf(t, unsigned.Hash())
-		require.Equal(t, vault.InvitationStateExpired, invitation.State)
-		require.Nil(t, invitation.Latest(), "a decision was recorded in a restored vault")
-	}
-
-	require.Equal(t, []string{event(audit.EventTypeVaultVersionRejected, inMember.Hash(), member.vaultID)},
-		live.events(t))
-}
-
-// A stop or a deadline in a vault marked as restored from a backup while the
-// node was signing is refused, and its signature is discarded unrecorded.
-func TestAVaultMarkedRestoredWhileTheNodeSignsRecordsNoDecision(t *testing.T) {
-	t.Parallel()
-
-	live := newChainLive(t)
-	vlt := live.memberVault(t)
-	stopped, _ := live.nextOf(t, vlt)
-	due := successor(t, vlt.first, live.now.Add(time.Millisecond),
-		map[uuid.UUID]chainHolder{vlt.b.id: live.holder(t)})
-	live.invited(t, stopped)
-	live.invited(t, due)
-
-	live.signer.afterSign = func(string) { live.markRestored(t, vlt.vaultID) }
-	require.Equal(t, refusedAs(vault.ReasonRestoredFromBackup), live.stop(t, stopped))
-	require.Equal(t, vault.InvitationStatePending, live.invitationOf(t, stopped.Hash()).State)
-
-	live.signer.afterSign = nil
-	require.NoError(t, live.ownerUnit.Do(t.Context(), func(ctx context.Context) error {
-		_, err := postgres.NewVaultRepo(live.owner).SetRestoredFromBackup(ctx, vlt.vaultID, false, live.now)
-
-		return err
-	}))
-
-	live.signer.afterSign = func(string) { live.markRestored(t, vlt.vaultID) }
-	live.now = live.now.Add(2 * time.Hour)
-
-	handled, err := live.rejections.Reject(t.Context(), due.Hash(), vault.RejectionCauseDeadline)
-	require.NoError(t, err)
-	require.Equal(t, refusedAs(vault.ReasonRestoredFromBackup), handled)
-	require.Equal(t, vault.InvitationStateExpired, live.invitationOf(t, due.Hash()).State)
-
-	require.Equal(t, 2, live.signer.calls())
-	require.Empty(t, live.events(t), "a discarded signature was audited")
-	require.Nil(t, live.invitationOf(t, stopped.Hash()).NodeRejection)
-	require.Nil(t, live.invitationOf(t, due.Hash()).NodeRejection)
 }
 
 // A vault this node gave up its seat in records nothing more: no stop is
@@ -729,7 +623,7 @@ func TestAVaultThisNodeLeftSignsNoOwnRejection(t *testing.T) {
 	events := live.events(t)
 	live.now = live.now.Add(2 * time.Hour)
 
-	require.Equal(t, int64(2), live.sweep(t, 10), "both open invitations of the vault expire")
+	require.Equal(t, int64(2), live.sweep(t), "both open invitations of the vault expire")
 	require.Zero(t, live.signer.calls())
 	require.Equal(t, events, live.events(t))
 
@@ -737,7 +631,7 @@ func TestAVaultThisNodeLeftSignsNoOwnRejection(t *testing.T) {
 	require.Equal(t, vault.InvitationStateExpired, invitation.State)
 	require.Nil(t, invitation.Latest())
 
-	live.requireNothingWritten(t, func() { require.Zero(t, live.sweep(t, 10)) })
+	live.requireNothingWritten(t, func() { require.Zero(t, live.sweep(t)) })
 }
 
 // The node never signs a rejection of a first version, of a version it holds
@@ -793,7 +687,7 @@ func TestTheNodeRejectsOnlyAnInvitationItHolds(t *testing.T) {
 	})
 
 	live.now = live.now.Add(2 * time.Hour)
-	require.Equal(t, int64(2), live.sweep(t, 10))
+	require.Equal(t, int64(2), live.sweep(t))
 
 	for _, unsigned := range []artifacts.VaultManifest{accepted, withdrawn} {
 		invitation := live.invitationOf(t, unsigned.Hash())
@@ -881,7 +775,7 @@ func TestTheDeadlineWithoutASlotMarksTheInvitationExpired(t *testing.T) {
 	require.Equal(t, vault.HandlingStoredPending, live.invite(t, ninth).Handling)
 
 	live.now = live.now.Add(2 * time.Hour)
-	require.Equal(t, int64(1), live.sweep(t, 10))
+	require.Equal(t, int64(1), live.sweep(t))
 
 	invitation := live.invitationOf(t, ninth.Hash())
 	require.Equal(t, vault.InvitationStateExpired, invitation.State)
@@ -927,7 +821,7 @@ func TestAnEvictedRejectedVersionAnnouncedAgainIsRejectedAgain(t *testing.T) {
 		require.Zero(t, live.rows(t, "vault_invitations", "vault_hash = $1", first.Hash()))
 
 		require.Equal(t, vault.HandledAs(vault.HandlingStoredPending), live.invite(t, first))
-		require.Equal(t, int64(1), live.sweep(t, 10))
+		require.Equal(t, int64(1), live.sweep(t))
 		live.requireOwnRejection(t, first, live.now)
 		require.Equal(t, vault.MaxOwnRejectionsPerPredecessor,
 			live.rows(t, "vault_invitations", "node_rejected_at IS NOT NULL"), "the budget grew")
@@ -989,7 +883,7 @@ func TestANewcomerRejectsAtTheDeadline(t *testing.T) {
 	path := live.newcomer(t)
 
 	live.now = time.UnixMilli(path.proposal.ExpiresAtUnixMs).UTC().Add(time.Second)
-	require.Equal(t, int64(1), live.sweep(t, 10))
+	require.Equal(t, int64(1), live.sweep(t))
 
 	stored := live.requireOwnRejection(t, path.proposal, live.now)
 	require.Equal(t, []string{event(audit.EventTypeVaultVersionRejected, stored.ArtifactHash, ids.VaultID{})},
@@ -1205,7 +1099,7 @@ func TestEachHalfOfTheRetentionMarginHoldsTheSlot(t *testing.T) {
 				t.Helper()
 
 				live.now = live.now.Add(30 * time.Hour)
-				require.Equal(t, int64(len(proposals)), live.sweep(t, 10))
+				require.Equal(t, int64(len(proposals)), live.sweep(t))
 			},
 		},
 		{
@@ -1342,9 +1236,10 @@ func (h *lockHook) GetLockByVaultID(ctx context.Context, vaultID ids.VaultID) (*
 }
 
 // At the deadline, an invitation the node declined to sign for at its first
-// read -- its vault was marked restored -- is marked expired unsigned even
-// when the mark is gone by the time the vault is locked, and the outcome
-// says the state changed rather than blaming the budget.
+// read -- its own acceptance of the version, known only by hash, bound it --
+// is marked expired unsigned even when that acceptance is gone by the time
+// the vault is locked, and the outcome says the state changed rather than
+// blaming the budget.
 func TestADeadlineRefusalThatNoLongerHoldsUnderTheLockSaysSo(t *testing.T) {
 	t.Parallel()
 
@@ -1356,13 +1251,12 @@ func TestADeadlineRefusalThatNoLongerHoldsUnderTheLockSaysSo(t *testing.T) {
 	}))
 	vlt := live.memberVault(t)
 	next, _ := live.nextOf(t, vlt)
-	live.invited(t, next)
-	live.markRestored(t, vlt.vaultID)
+	live.acceptedByHash(t, live.invited(t, next))
 	live.now = live.now.Add(2 * time.Hour)
 
 	hook.before = func() {
 		require.NoError(t, live.ownerUnit.Do(t.Context(), func(ctx context.Context) error {
-			affected, err := postgres.NewVaultRepo(live.owner).SetRestoredFromBackup(ctx, vlt.vaultID, false, live.now)
+			affected, err := postgres.NewVaultVersionRepo(live.owner).DeleteHashOnly(ctx, vlt.vaultID, next.Hash())
 			require.Equal(t, int64(1), affected)
 
 			return err

@@ -86,11 +86,11 @@ func TestTheMarksDigestCoversTheAtRiskHashUnderItsOwnDomain(t *testing.T) {
 
 	acceptance := "sha256:" + string(make64('d'))
 	marks := marksFixture()
-	marks.AtRiskHash = vault.AtRiskHash(vault.AccountsAtRisk(nil, nil))
+	marks.AtRiskHash = vault.AtRiskHash(vault.AccountsAtRisk(nil))
 
 	other := marks
 	other.AtRiskHash = vault.AtRiskHash(vault.AccountsAtRisk(
-		[]ids.AccountID{ids.AccountID(uuid.MustParse("0190a0b1-0000-7000-8000-000000000002"))}, nil))
+		[]ids.AccountID{ids.AccountID(uuid.MustParse("0190a0b1-0000-7000-8000-000000000002"))}))
 	require.NotEqual(t, marks.Digest(acceptance), other.Digest(acceptance), "another at-risk hash")
 
 	encoded := canonical.New().

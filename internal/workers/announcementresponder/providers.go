@@ -57,9 +57,8 @@ func ProvideEvidence(records *auditservice.Records) Evidence { return records }
 
 func ProvideEnvelopes(custodian *keyprotector.SignerCustodian) Envelopes { return custodian }
 
-// ProvideVaultPlaneStore joins the two reads the vault plane makes when a
-// session attaches: the restored-vault mark is on the vault row, the
-// conflicts are in the vault's version memory.
-func ProvideVaultPlaneStore(vaults *postgres.VaultRepo, versions *postgres.VaultVersionRepo) VaultPlaneStore {
-	return VaultPlaneReads{Restored: vaults, Recorded: versions}
+// ProvideVaultPlaneStore is the read the vault plane makes when a session
+// attaches: the conflicts are in the vault's version memory.
+func ProvideVaultPlaneStore(versions *postgres.VaultVersionRepo) VaultPlaneStore {
+	return versions
 }

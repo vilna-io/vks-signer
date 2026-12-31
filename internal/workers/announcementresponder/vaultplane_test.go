@@ -113,13 +113,11 @@ func (l *planeLink) reports() []pairing.VaultConflictReport {
 	return reports
 }
 
-// planeStore is the node's stored conflicts and restored vaults. When hold
-// is set, the first read of the restored vaults says so on reading and waits
-// on hold, so a test can act while an attachment is still reading.
+// planeStore is the node's stored conflicts. When hold is set, the first read
+// of the conflicts says so on reading and waits on hold, so a test can act
+// while an attachment is still reading.
 type planeStore struct {
-	restored     []ids.VaultID
 	conflicts    []vault.VaultConflict
-	restoredErr  error
 	conflictsErr error
 	reading      chan struct{}
 	hold         chan struct{}
@@ -128,18 +126,14 @@ type planeStore struct {
 	panicking string
 }
 
-func (s *planeStore) RestoredVaults(context.Context) ([]ids.VaultID, error) {
-	if s.hold != nil && s.held.CompareAndSwap(false, true) {
-		close(s.reading)
-		<-s.hold
-	}
-
-	return s.restored, s.restoredErr
-}
-
 func (s *planeStore) Conflicts(context.Context) ([]vault.VaultConflict, error) {
 	if s.panicking != "" {
 		panic(s.panicking)
+	}
+
+	if s.hold != nil && s.held.CompareAndSwap(false, true) {
+		close(s.reading)
+		<-s.hold
 	}
 
 	return s.conflicts, s.conflictsErr
@@ -310,17 +304,15 @@ func TestTheLineageRequestMemoryIsBounded(t *testing.T) {
 	require.Equal(t, 1, plane.TrackedLineageRequests(), "expired requests were kept")
 }
 
-// Attaching sends the node's stored conflicts and asks for the lineage of
-// every vault restored from a backup, through the session just attached;
-// those requests spend the vault's interval like any other.
-func TestAttachSendsConflictReportsAndRestoredVaultRequests(t *testing.T) {
+// Attaching sends the node's stored conflicts through the session just
+// attached, and asks the Hub for nothing.
+func TestAttachSendsConflictReports(t *testing.T) {
 	t.Parallel()
 
-	vaultA, vaultB, restoredA, restoredB := newVault(), newVault(), newVault(), newVault()
+	vaultA, vaultB := newVault(), newVault()
 	conflictA, conflictB := newConflict(t, vaultA), newConflict(t, vaultB)
 
 	store := &planeStore{
-		restored: []ids.VaultID{restoredA, restoredB},
 		conflicts: []vault.VaultConflict{
 			{VaultID: vaultA, Conflict: conflictA}, {VaultID: vaultB, Conflict: conflictB},
 		},
@@ -338,45 +330,27 @@ func TestAttachSendsConflictReportsAndRestoredVaultRequests(t *testing.T) {
 	requireReportCarries(t, reports[0], conflictA)
 	requireReportCarries(t, reports[1], conflictB)
 
-	require.Equal(t, []ids.VaultID{restoredA, restoredB}, link.requested())
-	require.False(t, plane.RequestLineage(restoredA), "the restored vault's request already spent its interval")
+	require.Empty(t, link.requested(), "the pass asked for a lineage")
 
 	require.True(t, plane.ReportConflict(vaultA, conflictA), "a conflict found later is reported too")
 	require.Len(t, link.reports(), 3)
-
-	for range workersannouncementresponder.LineageRequestBudget {
-		require.True(t, plane.RequestLineage(newVault()),
-			"the node's own requests for its restored vaults spent the budget the Hub's prompting has")
-	}
 }
 
-// A failed read of one half does not keep the other half from the Hub.
-func TestAttachSendsWhatItCouldRead(t *testing.T) {
+// A failed read of the conflicts costs only the pass: the session is
+// published all the same.
+func TestAnUnreadableStoreStillPublishesTheAttachment(t *testing.T) {
 	t.Parallel()
 
-	vaultID, restored := newVault(), newVault()
+	plane := workersannouncementresponder.NewVaultPlane(
+		&planeStore{conflictsErr: errors.New("storage down")}, newPlaneClock().read)
+	link := &planeLink{}
 
-	for name, store := range map[string]*planeStore{
-		"conflicts unreadable": {restored: []ids.VaultID{restored}, conflictsErr: errors.New("storage down")},
-		"restored vaults unreadable": {
-			conflicts:   []vault.VaultConflict{{VaultID: vaultID, Conflict: newConflict(t, vaultID)}},
-			restoredErr: errors.New("storage down"),
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
+	attached := plane.Attach(t.Context(), link.link())
+	t.Cleanup(attached.Withdraw)
+	workersannouncementresponder.AwaitAttachPass(attached)
 
-			plane := workersannouncementresponder.NewVaultPlane(store, newPlaneClock().read)
-			link := &planeLink{}
-
-			attached := plane.Attach(t.Context(), link.link())
-			t.Cleanup(attached.Withdraw)
-			workersannouncementresponder.AwaitAttachPass(attached)
-
-			require.Len(t, link.sent(), 1)
-			require.True(t, plane.RequestLineage(newVault()), "the attachment was not published")
-		})
-	}
+	require.Empty(t, link.sent())
+	require.True(t, plane.RequestLineage(newVault()), "the attachment was not published")
 }
 
 // A conflict whose stored entries break a rule the contract sets for a
@@ -491,29 +465,27 @@ func (l *pacedLink) take(t *testing.T) pairing.SignerFrame {
 	return frame
 }
 
-func manyRestored(count int) []ids.VaultID {
-	restored := make([]ids.VaultID, 0, count)
+func manyConflicts(t *testing.T, count int) []vault.VaultConflict {
+	t.Helper()
+
+	conflicts := make([]vault.VaultConflict, 0, count)
 	for range count {
-		restored = append(restored, newVault())
+		vaultID := newVault()
+		conflicts = append(conflicts, vault.VaultConflict{VaultID: vaultID, Conflict: newConflict(t, vaultID)})
 	}
 
-	return restored
+	return conflicts
 }
 
 // The attach pass waits for the writer instead of dropping what the lane
-// cannot hold: every recorded conflict and every restored vault reaches the
-// Hub, in the store's order, however many there are.
+// cannot hold: every recorded conflict reaches the Hub, in the store's order,
+// however many there are.
 func TestEveryAttachTimeItemIsDelivered(t *testing.T) {
 	t.Parallel()
 
-	vaultID := newVault()
-	conflicts := []vault.VaultConflict{
-		{VaultID: vaultID, Conflict: newConflict(t, vaultID)}, {VaultID: vaultID, Conflict: newConflict(t, vaultID)},
-	}
-	restored := manyRestored(3 * workersannouncementresponder.LineageRequestBudget)
+	conflicts := manyConflicts(t, 3)
 
-	plane := workersannouncementresponder.NewVaultPlane(
-		&planeStore{restored: restored, conflicts: conflicts}, newPlaneClock().read)
+	plane := workersannouncementresponder.NewVaultPlane(&planeStore{conflicts: conflicts}, newPlaneClock().read)
 	link := newPacedLink()
 
 	attached := plane.Attach(t.Context(), link.link())
@@ -525,41 +497,33 @@ func TestEveryAttachTimeItemIsDelivered(t *testing.T) {
 		requireReportCarries(t, *frame.ConflictReport, recorded.Conflict)
 	}
 
-	for _, vaultID := range restored {
-		frame := link.take(t)
-		require.Equal(t, pairing.SignerFrameVaultLineageRequest, frame.Kind)
-		require.Equal(t, vaultID, frame.LineageRequest.VaultID)
-	}
-
 	workersannouncementresponder.AwaitAttachPass(attached)
 	require.Empty(t, link.sent(), "the pass used the workers' path")
 }
 
 // While the pass waits for the writer, a worker's request still goes out at
-// once, and a vault the pass is about to ask about is not asked about twice.
-func TestAWaitingPassNeitherStarvesNorDoublesAWorkersRequest(t *testing.T) {
+// once.
+func TestAWaitingPassDoesNotStarveAWorkersRequest(t *testing.T) {
 	t.Parallel()
 
-	first, second := newVault(), newVault()
-	plane := workersannouncementresponder.NewVaultPlane(
-		&planeStore{restored: []ids.VaultID{first, second}}, newPlaneClock().read)
+	conflicts := manyConflicts(t, 2)
+	plane := workersannouncementresponder.NewVaultPlane(&planeStore{conflicts: conflicts}, newPlaneClock().read)
 	link := newPacedLink()
 
 	attached := plane.Attach(t.Context(), link.link())
 	t.Cleanup(attached.Withdraw)
 
 	waiting := <-link.offered
-	require.Equal(t, first, waiting.LineageRequest.VaultID)
+	requireReportCarries(t, *waiting.ConflictReport, conflicts[0].Conflict)
 
-	require.True(t, plane.RequestLineage(newVault()), "a worker waited behind the pass")
-	require.False(t, plane.RequestLineage(first), "the vault the pass is sending was asked about twice")
-	require.True(t, plane.RequestLineage(second), "a vault the pass has not reached is not yet asked about")
+	asked := newVault()
+	require.True(t, plane.RequestLineage(asked), "a worker waited behind the pass")
 
 	link.taken <- struct{}{}
+	link.take(t)
 	workersannouncementresponder.AwaitAttachPass(attached)
 
-	require.Len(t, link.requested(), 2, "the workers' requests")
-	require.False(t, plane.RequestLineage(first), "the request the pass sent did not spend the vault's interval")
+	require.Equal(t, []ids.VaultID{asked}, link.requested(), "the workers' requests")
 }
 
 // A Hub that never reads holds the pass and nothing else, and the pass ends
@@ -567,7 +531,8 @@ func TestAWaitingPassNeitherStarvesNorDoublesAWorkersRequest(t *testing.T) {
 func TestThePassEndsWithItsSessionOrItsAttachment(t *testing.T) {
 	t.Parallel()
 
-	store := func() *planeStore { return &planeStore{restored: manyRestored(4)} }
+	conflicts := manyConflicts(t, 4)
+	store := func() *planeStore { return &planeStore{conflicts: conflicts} }
 
 	t.Run("the session ends", func(t *testing.T) {
 		t.Parallel()
@@ -616,14 +581,14 @@ func TestThePassEndsWithItsSessionOrItsAttachment(t *testing.T) {
 }
 
 // A session replaced while its attachment is still reading what to send
-// sends none of it: the requests it would make go through a session that is
+// sends none of it: the reports it would make go through a session that is
 // no longer the published one.
 func TestAnAttachmentReplacedWhileReadingSendsNothing(t *testing.T) {
 	t.Parallel()
 
 	store := &planeStore{
-		restored: []ids.VaultID{newVault()},
-		reading:  make(chan struct{}), hold: make(chan struct{}),
+		conflicts: manyConflicts(t, 1),
+		reading:   make(chan struct{}), hold: make(chan struct{}),
 	}
 	plane := workersannouncementresponder.NewVaultPlane(store, newPlaneClock().read)
 
@@ -640,8 +605,8 @@ func TestAnAttachmentReplacedWhileReadingSendsNothing(t *testing.T) {
 	close(store.hold)
 	earlier.Withdraw()
 
-	require.Empty(t, first.sent(), "a replaced session sent the requests of its attachment")
-	require.Len(t, second.requested(), 1)
+	require.Empty(t, first.sent(), "a replaced session sent the reports of its attachment")
+	require.Len(t, second.reports(), 1)
 }
 
 // Nothing reaches a session that is not attached: before the first, after a
@@ -716,9 +681,8 @@ func TestTheVaultPlaneIsSafeWhileSessionsComeAndGo(t *testing.T) {
 	group.Wait()
 }
 
-// The vault revision classes are never answered: a notice, a lineage and
-// the node's own decisions each reach the later-version path and nothing
-// else.
+// The vault revision classes are never answered: a notice and a lineage
+// each reach the later-version path and nothing else.
 func TestTheVaultClassesAreLeftUnanswered(t *testing.T) {
 	t.Parallel()
 
@@ -735,16 +699,13 @@ func TestTheVaultClassesAreLeftUnanswered(t *testing.T) {
 	for _, control := range []pairing.Control{
 		{Class: pairing.ControlVaultRevisionNotice, Notice: &notice},
 		{Class: pairing.ControlVaultLineage, Lineage: &pairing.VaultLineageFrame{VaultID: vaultID, Versions: nil}},
-		{Class: pairing.ControlOwnDecisions, OwnDecisions: &pairing.OwnDecisionsFrame{
-			VaultID: vaultID, Decisions: nil,
-		}},
 	} {
 		answer, err := worker.Announce(t.Context(), control, nil)
 		require.NoError(t, err, "class %s", control.Class)
 		require.Nil(t, answer, "class %s", control.Class)
 	}
 
-	require.Equal(t, []ids.VaultID{vaultID, vaultID}, versions.vaultIDs)
+	require.Equal(t, []ids.VaultID{vaultID}, versions.vaultIDs)
 	require.Equal(t, []pairing.VaultNotice{notice}, versions.notices)
 	require.Empty(t, versions.invited)
 }

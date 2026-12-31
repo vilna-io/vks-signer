@@ -199,6 +199,5 @@ func keepsFieldsWhenRefused(kind pairing.HubFrameKind) bool {
 // carriesVaultArm reports the control classes whose content travels in an
 // arm of its own rather than as correlation axes.
 func carriesVaultArm(class pairing.ControlClass) bool {
-	return class == pairing.ControlVaultRevisionNotice || class == pairing.ControlVaultLineage ||
-		class == pairing.ControlOwnDecisions
+	return class == pairing.ControlVaultRevisionNotice || class == pairing.ControlVaultLineage
 }

@@ -123,8 +123,6 @@ const (
 	HandlingLineageHeld Handling = "lineage_held"
 	// HandlingLineageApplied is a Handling of type lineage_applied.
 	HandlingLineageApplied Handling = "lineage_applied"
-	// HandlingDecisionsApplied is a Handling of type decisions_applied.
-	HandlingDecisionsApplied Handling = "decisions_applied"
 	// HandlingNoticeApplied is a Handling of type notice_applied.
 	HandlingNoticeApplied Handling = "notice_applied"
 	// HandlingExpiryRecorded is a Handling of type expiry_recorded.
@@ -157,7 +155,6 @@ func HandlingValues() []Handling {
 		HandlingLineageRequested,
 		HandlingLineageHeld,
 		HandlingLineageApplied,
-		HandlingDecisionsApplied,
 		HandlingNoticeApplied,
 		HandlingExpiryRecorded,
 		HandlingRemovalOfferStored,
@@ -191,7 +188,6 @@ var _HandlingValue = map[string]Handling{
 	"lineage_requested":    HandlingLineageRequested,
 	"lineage_held":         HandlingLineageHeld,
 	"lineage_applied":      HandlingLineageApplied,
-	"decisions_applied":    HandlingDecisionsApplied,
 	"notice_applied":       HandlingNoticeApplied,
 	"expiry_recorded":      HandlingExpiryRecorded,
 	"removal_offer_stored": HandlingRemovalOfferStored,

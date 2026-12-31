@@ -178,7 +178,6 @@ func TestThePreviousBuildsRowsReadBackAsTheirFirstVersion(t *testing.T) {
 		require.Equal(t, tc.state, row.State)
 		require.Equal(t, uint64(0), row.FinalSequence)
 		require.Equal(t, vault.MembershipMember, row.Membership)
-		require.False(t, row.RestoredFromBackup)
 
 		version, found, getErr := store.apiVersions.VersionByHash(t.Context(), tc.row.VaultHash)
 		require.NoError(t, getErr)

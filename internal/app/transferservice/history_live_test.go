@@ -174,22 +174,6 @@ func (nd *node) joined(t *testing.T) vaultOfOthers {
 	return made
 }
 
-func (nd *node) markRestored(t *testing.T, vaultID ids.VaultID) {
-	t.Helper()
-
-	nd.inOwnerUnit(t, func(ctx context.Context) {
-		vaults := postgres.NewVaultRepo(postgres.NewHandle(nd.database.Fixtures(t)))
-
-		_, found, err := vaults.GetLockByVaultID(ctx, vaultID)
-		require.NoError(t, err)
-		require.True(t, found)
-
-		affected, err := vaults.SetRestoredFromBackup(ctx, vaultID, true, time.Now().UTC())
-		require.NoError(t, err)
-		require.Equal(t, int64(1), affected)
-	})
-}
-
 // storeOffChain stores entry, a version of a vault the node joined that is
 // not on its chain, in status, as the node stores a version it learned of
 // and did not take.
@@ -492,17 +476,6 @@ func TestHistoryRefusesWhatTheNodeCannotAnchor(t *testing.T) {
 			},
 		},
 		{
-			name: "a vault restored from a backup",
-			prepare: func(t *testing.T, live *node) (ids.AccountID, pairing.CertificateFrame) {
-				t.Helper()
-
-				made := live.joined(t)
-				live.markRestored(t, ids.VaultID(made.first.VaultID))
-
-				return made.account.ID, frameOf(made.account.Certificate)
-			},
-		},
-		{
 			name: "a vault the node holds no row of",
 			prepare: func(t *testing.T, live *node) (ids.AccountID, pairing.CertificateFrame) {
 				t.Helper()
@@ -564,8 +537,8 @@ func (l *watchedLocker) GetLockByVaultID(ctx context.Context, vaultID ids.VaultI
 }
 
 // What changed between the first judgement and the unit that stores is
-// judged again under the vault lock: a vault marked restored from a backup,
-// or a seat given up, meanwhile refuses the certificate and stores nothing.
+// judged again under the vault lock: a seat given up meanwhile refuses the
+// certificate and stores nothing.
 func TestTheVaultIsJudgedAgainUnderItsLock(t *testing.T) {
 	t.Parallel()
 
@@ -573,14 +546,6 @@ func TestTheVaultIsJudgedAgainUnderItsLock(t *testing.T) {
 		name   string
 		change func(t *testing.T, nd *node, made vaultOfOthers) func()
 	}{
-		{
-			name: "the vault is marked restored from a backup",
-			change: func(t *testing.T, nd *node, made vaultOfOthers) func() {
-				t.Helper()
-
-				return func() { nd.markRestored(t, ids.VaultID(made.first.VaultID)) }
-			},
-		},
 		{
 			name: "the node gives its seat up",
 			change: func(t *testing.T, nd *node, made vaultOfOthers) func() {

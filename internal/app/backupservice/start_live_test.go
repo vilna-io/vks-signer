@@ -161,11 +161,10 @@ func TestAStartForAnotherVersionIsRefused(t *testing.T) {
 }
 
 // A node takes no part in a vault whose current final version does not seat
-// it, whose seat it gave up while its chain still seats it, or that is
-// marked restored. A seat given up between the first judgement and the unit
-// is refused under the vault's lock, and the copy made meanwhile is
-// discarded.
-func TestAStartIsRefusedWithoutASeatMembershipOrWhenRestored(t *testing.T) {
+// it, or whose seat it gave up while its chain still seats it. A seat given
+// up between the first judgement and the unit is refused under the vault's
+// lock, and the copy made meanwhile is discarded.
+func TestAStartIsRefusedWithoutASeatOrMembership(t *testing.T) {
 	t.Parallel()
 
 	live := newWorld(t)
@@ -182,10 +181,6 @@ func TestAStartIsRefusedWithoutASeatMembershipOrWhenRestored(t *testing.T) {
 	backuptest.GiveUpSeat(t, live.database, live.self,
 		backuptest.Successor(t, givenUp, []backuptest.Party{alice, carol}, dave, live.self.ID))
 
-	restored := live.shape.first(t, holders, backuptest.AnyTwo(holders))
-	backuptest.StoreAccepted(t, live.database, live.self, restored)
-	live.markRestored(t, ids.VaultID(restored.VaultID))
-
 	before := live.backupRows(t)
 
 	for _, named := range []struct {
@@ -194,7 +189,6 @@ func TestAStartIsRefusedWithoutASeatMembershipOrWhenRestored(t *testing.T) {
 	}{
 		{removing.Manifest.Hash(), backup.RefusalNoSeat},
 		{givenUp.Hash(), backup.RefusalNotMember},
-		{restored.Hash(), backup.RefusalRestored},
 	} {
 		frame := live.frame(t)
 		frame.VaultHash = named.hash

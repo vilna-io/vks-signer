@@ -480,8 +480,8 @@ func (s *SelfTests) judge(ctx context.Context, r testRequest, try transfer.Try, 
 }
 
 // testStanding is the try's target when the node may still act in the try
-// at now and the request's deadline has not passed: restored_vault,
-// version_not_current or expired otherwise.
+// at now and the request's deadline has not passed: version_not_current or
+// expired otherwise.
 func testStanding(
 	memory vault.Memory,
 	try transfer.Try,

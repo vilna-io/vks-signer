@@ -10,7 +10,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
-	"github.com/vilna-io/vks-signer/internal/domain/backup"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/testutil/authtest"
@@ -79,7 +78,6 @@ func testNew(tb testing.TB, deps testDeps) *managementFixture {
 			Repo:         repo,
 			Invitations:  invitations,
 			Accounts:     accounts,
-			BackupFacts:  noAccounts{},
 			RespMapper:   respMapper,
 			Now:          now,
 		})
@@ -202,17 +200,9 @@ func (repoInvitations) AddKnown(context.Context, ids.VaultID, []vault.KnownParti
 	return errTestDouble
 }
 
-// noAccounts is a node that holds no account and confirmed no backup round.
+// noAccounts is a node that holds no account.
 type noAccounts struct{}
 
 func (noAccounts) SelectByVaultID(context.Context, ids.VaultID) ([]*account.Account, error) {
 	return nil, nil
-}
-
-func (noAccounts) ConfirmedRounds(context.Context, ids.VaultID) ([]backup.ConfirmedRound, error) {
-	return nil, nil
-}
-
-func (noAccounts) HeldIssues(context.Context, ids.VaultID, ids.SignerID) (backup.HeldIssues, error) {
-	return backup.HeldIssues{}, nil
 }

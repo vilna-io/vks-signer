@@ -43,8 +43,7 @@ import (
 //     the hash of the bundle's manifest. A bundle that matches no such try
 //     gets no answer and nothing is stored;
 //  2. an attestation stored for the try is answered again;
-//  3. the vault is not marked as restored from a backup (restored_vault),
-//     the target is still the node's current final version, with the node
+//  3. the target is still the node's current final version, with the node
 //     on the try's seat (version_moved otherwise), and neither the try's
 //     window, the bundle's deadline nor the expiry a part's header carries
 //     has passed (the error frame, never a signed refusal: a late part is no
@@ -249,22 +248,17 @@ func (t *Transfers) lookRestore(
 
 // tryStanding judges, on the node's memory of the try's vault at now,
 // whether the node may still act in the try, and is the try's target when
-// it may: restored_vault for a vault the node marked as restored from a
-// backup, as the admission refuses it; version_moved for a target that is
-// no longer the node's current final version or a seat of the node's that
-// is no longer the try's; expired once the try's own window has ended,
-// whatever expiry the parts carry. Each is the error frame: the node does
-// not act, and the frame is not to blame. The restorer judges it before its
-// checks, and both storing units, the issuer's and the restorer's, judge it
-// again on what they read under their locks.
+// it may: version_moved for a target that is no longer the node's current
+// final version or a seat of the node's that is no longer the try's; expired
+// once the try's own window has ended, whatever expiry the parts carry. Each
+// is the error frame: the node does not act, and the frame is not to blame.
+// The restorer judges it before its checks, and both storing units, the
+// issuer's and the restorer's, judge it again on what they read under their
+// locks.
 func tryStanding(
 	memory vault.Memory, try transfer.Try, self ids.SignerID, now time.Time,
 ) (vault.Version, transfer.Reason) {
 	var none vault.Version
-
-	if restoredMarked(memory) {
-		return none, transfer.ReasonRestoredVault
-	}
 
 	target, current := currentTarget(memory, try, self)
 	if !current {

@@ -12,7 +12,6 @@ import (
 	"github.com/vilna-io/vks-core/chain"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
-	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
@@ -29,15 +28,14 @@ type Vaults interface {
 }
 
 // VaultVersions is the later-version half of the vault plane: what a hub's
-// proposal of a later version, a vault's lineage, a notice of where a version
-// stands and the node's own earlier decisions in a vault commit. Each answers
+// proposal of a later version, a vault's lineage and a notice of where a
+// version stands commit. Each answers
 // what it did, which this worker logs; only a proposal can carry a stored
 // decision to answer with.
 type VaultVersions interface {
 	Invited(ctx context.Context, manifest artifacts.VaultManifest) (vault.Handled, error)
 	Lineage(ctx context.Context, vaultID ids.VaultID, entries []artifacts.LineageEntry) (vault.Handled, error)
 	Notice(ctx context.Context, notice pairing.VaultNotice) (vault.Handled, error)
-	OwnDecisions(ctx context.Context, vaultID ids.VaultID, decisions []artifact.Signed) (vault.Handled, error)
 }
 
 // VersionReader resolves a vault version by its own hash: the first version
@@ -389,7 +387,7 @@ func (w *Worker) Announce(
 		return w.signingAttempt(ctx, about, live)
 	case pairing.ControlAccountClosed:
 		return w.accountClosed(ctx, about)
-	case pairing.ControlVaultRevisionNotice, pairing.ControlVaultLineage, pairing.ControlOwnDecisions:
+	case pairing.ControlVaultRevisionNotice, pairing.ControlVaultLineage:
 		return w.vaultRevision(ctx, about)
 	default:
 		return nil, werr.Wrapf(errorz.BackendFailure, "control class %q is not one this signer handles", control.Class)

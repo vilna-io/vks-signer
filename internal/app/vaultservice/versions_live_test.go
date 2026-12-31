@@ -22,7 +22,7 @@ import (
 )
 
 // What a hub sends about a vault's later versions -- a proposed version, a
-// lineage, the node's own earlier decisions -- runs against a real database
+// lineage -- runs against a real database
 // under the signer process's own role, so every bound and every guard the
 // schema keeps is the one production runs under.
 
@@ -46,20 +46,24 @@ func (l *chainLive) sendLineage(t *testing.T, vaultID ids.VaultID, entries ...ar
 	return handled
 }
 
-func (l *chainLive) sendOwn(t *testing.T, vaultID ids.VaultID, decisions ...artifact.Signed) vault.Handled {
-	t.Helper()
-
-	handled, err := l.service.OwnDecisions(t.Context(), vaultID, decisions)
-	require.NoError(t, err)
-
-	return handled
-}
-
-// own is this node's own signed decision on a version, as the hub returns it.
+// own is this node's own signed decision on a version.
 func (l *chainLive) own(t *testing.T, vaultHash string, decision artifacts.Decision) artifact.Signed {
 	t.Helper()
 
 	return signedBy(t, l.self, l.self.id, vaultHash, decision, l.now)
+}
+
+// heldByHash keeps this node's own acceptance of a version it does not
+// store, known only by the version's hash, as the node's storage holds one.
+func (l *chainLive) heldByHash(t *testing.T, vaultID ids.VaultID, vaultHash string) {
+	t.Helper()
+
+	acceptance := l.own(t, vaultHash, artifacts.DecisionAccepted)
+
+	l.seed(t, vaultID, func(ctx context.Context) error {
+		return postgres.NewVaultVersionRepo(l.owner).InsertHashOnly(ctx, vaultID,
+			vault.HashOnly{VaultHash: vaultHash, Sequence: null.Null[uint64]{}}, acceptance.Encode(), l.now)
+	})
 }
 
 func signedBy(
@@ -234,17 +238,6 @@ func (l *chainLive) invitationOf(t *testing.T, vaultHash string) vault.Invitatio
 	require.True(t, found, "no invitation is stored for the version")
 
 	return invitation
-}
-
-func (l *chainLive) markRestored(t *testing.T, vaultID ids.VaultID) {
-	t.Helper()
-
-	l.seed(t, vaultID, func(ctx context.Context) error {
-		affected, err := postgres.NewVaultRepo(l.owner).SetRestoredFromBackup(ctx, vaultID, true, l.now)
-		require.Equal(t, int64(1), affected)
-
-		return err
-	})
 }
 
 func (l *chainLive) managersRevoke(t *testing.T, invitation vault.Invitation) []byte {
@@ -714,70 +707,14 @@ func TestANewcomerWithoutAVaultRowStoresNothingOnALateVersion(t *testing.T) {
 		handled := live.invite(t, path.proposal)
 		require.Equal(t, vault.DroppedFor(vault.DropReasonNoVault), handled)
 		require.Nil(t, handled.Answer)
-		require.Zero(t, live.sweep(t, 10))
+		require.Zero(t, live.sweep(t))
 	})
 }
 
-// ── the node's own decisions after a restore ─────────────────────────────
+// ── the node's own acceptances known only by hash ────────────────────
 
-// The node takes back its own decisions only in a vault marked as restored
-// from a backup; for any other vault, or one it holds no row of, the frame
-// is not read at all.
-func TestOwnDecisionsAreIgnoredForAnUnmarkedVault(t *testing.T) {
-	t.Parallel()
-
-	live := newChainLive(t)
-	vlt := live.memberVault(t)
-	unknown := hashOf("a version the node knows only by its hash")
-
-	before := live.snapshot(t)
-	require.Equal(t, vault.HandledAs(vault.HandlingIgnored),
-		live.sendOwn(t, vlt.vaultID, live.own(t, unknown, artifacts.DecisionAccepted)))
-	require.Equal(t, vault.HandledAs(vault.HandlingIgnored),
-		live.sendOwn(t, ids.VaultID(uuid.Must(uuid.NewV7())), live.own(t, unknown, artifacts.DecisionAccepted)))
-	require.Equal(t, before, live.snapshot(t))
-}
-
-// In a vault marked as restored, the node's own acceptance of a version it
-// does not otherwise hold is kept by hash; one of its first version, of a
-// final version or of a version withdrawn for it is not; a decision signed
-// by another key is ignored; and its own rejection of a hash clears it.
-func TestOwnDecisionsOnAMarkedVaultStoreHashOnlyAcceptances(t *testing.T) {
-	t.Parallel()
-
-	live := newChainLive(t)
-	vlt := live.memberVault(t)
-	final := successor(t, vlt.first, live.now, map[uuid.UUID]chainHolder{vlt.c.id: live.holder(t)})
-	withdrawn := successor(t, final, live.now, map[uuid.UUID]chainHolder{vlt.b.id: live.holder(t)})
-	require.NoError(t, live.makeFinal(t, live.entry(t, final)))
-	live.stored(t, withdrawn, vault.VersionStatusWithdrawn)
-	live.markRestored(t, vlt.vaultID)
-
-	unknown := hashOf("a version the node knows only by its hash")
-	foreign := hashOf("a version another signer accepted")
-	events := live.events(t)
-
-	handled := live.sendOwn(t, vlt.vaultID,
-		live.own(t, unknown, artifacts.DecisionAccepted),
-		live.own(t, vlt.first.Hash(), artifacts.DecisionAccepted),
-		live.own(t, final.Hash(), artifacts.DecisionAccepted),
-		live.own(t, withdrawn.Hash(), artifacts.DecisionAccepted),
-		signedBy(t, vlt.b, live.self.id, foreign, artifacts.DecisionAccepted, live.now),
-	)
-	require.Equal(t, vault.HandlingDecisionsApplied, handled.Handling)
-
-	memory := live.memory(t, vlt.vaultID)
-	require.Equal(t, []vault.HashOnly{{VaultHash: unknown, Sequence: null.Null[uint64]{}}}, memory.HashOnly)
-	require.Equal(t, events, live.events(t), "taking back own decisions left an audit event")
-
-	require.Equal(t, vault.HandlingDecisionsApplied,
-		live.sendOwn(t, vlt.vaultID, live.own(t, unknown, artifacts.DecisionRejected)).Handling)
-	require.Empty(t, live.memory(t, vlt.vaultID).HashOnly, "the node's own rejection did not clear its acceptance")
-}
-
-// The node's own acceptance of a version at a depth its chain already
-// reaches is not kept, whether the depth is known when the acceptance
-// arrives or only once the version itself arrives later.
+// The node's own acceptance of a version known only by hash is not kept once
+// the version arrives at a depth the node's chain already reaches.
 func TestAHashOnlyAcceptanceOfADepthAlreadyFinalIsNotKept(t *testing.T) {
 	t.Parallel()
 
@@ -785,23 +722,13 @@ func TestAHashOnlyAcceptanceOfADepthAlreadyFinalIsNotKept(t *testing.T) {
 	vlt := live.memberVault(t)
 	final := successor(t, vlt.first, live.now, map[uuid.UUID]chainHolder{vlt.c.id: live.holder(t)})
 	require.NoError(t, live.makeFinal(t, live.entry(t, final)))
-	live.markRestored(t, vlt.vaultID)
 
-	// A sibling of the final version, stored at its depth after it.
-	known := successor(t, vlt.first, live.now.Add(time.Millisecond),
-		map[uuid.UUID]chainHolder{vlt.b.id: live.holder(t)})
-	live.stored(t, known, vault.VersionStatusPending)
-
-	require.Equal(t, vault.HandlingDecisionsApplied,
-		live.sendOwn(t, vlt.vaultID, live.own(t, known.Hash(), artifacts.DecisionAccepted)).Handling)
-	require.Empty(t, live.memory(t, vlt.vaultID).HashOnly, "an acceptance at a final depth was kept")
-
-	// A sibling the node knows only by hash until it arrives.
+	// A sibling of the final version the node knows only by hash until it
+	// arrives.
 	later := successor(t, vlt.first, live.now.Add(2*time.Millisecond),
 		map[uuid.UUID]chainHolder{vlt.b.id: live.holder(t)})
 
-	require.Equal(t, vault.HandlingDecisionsApplied,
-		live.sendOwn(t, vlt.vaultID, live.own(t, later.Hash(), artifacts.DecisionAccepted)).Handling)
+	live.heldByHash(t, vlt.vaultID, later.Hash())
 	require.Len(t, live.memory(t, vlt.vaultID).HashOnly, 1)
 
 	require.Equal(t, vault.HandlingHashOnlyUpdated, live.invite(t, later).Handling)
@@ -829,11 +756,9 @@ func TestAHashOnlyAcceptanceTakesTheDepthOfTheVersionWhenItArrives(t *testing.T)
 
 	live := newChainLive(t)
 	vlt := live.memberVault(t)
-	live.markRestored(t, vlt.vaultID)
 	later := successor(t, vlt.first, live.now, map[uuid.UUID]chainHolder{vlt.c.id: live.holder(t)})
 
-	require.Equal(t, vault.HandlingDecisionsApplied,
-		live.sendOwn(t, vlt.vaultID, live.own(t, later.Hash(), artifacts.DecisionAccepted)).Handling)
+	live.heldByHash(t, vlt.vaultID, later.Hash())
 	require.Equal(t, vault.HandlingHashOnlyUpdated, live.invite(t, later).Handling)
 	require.Equal(t, []vault.HashOnly{{VaultHash: later.Hash(), Sequence: null.From(uint64(1))}},
 		live.memory(t, vlt.vaultID).HashOnly)
@@ -959,85 +884,9 @@ func TestALineageForAVaultItCannotTakeIsDropped(t *testing.T) {
 	require.Equal(t, before, live.snapshot(t))
 }
 
-// The node's own decisions a hub returns, in the shapes the frames carry
-// without refusing them, store nothing unless the node verifies each as its
-// own and it stands: a decision under another key or another signer id,
-// altered or undecodable bytes, an acceptance and its rejection in either
-// order, a repeated rejection, an acceptance of the first version, of a
-// final version or of a version withdrawn for the node.
-func TestHostileOwnDecisionsStoreNothing(t *testing.T) {
-	t.Parallel()
-
-	live := newChainLive(t)
-	vlt := live.memberVault(t)
-	final := successor(t, vlt.first, live.now, map[uuid.UUID]chainHolder{vlt.c.id: live.holder(t)})
-	withdrawn := successor(t, final, live.now, map[uuid.UUID]chainHolder{vlt.b.id: live.holder(t)})
-	require.NoError(t, live.makeFinal(t, live.entry(t, final)))
-	live.stored(t, withdrawn, vault.VersionStatusWithdrawn)
-	live.markRestored(t, vlt.vaultID)
-
-	unknown := hashOf("a version the node knows only by its hash")
-	accepted := live.own(t, unknown, artifacts.DecisionAccepted)
-	rejected := live.own(t, unknown, artifacts.DecisionRejected)
-
-	altered := accepted
-	altered.Canonical = live.own(t, hashOf("another version"), artifacts.DecisionAccepted).Canonical
-
-	other := live.holder(t)
-
-	// Another vault of the node's, with a later version stored: a decision
-	// names a version by hash alone, so the hub can return one of its
-	// decisions as one of this vault.
-	elsewhere := live.memberVault(t)
-	elsewhereVersion := successor(t, elsewhere.first, live.now,
-		map[uuid.UUID]chainHolder{elsewhere.c.id: live.holder(t)})
-	live.stored(t, elsewhereVersion, vault.VersionStatusPending)
-
-	cases := []struct {
-		name      string
-		decisions []artifact.Signed
-	}{
-		{"none", nil},
-		{"under another signer's key", []artifact.Signed{
-			signedBy(t, vlt.b, live.self.id, unknown, artifacts.DecisionAccepted, live.now),
-		}},
-		{"by another signer id under the node's key", []artifact.Signed{
-			signedBy(t, live.self, other.id, unknown, artifacts.DecisionAccepted, live.now),
-		}},
-		{"with altered bytes", []artifact.Signed{altered}},
-		{"undecodable", []artifact.Signed{{Canonical: []byte("not a decision"), IdentitySignature: make([]byte, 64)}}},
-		{"an acceptance, then its rejection", []artifact.Signed{accepted, rejected}},
-		{"a rejection, then its acceptance", []artifact.Signed{rejected, accepted}},
-		{"a rejection twice", []artifact.Signed{rejected, rejected}},
-		{"of the first version", []artifact.Signed{live.own(t, vlt.first.Hash(), artifacts.DecisionAccepted)}},
-		{"of a final version", []artifact.Signed{live.own(t, final.Hash(), artifacts.DecisionAccepted)}},
-		{"of a withdrawn version", []artifact.Signed{live.own(t, withdrawn.Hash(), artifacts.DecisionAccepted)}},
-		{"of another vault's later version", []artifact.Signed{
-			live.own(t, elsewhereVersion.Hash(), artifacts.DecisionAccepted),
-		}},
-		{"of another vault's first version", []artifact.Signed{
-			live.own(t, elsewhere.first.Hash(), artifacts.DecisionAccepted),
-		}},
-		{"an own acceptance with a trailing byte", []artifact.Signed{nonCanonical(t, accepted)}},
-	}
-
-	for _, hostile := range cases {
-		before := live.snapshot(t)
-
-		require.Equal(t, vault.HandlingDecisionsApplied, live.sendOwn(t, vlt.vaultID, hostile.decisions...).Handling,
-			hostile.name)
-		require.Equal(t, before, live.snapshot(t), "own decisions %s left a trace", hostile.name)
-	}
-
-	// The same acceptance twice is kept once.
-	live.sendOwn(t, vlt.vaultID, accepted, accepted)
-	require.Len(t, live.memory(t, vlt.vaultID).HashOnly, 1)
-}
-
 // Whatever a hub sends, the node keeps no more than its bounds: considered
 // and late versions per previous version and the rejections it signs for
-// late ones, joining vaults with no decision, held lineages, and nothing at
-// all for the decisions of a vault it does not take its decisions back in.
+// late ones, joining vaults with no decision and held lineages.
 func TestHubInputCannotGrowVaultStorage(t *testing.T) {
 	t.Parallel()
 
@@ -1080,7 +929,7 @@ func TestHubInputCannotGrowVaultStorage(t *testing.T) {
 		for range 2 {
 			for _, version := range late {
 				live.invite(t, version)
-				live.sweep(t, 10)
+				live.sweep(t)
 				require.LessOrEqual(t, live.rows(t, "vault_versions", "vault_id = $1", vlt.vaultID.UUID()), bound)
 			}
 		}
@@ -1122,22 +971,6 @@ func TestHubInputCannotGrowVaultStorage(t *testing.T) {
 
 		require.Equal(t, vault.MaxHeldLineages, live.rows(t, "vault_pending_lineages", ""))
 		require.Zero(t, live.rows(t, "vaults", "state = 'joining'"))
-	})
-
-	t.Run("own decisions for a vault not marked as restored", func(t *testing.T) {
-		t.Parallel()
-
-		live := newChainLive(t)
-		vlt := live.memberVault(t)
-
-		decisions := make([]artifact.Signed, 0, vault.MaxOwnDecisions)
-		for range vault.MaxOwnDecisions {
-			decisions = append(decisions, live.own(t, hashOf(uuid.NewString()), artifacts.DecisionAccepted))
-		}
-
-		require.Equal(t, vault.HandledAs(vault.HandlingIgnored), live.sendOwn(t, vlt.vaultID, decisions...))
-		require.Zero(t, live.rows(t, "vault_hash_only_acceptances", ""))
-		require.Empty(t, live.events(t))
 	})
 }
 
@@ -1384,31 +1217,6 @@ func TestAForkOfAVaultWithSeatsIsRecorded(t *testing.T) {
 	require.Len(t, live.requester.calls(), 1, "a member holding the root asked for a lineage")
 }
 
-// The node's own acceptance of a stored version above the chain's depth is
-// kept with that version's depth; one of a version whose invitation holds the
-// managers' acceptance already is not kept a second time.
-func TestAnOwnAcceptanceOfAStoredVersionKeepsItsDepth(t *testing.T) {
-	t.Parallel()
-
-	live := newChainLive(t)
-	vlt := live.memberVault(t)
-	pending := successor(t, vlt.first, live.now, map[uuid.UUID]chainHolder{vlt.c.id: live.holder(t)})
-	accepted := successor(t, vlt.first, live.now.Add(time.Millisecond),
-		map[uuid.UUID]chainHolder{vlt.b.id: live.holder(t)})
-
-	live.stored(t, pending, vault.VersionStatusPending)
-	live.managersAccept(t, live.invited(t, accepted))
-	live.markRestored(t, vlt.vaultID)
-
-	require.Equal(t, vault.HandlingDecisionsApplied, live.sendOwn(t, vlt.vaultID,
-		live.own(t, pending.Hash(), artifacts.DecisionAccepted),
-		live.own(t, accepted.Hash(), artifacts.DecisionAccepted),
-	).Handling)
-
-	require.Equal(t, []vault.HashOnly{{VaultHash: pending.Hash(), Sequence: null.From(uint64(1))}},
-		live.memory(t, vlt.vaultID).HashOnly)
-}
-
 // A joining node's new proposal on another lineage from the same first
 // version gives up the undecided earlier proposal, and the lineage entries
 // only that proposal reached go with it.
@@ -1439,33 +1247,20 @@ func TestANewProposalLetsTheEarlierLineageEntriesGo(t *testing.T) {
 	require.Equal(t, hashes(branchLineage), hashes(lineage))
 }
 
-// nonCanonical is a signed decision with a trailing byte after its canonical
-// fields: not the bytes the node signed, whatever a decoder makes of them.
-func nonCanonical(t *testing.T, signed artifact.Signed) artifact.Signed {
-	t.Helper()
-
-	return artifact.Signed{
-		Canonical: append(slices.Clone(signed.Canonical), 0x00), IdentitySignature: signed.IdentitySignature,
-	}
-}
-
-// The node's own acceptance of a hash it knows nowhere is kept in each
-// restored vault it was returned for; once the version arrives in one of
-// them, only that vault's row takes its depth.
+// The node's own acceptance of a hash it knows nowhere, kept in two of its
+// vaults: once the version arrives in one of them, only that vault's row
+// takes its depth.
 func TestAHashOnlyDepthIsFilledOnlyInItsOwnVault(t *testing.T) {
 	t.Parallel()
 
 	live := newChainLive(t)
 	own := live.memberVault(t)
 	other := live.memberVault(t)
-	live.markRestored(t, own.vaultID)
-	live.markRestored(t, other.vaultID)
 
 	later := successor(t, own.first, live.now, map[uuid.UUID]chainHolder{own.c.id: live.holder(t)})
-	acceptance := live.own(t, later.Hash(), artifacts.DecisionAccepted)
 
-	require.Equal(t, vault.HandlingDecisionsApplied, live.sendOwn(t, own.vaultID, acceptance).Handling)
-	require.Equal(t, vault.HandlingDecisionsApplied, live.sendOwn(t, other.vaultID, acceptance).Handling)
+	live.heldByHash(t, own.vaultID, later.Hash())
+	live.heldByHash(t, other.vaultID, later.Hash())
 
 	require.Equal(t, vault.HandlingHashOnlyUpdated, live.invite(t, later).Handling)
 

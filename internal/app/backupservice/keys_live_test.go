@@ -94,8 +94,8 @@ func issuesOnce(t *testing.T, live *node) {
 
 // Every vault the store lists is judged by the service itself: with a store
 // that lists every vault row of the node, none gets a key unless its current
-// final version seats the node while it holds the seat and the vault is not
-// restored from a backup, and none gets a second one -- a vault whose chain
+// final version seats the node while it holds the seat, and none gets a
+// second one -- a vault whose chain
 // still seats the node after it gave its seat up included; the library is called
 // for the one vault that is due a key alone, an accepted first version with
 // no account. A row the product never writes neither panics nor gets a key.
@@ -116,7 +116,6 @@ func TestTheServiceRefusesEveryVaultWithoutTheConditions(t *testing.T) {
 		"joining":        live.joining(t),
 		"replaced":       live.replaced(t),
 		"seat given up":  live.seatGivenUp(t),
-		"restored":       live.restored(t),
 		"unexpected row": live.unexpectedRow(t),
 	}
 	due := live.firstVersion(t, backuptest.StoreAccepted)
@@ -140,23 +139,21 @@ func TestTheServiceRefusesEveryVaultWithoutTheConditions(t *testing.T) {
 }
 
 // A vault that stops being due a key between the first judgement and the
-// unit -- marked restored, its seat given to another in a final version, or
-// its seat given up while its chain still seats the node, while the
-// announcement is signed -- is refused under the vault's lock: its key is made, zeroed and
+// unit -- its seat given to another in a final version, or its seat given
+// up while its chain still seats the node, while the announcement is
+// signed -- is refused under the vault's lock: its key is made, zeroed and
 // discarded, and nothing is stored.
 func TestAVaultThatChangesBeforeTheUnitIsRefusedUnderTheLock(t *testing.T) {
 	t.Parallel()
 
 	live := newNode(t)
-	restored := live.joined(t)
 	leaving := live.joined(t)
 	givingUpEntry := live.joined(t)
 	givingUp, removing := ids.VaultID(givingUpEntry.Manifest.VaultID), live.removing(t, givingUpEntry)
 
 	changes := map[ids.VaultID]func(){
-		ids.VaultID(restored.Manifest.VaultID): func() { live.markRestored(t, ids.VaultID(restored.Manifest.VaultID)) },
-		ids.VaultID(leaving.Manifest.VaultID):  func() { live.replaceSeat(t, leaving) },
-		givingUp:                               func() { backuptest.GiveUpSeat(t, live.database, live.self, removing) },
+		ids.VaultID(leaving.Manifest.VaultID): func() { live.replaceSeat(t, leaving) },
+		givingUp:                              func() { backuptest.GiveUpSeat(t, live.database, live.self, removing) },
 	}
 
 	library := &watchedLibrary{Library: live.self.Backend}
@@ -167,8 +164,8 @@ func TestAVaultThatChangesBeforeTheUnitIsRefusedUnderTheLock(t *testing.T) {
 	}).IssueDue(t.Context(), backup.KeyPassBatch)
 	require.NoError(t, err)
 	require.Empty(t, issued, "a vault that changed before the unit got its key")
-	require.Equal(t, 3, library.calls(), "the first judgement did not let every vault through")
-	require.Equal(t, int32(3), signer.signed.Load())
+	require.Equal(t, 2, library.calls(), "the first judgement did not let every vault through")
+	require.Equal(t, int32(2), signer.signed.Load())
 	require.Empty(t, live.storedKeys(t))
 	requireZeroed(t, library.keys())
 }
@@ -195,22 +192,18 @@ func TestAKeyIsIssuedForAFirstVersionThatNeverBecomesActive(t *testing.T) {
 }
 
 // Newest hands out the key of every vault where the node would still issue
-// one, and none of a vault it gave its seat up in or that is marked as
-// restored from a backup.
-func TestNewestSkipsRestoredAndReplacedVaults(t *testing.T) {
+// one, and none of a vault it gave its seat up in.
+func TestNewestSkipsReplacedVaults(t *testing.T) {
 	t.Parallel()
 
 	live := newNode(t)
 	kept := live.joined(t)
-	restored := live.joined(t)
 	leaving := live.joined(t)
 	keys := live.keys(t)
 
 	issued, err := keys.IssueDue(t.Context(), backup.KeyPassBatch)
 	require.NoError(t, err)
-	require.Len(t, issued, 3)
-
-	live.markRestored(t, ids.VaultID(restored.Manifest.VaultID))
+	require.Len(t, issued, 2)
 
 	live.replaceSeat(t, leaving)
 
@@ -219,7 +212,7 @@ func TestNewestSkipsRestoredAndReplacedVaults(t *testing.T) {
 	require.Len(t, newest, 1)
 	require.Equal(t, ids.VaultID(kept.Manifest.VaultID), newest[0].VaultID)
 	requireAnnounced(t, live.self, newest[0].VaultID, newest[0])
-	require.Len(t, live.storedKeys(t), 3, "a key is never deleted")
+	require.Len(t, live.storedKeys(t), 2, "a key is never deleted")
 }
 
 // Neither a library, a custody nor an identity call of an issue runs while
@@ -498,8 +491,8 @@ func vaultsOf(keys []backup.OwnKey) []ids.VaultID {
 	return vaultIDs
 }
 
-// The recovery private key is zeroed however an issue ends: stored, refused
-// under the lock, failed to seal, failed to sign, or ended by a panic. It is
+// The recovery private key is zeroed however an issue ends: stored, failed to
+// seal, failed to sign, or ended by a panic. It is
 // zeroed before the announcement is signed.
 func TestTheRecoveryPrivateKeyIsZeroedOnEveryPath(t *testing.T) {
 	t.Parallel()
@@ -574,18 +567,4 @@ func TestTheRecoveryPrivateKeyIsZeroedOnEveryPath(t *testing.T) {
 
 		requireZeroed(t, library.keys())
 	}
-
-	refusedUnderLock := &watchedLibrary{Library: live.self.Backend}
-	vaultID := ids.VaultID(live.joined(t).Manifest.VaultID)
-	restoring := &watchedSigner{
-		Signer: live.self.Custodian, before: func(ids.VaultID) { live.markRestored(t, vaultID) },
-	}
-
-	compose := func(p *backupservice.KeysParams) { p.Library, p.Signer = refusedUnderLock, restoring }
-
-	issued, err := live.keys(t, compose).IssueDue(t.Context(), backup.KeyPassBatch)
-	require.NoError(t, err)
-	require.Empty(t, issued, "a vault marked restored before the unit got its key")
-	requireZeroed(t, refusedUnderLock.keys())
-	require.Len(t, live.storedKeys(t), 1)
 }

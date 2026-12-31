@@ -19,8 +19,6 @@ const (
 	RefusalNoSeat Refusal = "no_seat"
 	// RefusalNotMember is a Refusal of type not_member.
 	RefusalNotMember Refusal = "not_member"
-	// RefusalRestored is a Refusal of type restored.
-	RefusalRestored Refusal = "restored"
 	// RefusalRoundIDInvalid is a Refusal of type RoundIDInvalid.
 	RefusalRoundIDInvalid Refusal = "round_id_invalid"
 	// RefusalRoundIDAhead is a Refusal of type RoundIDAhead.
@@ -66,7 +64,6 @@ func RefusalValues() []Refusal {
 		RefusalNotCurrentVersion,
 		RefusalNoSeat,
 		RefusalNotMember,
-		RefusalRestored,
 		RefusalRoundIDInvalid,
 		RefusalRoundIDAhead,
 		RefusalRoundIDLower,
@@ -104,7 +101,6 @@ var _RefusalValue = map[string]Refusal{
 	"not_current_version":     RefusalNotCurrentVersion,
 	"no_seat":                 RefusalNoSeat,
 	"not_member":              RefusalNotMember,
-	"restored":                RefusalRestored,
 	"round_id_invalid":        RefusalRoundIDInvalid,
 	"round_id_ahead":          RefusalRoundIDAhead,
 	"round_id_lower":          RefusalRoundIDLower,

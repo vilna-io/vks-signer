@@ -47,7 +47,6 @@ var ProblemCodes = []string{
 	"vault.not_invited",
 	"vault.immutable_mismatch",
 	"vault.account_in_progress",
-	"vault.restored_from_backup",
 	"vault.removal_not_allowed",
 	"invitation.not_found",
 	"invitation.not_pending",

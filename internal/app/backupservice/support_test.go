@@ -183,32 +183,6 @@ func (nd *node) seatGivenUp(t *testing.T) ids.VaultID {
 	return ids.VaultID(entry.Manifest.VaultID)
 }
 
-// restored stores a vault the node joined, marked as restored from a backup.
-func (nd *node) restored(t *testing.T) ids.VaultID {
-	t.Helper()
-
-	vaultID := ids.VaultID(nd.joined(t).Manifest.VaultID)
-	nd.markRestored(t, vaultID)
-
-	return vaultID
-}
-
-func (nd *node) markRestored(t *testing.T, vaultID ids.VaultID) {
-	t.Helper()
-
-	nd.inOwnerUnit(t, func(ctx context.Context) {
-		vaults := postgres.NewVaultRepo(nd.owner)
-
-		_, found, err := vaults.GetLockByVaultID(ctx, vaultID)
-		require.NoError(t, err)
-		require.True(t, found)
-
-		affected, err := vaults.SetRestoredFromBackup(ctx, vaultID, true, time.Now().UTC())
-		require.NoError(t, err)
-		require.Equal(t, int64(1), affected)
-	})
-}
-
 // unexpectedRow stores a vault the node joined, then records its depth one
 // past the final versions it holds, so the node reads no current final
 // version of it. The product never writes such a row; the service must

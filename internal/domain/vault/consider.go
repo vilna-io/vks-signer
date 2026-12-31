@@ -53,7 +53,6 @@ type Outcome string
 // own_seat_lost,
 // newcomer_misnamed,
 // conflict_recorded,
-// restored_from_backup,
 // sibling_live,
 // deadline_passed,
 // lineage_mismatch,
@@ -116,7 +115,6 @@ type ConsiderInput struct {
 //     first_version);
 //   - the node still holds a seat in the vault (membership_replaced);
 //   - the proposal is not withdrawn for the node (withdrawn);
-//   - the vault is not marked as restored from a backup (restored_from_backup);
 //   - the node recorded no conflict in the vault (conflict_recorded);
 //   - the proposal follows the node's current final version, one sequence
 //     deeper. A proposal on an earlier version of the node's chain is a fork
@@ -138,8 +136,7 @@ type ConsiderInput struct {
 // A node that is not yet in the vault (no row, or a row in state joining)
 // judges the proposal on Lineage instead of a chain of its own, in order: the
 // proposal is a valid later version (of the row's vault, when there is a
-// row), not withdrawn for the node, in a vault not marked as restored; the
-// lineage leads to the proposal
+// row) and not withdrawn for the node; the lineage leads to the proposal
 // (CheckNewcomerLineage: with no lineage need_lineage, otherwise refused, both
 // lineage_mismatch); its root is the one the row holds unless the managers
 // decided nothing in the vault yet and the node keeps no rejection of its own
@@ -186,8 +183,7 @@ func CheckLaterVersion(memory Memory, version artifacts.VaultManifest) Verdict {
 // when it is stored and again when the managers confirm the removal:
 // CheckLaterVersion's rules, after the gates Consider applies before them to
 // anything the managers decide -- the version is not withdrawn for the node
-// (withdrawn), the vault is not marked restored from a backup
-// (restored_from_backup) and holds no recorded conflict (conflict_recorded).
+// (withdrawn) and the vault holds no recorded conflict (conflict_recorded).
 // Whether the version removes this node is the caller's to check.
 func ConsiderRemovalOffer(memory Memory, version artifacts.VaultManifest) Verdict {
 	return evaluate(ConsiderInput{Memory: memory, Proposed: version, Lineage: nil, Self: nobody(), Now: time.Time{}},
@@ -230,9 +226,9 @@ func memberRules() []rule {
 }
 
 // decisionGates keep the node from deciding anything in a vault: a version
-// withdrawn for it, a restore mark, a recorded conflict.
+// withdrawn for it, a recorded conflict.
 func decisionGates() []rule {
-	return []rule{notWithdrawnForNode, notRestoredFromBackup, noConflictRecorded}
+	return []rule{notWithdrawnForNode, noConflictRecorded}
 }
 
 // laterVersionRules is CheckLaterVersion's rules, with gates run after the
@@ -250,7 +246,6 @@ func newcomerRules() []rule {
 	return []rule{
 		validLaterVersion,
 		notWithdrawnForNode,
-		notRestoredFromBackup,
 		leadsFromLineage,
 		sameRoot,
 		validSuccessor,
@@ -395,16 +390,6 @@ func stillHoldsASeat(run *evaluation) (Verdict, bool) {
 func notWithdrawnForNode(run *evaluation) (Verdict, bool) {
 	if run.in.Memory.WithdrawnForNode(run.hash) {
 		return refused(ReasonWithdrawn)
-	}
-
-	return passed()
-}
-
-// notRestoredFromBackup: a node restored from a backup may have forgotten
-// decisions it signed, so it takes part in no later version of the vault.
-func notRestoredFromBackup(run *evaluation) (Verdict, bool) {
-	if run.in.Memory.Vault != nil && run.in.Memory.Vault.RestoredFromBackup {
-		return refused(ReasonRestoredFromBackup)
 	}
 
 	return passed()

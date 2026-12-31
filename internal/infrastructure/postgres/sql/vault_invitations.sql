@@ -107,8 +107,8 @@ WHERE vault_id = sqlc.arg('vault_id')
   AND expiry_notice_canonical IS NULL;
 
 -- Invitations still pending whose deadline has come, the longest overdue
--- first, outside the vaults marked as restored from a backup and the vaults
--- this node gave up its seat in: the node signs nothing in those. The
+-- first, outside the vaults this node gave up its seat in: the node signs
+-- nothing in those. The
 -- deadline alone decides: an invitation received after its own deadline is
 -- rejected like one whose deadline came while it was stored. A joining vault
 -- is no exception: a joining node rejects like any participant.
@@ -118,16 +118,15 @@ FROM vault_invitations AS i
 JOIN vaults AS a ON a.vault_id = i.vault_id
 WHERE i.state = 'pending'
   AND i.expires_at <= sqlc.arg('now')
-  AND NOT a.restored_from_backup
   AND a.membership = 'member'
 ORDER BY i.expires_at, i.invitation_id
 LIMIT sqlc.arg('batch_limit')::bigint;
 
--- Invitations still pending past their deadline in the vaults marked as
--- restored, and in the vaults this node gave up its seat in, are recorded as
--- expired with no decision, at most batch_limit of them, the longest overdue
--- first; rows another transaction holds are left for the next call. In a
--- vault the node left this is the one thing still written: it records no
+-- Invitations still pending past their deadline in the vaults this node
+-- gave up its seat in are recorded as expired with no decision, at most
+-- batch_limit of them, the longest overdue first; rows another transaction
+-- holds are left for the next call. In a vault the node left this is the one
+-- thing still written: it records no
 -- decision and nothing the hub sent, only that the node's own clock passed
 -- the deadline, so the managers no longer see the invitation as open. The
 -- vault row is locked with the invitation, as every other writer of a
@@ -143,7 +142,7 @@ WHERE invitation_id IN (
     JOIN vaults AS a ON a.vault_id = due.vault_id
     WHERE due.state = 'pending'
       AND due.expires_at <= sqlc.arg('now')
-      AND (a.restored_from_backup OR a.membership = 'replaced')
+      AND a.membership = 'replaced'
     ORDER BY due.expires_at, due.invitation_id
     LIMIT sqlc.arg('batch_limit')::bigint
     FOR UPDATE OF due, a SKIP LOCKED

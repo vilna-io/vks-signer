@@ -75,11 +75,10 @@ type AcceptInvitationRequest struct {
 	// A list that differs from the removed set is refused with `invitation.marks_missing`.
 	RemovedParticipantsConfirmed []uuid.UUID `json:"removed_participants_confirmed"`
 	// The invitation's `accounts_at_risk_hash`: the managers confirm that the accounts of
-	// `accounts_losing_signing` lose signing and those of `accounts_losing_restorability` lose
-	// restorability once this version is in force. When nothing is at risk it is the hash of the empty
-	// list. It must equal the hash this signer computes when the acceptance is committed; a different hash
-	// is refused with `invitation.accounts_unconfirmed`, and the managers read the invitation again and
-	// repeat the acceptance with its new hash.
+	// `accounts_losing_signing` lose signing once this version is in force. When nothing is at risk it is
+	// the hash of the empty list. It must equal the hash this signer computes when the acceptance is
+	// committed; a different hash is refused with `invitation.accounts_unconfirmed`, and the managers read
+	// the invitation again and repeat the acceptance with its new hash.
 	AccountsAtRiskHash OptHash `json:"accounts_at_risk_hash"`
 }
 
@@ -5042,32 +5041,20 @@ type Invitation struct {
 	// returned: by `GET /invitations/{invitation_id}` and by the accept, reject and revoke actions. Absent
 	// from the items of `GET /invitations`, which carry only the count. Empty for kind `vault`.
 	AccountsLosingSigning []uuid.UUID `json:"accounts_losing_signing"`
-	// How many of this vault's accounts keep signing once this version is in force but would lose
-	// restorability: the version changes a seat of the account, and no backup copy this signer holds can
-	// restore the account without that seat's holder. An account counted by
-	// `accounts_losing_signing_count` is not counted here. 0 for kind `vault`.
-	AccountsLosingRestorabilityCount int64 `json:"accounts_losing_restorability_count"`
-	// Ids of the accounts counted by `accounts_losing_restorability_count`. Present exactly where
-	// `accounts_losing_signing` is: when one invitation is returned, and absent from the items of
-	// `GET /invitations`. Empty for kind `vault`.
-	AccountsLosingRestorability []uuid.UUID `json:"accounts_losing_restorability"`
-	// The hash of the whole at-risk list, the accounts of `accounts_losing_signing` and
-	// `accounts_losing_restorability` together; an account appears in one list only, `signing` first. It
-	// is `sha256:` and the lowercase hexadecimal SHA-256 of the line `vks-accounts-at-risk-v1` followed by
-	// one line `<account id> <reason>` per account, where the id is lowercase with hyphens and the reason
-	// is `signing` or `restorability`; `signing` entries come first, ascending by id within a reason, and
-	// every line ends with `\n`. Vectors: the empty list gives
-	// `sha256:600e751dd64f1f3fb86ae9bd0d54e3a6a1762af31d15567898830b4adbe60b4b`; the entries
-	// `0190a0b1-0000-7000-8000-000000000002 signing`, `0190a0b1-0000-7000-8000-000000000001 restorability`
-	// and `0190a0b1-0000-7000-8000-000000000003 restorability`, in that order, give
-	// `sha256:6df6547398d9021a48dda6c3cb08e40e16cf25cc23530fbaf1f917fd031cb370`; the same three ordered by
-	// id alone, which is wrong, would give
-	// `sha256:c25cf0029112f4b273162a8885896e0b12aea4b93175945bf35ee4a5611b5988`. This signer computes the
-	// list from the vault versions, accounts and backup copies it holds. It is never shorter than the
-	// truth for the accounts this signer knows and can be longer than another participant's list; a signer
-	// that joined the vault with a later version knows only the accounts it confirmed backup rounds for.
-	// Accepting a later version confirms this hash, so read the invitation itself before accepting it;
-	// when the list changed, the acceptance is refused and repeats with the new hash.
+	// The hash of the whole list of accounts that would lose signing, the accounts of
+	// `accounts_losing_signing`. It is `sha256:` and the lowercase hexadecimal SHA-256 of the line
+	// `vks-accounts-at-risk-v1` followed by one line `<account id> signing` per account, where the id is
+	// lowercase with hyphens, ascending by id, and every line ends with `\n`. Vectors: the empty list
+	// gives `sha256:600e751dd64f1f3fb86ae9bd0d54e3a6a1762af31d15567898830b4adbe60b4b`; the entries
+	// `0190a0b1-0000-7000-8000-000000000001 signing`, `0190a0b1-0000-7000-8000-000000000002 signing` and
+	// `0190a0b1-0000-7000-8000-000000000003 signing`, in that order, give
+	// `sha256:6cb8583a8debda754543a6dbadda120dbdbe78b2de5f997821595384f5af61c2`; the same three in the
+	// order 2, 1, 3, which is wrong, would give
+	// `sha256:8e60c88c465a6ba1f1713d3f494ddea90c543ae6e2bb2e9710703177f425be0b`. This signer computes the
+	// list from the vault versions and accounts it holds. It is never shorter than the truth for the
+	// accounts this signer knows and can be longer than another participant's list. Accepting a later
+	// version confirms this hash, so read the invitation itself before accepting it; when the list
+	// changed, the acceptance is refused and repeats with the new hash.
 	AccountsAtRiskHash Hash       `json:"accounts_at_risk_hash"`
 	AccessRule         AccessRule `json:"access_rule"`
 	ReceivedAt         time.Time  `json:"received_at"`
@@ -5145,16 +5132,6 @@ func (s *Invitation) GetAccountsLosingSigningCount() int64 {
 // GetAccountsLosingSigning returns the value of AccountsLosingSigning.
 func (s *Invitation) GetAccountsLosingSigning() []uuid.UUID {
 	return s.AccountsLosingSigning
-}
-
-// GetAccountsLosingRestorabilityCount returns the value of AccountsLosingRestorabilityCount.
-func (s *Invitation) GetAccountsLosingRestorabilityCount() int64 {
-	return s.AccountsLosingRestorabilityCount
-}
-
-// GetAccountsLosingRestorability returns the value of AccountsLosingRestorability.
-func (s *Invitation) GetAccountsLosingRestorability() []uuid.UUID {
-	return s.AccountsLosingRestorability
 }
 
 // GetAccountsAtRiskHash returns the value of AccountsAtRiskHash.
@@ -5260,16 +5237,6 @@ func (s *Invitation) SetAccountsLosingSigningCount(val int64) {
 // SetAccountsLosingSigning sets the value of AccountsLosingSigning.
 func (s *Invitation) SetAccountsLosingSigning(val []uuid.UUID) {
 	s.AccountsLosingSigning = val
-}
-
-// SetAccountsLosingRestorabilityCount sets the value of AccountsLosingRestorabilityCount.
-func (s *Invitation) SetAccountsLosingRestorabilityCount(val int64) {
-	s.AccountsLosingRestorabilityCount = val
-}
-
-// SetAccountsLosingRestorability sets the value of AccountsLosingRestorability.
-func (s *Invitation) SetAccountsLosingRestorability(val []uuid.UUID) {
-	s.AccountsLosingRestorability = val
 }
 
 // SetAccountsAtRiskHash sets the value of AccountsAtRiskHash.
@@ -5643,8 +5610,8 @@ func (s *ListAuditEventsResponse) SetPager(val Pager) {
 func (*ListAuditEventsResponse) listAuditEventsRes() {}
 
 // One page of invitations of both kinds, in every state the filter admits. Items carry
-// `accounts_losing_signing_count`, `accounts_losing_restorability_count` and `accounts_at_risk_hash`
-// without the `accounts_losing_signing` and `accounts_losing_restorability` ids.
+// `accounts_losing_signing_count` and `accounts_at_risk_hash` without the `accounts_losing_signing`
+// ids.
 // Ref: #/components/schemas/ListInvitationsResponse
 type ListInvitationsResponse struct {
 	Items []Invitation `json:"items"`
@@ -11915,12 +11882,8 @@ type Vault struct {
 	ReplacementInProgress bool `json:"replacement_in_progress"`
 	// This signer saw proof that a version it had withdrawn became final for other participants. It keeps
 	// signing with its own current version and considers no later version of this vault.
-	VersionConflict bool `json:"version_conflict"`
-	// This signer was restored from its own backup and does not remember all its earlier decisions. While
-	// the mark is set it considers no later version of this vault and refuses to accept one or to confirm
-	// a removal.
-	RestoredFromBackup bool             `json:"restored_from_backup"`
-	RemovalRecord      OptRemovalRecord `json:"removal_record"`
+	VersionConflict bool             `json:"version_conflict"`
+	RemovalRecord   OptRemovalRecord `json:"removal_record"`
 	// Later versions the hub sent that remove this signer from the vault. Possibly empty.
 	RemovalOffers []RemovalOffer `json:"removal_offers"`
 }
@@ -11993,11 +11956,6 @@ func (s *Vault) GetReplacementInProgress() bool {
 // GetVersionConflict returns the value of VersionConflict.
 func (s *Vault) GetVersionConflict() bool {
 	return s.VersionConflict
-}
-
-// GetRestoredFromBackup returns the value of RestoredFromBackup.
-func (s *Vault) GetRestoredFromBackup() bool {
-	return s.RestoredFromBackup
 }
 
 // GetRemovalRecord returns the value of RemovalRecord.
@@ -12078,11 +12036,6 @@ func (s *Vault) SetReplacementInProgress(val bool) {
 // SetVersionConflict sets the value of VersionConflict.
 func (s *Vault) SetVersionConflict(val bool) {
 	s.VersionConflict = val
-}
-
-// SetRestoredFromBackup sets the value of RestoredFromBackup.
-func (s *Vault) SetRestoredFromBackup(val bool) {
-	s.RestoredFromBackup = val
 }
 
 // SetRemovalRecord sets the value of RemovalRecord.

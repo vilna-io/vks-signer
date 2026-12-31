@@ -30,7 +30,6 @@ package transfer
 //   - manifest_invalid: the manifest does not validate, or names a version
 //     of another vault;
 //   - base_invalid: the certificate the frame carries does not verify;
-//   - restored_vault: the vault is marked restored from a backup;
 //   - version_not_current: the target version is not the node's current
 //     final version;
 //   - no_seat: the node holds no seat in the target version;
@@ -85,7 +84,7 @@ package transfer
 //     as it may within the count's life (account.MaxAcceptancesPerCount).
 //
 // ENUM(expired, account_mismatch, manifest_invalid, base_not_yet,
-// base_invalid, restored_vault, version_not_yet,
+// base_invalid, version_not_yet,
 // version_not_current, no_seat, version_not_later, epoch_refused,
 // base_epoch_mismatch, over_limit, no_settings, attempt_reused,
 // version_moved, copy_changed, own_seat_requested, not_matched, try_gone,

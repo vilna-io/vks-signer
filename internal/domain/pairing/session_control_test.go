@@ -217,64 +217,10 @@ func TestLineageIdentityDigestCoversItsVersions(t *testing.T) {
 	require.Equal(t, base.IdentityDigest(), lineageControl(vaultID).IdentityDigest())
 }
 
-func ownDecisionsControl(vaultID ids.VaultID) pairing.Control {
-	return pairing.Control{
-		Class: pairing.ControlOwnDecisions,
-		OwnDecisions: &pairing.OwnDecisionsFrame{
-			VaultID: vaultID,
-			Decisions: []pairing.SignedArtifact{
-				{Canonical: []byte("first"), IdentitySignature: []byte("one")},
-				{Canonical: []byte("second"), IdentitySignature: []byte("two")},
-			},
-		},
-	}
-}
-
-func TestOwnDecisionsIdentityDigestCoversItsDecisions(t *testing.T) {
-	t.Parallel()
-
-	vaultID := ids.VaultID(uuid.New())
-	base := ownDecisionsControl(vaultID)
-
-	edit := func(change func(*pairing.OwnDecisionsFrame)) pairing.Control {
-		control := ownDecisionsControl(vaultID)
-		change(control.OwnDecisions)
-
-		return control
-	}
-
-	changes := map[string]pairing.Control{
-		"another vault": edit(func(o *pairing.OwnDecisionsFrame) { o.VaultID = ids.VaultID(uuid.New()) }),
-		"a changed decision": edit(func(o *pairing.OwnDecisionsFrame) {
-			o.Decisions[0].Canonical = []byte("firsu")
-		}),
-		"a changed signature": edit(func(o *pairing.OwnDecisionsFrame) {
-			o.Decisions[0].IdentitySignature = []byte("onf")
-		}),
-		"a removed decision": edit(func(o *pairing.OwnDecisionsFrame) { o.Decisions = o.Decisions[:1] }),
-		"a reordered pair": edit(func(o *pairing.OwnDecisionsFrame) {
-			o.Decisions[0], o.Decisions[1] = o.Decisions[1], o.Decisions[0]
-		}),
-		"a boundary moved between a decision and its signature": edit(func(o *pairing.OwnDecisionsFrame) {
-			o.Decisions[0].Canonical = []byte("firsto")
-			o.Decisions[0].IdentitySignature = []byte("ne")
-		}),
-	}
-
-	for name, changed := range changes {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-
-			require.NotEqual(t, base.IdentityDigest(), changed.IdentityDigest(),
-				"two own-decision lists differing in %s hash alike", name)
-		})
-	}
-}
-
-// The three vault frames carry their content in arms of their own, so the
-// digest must also say WHICH arm it read: a lineage and an own-decision list
-// of one vault with nothing else in them are still two different frames, and
-// so are a notice with no decisions and a control with no notice at all.
+// The two vault frames carry their content in arms of their own, so the
+// digest must also say WHICH arm it read: a lineage and a notice with nothing
+// in them are still two different frames, and so are a notice with no
+// decisions and a control with no notice at all.
 //
 // Both controls of the first pair carry the same class on purpose: the class
 // is the digest's first field, so with two classes the pair would differ there
@@ -289,11 +235,11 @@ func TestTheVaultFrameArmsCannotBeConfusedWithEachOther(t *testing.T) {
 		Class:   pairing.ControlVaultLineage,
 		Lineage: &pairing.VaultLineageFrame{VaultID: vaultID, Versions: nil},
 	}
-	ownDecisions := pairing.Control{
-		Class:        pairing.ControlVaultLineage,
-		OwnDecisions: &pairing.OwnDecisionsFrame{VaultID: vaultID, Decisions: nil},
+	notice := pairing.Control{
+		Class:  pairing.ControlVaultLineage,
+		Notice: &pairing.VaultNotice{ManifestCanonical: nil, Outcome: "", Decisions: nil},
 	}
-	require.NotEqual(t, lineage.IdentityDigest(), ownDecisions.IdentityDigest())
+	require.NotEqual(t, lineage.IdentityDigest(), notice.IdentityDigest())
 
 	emptyNotice := pairing.Control{
 		Class:  pairing.ControlVaultRevisionNotice,

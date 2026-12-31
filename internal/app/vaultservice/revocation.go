@@ -66,13 +66,8 @@ func (s *Service) RevokeInvitation(
 		return InvitationResp{}, err
 	}
 
-	self, err := s.self(ctx)
-	if err != nil {
-		return InvitationResp{}, err
-	}
-
 	if first.settled {
-		return s.decidedLater(ctx, request.invitationID, self.SignerID)
+		return s.decidedLater(ctx, request.invitationID)
 	}
 
 	proposed := proposedDecision{
@@ -92,7 +87,7 @@ func (s *Service) RevokeInvitation(
 		return InvitationResp{}, werr.Wrapf(err, "recording the revocation of the acceptance")
 	}
 
-	return s.answerCommitted(ctx, request.invitationID, self.SignerID, "the revocation")
+	return s.answerCommitted(ctx, request.invitationID, "the revocation")
 }
 
 // revocationRequest is one revocation the managers asked for: which
@@ -111,10 +106,8 @@ type revocationJudgement struct {
 }
 
 // judgeRevocationUnlocked authorizes the caller and judges the revocation on
-// the memory as it stands, before anything is signed. A vault marked as
-// restored from a backup revokes nothing, the first version included; the
-// invitation to a vault's first version is never revoked: it is refused
-// here.
+// the memory as it stands, before anything is signed. The invitation to a
+// vault's first version is never revoked: it is refused here.
 func (s *Service) judgeRevocationUnlocked(
 	ctx context.Context, principal auth.Principal, request revocationRequest, now time.Time,
 ) (revocationJudgement, error) {
@@ -159,14 +152,12 @@ func (s *Service) judgeRevocationIn(
 		return none, werr.Wrapf(err, "reading the vault of the invitation")
 	}
 
-	// The seat first, then the restore mark, in the order every decision of
-	// this signer refuses them (judgeVaultDecides); the seat's refusal is the
-	// revocation's own word for a version this node can no longer revoke.
+	// The seat first, as every decision of this signer refuses it
+	// (judgeVaultDecides); the seat's refusal is the revocation's own word for
+	// a version this node can no longer revoke.
 	switch {
 	case leftVault(memory):
 		return none, revocationRefused(vault.RevocationRefusalWithdrawn, "this signer gave up its seat in the vault")
-	case memory.Vault != nil && memory.Vault.RestoredFromBackup:
-		return none, werr.Wrapf(errorz.VaultRestoredFromBackup, "this signer was restored from a backup")
 	case invitation.Kind == vault.InvitationKindVault:
 		return none, firstVersionRevocation(invitation)
 	}
@@ -256,9 +247,6 @@ func (s *Service) storeRevocation(
 //   - the invitation is stored for this vault (invitation.not_found);
 //   - the node did not give up its seat in the vault: nothing more is
 //     recorded there (withdrawn);
-//   - the vault is not marked as restored from a backup: such a node cannot
-//     tell whether the version took effect while it was away, so it revokes
-//     nothing there, whatever else it recorded (vault.restored_from_backup);
 //   - a revocation stored already is answered as it stands (settled), to a
 //     request with the managers' confirmation (else
 //     invitation.marks_missing);
@@ -308,9 +296,9 @@ func judgeRevocation(memory vault.Memory, request revocationRequest, now time.Ti
 }
 
 // judgeRevocationStanding is the part of judgeRevocation about the vault and
-// the decisions on the invitation: a vault the node holds a seat in, not
-// marked restored -- the seat first, as every decision of this signer asks
-// (judgeVaultDecides) -- and an acceptance of the managers that stands, or a
+// the decisions on the invitation: a vault the node holds a seat in -- the
+// seat first, as every decision of this signer asks (judgeVaultDecides) --
+// and an acceptance of the managers that stands, or a
 // revocation stored already (settled), answered only to a request that
 // carries the managers' confirmation as every revocation must.
 func judgeRevocationStanding(
@@ -319,8 +307,6 @@ func judgeRevocationStanding(
 	switch {
 	case leftVault(memory):
 		return false, revocationRefused(vault.RevocationRefusalWithdrawn, "this signer gave up its seat in the vault")
-	case memory.Vault.RestoredFromBackup:
-		return false, werr.Wrapf(errorz.VaultRestoredFromBackup, "this signer was restored from a backup")
 	case invitation.Revocation != nil && !request.participantsChecked:
 		return false, werr.Wrapf(errorz.InvitationMarksMissing,
 			"the managers did not confirm that a participant did not accept the version")

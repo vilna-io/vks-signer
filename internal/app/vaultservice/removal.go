@@ -150,8 +150,6 @@ type removalJudgement struct {
 //     is vault.not_found;
 //   - the node did not give up its seat in the vault: it holds no current
 //     version to leave (not_current);
-//   - the vault is not marked as restored from a backup
-//     (vault.restored_from_backup);
 //   - a record for that version stands already: answered as it stands
 //     (settled);
 //   - the hash is a version the hub offered as removing this node: stored
@@ -204,16 +202,13 @@ func judgeRemoval(memory vault.Memory, self vault.Self, vaultHash string) (remov
 }
 
 // judgeRemovalVault is the part of judgeRemoval about the vault: held, with
-// this node's seat, not marked restored, and whether the record stands
-// already.
+// this node's seat, and whether the record stands already.
 func judgeRemovalVault(memory vault.Memory, vaultHash string) (bool, error) {
 	switch {
 	case memory.Vault == nil || memory.Vault.State == vault.StateJoining:
 		return false, werr.Wrapf(errorz.VaultNotFound, "this signer has no vault with that identifier")
 	case leftVault(memory):
 		return false, removalRefused(vault.RemovalRefusalNotCurrent, "this signer gave up its seat in the vault")
-	case memory.Vault.RestoredFromBackup:
-		return false, werr.Wrapf(errorz.VaultRestoredFromBackup, "this signer was restored from a backup")
 	}
 
 	return slices.ContainsFunc(memory.Removals, func(record vault.RemovalRecord) bool {

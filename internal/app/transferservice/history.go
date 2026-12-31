@@ -326,14 +326,14 @@ func assemble(frame pairing.CertificateFrame) (*artifacts.AccountCertificate, bo
 
 // anchor judges, on the node's memory of the certificate's vault, whether a
 // certificate made under the version with vaultHash may be kept, and the
-// answer when it may not. A vault the node holds no row of, gave its seat up
-// in or marked restored from a backup is refused. A vault with no current
+// answer when it may not. A vault the node holds no row of or gave its seat
+// up in is refused. A vault with no current
 // final version for the node, and a version off the node's chain that may
 // still become final for it, are not_yet. Any other version off the chain is
 // refused, and so is a current final version that does not seat the node.
 func anchor(memory vault.Memory, vaultHash string, self ids.SignerID) (transfer.Recorded, bool) {
 	row := memory.Vault
-	if row == nil || row.Membership != vault.MembershipMember || restoredMarked(memory) {
+	if row == nil || row.Membership != vault.MembershipMember {
 		return transfer.RecordedRefused, false
 	}
 

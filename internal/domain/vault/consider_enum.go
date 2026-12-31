@@ -91,8 +91,6 @@ const (
 	ReasonNewcomerMisnamed Reason = "newcomer_misnamed"
 	// ReasonConflictRecorded is a Reason of type conflict_recorded.
 	ReasonConflictRecorded Reason = "conflict_recorded"
-	// ReasonRestoredFromBackup is a Reason of type restored_from_backup.
-	ReasonRestoredFromBackup Reason = "restored_from_backup"
 	// ReasonSiblingLive is a Reason of type sibling_live.
 	ReasonSiblingLive Reason = "sibling_live"
 	// ReasonDeadlinePassed is a Reason of type deadline_passed.
@@ -133,7 +131,6 @@ func ReasonValues() []Reason {
 		ReasonOwnSeatLost,
 		ReasonNewcomerMisnamed,
 		ReasonConflictRecorded,
-		ReasonRestoredFromBackup,
 		ReasonSiblingLive,
 		ReasonDeadlinePassed,
 		ReasonLineageMismatch,
@@ -160,30 +157,29 @@ func (x Reason) IsValid() bool {
 }
 
 var _ReasonValue = map[string]Reason{
-	"manifest_invalid":     ReasonManifestInvalid,
-	"first_version":        ReasonFirstVersion,
-	"not_next":             ReasonNotNext,
-	"fork_below":           ReasonForkBelow,
-	"shape_changed":        ReasonShapeChanged,
-	"holder_not_fresh":     ReasonHolderNotFresh,
-	"quorum_lost":          ReasonQuorumLost,
-	"no_change":            ReasonNoChange,
-	"window_too_long":      ReasonWindowTooLong,
-	"created_in_future":    ReasonCreatedInFuture,
-	"own_seat_lost":        ReasonOwnSeatLost,
-	"newcomer_misnamed":    ReasonNewcomerMisnamed,
-	"conflict_recorded":    ReasonConflictRecorded,
-	"restored_from_backup": ReasonRestoredFromBackup,
-	"sibling_live":         ReasonSiblingLive,
-	"deadline_passed":      ReasonDeadlinePassed,
-	"lineage_mismatch":     ReasonLineageMismatch,
-	"root_mismatch":        ReasonRootMismatch,
-	"membership_replaced":  ReasonMembershipReplaced,
-	"withdrawn":            ReasonWithdrawn,
-	"not_pending":          ReasonNotPending,
-	"not_due":              ReasonNotDue,
-	"own_acceptance":       ReasonOwnAcceptance,
-	"state_changed":        ReasonStateChanged,
+	"manifest_invalid":    ReasonManifestInvalid,
+	"first_version":       ReasonFirstVersion,
+	"not_next":            ReasonNotNext,
+	"fork_below":          ReasonForkBelow,
+	"shape_changed":       ReasonShapeChanged,
+	"holder_not_fresh":    ReasonHolderNotFresh,
+	"quorum_lost":         ReasonQuorumLost,
+	"no_change":           ReasonNoChange,
+	"window_too_long":     ReasonWindowTooLong,
+	"created_in_future":   ReasonCreatedInFuture,
+	"own_seat_lost":       ReasonOwnSeatLost,
+	"newcomer_misnamed":   ReasonNewcomerMisnamed,
+	"conflict_recorded":   ReasonConflictRecorded,
+	"sibling_live":        ReasonSiblingLive,
+	"deadline_passed":     ReasonDeadlinePassed,
+	"lineage_mismatch":    ReasonLineageMismatch,
+	"root_mismatch":       ReasonRootMismatch,
+	"membership_replaced": ReasonMembershipReplaced,
+	"withdrawn":           ReasonWithdrawn,
+	"not_pending":         ReasonNotPending,
+	"not_due":             ReasonNotDue,
+	"own_acceptance":      ReasonOwnAcceptance,
+	"state_changed":       ReasonStateChanged,
 }
 
 // ParseReason attempts to convert a string to a Reason.

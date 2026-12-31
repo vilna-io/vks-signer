@@ -650,16 +650,13 @@ func (c versionCast) laterDetail(shown vault.ShownState) vault.InvitationDetail 
 // A later version's invitation shows every seat with its holder, and the
 // previous holder exactly where the seat changes hands; the participants it
 // removes; and only what the node itself computed or recorded beside them:
-// the at-risk list split by what each account loses, an account in both
-// parts shown once as losing signing, with the hash of the whole list.
+// the at-risk list, with its hash.
 func TestInvitationShowsSeatsTheirPreviousHoldersAndTheRemovedParticipants(t *testing.T) {
 	t.Parallel()
 
 	cast := newVersionCast(t)
 	atRisk := uuid.Must(uuid.NewV7())
-	restorable := uuid.Must(uuid.NewV7())
-	list := vault.AccountsAtRisk([]ids.AccountID{ids.AccountID(atRisk)},
-		[]ids.AccountID{ids.AccountID(restorable), ids.AccountID(atRisk)})
+	list := vault.AccountsAtRisk([]ids.AccountID{ids.AccountID(atRisk)})
 
 	got := view.ToInvitationView(cast.laterDetail(vault.ShownStatePending), view.InvitationFactsInput{
 		AccountsAtRisk:       list,
@@ -674,7 +671,6 @@ func TestInvitationShowsSeatsTheirPreviousHoldersAndTheRemovedParticipants(t *te
 	require.Equal(t, "pending", got.State)
 	require.Equal(t, []uuid.UUID{cast.b.SignerID}, got.RemovedParticipants)
 	require.Equal(t, []uuid.UUID{atRisk}, got.AccountsLosingSigning)
-	require.Equal(t, []uuid.UUID{restorable}, got.AccountsLosingRestorability)
 	require.Equal(t, vault.AtRiskHash(list), got.AccountsAtRiskHash)
 	require.Empty(t, got.Warnings)
 	require.NotNil(t, got.Warnings)
@@ -820,8 +816,6 @@ func TestTheFirstVersionInvitationIsTheVaultsOwn(t *testing.T) {
 	require.Empty(t, got.RemovedParticipants)
 	require.NotNil(t, got.AccountsLosingSigning)
 	require.Empty(t, got.AccountsLosingSigning)
-	require.NotNil(t, got.AccountsLosingRestorability)
-	require.Empty(t, got.AccountsLosingRestorability)
 	require.Equal(t, "sha256:600e751dd64f1f3fb86ae9bd0d54e3a6a1762af31d15567898830b4adbe60b4b", got.AccountsAtRiskHash)
 	require.False(t, got.RevocableFrom.Valid, "a first version is never revoked")
 	require.Equal(t, "accepted", got.Decision)
@@ -843,7 +837,7 @@ func TestTheVaultShowsWhereItStandsNow(t *testing.T) {
 	row := &vault.Vault{
 		VaultID: ids.VaultID(cast.first.VaultID), State: vault.StateJoined, VaultHash: cast.first.Hash(),
 		Manifest: cast.first, ReceivedAt: time.Unix(100, 0).UTC(), ExpiresAt: time.Unix(400, 0).UTC(),
-		FinalSequence: 1, Membership: vault.MembershipReplaced, RestoredFromBackup: true,
+		FinalSequence: 1, Membership: vault.MembershipReplaced,
 	}
 	zero, _ := vault.VersionZero(row)
 	final := vault.Version{
@@ -871,7 +865,6 @@ func TestTheVaultShowsWhereItStandsNow(t *testing.T) {
 	require.Equal(t, artifacts.PartyName(cast.b.SignerID), got.OwnSeat)
 	require.Equal(t, "replaced", got.Membership)
 	require.True(t, got.VersionConflict)
-	require.True(t, got.RestoredFromBackup)
 	require.False(t, got.ReplacementInProgress)
 
 	record, ok := got.RemovalRecord.Get()

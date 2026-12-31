@@ -29,8 +29,6 @@ const (
 	ControlVaultRevisionNotice ControlClass = "vault_revision_notice"
 	// ControlVaultLineage is a ControlClass of type vault_lineage.
 	ControlVaultLineage ControlClass = "vault_lineage"
-	// ControlOwnDecisions is a ControlClass of type own_decisions.
-	ControlOwnDecisions ControlClass = "own_decisions"
 )
 
 var ErrInvalidControlClass = errors.New("not a valid ControlClass")
@@ -47,7 +45,6 @@ func ControlClassValues() []ControlClass {
 		ControlAccountClosed,
 		ControlVaultRevisionNotice,
 		ControlVaultLineage,
-		ControlOwnDecisions,
 	}
 }
 
@@ -73,7 +70,6 @@ var _ControlClassValue = map[string]ControlClass{
 	"account_closed":        ControlAccountClosed,
 	"vault_revision_notice": ControlVaultRevisionNotice,
 	"vault_lineage":         ControlVaultLineage,
-	"own_decisions":         ControlOwnDecisions,
 }
 
 // ParseControlClass attempts to convert a string to a ControlClass.

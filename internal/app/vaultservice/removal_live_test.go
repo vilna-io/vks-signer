@@ -245,35 +245,6 @@ func TestAConfirmedRemovalBecomingFinalLeavesTheNodeReplaced(t *testing.T) {
 	}
 }
 
-// A vault marked restored from a backup considers no proposal and takes no
-// removal record; once the mark is cleared, the record is taken.
-func TestAMarkedVaultConsidersNoProposalAndTakesNoRemovalRecord(t *testing.T) {
-	t.Parallel()
-
-	live := newChainLive(t)
-	decisions := live.decisions(t, nil)
-
-	member := live.memberVault(t)
-	offer := live.offered(t, member, live.now)
-	live.markRestored(t, member.vaultID)
-
-	before := live.snapshot(t)
-	proposal := successor(t, member.first, live.now.Add(time.Second),
-		map[uuid.UUID]chainHolder{member.c.id: live.holder(t)})
-
-	handled, err := live.service.Invited(t.Context(), proposal)
-	require.NoError(t, err)
-	require.Equal(t, vault.HandlingRefused, handled.Handling)
-	require.Equal(t, vault.ReasonRestoredFromBackup, handled.Reason)
-	require.Equal(t, before, live.snapshot(t), "a marked vault stored a proposal")
-
-	live.requireRefusedUnsigned(t, decisions, errorz.VaultRestoredFromBackup,
-		confirmBy(t, decisions, member.vaultID, offer.Hash()))
-
-	live.clearRestored(t, member.vaultID)
-	require.NoError(t, confirmBy(t, decisions, member.vaultID, offer.Hash())())
-}
-
 // Only an owner records a removal, and only of a vault this node holds: an
 // operator is refused, and a vault the node has no row of, or is only
 // joining, is not found.

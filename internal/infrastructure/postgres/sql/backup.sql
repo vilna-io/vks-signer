@@ -179,33 +179,6 @@ WHERE r.account_id = sqlc.arg('account_id')
       WHERE c.account_id = r.account_id
         AND c.round_id = r.round_id);
 
--- The confirmed rounds of a vault. The API reads it, so it names only the
--- columns that role is granted.
--- name: BackupRoundSelectConfirmedByVault :many
-SELECT account_id, round_id, vault_hash, key_set_hash, certificate_hash, certificate_file
-FROM backup_rounds
-WHERE vault_id = sqlc.arg('vault_id')
-  AND state = 'confirmed'
-ORDER BY account_id, round_id;
-
--- The key sets of the confirmed rounds of a vault, by round and seat.
--- name: BackupRoundKeySelectConfirmedByVault :many
-SELECT k.account_id, k.round_id, k.seat, k.signer_id, k.issue, k.public_key
-FROM backup_round_keys AS k
-JOIN backup_rounds AS r ON r.account_id = k.account_id AND r.round_id = k.round_id
-WHERE r.vault_id = sqlc.arg('vault_id')
-  AND r.state = 'confirmed'
-ORDER BY k.account_id, k.round_id, k.seat COLLATE "C";
-
--- The seats of the copies the node holds of the confirmed rounds of a vault.
--- name: BackupCopySelectConfirmedSeatsByVault :many
-SELECT c.account_id, c.round_id, c.seat
-FROM backup_copies AS c
-JOIN backup_rounds AS r ON r.account_id = c.account_id AND r.round_id = c.round_id
-WHERE r.vault_id = sqlc.arg('vault_id')
-  AND r.state = 'confirmed'
-ORDER BY c.account_id, c.round_id, c.seat COLLATE "C";
-
 -- The copy of a seat of an account with a backup hash, with the vault, the
 -- version and the key set hash of the round it was stored under. A copy is
 -- bound to its round, so the hash names at most one row; the newest round

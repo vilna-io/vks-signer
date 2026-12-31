@@ -317,42 +317,6 @@ func (q *Queries) BackupCopySelect(ctx context.Context, db DBTX, arg BackupCopyS
 	return items, nil
 }
 
-const backupCopySelectConfirmedSeatsByVault = `-- name: BackupCopySelectConfirmedSeatsByVault :many
-SELECT c.account_id, c.round_id, c.seat
-FROM backup_copies AS c
-JOIN backup_rounds AS r ON r.account_id = c.account_id AND r.round_id = c.round_id
-WHERE r.vault_id = $1
-  AND r.state = 'confirmed'
-ORDER BY c.account_id, c.round_id, c.seat COLLATE "C"
-`
-
-type BackupCopySelectConfirmedSeatsByVaultRow struct {
-	AccountID uuid.UUID `db:"account_id"`
-	RoundID   uuid.UUID `db:"round_id"`
-	Seat      string    `db:"seat"`
-}
-
-// The seats of the copies the node holds of the confirmed rounds of a vault.
-func (q *Queries) BackupCopySelectConfirmedSeatsByVault(ctx context.Context, db DBTX, vaultID uuid.UUID) ([]BackupCopySelectConfirmedSeatsByVaultRow, error) {
-	rows, err := db.Query(ctx, backupCopySelectConfirmedSeatsByVault, vaultID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []BackupCopySelectConfirmedSeatsByVaultRow
-	for rows.Next() {
-		var i BackupCopySelectConfirmedSeatsByVaultRow
-		if err := rows.Scan(&i.AccountID, &i.RoundID, &i.Seat); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const backupCopySelectForInventory = `-- name: BackupCopySelectForInventory :many
 SELECT c.seat, c.backup_hash
 FROM backup_copies AS c
@@ -837,89 +801,6 @@ func (q *Queries) BackupRoundKeySelect(ctx context.Context, db DBTX, arg BackupR
 			&i.SignerID,
 			&i.Issue,
 			&i.PublicKey,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const backupRoundKeySelectConfirmedByVault = `-- name: BackupRoundKeySelectConfirmedByVault :many
-SELECT k.account_id, k.round_id, k.seat, k.signer_id, k.issue, k.public_key
-FROM backup_round_keys AS k
-JOIN backup_rounds AS r ON r.account_id = k.account_id AND r.round_id = k.round_id
-WHERE r.vault_id = $1
-  AND r.state = 'confirmed'
-ORDER BY k.account_id, k.round_id, k.seat COLLATE "C"
-`
-
-// The key sets of the confirmed rounds of a vault, by round and seat.
-func (q *Queries) BackupRoundKeySelectConfirmedByVault(ctx context.Context, db DBTX, vaultID uuid.UUID) ([]BackupRoundKey, error) {
-	rows, err := db.Query(ctx, backupRoundKeySelectConfirmedByVault, vaultID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []BackupRoundKey
-	for rows.Next() {
-		var i BackupRoundKey
-		if err := rows.Scan(
-			&i.AccountID,
-			&i.RoundID,
-			&i.Seat,
-			&i.SignerID,
-			&i.Issue,
-			&i.PublicKey,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const backupRoundSelectConfirmedByVault = `-- name: BackupRoundSelectConfirmedByVault :many
-SELECT account_id, round_id, vault_hash, key_set_hash, certificate_hash, certificate_file
-FROM backup_rounds
-WHERE vault_id = $1
-  AND state = 'confirmed'
-ORDER BY account_id, round_id
-`
-
-type BackupRoundSelectConfirmedByVaultRow struct {
-	AccountID       uuid.UUID `db:"account_id"`
-	RoundID         uuid.UUID `db:"round_id"`
-	VaultHash       string    `db:"vault_hash"`
-	KeySetHash      string    `db:"key_set_hash"`
-	CertificateHash string    `db:"certificate_hash"`
-	CertificateFile []byte    `db:"certificate_file"`
-}
-
-// The confirmed rounds of a vault. The API reads it, so it names only the
-// columns that role is granted.
-func (q *Queries) BackupRoundSelectConfirmedByVault(ctx context.Context, db DBTX, vaultID uuid.UUID) ([]BackupRoundSelectConfirmedByVaultRow, error) {
-	rows, err := db.Query(ctx, backupRoundSelectConfirmedByVault, vaultID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []BackupRoundSelectConfirmedByVaultRow
-	for rows.Next() {
-		var i BackupRoundSelectConfirmedByVaultRow
-		if err := rows.Scan(
-			&i.AccountID,
-			&i.RoundID,
-			&i.VaultHash,
-			&i.KeySetHash,
-			&i.CertificateHash,
-			&i.CertificateFile,
 		); err != nil {
 			return nil, err
 		}

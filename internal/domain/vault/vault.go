@@ -70,8 +70,7 @@ type StoredAcceptance struct {
 // artifacts.VaultManifest). A later version of the vault is a Version beside
 // this row, never a rewrite of it; FinalSequence says how far the node's
 // chain of final versions reaches (0 while the first version is the current
-// final one), Membership whether the node still holds a seat, and
-// RestoredFromBackup whether the vault was marked as restored from a backup.
+// final one) and Membership whether the node still holds a seat.
 //
 // RootEntry is the first version with the acceptances of every participant,
 // as a verified lineage brought them. Only a first version that names seats
@@ -91,10 +90,9 @@ type Vault struct {
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
 
-	FinalSequence      uint64
-	Membership         Membership
-	RestoredFromBackup bool
-	RootEntry          *artifacts.LineageEntry
+	FinalSequence uint64
+	Membership    Membership
+	RootEntry     *artifacts.LineageEntry
 }
 
 // Params is what an announced vault is adopted from: the identifier the
@@ -129,10 +127,9 @@ func NewVault(params Params, now time.Time) (*Vault, error) {
 		CreatedAt:  now,
 		UpdatedAt:  now,
 
-		FinalSequence:      0,
-		Membership:         MembershipMember,
-		RestoredFromBackup: false,
-		RootEntry:          nil,
+		FinalSequence: 0,
+		Membership:    MembershipMember,
+		RootEntry:     nil,
 	}, nil
 }
 
@@ -158,10 +155,9 @@ func NewJoining(root artifacts.LineageEntry, now time.Time) *Vault {
 		CreatedAt:  now,
 		UpdatedAt:  now,
 
-		FinalSequence:      0,
-		Membership:         MembershipMember,
-		RestoredFromBackup: false,
-		RootEntry:          RootEntryOf(root),
+		FinalSequence: 0,
+		Membership:    MembershipMember,
+		RootEntry:     RootEntryOf(root),
 	}
 }
 

@@ -11,11 +11,10 @@ import (
 	"github.com/vilna-io/vks-signer/internal/errorz"
 )
 
-// The managers' four decisions refuse in one order: the node's seat first,
-// then the restore mark. In a vault this node gave up its seat in and that is
-// marked restored as well, each answers what it answers for a vault the node
-// only left -- a revocation with its own word for it -- and nothing is signed.
-func TestEveryDecisionRefusesALeftVaultBeforeItsRestoreMark(t *testing.T) {
+// In a vault this node gave up its seat in, each of the managers' four
+// decisions answers what it answers for a vault the node left -- a
+// revocation with its own word for it -- and nothing is signed.
+func TestEveryDecisionRefusesALeftVault(t *testing.T) {
 	t.Parallel()
 
 	live := newChainLive(t)
@@ -24,7 +23,6 @@ func TestEveryDecisionRefusesALeftVaultBeforeItsRestoreMark(t *testing.T) {
 	vlt := live.gaveUpSeat(t)
 	invitation := live.invited(t,
 		successor(t, vlt.first, live.now.Add(time.Second), map[uuid.UUID]chainHolder{vlt.b.id: live.holder(t)}))
-	live.markRestored(t, vlt.vaultID)
 
 	live.requireRefusedUnsigned(t, decisions, errorz.InvitationWithdrawn, func() error {
 		_, err := decisions.reject(t.Context(), invitation.InvitationID)

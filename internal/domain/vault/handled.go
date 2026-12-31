@@ -3,8 +3,8 @@ package vault
 import "slices"
 
 // Handling says what the node did with one frame a hub sent about a later
-// version of a vault, about a vault's lineage, about where a version stands
-// or about the node's own earlier decisions in a vault:
+// version of a vault, about a vault's lineage or about where a version
+// stands:
 //
 //   - stored_pending: a version stored with an invitation nobody decided: a
 //     considered version for its managers, or one whose deadline had passed
@@ -24,7 +24,6 @@ import "slices"
 //   - lineage_held: a lineage kept until the version it leads to arrives;
 //   - lineage_applied: a lineage placed against the node's own chain;
 //     Changes and Replaced say what it did;
-//   - decisions_applied: the node's own decisions, verified and taken back;
 //   - notice_applied: a notice of where a version stands, proven by the
 //     decisions in it the node verified and acted on against its chain;
 //     Changes and Replaced say what it did;
@@ -52,7 +51,6 @@ import "slices"
 // lineage_requested,
 // lineage_held,
 // lineage_applied,
-// decisions_applied,
 // notice_applied,
 // expiry_recorded,
 // removal_offer_stored,
@@ -132,13 +130,13 @@ type Handled struct {
 
 // Quiet reports whether the outcome is one the node expects in ordinary
 // work and needs no line of its own: something was stored or answered, a
-// lineage was asked for or placed without a conflict or a lost seat, or the
-// node's own decisions were taken back, or a notice was acted on without a
-// conflict or a lost seat, or the node rejected a version on its own.
+// lineage was asked for or placed without a conflict or a lost seat, or a
+// notice was acted on without a conflict or a lost seat, or the node rejected
+// a version on its own.
 func (h Handled) Quiet() bool {
 	switch h.Handling {
 	case HandlingStoredPending, HandlingAnsweredStored, HandlingHashOnlyUpdated,
-		HandlingLineageRequested, HandlingLineageHeld, HandlingDecisionsApplied, HandlingExpiryRecorded,
+		HandlingLineageRequested, HandlingLineageHeld, HandlingExpiryRecorded,
 		HandlingRemovalOfferStored, HandlingHashOnlyCleared, HandlingRejectedByNode:
 		return true
 	case HandlingLineageApplied, HandlingNoticeApplied:

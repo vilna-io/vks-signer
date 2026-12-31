@@ -48,8 +48,8 @@ func TestCheckLaterVersionRefusesAFormerParticipantSeatedAgain(t *testing.T) {
 
 // A removal offer is something the managers decide, so the gates that keep
 // the node from deciding anything in a vault apply to it, before the rules
-// about the version: a restore mark and a recorded conflict refuse it. A
-// version every participant accepted is final whatever those gates say.
+// about the version: a recorded conflict refuses it. A version every
+// participant accepted is final whatever those gates say.
 func TestARemovalOfferPassesTheGatesOfADecision(t *testing.T) {
 	t.Parallel()
 
@@ -62,9 +62,6 @@ func TestARemovalOfferPassesTheGatesOfADecision(t *testing.T) {
 	plain := chainMemory(ver0)
 	require.Equal(t, vault.OutcomeConsidered, vault.ConsiderRemovalOffer(plain, removesA).Outcome)
 
-	restored := chainMemory(ver0)
-	restored.Vault.RestoredFromBackup = true
-
 	conflicted := chainMemory(ver0)
 	conflicted.Conflicts = []vault.Conflict{{OwnVaultHash: hashOf("own"), ConflictingVaultHash: hashOf("other")}}
 
@@ -72,7 +69,6 @@ func TestARemovalOfferPassesTheGatesOfADecision(t *testing.T) {
 		reason vault.Reason
 		memory vault.Memory
 	}{
-		{reason: vault.ReasonRestoredFromBackup, memory: restored},
 		{reason: vault.ReasonConflictRecorded, memory: conflicted},
 	} {
 		reason, memory := gated.reason, gated.memory

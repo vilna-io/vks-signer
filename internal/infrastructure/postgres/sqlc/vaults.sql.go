@@ -563,36 +563,6 @@ func (q *Queries) VaultSelectAll(ctx context.Context, db DBTX, arg VaultSelectAl
 	return items, nil
 }
 
-const vaultSelectRestored = `-- name: VaultSelectRestored :many
-SELECT vault_id
-FROM vaults
-WHERE restored_from_backup
-  AND membership <> 'replaced'
-ORDER BY vault_id
-`
-
-// The vaults marked as restored whose lineage the node asks for. A vault the
-// node gave up its seat in is left out: the node has nothing to learn there.
-func (q *Queries) VaultSelectRestored(ctx context.Context, db DBTX) ([]uuid.UUID, error) {
-	rows, err := db.Query(ctx, vaultSelectRestored)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []uuid.UUID
-	for rows.Next() {
-		var vault_id uuid.UUID
-		if err := rows.Scan(&vault_id); err != nil {
-			return nil, err
-		}
-		items = append(items, vault_id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const vaultSetMembership = `-- name: VaultSetMembership :execrows
 UPDATE vaults
 SET membership = $1,
@@ -611,28 +581,6 @@ type VaultSetMembershipParams struct {
 // A seat given up stays given up.
 func (q *Queries) VaultSetMembership(ctx context.Context, db DBTX, arg VaultSetMembershipParams) (int64, error) {
 	result, err := db.Exec(ctx, vaultSetMembership, arg.Membership, arg.UpdatedAt, arg.VaultID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
-const vaultSetRestoredFromBackup = `-- name: VaultSetRestoredFromBackup :execrows
-UPDATE vaults
-SET restored_from_backup = $1,
-    updated_at = $2
-WHERE vault_id = $3
-  AND restored_from_backup <> $1
-`
-
-type VaultSetRestoredFromBackupParams struct {
-	RestoredFromBackup bool               `db:"restored_from_backup"`
-	UpdatedAt          pgtype.Timestamptz `db:"updated_at"`
-	VaultID            uuid.UUID          `db:"vault_id"`
-}
-
-func (q *Queries) VaultSetRestoredFromBackup(ctx context.Context, db DBTX, arg VaultSetRestoredFromBackupParams) (int64, error) {
-	result, err := db.Exec(ctx, vaultSetRestoredFromBackup, arg.RestoredFromBackup, arg.UpdatedAt, arg.VaultID)
 	if err != nil {
 		return 0, err
 	}

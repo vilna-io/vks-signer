@@ -24,37 +24,13 @@ import (
 // earlier one's interval has passed. The node holds far fewer vaults in flight
 // than this -- at most vault.MaxUndecidedJoining joining vaults and
 // vault.MaxHeldLineages held lineages -- so only a Hub naming vaults the node
-// has no use for spends it. The requests a session makes on its own when it
-// attaches, one per vault restored from a backup, are the node's own list and
-// do not count against it.
+// has no use for spends it.
 const lineageRequestBudget = 128
 
 // VaultPlaneStore is what the vault plane reads when a session attaches: the
-// conflicts the node recorded, for the Hub to be told again, and the vaults
-// restored from a backup -- those the node gave up its seat in left out --
-// whose lineage the node asks for again.
+// conflicts the node recorded, for the Hub to be told again.
 type VaultPlaneStore interface {
-	RestoredVaults(ctx context.Context) ([]ids.VaultID, error)
 	Conflicts(ctx context.Context) ([]vault.VaultConflict, error)
-}
-
-// VaultPlaneReads is a VaultPlaneStore made of the two stores that hold its
-// halves.
-type VaultPlaneReads struct {
-	Restored interface {
-		RestoredVaults(ctx context.Context) ([]ids.VaultID, error)
-	}
-	Recorded interface {
-		Conflicts(ctx context.Context) ([]vault.VaultConflict, error)
-	}
-}
-
-func (r VaultPlaneReads) RestoredVaults(ctx context.Context) ([]ids.VaultID, error) {
-	return r.Restored.RestoredVaults(ctx) //nolint:wrapcheck // the store names its own failure.
-}
-
-func (r VaultPlaneReads) Conflicts(ctx context.Context) ([]vault.VaultConflict, error) {
-	return r.Recorded.Conflicts(ctx) //nolint:wrapcheck // the store names its own failure.
 }
 
 // VaultAttachment is one session's publication to the vault plane. Withdraw
@@ -102,14 +78,13 @@ func NewVaultPlane(store VaultPlaneStore, now func() time.Time) *VaultPlane {
 }
 
 // Attach publishes one session, replacing any earlier one, and starts the
-// attach pass: each recorded conflict, then a lineage request for each vault
-// restored from a backup, in the order the store returns them. It returns at
-// once. A read that fails costs only its half of the pass; the session is
+// attach pass: each recorded conflict, in the order the store returns them.
+// It returns at once. A read that fails costs only the pass; the session is
 // published either way, and the next one repeats the pass.
 func (p *VaultPlane) Attach(ctx context.Context, link Link) VaultAttachment {
 	passCtx, cancel := context.WithCancel(ctx)
 	attached := &vaultAttachment{
-		plane: p, link: link, asked: make(map[ids.VaultID]askedAt), cancel: cancel, done: make(chan struct{}),
+		plane: p, link: link, asked: make(map[ids.VaultID]time.Time), cancel: cancel, done: make(chan struct{}),
 		failed: make(chan error, 1),
 	}
 
@@ -131,9 +106,8 @@ func (p *VaultPlane) Attach(ctx context.Context, link Link) VaultAttachment {
 
 // RequestLineage asks the Hub for one vault's lineage through the attached
 // session: false when none is attached, when this session asked about the
-// vault less than vault.LineageRequestInterval ago by the plane's clock -- the
-// attach pass's request for the vault counts from the moment it reserved it --
-// when the session already asked about lineageRequestBudget other vaults
+// vault less than vault.LineageRequestInterval ago by the plane's clock, when
+// the session already asked about lineageRequestBudget other vaults
 // within that interval, or when the session's lane did not take the request.
 func (p *VaultPlane) RequestLineage(vaultID ids.VaultID) bool {
 	attached := p.published()
@@ -141,7 +115,7 @@ func (p *VaultPlane) RequestLineage(vaultID ids.VaultID) bool {
 		return false
 	}
 
-	return p.requestThrough(attached, vaultID, askOnPrompt, attached.link.Send)
+	return p.requestThrough(attached, vaultID, attached.link.Send)
 }
 
 // ReportConflict reports one recorded conflict of a vault through the
@@ -165,17 +139,15 @@ func (p *VaultPlane) published() *vaultAttachment {
 	return p.current
 }
 
-// reportRecorded sends every recorded conflict through send, and reports
-// whether the pass may go on: false once send failed, which means the session
-// ended or the attachment was withdrawn or replaced.
-func (p *VaultPlane) reportRecorded(
-	ctx context.Context, attached *vaultAttachment, send FrameSink,
-) bool {
+// reportRecorded sends every recorded conflict through send, and stops once
+// send failed, which means the session ended or the attachment was withdrawn
+// or replaced.
+func (p *VaultPlane) reportRecorded(ctx context.Context, attached *vaultAttachment, send FrameSink) {
 	conflicts, err := p.store.Conflicts(ctx)
 	if err != nil {
 		log.Warn().Ctx(ctx).Err(err).Msg("could not read the recorded vault conflicts, reporting them next session")
 
-		return ctx.Err() == nil
+		return
 	}
 
 	for i, recorded := range conflicts {
@@ -189,31 +161,8 @@ func (p *VaultPlane) reportRecorded(
 		if !p.sendReport(attached, report, send) {
 			logStopped(ctx, "vault conflicts", len(conflicts)-i)
 
-			return false
-		}
-	}
-
-	return true
-}
-
-func (p *VaultPlane) askForRestored(ctx context.Context, attached *vaultAttachment, send FrameSink) {
-	restored, err := p.store.RestoredVaults(ctx)
-	if err != nil {
-		log.Warn().Ctx(ctx).Err(err).Msg("could not read the restored vaults, asking for their lineage next session")
-
-		return
-	}
-
-	for i, vaultID := range restored {
-		if ctx.Err() != nil || p.published() != attached {
-			logStopped(ctx, "restored vault lineage requests", len(restored)-i)
-
 			return
 		}
-
-		// A vault asked about within the interval -- by a worker while the
-		// pass waited -- is not asked about twice; that is not a failure.
-		p.requestThrough(attached, vaultID, askOnAttach, send)
 	}
 }
 
@@ -236,13 +185,13 @@ func logIncomplete(vaultID ids.VaultID) {
 // that was taken is stamped again at the moment it was, so a request that
 // waited for the writer still keeps the full interval after it left.
 func (p *VaultPlane) requestThrough(
-	attached *vaultAttachment, vaultID ids.VaultID, why askReason, send FrameSink,
+	attached *vaultAttachment, vaultID ids.VaultID, send FrameSink,
 ) bool {
 	if vaultID.IsZero() {
 		return false
 	}
 
-	reservation, reserved := p.reserve(attached, vaultID, why)
+	reservation, reserved := p.reserve(attached, vaultID)
 	if !reserved {
 		return false
 	}
@@ -263,10 +212,9 @@ func (p *VaultPlane) requestThrough(
 }
 
 // reserve records a request for vaultID now, if this attachment is still the
-// published one and the vault's interval -- and, for a request the Hub
-// prompted, the session's budget -- allow it.
-func (p *VaultPlane) reserve(attached *vaultAttachment, vaultID ids.VaultID, why askReason) (askedAt, bool) {
-	refused := askedAt{at: time.Time{}, budgeted: false}
+// published one and the vault's interval and the session's budget allow it.
+func (p *VaultPlane) reserve(attached *vaultAttachment, vaultID ids.VaultID) (time.Time, bool) {
+	var refused time.Time
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -278,40 +226,38 @@ func (p *VaultPlane) reserve(attached *vaultAttachment, vaultID ids.VaultID, why
 	now := p.now()
 
 	last, asked := attached.asked[vaultID]
-	if asked && now.Sub(last.at) < vault.LineageRequestInterval {
+	if asked && now.Sub(last) < vault.LineageRequestInterval {
 		return refused, false
 	}
 
-	budgeted := why == askOnPrompt
-	if budgeted && !asked && attached.budgetSpent() >= lineageRequestBudget {
+	if !asked && len(attached.asked) >= lineageRequestBudget {
 		attached.forgetExpired(now)
 
-		if attached.budgetSpent() >= lineageRequestBudget {
+		if len(attached.asked) >= lineageRequestBudget {
 			return refused, false
 		}
 	}
 
-	reservation := askedAt{at: now, budgeted: budgeted}
-	attached.asked[vaultID] = reservation
+	attached.asked[vaultID] = now
 
-	return reservation, true
+	return now, true
 }
 
 // confirm stamps a reservation whose request was taken with the moment it
 // was, so a request that waited for the writer keeps the full interval after
 // it left -- unless a later request for the vault replaced it meanwhile.
-func (p *VaultPlane) confirm(attached *vaultAttachment, vaultID ids.VaultID, reservation askedAt) {
+func (p *VaultPlane) confirm(attached *vaultAttachment, vaultID ids.VaultID, reservation time.Time) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
 	if attached.holds(vaultID, reservation) {
-		attached.asked[vaultID] = askedAt{at: p.now(), budgeted: reservation.budgeted}
+		attached.asked[vaultID] = p.now()
 	}
 }
 
 // release gives back a reservation whose request was not taken, unless a
 // later request for the vault replaced it meanwhile.
-func (p *VaultPlane) release(attached *vaultAttachment, vaultID ids.VaultID, reservation askedAt) {
+func (p *VaultPlane) release(attached *vaultAttachment, vaultID ids.VaultID, reservation time.Time) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
@@ -350,29 +296,13 @@ func (p *VaultPlane) sendReport(attached *vaultAttachment, report pairing.VaultC
 type vaultAttachment struct {
 	plane *VaultPlane
 	link  Link
-	asked map[ids.VaultID]askedAt
+	asked map[ids.VaultID]time.Time
 
 	// cancel stops the attach pass; done is closed when it has returned, a
 	// panic included; failed holds the pass's contained panic, if any.
 	cancel context.CancelFunc
 	done   chan struct{}
 	failed chan error
-}
-
-// askReason is why a lineage request is made: on the Hub's prompting, which
-// the budget bounds, or by the node itself for a vault restored from a backup.
-type askReason uint8
-
-const (
-	askOnPrompt askReason = iota
-	askOnAttach
-)
-
-// askedAt is when a session asked about a vault, and whether the request
-// counted against lineageRequestBudget.
-type askedAt struct {
-	at       time.Time
-	budgeted bool
 }
 
 // Withdraw unpublishes this attachment if it is still the published one,
@@ -419,32 +349,15 @@ func (a *vaultAttachment) run(ctx context.Context) {
 		send = func(frame pairing.SignerFrame) bool { return a.link.Await(ctx, frame) }
 	}
 
-	if !a.plane.reportRecorded(ctx, a, send) {
-		return
-	}
-
-	a.plane.askForRestored(ctx, a, send)
+	a.plane.reportRecorded(ctx, a, send)
 }
 
 // holds reports whether reservation is still this attachment's request for
 // vaultID. The plane's lock is held.
-func (a *vaultAttachment) holds(vaultID ids.VaultID, reservation askedAt) bool {
+func (a *vaultAttachment) holds(vaultID ids.VaultID, reservation time.Time) bool {
 	held, asked := a.asked[vaultID]
 
-	return asked && held.budgeted == reservation.budgeted && held.at.Equal(reservation.at)
-}
-
-// budgetSpent counts the remembered requests that count against the budget.
-func (a *vaultAttachment) budgetSpent() int {
-	spent := 0
-
-	for _, asked := range a.asked {
-		if asked.budgeted {
-			spent++
-		}
-	}
-
-	return spent
+	return asked && held.Equal(reservation)
 }
 
 // forgetExpired drops the requests whose interval has passed. A request
@@ -452,7 +365,7 @@ func (a *vaultAttachment) budgetSpent() int {
 // it again, so a step back never lets a vault be asked about early.
 func (a *vaultAttachment) forgetExpired(now time.Time) {
 	for vaultID, asked := range a.asked {
-		if now.Sub(asked.at) >= vault.LineageRequestInterval {
+		if now.Sub(asked) >= vault.LineageRequestInterval {
 			delete(a.asked, vaultID)
 		}
 	}

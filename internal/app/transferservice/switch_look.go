@@ -218,14 +218,13 @@ func rowConflicts(held *account.Account, certificate *artifacts.AccountCertifica
 }
 
 // switchStanding is the node's seat in the certificate's version when the
-// node may take a state of it: it is a member of the vault, the vault is
-// not marked restored from a backup, and the version is on its chain and
-// seats it.
+// node may take a state of it: it is a member of the vault, and the version
+// is on its chain and seats it.
 func switchStanding(
 	memory vault.Memory, certificate *artifacts.AccountCertificate, self ids.SignerID,
 ) (string, bool) {
 	row := memory.Vault
-	if row == nil || row.Membership != vault.MembershipMember || restoredMarked(memory) {
+	if row == nil || row.Membership != vault.MembershipMember {
 		return "", false
 	}
 

@@ -13,8 +13,6 @@ import (
 const (
 	// AtRiskReasonSigning is a AtRiskReason of type signing.
 	AtRiskReasonSigning AtRiskReason = "signing"
-	// AtRiskReasonRestorability is a AtRiskReason of type restorability.
-	AtRiskReasonRestorability AtRiskReason = "restorability"
 )
 
 var ErrInvalidAtRiskReason = errors.New("not a valid AtRiskReason")
@@ -23,7 +21,6 @@ var ErrInvalidAtRiskReason = errors.New("not a valid AtRiskReason")
 func AtRiskReasonValues() []AtRiskReason {
 	return []AtRiskReason{
 		AtRiskReasonSigning,
-		AtRiskReasonRestorability,
 	}
 }
 
@@ -40,8 +37,7 @@ func (x AtRiskReason) IsValid() bool {
 }
 
 var _AtRiskReasonValue = map[string]AtRiskReason{
-	"signing":       AtRiskReasonSigning,
-	"restorability": AtRiskReasonRestorability,
+	"signing": AtRiskReasonSigning,
 }
 
 // ParseAtRiskReason attempts to convert a string to a AtRiskReason.

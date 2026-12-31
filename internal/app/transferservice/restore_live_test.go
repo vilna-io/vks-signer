@@ -1345,50 +1345,6 @@ func TestARestoreOnALayoutOneBaseAttestsTheCopysOwnShare(t *testing.T) {
 	require.Equal(t, r.seat, key.Seat)
 }
 
-// markRestored sets or clears N's mark of the vault as restored from a
-// backup, as a restore of N's own state would set it.
-func (r *restoring) markRestored(t *testing.T, marked bool) {
-	t.Helper()
-
-	_, err := r.n.Database.Owner.Exec(context.WithoutCancel(t.Context()),
-		"UPDATE vaults SET restored_from_backup = $1 WHERE vault_id = $2", marked, r.world.VaultID().UUID())
-	require.NoError(t, err)
-}
-
-// A node that marked the vault as restored from a backup after it admitted
-// the try takes no part in it: an honest bundle is the error frame, before
-// any part is opened, and so is one whose vault is marked between the
-// lock-free look and the unit; nothing is stored or signed.
-func TestARestoredVaultTakesNoBundle(t *testing.T) {
-	t.Parallel()
-
-	r := newRestoring(t, transfertest.LayoutTwo)
-
-	try := r.open(t, 1)
-	bundle := r.honest(t, try)
-	r.markRestored(t, true)
-
-	watched := r.watchN(t, nil)
-	outcome := restoreWith(t, watched.transfers, bundle)
-	requireErrorFrame(t, outcome, transfer.ReasonRestoredVault)
-	require.Nil(t, outcome.Attestation)
-	require.Zero(t, watched.custody.asked(), "a part was opened for a marked vault")
-	r.requireNothingStored(t)
-
-	r.markRestored(t, false)
-
-	try = r.open(t, 1)
-	bundle = r.honest(t, try)
-	watched = r.watchN(t, func(_ *restoreLibrary, custody *restoreCustody) {
-		custody.opened = func() { r.markRestored(t, true) }
-	})
-
-	outcome = restoreWith(t, watched.transfers, bundle)
-	requireErrorFrame(t, outcome, transfer.ReasonRestoredVault)
-	r.requireNothingStored(t)
-	requireAllZero(t, watched.secrets())
-}
-
 // The try's own window ends the restore, whatever expiry the parts carry:
 // at the window's end the bundle is the error frame and a millisecond before
 // it restores, and a window that ends between the lock-free look and the
@@ -1523,8 +1479,8 @@ func TestACopyOfAnotherSeatRuleIsRefused(t *testing.T) {
 }
 
 // A delivery of a bundle N answered gets the stored attestation back byte
-// for byte, whatever N's standing became since: after the try's window, and
-// after the vault is marked restored. One that was past the match when
+// for byte, whatever N's standing became since: after the try's window. One
+// that was past the match when
 // another delivery stored the attestation, and reaches the unit after the
 // window ended, gets the same bytes; nothing new is stored or signed.
 func TestAnAnsweredBundleIsAnsweredAgainWhateverTheStanding(t *testing.T) {
@@ -1541,11 +1497,6 @@ func TestAnAnsweredBundleIsAnsweredAgainWhateverTheStanding(t *testing.T) {
 	late.Now = func() time.Time { return time.Now().Add(2 * time.Hour).UTC() }
 	require.Equal(t, first.Attestation, restoreWith(t, transfertest.Compose(t, late), bundle).Attestation,
 		"a bundle after the window was not answered from storage")
-
-	r.markRestored(t, true)
-	require.Equal(t, first.Attestation, restoreWith(t, r.world.Transfers(t, r.n), bundle).Attestation,
-		"a bundle after the mark was not answered from storage")
-	r.markRestored(t, false)
 
 	try = r.open(t, 1)
 	bundle = r.honest(t, try)

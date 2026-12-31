@@ -588,11 +588,6 @@ func selfTestCases() []selfTestCase {
 			reason: transfer.ReasonChallengeInvalid,
 		},
 		{
-			name: "a vault marked restored", party: onN,
-			prepare: func(t *testing.T, trial *selfTesting) { t.Helper(); trial.markRestored(t, true) },
-			request: nQuorum(nil), reason: transfer.ReasonRestoredVault,
-		},
-		{
 			name: "a later version final", party: onN,
 			prepare: func(t *testing.T, trial *selfTesting) { t.Helper(); trial.world.Replace(t, trial.b) },
 			request: nQuorum(nil), reason: transfer.ReasonVersionNotCurrent,

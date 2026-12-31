@@ -1279,9 +1279,8 @@ func TestAForkThroughAWithdrawnVersionRemovingThisNodeStopsThere(t *testing.T) {
 // Once this node gave up its seat, nothing a hub sends about the vault is
 // recorded -- a notice of any outcome about any version, a withdrawn version
 // one deeper whose acceptance by all would be a conflict, a lineage, a later
-// version's invitation, the node's own decisions after a restore -- and no
-// lineage is asked for. Each subtest builds its own vault the node gave up
-// its seat in, with all three versions.
+// version's invitation -- and no lineage is asked for. Each subtest builds its
+// own vault the node gave up its seat in, with all three versions.
 func TestAVaultThisNodeWasReplacedInTakesNothingMore(t *testing.T) {
 	t.Parallel()
 
@@ -1296,7 +1295,6 @@ func TestAVaultThisNodeWasReplacedInTakesNothingMore(t *testing.T) {
 
 		live := newChainLive(t)
 		vlt := live.gaveUpSeat(t)
-		live.markRestored(t, vlt.vaultID)
 
 		keeping, _ := live.nextOf(t, vlt)
 		withdrawn := successor(t, vlt.first, live.now.Add(-time.Second),
@@ -1342,8 +1340,6 @@ func TestAVaultThisNodeWasReplacedInTakesNothingMore(t *testing.T) {
 			require.Equal(t, replacedFor(), live.invite(t, version))
 			require.Equal(t, replacedFor(),
 				live.sendLineage(t, vlt.vaultID, rootEntry(vlt.first), live.entry(t, version)))
-			require.Equal(t, vault.HandledAs(vault.HandlingIgnored), live.sendOwn(t, vlt.vaultID,
-				live.own(t, version.Hash(), artifacts.DecisionAccepted)))
 			require.Equal(t, before, live.snapshot(t), "a frame about a vault the node left wrote something")
 			require.Len(t, live.requester.calls(), requests, "a vault the node was replaced in was asked about")
 		})

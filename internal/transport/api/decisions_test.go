@@ -229,10 +229,6 @@ func TestDecisionRefusalsBecomeTheirContractResponses(t *testing.T) {
 			err:    werr.Wrapf(errorz.InvitationSiblingLive, "sibling"),
 			status: http.StatusConflict, code: "invitation.sibling_live",
 		},
-		"restored from a backup": {
-			err:    werr.Wrapf(errorz.VaultRestoredFromBackup, "restored"),
-			status: http.StatusConflict, code: "vault.restored_from_backup",
-		},
 		"past the deadline": {
 			err:    werr.Wrapf(errorz.InvitationExpired, "expired"),
 			status: http.StatusUnprocessableEntity, code: "invitation.expired",
@@ -557,17 +553,15 @@ func requireProblemStatus(t *testing.T, body string, status int) {
 	require.NotEmpty(t, problem.Code)
 }
 
-// A rejection the service refuses for a vault restored from a backup, or for
-// a version this signer already accepted, is the contract's 409 under its own
-// code on the reject route too.
+// A rejection the service refuses for a version this signer already
+// accepted is the contract's 409 under its own code on the reject route too.
 func TestARejectionRefusalBecomesItsContractResponse(t *testing.T) {
 	t.Parallel()
 
 	invitationID := uuid.MustParse("01993c3c-0000-7000-8000-0000000000d9")
 
 	for code, err := range map[string]error{
-		"vault.restored_from_backup": werr.Wrapf(errorz.VaultRestoredFromBackup, "restored"),
-		"invitation.not_pending":     werr.Wrapf(errorz.InvitationNotPending, "accepted already"),
+		"invitation.not_pending": werr.Wrapf(errorz.InvitationNotPending, "accepted already"),
 	} {
 		server := newTestServer(t, &deps{vaults: &stubVaults{decideErr: err}})
 

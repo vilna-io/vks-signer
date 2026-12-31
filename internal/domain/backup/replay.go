@@ -43,6 +43,12 @@ type OwnKey struct {
 	CreatedAt    time.Time
 }
 
+// HeldIssues are the recovery key issues each signer of a vault still holds:
+// for another holder, the held issues of the newest announcement the node
+// verified from it; for the node itself, the issues of its own keys. Each
+// list is ascending.
+type HeldIssues map[ids.SignerID][]uint64
+
 // SeenKey is the newest recovery key announcement the node verified from one
 // participant of a vault: the issue and public key it carries, the issues it
 // says its signer holds, the announcement itself, when the node accepted that

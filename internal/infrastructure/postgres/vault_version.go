@@ -721,9 +721,9 @@ func (r *VaultVersionRepo) RecordExpiryNotice(
 }
 
 // DueInvitations lists up to limit invitations still pending whose deadline
-// has come, received before it, outside the vaults marked as restored and the
-// vaults this node gave up its seat in, the longest overdue first. A joining
-// vault's invitation is due like any other.
+// has come, received before it, outside the vaults this node gave up its
+// seat in, the longest overdue first. A joining vault's invitation is due
+// like any other.
 func (r *VaultVersionRepo) DueInvitations(ctx context.Context, now time.Time, limit int32) ([]vault.Invitation, error) {
 	rows, err := r.sql.VaultInvitationSelectDue(ctx, r.Client(ctx), sqlc.VaultInvitationSelectDueParams{
 		Now: pgconv.Timestamptz(now), BatchLimit: int64(limit),
@@ -741,9 +741,9 @@ func (r *VaultVersionRepo) DueInvitations(ctx context.Context, now time.Time, li
 }
 
 // ExpireUnsignable records as expired, with no decision, up to limit
-// invitations still pending past their deadline in the vaults marked as
-// restored and the vaults this node gave up its seat in, where the node signs
-// nothing, and reports how many: a full batch means more may be due.
+// invitations still pending past their deadline in the vaults this node gave
+// up its seat in, where the node signs nothing, and reports how many: a full
+// batch means more may be due.
 func (r *VaultVersionRepo) ExpireUnsignable(ctx context.Context, now time.Time, limit int32) (int64, error) {
 	client := r.TxClient(ctx)
 

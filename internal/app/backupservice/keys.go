@@ -470,8 +470,7 @@ func (k *Keys) store(
 }
 
 // seatedMember reports whether the node takes part in the vault's backups
-// on its own memory of it: it holds a seat there (listsCopies) and the vault
-// is not marked as restored from a backup.
+// on its own memory of it: it holds a seat there (listsCopies).
 func seatedMember(memory vault.Memory, self ids.SignerID) bool {
-	return memory.Vault != nil && !memory.Vault.RestoredFromBackup && listsCopies(memory, self)
+	return memory.Vault != nil && listsCopies(memory, self)
 }

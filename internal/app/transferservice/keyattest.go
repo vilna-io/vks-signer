@@ -142,7 +142,7 @@ func (t *Transfers) attestHeld(
 }
 
 // lookHeld judges, in one consistent read, the node's standing in the try
-// (restored_vault, version_moved, expired) and is the try's base, read from
+// (version_moved, expired) and is the try's base, read from
 // the node's history by the try's base hash; base_moved when the history
 // holds none.
 func (t *Transfers) lookHeld(
@@ -288,7 +288,7 @@ func (t *Transfers) lookKept(
 }
 
 // judgeKept judges, on memory and the rows the open unit or read gives, the
-// node's standing in the try (restored_vault, version_moved, expired) and
+// node's standing in the try (version_moved, expired) and
 // then the base: the account row must be active on the try's base
 // certificate and key epoch, and the share of that epoch active and
 // answering the base's key, else base_moved.

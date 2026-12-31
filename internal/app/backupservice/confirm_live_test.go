@@ -407,8 +407,8 @@ func TestAResultForAnUnknownRoundIsDropped(t *testing.T) {
 }
 
 // Confirming a round repeats the judgement of taking part a start makes,
-// from the node's own stored state: a node that gave up its seat, was
-// marked restored or lost its seat in a final successor confirms nothing
+// from the node's own stored state: a node that gave up its seat or lost its
+// seat in a final successor confirms nothing
 // and deletes nothing. Each state has a test of its own, so each test holds
 // one database.
 func TestAResultAfterTheSeatWasGivenUpDeletesNothing(t *testing.T) {
@@ -417,12 +417,6 @@ func TestAResultAfterTheSeatWasGivenUpDeletesNothing(t *testing.T) {
 	requireNothingConfirmed(t, backup.RefusalNotMember, func(live *world) {
 		backuptest.GiveUpSeat(t, live.database, live.self, live.leaving(t))
 	})
-}
-
-func TestAResultAfterTheVaultWasMarkedRestoredDeletesNothing(t *testing.T) {
-	t.Parallel()
-
-	requireNothingConfirmed(t, backup.RefusalRestored, func(live *world) { live.markRestored(t, live.vaultID) })
 }
 
 func TestAResultAfterTheSeatWasLostInAFinalSuccessorDeletesNothing(t *testing.T) {

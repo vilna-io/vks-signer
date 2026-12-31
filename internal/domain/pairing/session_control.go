@@ -61,12 +61,10 @@ type Control struct {
 	// Reason is the Hub's word for why the account is closed, verbatim: the
 	// local failure code it becomes is the Hub's string, not a translation.
 	Reason string
-	// Notice, Lineage and OwnDecisions are the vault revision classes' own
-	// content. At most one is set, and only for its own class; every other
-	// class carries none.
-	Notice       *VaultNotice
-	Lineage      *VaultLineageFrame
-	OwnDecisions *OwnDecisionsFrame
+	// Notice and Lineage are the vault revision classes' own content. At most
+	// one is set, and only for its own class; every other class carries none.
+	Notice  *VaultNotice
+	Lineage *VaultLineageFrame
 }
 
 // SignedVaultDecision is one signed vault decision -- an acceptance or a
@@ -104,14 +102,6 @@ type VaultLineageFrame struct {
 	Versions []VaultVersionFrame
 }
 
-// OwnDecisionsFrame is the Hub returning to this signer the vault decisions
-// it holds as this signer's own for one vault. The list may be incomplete,
-// and a receiver ignores every decision it cannot verify as its own.
-type OwnDecisionsFrame struct {
-	VaultID   ids.VaultID
-	Decisions []SignedArtifact
-}
-
 // ControlKey is the semantic identity of one control announcement. Two frames
 // with the same key describe the same due control, so a queue holding one of
 // them may coalesce the other into it.
@@ -122,10 +112,10 @@ type ControlKey string
 // the quorum, and the correlation axes -- account, attempt, key epoch and the
 // base key epoch a transfer's manifest names -- plus, for a closure, the manifest
 // hash it binds the statement to, and for a vault revision class the whole of
-// its arm: a notice's manifest, outcome and decisions, a lineage's vault and
-// every version with its decisions, an own-decision list's vault and every
-// decision. The Hub-controlled closure reason is not an
-// identity axis: varying free text must not manufacture parallel due controls.
+// its arm: a notice's manifest, outcome and decisions, and a lineage's vault
+// and every version with its decisions. The Hub-controlled closure reason is
+// not an identity axis: varying free text must not manufacture parallel due
+// controls.
 //
 // It deliberately EXCLUDES the two timing fields, and that exclusion is a
 // safety property rather than a simplification. The Hub restamps starts_at on
@@ -282,7 +272,7 @@ func (c Control) GoString() string { return c.String() }
 // digestVaultArms closes the identity digest with the vault revision arms,
 // each behind a presence word so an absent arm and an empty one never agree,
 // and each list counted. Every byte a reaction to these classes acts on is
-// here, in order: a notice, a lineage or an own-decision list the Hub repeats
+// here, in order: a notice or a lineage the Hub repeats
 // with one decision changed, added, dropped or moved is another control,
 // never a repeat of the one already handled.
 func (c Control) digestVaultArms(sum digestWriter) {
@@ -303,18 +293,6 @@ func (c Control) digestVaultArms(sum digestWriter) {
 		for _, version := range c.Lineage.Versions {
 			sum.fields(version.ManifestCanonical)
 			sum.decisions(version.Acceptances)
-		}
-	}
-
-	sum.count(presence(c.OwnDecisions))
-
-	if c.OwnDecisions != nil {
-		vaultID := c.OwnDecisions.VaultID.UUID()
-		sum.fields(vaultID[:])
-		sum.count(len(c.OwnDecisions.Decisions))
-
-		for _, decision := range c.OwnDecisions.Decisions {
-			sum.fields(decision.Canonical, decision.IdentitySignature)
 		}
 	}
 }

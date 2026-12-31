@@ -1033,8 +1033,7 @@ func (s *Versions) lockedVault(
 func sameRow(locked, remembered *vault.Vault) bool {
 	return locked.VaultID == remembered.VaultID && locked.VaultHash == remembered.VaultHash &&
 		locked.State == remembered.State && locked.FinalSequence == remembered.FinalSequence &&
-		locked.Membership == remembered.Membership && locked.RestoredFromBackup == remembered.RestoredFromBackup &&
-		locked.UpdatedAt.Equal(remembered.UpdatedAt)
+		locked.Membership == remembered.Membership && locked.UpdatedAt.Equal(remembered.UpdatedAt)
 }
 
 // verifiedEntry refuses an entry that is not a valid later version carrying

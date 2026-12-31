@@ -10,7 +10,6 @@ import (
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/identity"
 
-	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
@@ -106,17 +105,13 @@ func (w *Worker) laterVersion(ctx context.Context, manifest artifacts.VaultManif
 	return answer(pairing.ResponseVaultAcceptance, handled.Answer.ArtifactBytes)
 }
 
-// vaultRevision reacts to the vault revision classes: a notice, a lineage and
-// the node's own decisions each reach the later-version path. Only a
+// vaultRevision reacts to the vault revision classes: a notice and a lineage
+// each reach the later-version path. Only a
 // client's stop of a version is answered (vaultNotice); no answer leaves the
 // frame due at the Hub exactly as an unanswered control already is.
 func (w *Worker) vaultRevision(ctx context.Context, frame announcement) (*pairing.SignerFrame, error) {
 	if frame.Class == pairing.ControlVaultLineage {
 		return w.vaultLineage(ctx, frame)
-	}
-
-	if frame.Class == pairing.ControlOwnDecisions {
-		return w.ownDecisions(ctx, frame)
 	}
 
 	return w.vaultNotice(ctx, frame)
@@ -184,31 +179,6 @@ func (w *Worker) vaultLineage(ctx context.Context, frame announcement) (*pairing
 	w.logVaultFrame(vaultID, "a vault lineage", handled)
 
 	return nil, nil //nolint:nilnil // a lineage is never answered.
-}
-
-// ownDecisions hands the node's own decisions a hub returns for a vault to
-// the later-version path, which verifies each of them itself. They are never
-// answered.
-func (w *Worker) ownDecisions(ctx context.Context, frame announcement) (*pairing.SignerFrame, error) {
-	if frame.OwnDecisions == nil {
-		return nil, werr.Wrapf(errorz.BackendFailure, "an own-decision control carries no decisions")
-	}
-
-	decisions := make([]artifact.Signed, 0, len(frame.OwnDecisions.Decisions))
-	for _, decision := range frame.OwnDecisions.Decisions {
-		decisions = append(decisions, artifact.Signed{
-			Canonical: decision.Canonical, IdentitySignature: decision.IdentitySignature,
-		})
-	}
-
-	handled, err := w.versions.OwnDecisions(ctx, frame.OwnDecisions.VaultID, decisions)
-	if err != nil {
-		return nil, werr.Wrapf(err, "taking back the node's own vault decisions")
-	}
-
-	w.logVaultFrame(frame.OwnDecisions.VaultID, "the node's own vault decisions", handled)
-
-	return nil, nil //nolint:nilnil // own decisions are never answered.
 }
 
 // lineageEntries decodes a lineage as the relay carries it: each version's

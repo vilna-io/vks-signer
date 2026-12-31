@@ -620,13 +620,13 @@ func TestARestoreOutcomeIsAnsweredAsItSays(t *testing.T) {
 				},
 			},
 			"a refusal": {
-				outcome: transfer.Outcome{Refusal: &transfer.Refusal{Reason: transfer.ReasonRestoredVault}},
+				outcome: transfer.Outcome{Refusal: &transfer.Refusal{Reason: transfer.ReasonVersionMoved}},
 				check: func(t *testing.T, answer *pairing.SignerFrame, verdict pairing.FrameVerdict) {
 					t.Helper()
 					require.Equal(t, pairing.ErrorStaleAttempt, answer.Error.Code)
 					require.Equal(t, attemptID, answer.Error.AttemptID)
-					require.Equal(t, "this signer holds the vault as restored from a backup", answer.Error.Message)
-					require.Equal(t, pairing.FrameVerdict{Refused: true, Reason: "restored_vault"}, verdict)
+					require.Equal(t, "the vault version moved while this transfer was admitted", answer.Error.Message)
+					require.Equal(t, pairing.FrameVerdict{Refused: true, Reason: "version_moved"}, verdict)
 				},
 			},
 			"nothing to say": {

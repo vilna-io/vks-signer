@@ -37,14 +37,12 @@ var ErrRoundNotInState = backup.ErrRoundNotInState
 // A round only moves forward, started, then attested, then confirmed: each
 // move is one statement guarded by the state it starts from, and a move that
 // matched no round is ErrRoundNotInState, never a silent success. Every
-// statement is keyed by account (or by vault for the restorability read), so
-// what a hub sends adds no row and no cost beyond those keys.
+// statement is keyed by account, so what a hub sends adds no row and no cost
+// beyond those keys.
 //
 // Every method that writes runs inside the caller's unit, after the caller
 // locked the vault row (VaultRepo.GetLockByVaultID). The signer process runs
-// every method; the API runs ConfirmedRounds, which reads only the columns
-// that role is granted, and can read neither a copy nor a round's own copy,
-// attestation or result.
+// every method.
 type BackupRepo struct {
 	Handle
 
@@ -426,37 +424,4 @@ func (r *BackupRepo) DeleteEmptyRounds(ctx context.Context, accountID ids.Accoun
 	}
 
 	return affected, nil
-}
-
-// ConfirmedRounds reads the confirmed rounds of a vault, each with its key
-// set, the seats of the copies the node holds of it and, for an account the
-// node does not hold, the certificate file. A round whose stored key set
-// does not have the hash stored with it is refused. It reads three tables,
-// so it runs inside the caller's unit or consistent read; the API role may
-// run it.
-func (r *BackupRepo) ConfirmedRounds(ctx context.Context, vaultID ids.VaultID) ([]backup.ConfirmedRound, error) {
-	client := r.TxClient(ctx)
-	key := r.encoder.VaultID(vaultID)
-
-	rounds, err := r.sql.BackupRoundSelectConfirmedByVault(ctx, client, key)
-	if err != nil {
-		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading confirmed backup rounds")
-	}
-
-	keys, err := r.sql.BackupRoundKeySelectConfirmedByVault(ctx, client, key)
-	if err != nil {
-		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading confirmed backup round keys")
-	}
-
-	seats, err := r.sql.BackupCopySelectConfirmedSeatsByVault(ctx, client, key)
-	if err != nil {
-		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading confirmed backup copy seats")
-	}
-
-	confirmed, err := r.decoder.ConfirmedRounds(vaultID, rounds, keys, seats)
-	if err != nil {
-		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding confirmed backup rounds")
-	}
-
-	return confirmed, nil
 }

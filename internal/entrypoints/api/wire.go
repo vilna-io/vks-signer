@@ -69,7 +69,6 @@ func Wire(
 		postgres.NewRPCSourceRepo,
 		ProvidePairingReader,
 		ProvideSettingsReader,
-		ProvideBackupFacts,
 		ProvideRPCSourceProtector,
 		ProvideTransactionContextProtector,
 		ProvideAuthSignerID,

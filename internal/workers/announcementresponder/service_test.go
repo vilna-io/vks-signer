@@ -897,13 +897,12 @@ func (f *fakeVaults) Announce(_ context.Context, manifest artifacts.VaultManifes
 type fakeVersions struct {
 	mu sync.Mutex
 
-	invited   []artifacts.VaultManifest
-	lineages  [][]artifacts.LineageEntry
-	decisions [][]artifact.Signed
-	notices   []pairing.VaultNotice
-	vaultIDs  []ids.VaultID
-	handled   vault.Handled
-	err       error
+	invited  []artifacts.VaultManifest
+	lineages [][]artifacts.LineageEntry
+	notices  []pairing.VaultNotice
+	vaultIDs []ids.VaultID
+	handled  vault.Handled
+	err      error
 }
 
 func (f *fakeVersions) Invited(_ context.Context, manifest artifacts.VaultManifest) (vault.Handled, error) {
@@ -932,18 +931,6 @@ func (f *fakeVersions) Notice(_ context.Context, notice pairing.VaultNotice) (va
 	defer f.mu.Unlock()
 
 	f.notices = append(f.notices, notice)
-
-	return f.handled, f.err
-}
-
-func (f *fakeVersions) OwnDecisions(
-	_ context.Context, vaultID ids.VaultID, decisions []artifact.Signed,
-) (vault.Handled, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-
-	f.vaultIDs = append(f.vaultIDs, vaultID)
-	f.decisions = append(f.decisions, decisions)
 
 	return f.handled, f.err
 }

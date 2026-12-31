@@ -10676,20 +10676,6 @@ func (s *Invitation) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
-		e.FieldStart("accounts_losing_restorability_count")
-		e.Int64(s.AccountsLosingRestorabilityCount)
-	}
-	{
-		if s.AccountsLosingRestorability != nil {
-			e.FieldStart("accounts_losing_restorability")
-			e.ArrStart()
-			for _, elem := range s.AccountsLosingRestorability {
-				json.EncodeUUID(e, elem)
-			}
-			e.ArrEnd()
-		}
-	}
-	{
 		e.FieldStart("accounts_at_risk_hash")
 		s.AccountsAtRiskHash.Encode(e)
 	}
@@ -10737,7 +10723,7 @@ func (s *Invitation) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfInvitation = [23]string{
+var jsonFieldsNameOfInvitation = [21]string{
 	0:  "invitation_id",
 	1:  "kind",
 	2:  "vault_id",
@@ -10750,17 +10736,15 @@ var jsonFieldsNameOfInvitation = [23]string{
 	9:  "warnings",
 	10: "accounts_losing_signing_count",
 	11: "accounts_losing_signing",
-	12: "accounts_losing_restorability_count",
-	13: "accounts_losing_restorability",
-	14: "accounts_at_risk_hash",
-	15: "access_rule",
-	16: "received_at",
-	17: "expires_at",
-	18: "decision",
-	19: "decided_at",
-	20: "revoked_at",
-	21: "expiry_notice",
-	22: "revocable_from",
+	12: "accounts_at_risk_hash",
+	13: "access_rule",
+	14: "received_at",
+	15: "expires_at",
+	16: "decision",
+	17: "decided_at",
+	18: "revoked_at",
+	19: "expiry_notice",
+	20: "revocable_from",
 }
 
 // Decode decodes Invitation from json.
@@ -10937,39 +10921,8 @@ func (s *Invitation) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"accounts_losing_signing\"")
 			}
-		case "accounts_losing_restorability_count":
-			requiredBitSet[1] |= 1 << 4
-			if err := func() error {
-				v, err := d.Int64()
-				s.AccountsLosingRestorabilityCount = int64(v)
-				if err != nil {
-					return err
-				}
-				return nil
-			}(); err != nil {
-				return errors.Wrap(err, "decode field \"accounts_losing_restorability_count\"")
-			}
-		case "accounts_losing_restorability":
-			if err := func() error {
-				s.AccountsLosingRestorability = make([]uuid.UUID, 0)
-				if err := d.Arr(func(d *jx.Decoder) error {
-					var elem uuid.UUID
-					v, err := json.DecodeUUID(d)
-					elem = v
-					if err != nil {
-						return err
-					}
-					s.AccountsLosingRestorability = append(s.AccountsLosingRestorability, elem)
-					return nil
-				}); err != nil {
-					return err
-				}
-				return nil
-			}(); err != nil {
-				return errors.Wrap(err, "decode field \"accounts_losing_restorability\"")
-			}
 		case "accounts_at_risk_hash":
-			requiredBitSet[1] |= 1 << 6
+			requiredBitSet[1] |= 1 << 4
 			if err := func() error {
 				if err := s.AccountsAtRiskHash.Decode(d); err != nil {
 					return err
@@ -10979,7 +10932,7 @@ func (s *Invitation) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"accounts_at_risk_hash\"")
 			}
 		case "access_rule":
-			requiredBitSet[1] |= 1 << 7
+			requiredBitSet[1] |= 1 << 5
 			if err := func() error {
 				if err := s.AccessRule.Decode(d); err != nil {
 					return err
@@ -10989,7 +10942,7 @@ func (s *Invitation) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"access_rule\"")
 			}
 		case "received_at":
-			requiredBitSet[2] |= 1 << 0
+			requiredBitSet[1] |= 1 << 6
 			if err := func() error {
 				v, err := json.DecodeDateTime(d)
 				s.ReceivedAt = v
@@ -11001,7 +10954,7 @@ func (s *Invitation) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"received_at\"")
 			}
 		case "expires_at":
-			requiredBitSet[2] |= 1 << 1
+			requiredBitSet[1] |= 1 << 7
 			if err := func() error {
 				v, err := json.DecodeDateTime(d)
 				s.ExpiresAt = v
@@ -11073,8 +11026,8 @@ func (s *Invitation) Decode(d *jx.Decoder) error {
 	var failures []validate.FieldError
 	for i, mask := range [3]uint8{
 		0b11011111,
-		0b11010111,
-		0b00000011,
+		0b11110111,
+		0b00000000,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.
@@ -22586,10 +22539,6 @@ func (s *Vault) encodeFields(e *jx.Encoder) {
 		e.Bool(s.VersionConflict)
 	}
 	{
-		e.FieldStart("restored_from_backup")
-		e.Bool(s.RestoredFromBackup)
-	}
-	{
 		if s.RemovalRecord.Set {
 			e.FieldStart("removal_record")
 			s.RemovalRecord.Encode(e)
@@ -22605,7 +22554,7 @@ func (s *Vault) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfVault = [17]string{
+var jsonFieldsNameOfVault = [16]string{
 	0:  "vault_id",
 	1:  "state",
 	2:  "vault_hash",
@@ -22620,9 +22569,8 @@ var jsonFieldsNameOfVault = [17]string{
 	11: "membership",
 	12: "replacement_in_progress",
 	13: "version_conflict",
-	14: "restored_from_backup",
-	15: "removal_record",
-	16: "removal_offers",
+	14: "removal_record",
+	15: "removal_offers",
 }
 
 // Decode decodes Vault from json.
@@ -22630,7 +22578,7 @@ func (s *Vault) Decode(d *jx.Decoder) error {
 	if s == nil {
 		return errors.New("invalid: unable to decode Vault to nil")
 	}
-	var requiredBitSet [3]uint8
+	var requiredBitSet [2]uint8
 
 	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
 		switch string(k) {
@@ -22798,18 +22746,6 @@ func (s *Vault) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"version_conflict\"")
 			}
-		case "restored_from_backup":
-			requiredBitSet[1] |= 1 << 6
-			if err := func() error {
-				v, err := d.Bool()
-				s.RestoredFromBackup = bool(v)
-				if err != nil {
-					return err
-				}
-				return nil
-			}(); err != nil {
-				return errors.Wrap(err, "decode field \"restored_from_backup\"")
-			}
 		case "removal_record":
 			if err := func() error {
 				s.RemovalRecord.Reset()
@@ -22821,7 +22757,7 @@ func (s *Vault) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"removal_record\"")
 			}
 		case "removal_offers":
-			requiredBitSet[2] |= 1 << 0
+			requiredBitSet[1] |= 1 << 7
 			if err := func() error {
 				s.RemovalOffers = make([]RemovalOffer, 0)
 				if err := d.Arr(func(d *jx.Decoder) error {
@@ -22847,10 +22783,9 @@ func (s *Vault) Decode(d *jx.Decoder) error {
 	}
 	// Validate required fields.
 	var failures []validate.FieldError
-	for i, mask := range [3]uint8{
+	for i, mask := range [2]uint8{
 		0b01111111,
-		0b01111101,
-		0b00000001,
+		0b10111101,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.

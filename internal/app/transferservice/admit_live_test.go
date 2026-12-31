@@ -749,17 +749,6 @@ func refusalCases() []refusalCase {
 			},
 		},
 		{
-			name: "a vault restored from a backup", reason: transfer.ReasonRestoredVault,
-			prepare: func(t *testing.T) scenario {
-				t.Helper()
-
-				made := newHolderWorld(t)
-				made.live.markRestored(t, made.vaultID())
-
-				return sending(made, made.manifest(1))
-			},
-		},
-		{
 			name: "a target that is the base's own version", reason: transfer.ReasonVersionNotLater,
 			prepare: func(t *testing.T) scenario {
 				t.Helper()

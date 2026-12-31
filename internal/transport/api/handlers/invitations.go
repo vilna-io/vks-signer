@@ -142,17 +142,15 @@ func (h *Handler) RevokeInvitation(
 }
 
 // revocationRefusal maps a refused revocation onto the responses the
-// operation declares: invitation.not_found, the restore mark, the missing
-// confirmation, and invitation.revocation_not_allowed with its reason as the
-// detail -- one of the reasons the contract names, which the service chose
-// from a closed set and nothing the caller sent. A refusal without such a
+// operation declares: invitation.not_found, the missing confirmation, and
+// invitation.revocation_not_allowed with its reason as the detail -- one of
+// the reasons the contract names, which the service chose from a closed set
+// and nothing the caller sent. A refusal without such a
 // reason, and anything unclassified, travels as a handler error.
 func revocationRefusal(err error) (oas.RevokeInvitationRes, error) {
 	switch {
 	case errors.Is(err, errorz.InvitationNotFound):
 		return problem.NotFoundAs(errorz.Resolve(errorz.InvitationNotFound)), nil
-	case errors.Is(err, errorz.VaultRestoredFromBackup):
-		return problem.Conflict(errorz.Resolve(errorz.VaultRestoredFromBackup)), nil
 	case errors.Is(err, errorz.InvitationMarksMissing):
 		return problem.Precondition(errorz.Resolve(errorz.InvitationMarksMissing)), nil
 	case errors.Is(err, errorz.InvitationRevocationNotAllowed):
@@ -214,7 +212,7 @@ func vaultDecisionRefusal(err error) (invitationDecisionRes, error) {
 
 	for _, code := range []*errorz.Error{
 		errorz.InvitationNotPending, errorz.InvitationWithdrawn, errorz.InvitationSiblingLive,
-		errorz.VaultRestoredFromBackup, errorz.VaultDecisionConflict, errorz.VaultNotInvited,
+		errorz.VaultDecisionConflict, errorz.VaultNotInvited,
 		errorz.VaultAccountInProgress, errorz.VaultImmutableMismatch,
 	} {
 		if errors.Is(err, code) {

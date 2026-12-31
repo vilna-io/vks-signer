@@ -108,8 +108,6 @@ func TestAnInvitationLeavesOutWhatDidNotHappen(t *testing.T) {
 	require.Contains(t, string(body), `"warnings":[]`)
 	require.Contains(t, string(body), `"accounts_losing_signing":[]`, "one invitation lists its accounts, none here")
 	require.Contains(t, string(body), `"accounts_losing_signing_count":0`)
-	require.Contains(t, string(body), `"accounts_losing_restorability":[]`)
-	require.Contains(t, string(body), `"accounts_losing_restorability_count":0`)
 	require.Contains(t, string(body), `"accounts_at_risk_hash":"`+emptyAtRiskHash+`"`)
 	require.Contains(t, string(body), `"accepted_by":[]`)
 }
@@ -117,28 +115,25 @@ func TestAnInvitationLeavesOutWhatDidNotHappen(t *testing.T) {
 // emptyAtRiskHash is the hash of the empty at-risk list.
 const emptyAtRiskHash = "sha256:600e751dd64f1f3fb86ae9bd0d54e3a6a1762af31d15567898830b4adbe60b4b"
 
-// One invitation carries the ids of the accounts that would lose signing and
-// of those that would lose restorability, with their counts and the hash of
-// the at-risk list; a line of the list carries the counts and the hash
-// alone, so a page's size does not grow with a vault's accounts. A count past
-// the most the contract counts, and a hash of another shape, are refused.
+// One invitation carries the ids of the accounts that would lose signing, with
+// their count and the hash of the at-risk list; a line of the list carries the
+// count and the hash alone, so a page's size does not grow with a vault's
+// accounts. A count past the most the contract counts, and a hash of another
+// shape, are refused.
 func TestTheListCarriesTheCountsOfAccountsAtRiskAndOneInvitationTheirIDs(t *testing.T) {
 	t.Parallel()
 
 	signing := []uuid.UUID{uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())}
-	restorability := []uuid.UUID{uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())}
 	hash := "sha256:" + strings.Repeat("5e", 32)
 	value := view.InvitationView{
 		Kind: "replacement", State: "pending", Sequence: 1, AccountsLosingSigning: signing,
-		AccountsLosingRestorability: restorability, AccountsAtRiskHash: hash,
+		AccountsAtRiskHash: hash,
 	}
 
 	one, err := encode.ToInvitationResponse(value)
 	require.NoError(t, err)
 	require.Equal(t, signing, one.Item.AccountsLosingSigning)
 	require.Equal(t, int64(2), one.Item.AccountsLosingSigningCount)
-	require.Equal(t, restorability, one.Item.AccountsLosingRestorability)
-	require.Equal(t, int64(3), one.Item.AccountsLosingRestorabilityCount)
 	require.Equal(t, oas.Hash(hash), one.Item.AccountsAtRiskHash)
 
 	items := []view.InvitationView{value, value}
@@ -153,17 +148,14 @@ func TestTheListCarriesTheCountsOfAccountsAtRiskAndOneInvitationTheirIDs(t *test
 		body, marshalErr := line.MarshalJSON()
 		require.NoError(t, marshalErr)
 		require.NotContains(t, string(body), `"accounts_losing_signing":`, "a line of the list carries no ids")
-		require.NotContains(t, string(body), `"accounts_losing_restorability":`, "a line of the list carries no ids")
 		require.Contains(t, string(body), `"accounts_losing_signing_count":2`)
-		require.Contains(t, string(body), `"accounts_losing_restorability_count":3`)
 		require.Contains(t, string(body), `"accounts_at_risk_hash":"`+hash+`"`)
 	}
 
 	for name, refused := range map[string]view.InvitationView{
-		"too many losing signing":       withSigning(value, make([]uuid.UUID, settings.MaxMaxAccounts+1)),
-		"too many losing restorability": withRestorability(value, make([]uuid.UUID, settings.MaxMaxAccounts+1)),
-		"no hash":                       withHash(value, ""),
-		"a hash of another shape":       withHash(value, "sha256:"+strings.Repeat("5E", 32)),
+		"too many losing signing": withSigning(value, make([]uuid.UUID, settings.MaxMaxAccounts+1)),
+		"no hash":                 withHash(value, ""),
+		"a hash of another shape": withHash(value, "sha256:"+strings.Repeat("5E", 32)),
 	} {
 		_, err = encode.ToInvitation(refused)
 		require.ErrorIs(t, err, errorz.BackendFailure, name)
@@ -175,12 +167,6 @@ func TestTheListCarriesTheCountsOfAccountsAtRiskAndOneInvitationTheirIDs(t *test
 
 func withSigning(value view.InvitationView, ids []uuid.UUID) view.InvitationView {
 	value.AccountsLosingSigning = ids
-
-	return value
-}
-
-func withRestorability(value view.InvitationView, ids []uuid.UUID) view.InvitationView {
-	value.AccountsLosingRestorability = ids
 
 	return value
 }

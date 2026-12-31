@@ -50,14 +50,6 @@ func TestARemovalOfferBreakingTheNodesRulesIsNotStored(t *testing.T) {
 			// of this node.
 			return successor(t, next, live.now, map[uuid.UUID]chainHolder{vlt.a.id: vlt.c})
 		},
-		vault.ReasonRestoredFromBackup.String(): func(t *testing.T, live *chainLive) artifacts.VaultManifest {
-			t.Helper()
-
-			vlt := live.memberVault(t)
-			live.markRestored(t, vlt.vaultID)
-
-			return successor(t, vlt.first, live.now, map[uuid.UUID]chainHolder{vlt.a.id: live.holder(t)})
-		},
 		vault.ReasonConflictRecorded.String(): func(t *testing.T, live *chainLive) artifacts.VaultManifest {
 			t.Helper()
 

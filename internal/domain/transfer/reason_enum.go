@@ -21,8 +21,6 @@ const (
 	ReasonBaseNotYet Reason = "base_not_yet"
 	// ReasonBaseInvalid is a Reason of type base_invalid.
 	ReasonBaseInvalid Reason = "base_invalid"
-	// ReasonRestoredVault is a Reason of type restored_vault.
-	ReasonRestoredVault Reason = "restored_vault"
 	// ReasonVersionNotYet is a Reason of type version_not_yet.
 	ReasonVersionNotYet Reason = "version_not_yet"
 	// ReasonVersionNotCurrent is a Reason of type version_not_current.
@@ -117,7 +115,6 @@ func ReasonValues() []Reason {
 		ReasonManifestInvalid,
 		ReasonBaseNotYet,
 		ReasonBaseInvalid,
-		ReasonRestoredVault,
 		ReasonVersionNotYet,
 		ReasonVersionNotCurrent,
 		ReasonNoSeat,
@@ -180,7 +177,6 @@ var _ReasonValue = map[string]Reason{
 	"manifest_invalid":     ReasonManifestInvalid,
 	"base_not_yet":         ReasonBaseNotYet,
 	"base_invalid":         ReasonBaseInvalid,
-	"restored_vault":       ReasonRestoredVault,
 	"version_not_yet":      ReasonVersionNotYet,
 	"version_not_current":  ReasonVersionNotCurrent,
 	"no_seat":              ReasonNoSeat,

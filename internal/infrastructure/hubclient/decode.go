@@ -133,7 +133,7 @@ func decodeVaultInvitation(wire *relayv1.VaultInvitation) (pairing.HubFrame, err
 	return controlFrame(pairing.Control{Class: pairing.ControlVaultInvitation, Canonical: manifest}), nil
 }
 
-// decodeVaultRevisionFrame handles the three control classes about later vault
+// decodeVaultRevisionFrame handles the two control classes about later vault
 // versions, and reads everything else as a frame this build does not know.
 //
 //nolint:exhaustive // every other class is handled before this is reached; the default arm reads the rest as unknown.
@@ -143,8 +143,6 @@ func decodeVaultRevisionFrame(frame *relayv1.HubFrame) (pairing.HubFrame, error)
 		return decodeVaultRevisionNotice(frame.GetVaultRevisionNotice())
 	case relayv1.HubFrame_VaultLineage_case:
 		return decodeVaultLineage(frame.GetVaultLineage())
-	case relayv1.HubFrame_OwnDecisions_case:
-		return decodeOwnDecisions(frame.GetOwnDecisions())
 	default:
 		//nolint:exhaustruct_v5 // a tagged union: an unknown frame carries no arm at all.
 		return pairing.HubFrame{Kind: pairing.HubFrameUnknown}, nil
@@ -739,47 +737,6 @@ func decodeVaultVersion(wire *relayv1.VaultVersion) (pairing.VaultVersionFrame, 
 	}
 
 	return pairing.VaultVersionFrame{ManifestCanonical: manifest, Acceptances: acceptances}, nil
-}
-
-// decodeOwnDecisions reads the decisions the Hub holds as this signer's own
-// for one vault. The recovery key announcements the frame may carry beside
-// them are not read: nothing in this build acts on them.
-func decodeOwnDecisions(wire *relayv1.OwnDecisions) (pairing.HubFrame, error) {
-	refused := refusedControl(pairing.ControlOwnDecisions)
-
-	vaultID, err := decodeVaultID(wire.GetVaultId())
-	if err != nil {
-		return refused, err
-	}
-
-	listed := wire.GetDecisions()
-	if len(listed) > vault.MaxOwnDecisions {
-		return refused, undecodable("an own-decision list must carry at most %d decisions", vault.MaxOwnDecisions)
-	}
-
-	decisions := make([]pairing.SignedArtifact, 0, len(listed))
-
-	for _, decision := range listed {
-		canonicalBytes, artifactErr := boundedArtifact(decision.GetAcceptanceCanonical(),
-			vault.MaxDecisionCanonicalBytes, "an own decision's acceptance_canonical")
-		if artifactErr != nil {
-			return refused, artifactErr
-		}
-
-		signature, signatureErr := exactBytes(decision.GetIdentitySignature(), ed25519.SignatureSize,
-			"an own decision's identity_signature")
-		if signatureErr != nil {
-			return refused, signatureErr
-		}
-
-		decisions = append(decisions, pairing.SignedArtifact{Canonical: canonicalBytes, IdentitySignature: signature})
-	}
-
-	//nolint:exhaustruct_v5 // an own-decision list carries its own arm and no correlation axis at all.
-	return controlFrame(pairing.Control{
-		Class:        pairing.ControlOwnDecisions,
-		OwnDecisions: &pairing.OwnDecisionsFrame{VaultID: vaultID, Decisions: decisions},
-	}), nil
 }
 
 // decodeSignedVaultDecisions reads a list of signed vault decisions whose

@@ -67,13 +67,12 @@ type DeadlineStore interface {
 // times, so this is bounded so that it cannot become a way to have the node
 // sign: the node signs only a rejection, only of a version it holds a stored,
 // undecided invitation to, only where no decision of its managers or of its
-// own binds it, never in a vault marked as restored from a backup (it cannot
-// know what it decided before the backup) or in a vault it gave up its seat
-// in, and only within a budget: vault.MaxOwnRejectionsPerPredecessor kept
-// per vault and previous version and, for a proposal in a joining vault whose
-// managers decided nothing, vault.MaxRejectedNewcomerProposals across the
-// node. A kept rejection makes room for a new one only once both its deadline
-// and the rejection lie vault.OwnRejectionRetention in the past.
+// own binds it, never in a vault it gave up its seat in, and only within a
+// budget: vault.MaxOwnRejectionsPerPredecessor kept per vault and previous
+// version and, for a proposal in a joining vault whose managers decided
+// nothing, vault.MaxRejectedNewcomerProposals across the node. A kept
+// rejection makes room for a new one only once both its deadline and the
+// rejection lie vault.OwnRejectionRetention in the past.
 //
 // Kind: worker-facing surface.
 type OwnRejections struct {
@@ -149,8 +148,8 @@ type rejection struct {
 //  3. in one unit that locks the vault row first, read the memory again and
 //     check again that the invitation is stored, undecided and pending, that
 //     an undecided version of sequence 1 or above stands behind it, that no
-//     acceptance of this node binds that version, that the vault is neither
-//     marked restored nor one this node left, and for the deadline that the
+//     acceptance of this node binds that version, that the vault is not one
+//     this node left, and for the deadline that the
 //     deadline has come; then take
 //     the slot (MakeRoomForOwnRejection, then for a joining vault whose
 //     managers decided nothing MakeRoomForNewcomerRejection), store the
@@ -175,9 +174,8 @@ func (o *OwnRejections) Reject(
 
 // ExpireSweep rejects, at the deadline, up to limit invitations whose
 // deadline has come (vault invitations still pending, outside the vaults
-// marked restored and the vaults this node left, received before or after
-// their deadline alike)
-// and then marks expired, with no decision, up to limit pending invitations
+// this node left, received before or after their deadline alike) and then
+// marks expired, with no decision, up to limit pending invitations
 // past their deadline in those vaults, in the same pass. Each invitation is a
 // unit of its own: one that fails is left for the next pass, and the others
 // go on. It returns how many invitations it moved -- rejected or marked
@@ -633,12 +631,11 @@ func noSlot() rejectionVerdict {
 // The node never signs for: a version with no stored invitation, or with an
 // invitation of another vault; an invitation its managers or the node itself
 // decided (answered with the stored decision), or one marked expired; at the
-// deadline, an invitation whose
-// deadline has not come; a vault this node gave up its seat in or a vault
-// marked restored; a version not stored exactly once as pending at sequence
-// 1 or above (a first version, a removal offer, an expired, withdrawn or
-// final version); a version an acceptance of this node binds (one known only
-// by its hash, or the managers' removal record).
+// deadline, an invitation whose deadline has not come; a vault this node gave
+// up its seat in; a version not stored exactly once as pending at sequence 1
+// or above (a first version, a removal offer, an expired, withdrawn or final
+// version); a version an acceptance of this node binds (one known only by its
+// hash, or the managers' removal record).
 func judgeRejection(
 	memory vault.Memory, vaultHash string, cause vault.RejectionCause, decidedAt time.Time,
 ) rejectionVerdict {
@@ -689,8 +686,7 @@ func judgeInvitation(
 }
 
 // judgeDeadlineAndVault refuses an own rejection of a pending invitation at
-// a deadline that has not come, or in a vault this node left or that is
-// marked restored.
+// a deadline that has not come, or in a vault this node left.
 func judgeDeadlineAndVault(
 	memory vault.Memory, invitation vault.Invitation, cause vault.RejectionCause, decidedAt time.Time,
 ) *rejectionVerdict {
@@ -701,8 +697,6 @@ func judgeDeadlineAndVault(
 		verdict = refusedRejection(refusedFor(vault.ReasonNotDue), false)
 	case leftVault(memory):
 		verdict = refusedRejection(refusedFor(vault.ReasonMembershipReplaced), true)
-	case memory.Vault.RestoredFromBackup:
-		verdict = refusedRejection(refusedFor(vault.ReasonRestoredFromBackup), true)
 	default:
 		return nil
 	}

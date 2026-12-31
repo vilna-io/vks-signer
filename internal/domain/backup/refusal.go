@@ -8,7 +8,6 @@ package backup
 //     current final one;
 //   - no_seat: the node holds no seat in that version;
 //   - not_member: the node gave up its seat in the vault;
-//   - restored: the vault is marked restored from a backup;
 //   - round_id_invalid: the round id is nil, not a UUIDv7 or not of the RFC
 //     4122 variant;
 //   - round_id_ahead: the round id's time lies more than MaxRoundIDLead
@@ -42,7 +41,7 @@ package backup
 //   - copies_missing: the node does not store every copy the confirmed list
 //     names.
 //
-// ENUM(unknown_vault, not_current_version, no_seat, not_member, restored,
+// ENUM(unknown_vault, not_current_version, no_seat, not_member,
 // RoundIDInvalid=round_id_invalid, RoundIDAhead=round_id_ahead,
 // RoundIDLower=round_id_lower, round_limit, account_unknown,
 // certificate_missing, certificate_invalid, certificate_moved,
