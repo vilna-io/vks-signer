@@ -535,8 +535,8 @@ func (o *OwnRejections) record(
 // the invitation is marked expired all the same -- nothing was signed, and an
 // invitation left pending would be due again -- and the outcome says why:
 // no slot when the budget had none, or state_changed when what refused (the
-// restore mark, the version's status, an acceptance of this node) changed
-// between the first read and the lock. Nothing is signed.
+// version's status, an acceptance of this node) changed between the first read
+// and the lock. Nothing is signed.
 func (o *OwnRejections) expire(
 	ctx context.Context, vaultID ids.VaultID, vaultHash string, decidedAt time.Time, why rejectionVerdict,
 ) (rejection, error) {

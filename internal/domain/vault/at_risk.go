@@ -176,9 +176,10 @@ func AccountsAtRisk(signing []ids.AccountID) []AtRisk {
 // "sha256:" and the lowercase hex SHA-256 of the line
 // "vks-accounts-at-risk-v1" followed by one line "<account id> <reason>" per
 // entry, the id in its lowercase hyphenated form, every line ended by "\n".
-// Every entry is a signing line. The entries are hashed in the order of the
-// at-risk list: ascending by account id within a reason. The hash puts a copy
-// of list in that order itself, so one list has one hash whatever order it is
+// The reason of every entry AccountsAtRisk builds is signing. The entries are
+// hashed ascending by account id, the signing entries first and an entry with
+// a reason outside the enum after them (reasonRank). The hash puts a copy of
+// list in that order itself, so one list has one hash whatever order it is
 // given in; the list itself is not modified, and an entry it holds twice is
 // hashed twice (AccountsAtRisk builds a list without such entries). The empty
 // list hashes the first line alone.

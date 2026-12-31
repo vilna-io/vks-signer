@@ -92,7 +92,7 @@ type ExpiryNotice struct {
 //     recorded conflict that the node still holds a seat in, or it is a
 //     proposal of a vault the node is joining. That is not a promise that a
 //     decision is accepted now: a live acceptance of another version on the
-//     same previous version and the restore mark are refused when deciding;
+//     same previous version is refused when deciding;
 //   - accepted: the managers accepted it and its version is neither final nor
 //     withdrawn;
 //   - rejected: this signer rejected it, its managers or the node on its own;

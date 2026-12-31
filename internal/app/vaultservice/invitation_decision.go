@@ -567,10 +567,10 @@ func judgeOpenVersion(memory vault.Memory, invitation vault.Invitation, now time
 }
 
 // acceptedByNode reports whether an acceptance of this node binds the
-// version outside its invitation: one it knows only by the version's hash,
-// as a hub returns it after a restore, or the managers' removal record
-// naming it. Such a version is decided; a rejection of it would put two
-// opposite signatures of this node on one version.
+// version outside its invitation: one it knows only by the version's hash, or
+// the managers' removal record naming it. Such a version is decided; a
+// rejection of it would put two opposite signatures of this node on one
+// version.
 func acceptedByNode(memory vault.Memory, vaultHash string) bool {
 	for _, live := range memory.LiveAcceptances() {
 		if live.VaultHash == vaultHash {

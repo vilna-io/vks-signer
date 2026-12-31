@@ -22,7 +22,7 @@ import (
 // the vault stands now, from the node's own memory of it: the depth and hash
 // of its current final version (CurrentVaultHash empty while none is in
 // force), its own seat, whether it still holds it, whether a later version is
-// in progress, the conflict and restore marks, its removal record and the
+// in progress, whether a conflict is recorded, its removal record and the
 // removal offers it can confirm.
 type VaultView struct {
 	VaultID      uuid.UUID

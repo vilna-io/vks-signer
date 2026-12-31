@@ -92,10 +92,10 @@ type InvitationFactsInput struct {
 // accepted (neither final nor withdrawn) for a later version, opening
 // vault.RevocationDelay after the deadline. A warning names a participant the
 // version keeps on a seat although a version these managers accepted removes
-// it. The at-risk list is shown split by reason with the hash of the list as
-// given, so what is shown is what is hashed. A first version follows
-// nothing, removes nobody and puts no account at risk: its hash is the empty
-// list's.
+// it. The at-risk list is shown as the accounts that lose signing, with the
+// hash of the list as given, so what is shown is what is hashed. A first
+// version follows nothing, removes nobody and puts no account at risk: its
+// hash is the empty list's.
 func ToInvitationView(detail vault.InvitationDetail, facts InvitationFactsInput) InvitationView {
 	row := detail.Row
 	projection := InvitationView{

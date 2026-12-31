@@ -41,8 +41,7 @@ const vaultsWithKeyPage = 256
 // locked the vault row (VaultRepo.GetLockByVaultID). Rows are keyed by vault
 // and issue, or by vault and signer: nothing a hub sends adds a row beyond
 // those keys. A key is never rewritten or deleted. The signer process runs
-// every method; the API runs HeldIssues, which reads only the columns that
-// role is granted.
+// every method.
 type RecoveryKeyRepo struct {
 	Handle
 

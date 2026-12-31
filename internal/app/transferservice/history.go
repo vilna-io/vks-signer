@@ -87,8 +87,7 @@ func NewHistories(p HistoriesParams) (*Histories, error) {
 //     vault, does not continue the certificate it names when the account's
 //     history holds that one (artifacts.VerifySuccessor), names a version
 //     the node can no longer take, or the node holds no row of the vault, is
-//     not a member of it, holds no seat in its current final version or the
-//     vault is marked restored from a backup;
+//     not a member of it or holds no seat in its current final version;
 //   - stored otherwise: the account has a history row for the key epoch,
 //     which is the row stored first when it had one already.
 //

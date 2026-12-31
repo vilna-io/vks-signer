@@ -147,16 +147,16 @@ func NewSwitches(p SwitchesParams) (*Switches, error) {
 // row or an acceptance of the key epoch that names another certificate, or
 // an account row or acceptance of another vault, address format or suite,
 // is certificate_conflict. The certificate is then kept as history when
-// the node is not a member of its vault, the vault is marked restored from
-// a backup, its version is off the node's chain or does not seat the node,
-// an active account row stands on a state the certificate does not
-// supersede (account.Supersedes), or the node holds no share to carry: the
-// active share of an active row, or a restored share an acceptance attests
-// on its seat. A share of another key is certificate_invalid. Without the
-// certificate it continues in the history it is not_yet. It must pass
-// artifact.VerifySuccessorFinal, which yields the node's own acceptance in
-// it, else certificate_invalid; and the share's own public share must be
-// the one the certificate names for the node's seat, else share_mismatch.
+// the node is not a member of its vault, its version is off the node's chain
+// or does not seat the node, an active account row stands on a state the
+// certificate does not supersede (account.Supersedes), or the node holds no
+// share to carry: the active share of an active row, or a restored share an
+// acceptance attests on its seat. A share of another key is
+// certificate_invalid. Without the certificate it continues in the history it
+// is not_yet. It must pass artifact.VerifySuccessorFinal, which yields the
+// node's own acceptance in it, else certificate_invalid; and the share's own
+// public share must be the one the certificate names for the node's seat, else
+// share_mismatch.
 //
 // The share is then opened under the binding it is sealed with and sealed
 // again under the certificate's key epoch outside any unit; the opened

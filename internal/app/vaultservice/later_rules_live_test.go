@@ -32,9 +32,9 @@ func (l *chainLive) conflicted(t *testing.T) (memberVault, artifacts.VaultManife
 }
 
 // A version offered as removing this node is stored only when it passes the
-// node's rules for a removal offer: one seating a former participant again,
-// one in a vault marked restored from a backup and one in a vault with a
-// recorded conflict are refused with the rule's reason and store nothing.
+// node's rules for a removal offer: one seating a former participant again and
+// one in a vault with a recorded conflict are refused with the rule's reason
+// and store nothing.
 func TestARemovalOfferBreakingTheNodesRulesIsNotStored(t *testing.T) {
 	t.Parallel()
 

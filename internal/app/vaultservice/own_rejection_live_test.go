@@ -636,7 +636,7 @@ func TestAVaultThisNodeLeftSignsNoOwnRejection(t *testing.T) {
 
 // The node never signs a rejection of a first version, of a version it holds
 // no invitation to (an unknown one, a removal offer), or of a version an
-// acceptance of its own binds -- one it knows only by hash after a restore.
+// acceptance of its own binds -- one it knows only by hash.
 func TestTheNodeRejectsOnlyAnInvitationItHolds(t *testing.T) {
 	t.Parallel()
 

@@ -22,8 +22,8 @@ var ErrChainRefused = errors.New("the vault chain does not take this change")
 
 // Versions is the signer process's record of the later versions of each
 // vault and of how its chain changes for this node. It takes what a hub sends
-// about them -- a later version proposed, a vault's lineage, the node's own
-// earlier decisions after a restore from a backup -- and the chain changes:
+// about them -- a later version proposed, a vault's lineage -- and the chain
+// changes:
 // a version becoming final, a version withdrawn, two versions of one depth
 // that both claim to be final. It is the only writer of the participants
 // removed from a vault and of this node giving up its seat, which the session

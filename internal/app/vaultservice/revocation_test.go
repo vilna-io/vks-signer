@@ -392,9 +392,7 @@ func TestRevocationWithoutTheMarkIsRefused(t *testing.T) {
 // invitation undecided past its deadline, one the managers or the node
 // rejected, a version the node accepted only by its hash and a vault's first
 // version still waiting are not, even with the expiry notice stored and the
-// delay passed. An invitation the node does not hold is not found, and a
-// vault marked restored revokes nothing, whatever the invitation and
-// whatever else the node recorded there.
+// delay passed. An invitation the node does not hold is not found.
 func TestEachRefusalOfARevocation(t *testing.T) {
 	t.Parallel()
 
