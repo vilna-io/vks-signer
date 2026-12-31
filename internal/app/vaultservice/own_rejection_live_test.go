@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/artifacts"
 
+	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
@@ -1197,4 +1198,89 @@ func TestAnOwnRejectionInADeletableJoiningVaultNamesNoVault(t *testing.T) {
 	require.Equal(t, vault.HandlingRejectedByNode, live.stop(t, path.proposal).Handling)
 
 	require.Empty(t, live.eventsOf(t, path.vaultID), "a rejection in a deletable joining vault named the vault")
+}
+
+// splitRead is the store's first read of a vault's memory as READ COMMITTED
+// lets one read see it while a hub's frames commit beside it: the memory is
+// read in statements of its own -- the vault row and its versions, then its
+// invitations and the rest -- and a frame that commits between them is seen
+// by the later statements only. before runs ahead of the first statement,
+// between ahead of the later ones; every later read is the store's own.
+type splitRead struct {
+	vaultservice.RejectionStore
+
+	once    sync.Once
+	before  func()
+	between func()
+}
+
+func (s *splitRead) LoadMemory(ctx context.Context, vaultID ids.VaultID) (vault.Memory, error) {
+	split := false
+	s.once.Do(func() { split = true })
+
+	if !split {
+		return s.RejectionStore.LoadMemory(ctx, vaultID)
+	}
+
+	s.before()
+
+	early, err := s.RejectionStore.LoadMemory(ctx, vaultID)
+	if err != nil {
+		return early, err
+	}
+
+	s.between()
+
+	late, err := s.RejectionStore.LoadMemory(ctx, vaultID)
+	if err != nil {
+		return late, err
+	}
+
+	late.Vault, late.Versions, late.Chain = early.Vault, early.Versions, early.Chain
+
+	return late, nil
+}
+
+// A due proposal the hub evicts with newer proposals on the same previous
+// version, and then proposes again, can be seen by the node's first look at
+// the deadline with its invitation but without its version: that look does
+// not sign (not_pending). Under the vault lock the version is pending and due
+// again, and what refused no longer holds: the invitation is marked expired
+// all the same, the outcome says the state changed, and nothing is signed.
+func TestAnOwnRejectionWhoseVaultChangedBeforeTheLockSaysSo(t *testing.T) {
+	t.Parallel()
+
+	read := &splitRead{}
+	live := newChainLive(t, withRejectionStore(func(store vaultservice.RejectionStore) vaultservice.RejectionStore {
+		read.RejectionStore = store
+
+		return read
+	}))
+	vlt := live.memberVault(t)
+	due := live.late(t, vlt, time.Minute)
+	require.Equal(t, vault.HandledAs(vault.HandlingStoredPending), live.invite(t, due))
+
+	read.before = func() {
+		for index := range vault.MaxUndecidedPerPredecessor {
+			live.now = live.now.Add(time.Millisecond)
+			newer := successor(t, vlt.first, live.now.Add(time.Duration(index)*time.Millisecond),
+				map[uuid.UUID]chainHolder{vlt.b.id: live.holder(t)})
+			require.Equal(t, vault.HandlingStoredPending, live.invite(t, newer).Handling)
+		}
+
+		require.Empty(t, live.status(t, due.Hash()), "the newer proposals did not evict the due one")
+	}
+	read.between = func() {
+		require.Equal(t, vault.HandledAs(vault.HandlingStoredPending), live.invite(t, due))
+	}
+
+	handled, err := live.rejections.Reject(t.Context(), due.Hash(), vault.RejectionCauseDeadline)
+	require.NoError(t, err)
+	require.Equal(t, refusedAs(vault.ReasonStateChanged), handled)
+
+	invitation := live.invitationOf(t, due.Hash())
+	require.Equal(t, vault.InvitationStateExpired, invitation.State)
+	require.Nil(t, invitation.Latest(), "a decision was recorded")
+	require.Zero(t, live.signer.calls(), "a rejection was signed")
+	require.Empty(t, live.rejectionEvents(t))
 }

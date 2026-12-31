@@ -112,6 +112,9 @@ type chainLive struct {
 	service    *vaultservice.Versions
 	signer     *recordingSigner
 	rejections *vaultservice.OwnRejections
+	// rejectionStore wraps the store the node's own rejections read, when
+	// set.
+	rejectionStore func(vaultservice.RejectionStore) vaultservice.RejectionStore
 
 	// outcome is what the last change a helper below ran did.
 	outcome vaultservice.ChainOutcome
@@ -133,6 +136,11 @@ func withManager(wrap func(vaultservice.ChainManager) vaultservice.ChainManager)
 // withVaults wraps the vaults table the signer process uses.
 func withVaults(wrap func(vaultservice.ChainVaults) vaultservice.ChainVaults) chainOption {
 	return func(live *chainLive) { live.vaults = wrap(live.vaults) }
+}
+
+// withRejectionStore wraps the store the node's own rejections read.
+func withRejectionStore(wrap func(vaultservice.RejectionStore) vaultservice.RejectionStore) chainOption {
+	return func(live *chainLive) { live.rejectionStore = wrap }
 }
 
 // withAuditor wraps the real audit chain.
@@ -211,8 +219,13 @@ func (l *chainLive) compose(t *testing.T) {
 
 	var err error
 
+	var store vaultservice.RejectionStore = postgres.NewVaultVersionRepo(l.worker)
+	if l.rejectionStore != nil {
+		store = l.rejectionStore(store)
+	}
+
 	l.rejections, err = vaultservice.NewOwnRejections(vaultservice.OwnRejectionsParams{
-		Manager: l.manager, Store: postgres.NewVaultVersionRepo(l.worker),
+		Manager: l.manager, Store: store,
 		Deadlines: postgres.NewVaultVersionRepo(l.worker), Vaults: l.vaults,
 		Auditor: l.auditor, Signer: l.signer, Now: func() time.Time { return l.now },
 	})
