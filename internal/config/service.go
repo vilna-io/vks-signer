@@ -31,18 +31,10 @@ var validators = []Rule{
 const listenAddressTag = "listen_address"
 
 // retiredNames lists the variables this service renamed and still has to know
-// about. An Accepted entry keeps the old name working, with a warning, for
-// deployments that have not been updated yet.
+// about. It names none: every variable the service reads is under its own name.
 //
 //nolint:gochecknoglobals // read-only table, read once per Load
-var retiredNames = []RetiredName{
-	{
-		Old:      "API_HTTP_MAX_IN_FLIGHT",
-		New:      "API_HTTP_CONCURRENCY",
-		State:    Accepted,
-		Binaries: []reflect.Type{reflect.TypeFor[APIEnv]()},
-	},
-}
+var retiredNames = []RetiredName{}
 
 // validateHubSession checks the two relations that are wrong rather than merely
 // unusual: a heartbeat deadline at or below the beat interval ends every
@@ -154,7 +146,6 @@ type APIHTTPConfig struct {
 	// immediately instead of waiting for an admission slot. A request holds a
 	// connection of the API_DATABASE_URL pool only while it queries, so the pool
 	// is sized in that URL on its own and may be smaller than this number.
-	// The former name, API_HTTP_MAX_IN_FLIGHT, is still read, with a warning.
 	MaxInFlight int `env:"API_HTTP_CONCURRENCY" envDefault:"256" validate:"gte=1"`
 }
 

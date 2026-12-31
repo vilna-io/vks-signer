@@ -149,7 +149,7 @@ func TestOnlyACreatedVersionIsAFirstVersion(t *testing.T) {
 	t.Parallel()
 
 	who := newCast(t)
-	created, _ := who.firstWithSeats(t)
+	created, _ := who.firstAccepted(t)
 	require.True(t, vault.IsFirstVersion(created), "a created version is not taken for a first version")
 
 	later := valid(t, created, seats{})

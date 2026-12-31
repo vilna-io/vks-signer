@@ -570,7 +570,7 @@ func TestANewcomerLineageVerifiesWithTheRootsAcceptances(t *testing.T) {
 	t.Parallel()
 
 	who := newCast(t)
-	created, rootEntry := who.firstWithSeats(t)
+	created, rootEntry := who.firstAccepted(t)
 	proposed := valid(t, created, seats{artifacts.NewSeat(signer(holderC)): who.member(newcomerD)})
 	proposal := storedVersion(proposed, vault.VersionStatusPending)
 

@@ -1,8 +1,5 @@
-# The key-material framing of suite cb-mpc/ecdsa-mp-ac/v1, as hex.
-#
-# Captured from internal/spike/mpc's own encodeBlob -- the code that defined
-# this layout in an early prototype -- by a temporary test deleted in the commit that
-# added this file. It is the encoding of:
+# The key-material framing of suite cb-mpc/ecdsa-mp-ac/v1, as hex. It is the
+# encoding of:
 #
 #	Required:  [urn:vks:signer:00000000-0000-7000-8000-000000000001]
 #	Optional:  [urn:vks:signer:00000000-0000-7000-8000-000000000002,
@@ -16,9 +13,8 @@
 #
 # What this file guards is not that the layout is good -- it is that the
 # layout is the one already NAMED. The trailing /v1 of protocol.Suite
-# "cb-mpc/ecdsa-mp-ac/v1" is this project's own suite version, and the
-# phase-0 gate report ("Three constants") records that it covers this framing
-# along with the DER signature and SEC1 public key encodings. Two different
+# "cb-mpc/ecdsa-mp-ac/v1" is this project's own suite version, and it covers
+# this framing along with the DER signature and SEC1 public key encodings. Two different
 # byte layouts sharing one suite string is exactly what a suite string exists
 # to prevent: a signer would read another signer's material as its own and
 # fail somewhere far from the cause.

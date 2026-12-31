@@ -1,4 +1,5 @@
--- Local-auth operational script v1, schema >= 000015. Run with both processes stopped.
+-- Local-auth operational script v1, for a schema migrated through 000015 or later.
+-- Run with both processes stopped.
 \set ON_ERROR_STOP on
 \set ECHO none
 \set ECHO_HIDDEN off

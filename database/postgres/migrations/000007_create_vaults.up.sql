@@ -183,11 +183,6 @@ GRANT UPDATE(final_sequence) ON TABLE public.vaults TO vks_signer_signer;
 GRANT UPDATE(membership) ON TABLE public.vaults TO vks_signer_signer;
 GRANT INSERT(root_entry_canonical),UPDATE(root_entry_canonical) ON TABLE public.vaults TO vks_signer_signer;
 
-
---
--- PostgreSQL database dump complete
---
-
 -- The later versions of a vault: every version with a sequence of 1 and
 -- above that the node stored. The first version is the vaults row itself.
 --

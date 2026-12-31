@@ -53,9 +53,9 @@ func TestPasswordProfileAndBounds(t *testing.T) {
 		base64.RawStdEncoding.EncodeToString(salt),
 		base64.RawStdEncoding.EncodeToString(key),
 	)
-	legacyMatches, legacyErr := h.Verify(ctx, recovery, []byte("short"))
-	if legacyErr != nil || !legacyMatches {
-		t.Fatal("salt32/legacy", legacyErr)
+	wideSaltMatches, wideSaltErr := h.Verify(ctx, recovery, []byte("short"))
+	if wideSaltErr != nil || !wideSaltMatches {
+		t.Fatal("salt32", wideSaltErr)
 	}
 	calls := 0
 	h.verify = func(string, string) (bool, error) {

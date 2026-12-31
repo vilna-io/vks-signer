@@ -51,7 +51,8 @@ func (enrollmentToken) MarshalJSON() ([]byte, error) {
 	return nil, werr.Wrapf(errorz.BackendFailure, "enrollment tokens must not be serialized")
 }
 
-// tokenPayload is the canonical issuer shape. Older multi-endpoint forms are refused.
+// tokenPayload is the canonical issuer shape: one endpoint and one secret.
+// Any other field, a list of endpoints among them, is refused.
 type tokenPayload struct {
 	Endpoint string `json:"endpoint"`
 	Secret   string `json:"secret"`

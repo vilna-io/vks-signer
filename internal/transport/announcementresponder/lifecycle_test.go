@@ -256,6 +256,15 @@ func TestAHostileHubHelloEndsOnlyTheAttempt(t *testing.T) {
 			message: "signer protocol",
 		},
 		{
+			name: "speaking protocol version 0",
+			mutate: func(t *testing.T, _ *harness, shape *helloShape) {
+				t.Helper()
+
+				shape.version = 0
+			},
+			message: "signer protocol",
+		},
+		{
 			name: "signing a hello body of another version",
 			mutate: func(t *testing.T, _ *harness, shape *helloShape) {
 				t.Helper()

@@ -8,10 +8,10 @@ import (
 	"github.com/vilna-io/vks-core/artifacts"
 )
 
-// A first version with seats is held by every party with the acceptances of
+// A created first version is held by every party with the acceptances of
 // all of them, so the lineage a newcomer is invited on, from that first
 // version, verifies with the successor it leads to.
-func TestAFirstVersionWithSeatsIsHeldWithItsAcceptances(t *testing.T) {
+func TestACreatedFirstVersionIsHeldWithItsAcceptances(t *testing.T) {
 	t.Parallel()
 
 	parties := NewParties(t, 4)

@@ -41,7 +41,6 @@ Bootstrap warns if the configured graceful drain is shorter.
 immediately instead of waiting for an admission slot. A request holds a
 connection of the API_DATABASE_URL pool only while it queries, so the pool
 is sized in that URL on its own and may be smaller than this number.
-The former name, API_HTTP_MAX_IN_FLIGHT, is still read, with a warning.
  - 
    - `POSTGRES_CONNECT_TIMEOUT` (default: `5s`) - ConnectTimeout bounds connecting to PostgreSQL or PgBouncer.
    - `POSTGRES_ACQUIRE_TIMEOUT` (default: `5s`) - AcquireTimeout bounds waiting for a free local pool connection.

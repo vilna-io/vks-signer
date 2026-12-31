@@ -58,9 +58,9 @@ func (l *chainLive) firstVersionOf(t *testing.T, vaultID uuid.UUID, holders ...c
 	return manifest
 }
 
-// firstVersionWithSeats is a created first version of the vault with this
-// id that names a seat of its own for each holder, any two of them signing.
-func (l *chainLive) firstVersionWithSeats(
+// firstVersionOnOwnSeats is a created first version of the vault with this
+// id that gives each holder a seat of its own, any two of them signing.
+func (l *chainLive) firstVersionOnOwnSeats(
 	t *testing.T, vaultID uuid.UUID, holders ...chainHolder,
 ) artifacts.VaultManifest {
 	t.Helper()
@@ -133,13 +133,13 @@ func withAcceptance(entry artifacts.LineageEntry, decision artifacts.SignedVault
 	return artifacts.LineageEntry{Manifest: entry.Manifest, Acceptances: acceptances}
 }
 
-// seatedJoinPath is a joinPath whose first version is carried in its
-// lineage with every participant's acceptance.
-func (l *chainLive) seatedJoinPath(t *testing.T, vaultID uuid.UUID) joinPath {
+// joinPathOnOwnSeats is a joinPath whose first version gives each holder a
+// seat of its own, carried in its lineage with every participant's acceptance.
+func (l *chainLive) joinPathOnOwnSeats(t *testing.T, vaultID uuid.UUID) joinPath {
 	t.Helper()
 
 	path := joinPath{x: l.holder(t), y: l.holder(t), z: l.holder(t), w: l.holder(t)}
-	path.root = l.firstVersionWithSeats(t, vaultID, path.x, path.y, path.z)
+	path.root = l.firstVersionOnOwnSeats(t, vaultID, path.x, path.y, path.z)
 	path.v1 = successor(t, path.root, l.now, map[uuid.UUID]chainHolder{path.z.id: path.w})
 	path.proposal = successor(t, path.v1, l.now, map[uuid.UUID]chainHolder{path.w.id: l.self})
 	path.lineage = []artifacts.LineageEntry{l.entry(t, path.root), l.entry(t, path.v1)}
@@ -958,11 +958,11 @@ func TestAnExpiredProposalOnAVersionTheVaultDoesNotHoldIsDropped(t *testing.T) {
 // version with every participant's acceptance as the lineage brought them, and
 // once its managers accepted the proposal and every participant's acceptance of
 // it arrives, its chain is final up to the proposal, rebuilt from that root.
-func TestANewcomerJoinsAVaultWhoseFirstVersionCarriesSeats(t *testing.T) {
+func TestANewcomerJoinsThroughItsFirstVersionsAcceptances(t *testing.T) {
 	t.Parallel()
 
 	live := newChainLive(t)
-	path := live.seatedJoinPath(t, uuid.Must(uuid.NewV7()))
+	path := live.joinPathOnOwnSeats(t, uuid.Must(uuid.NewV7()))
 
 	require.Equal(t, vault.HandlingLineageHeld, live.sendLineage(t, path.vaultID, path.lineage...).Handling)
 	require.Equal(t, vault.HandlingStoredPending, live.invite(t, path.proposal).Handling)
@@ -994,8 +994,8 @@ func TestAJoiningRowReplacesItsRootEntryWithItsRoot(t *testing.T) {
 
 	live := newChainLive(t)
 	vaultID := uuid.Must(uuid.NewV7())
-	path := live.seatedJoinPath(t, vaultID)
-	other := live.seatedJoinPath(t, vaultID)
+	path := live.joinPathOnOwnSeats(t, vaultID)
+	other := live.joinPathOnOwnSeats(t, vaultID)
 
 	require.Equal(t, vault.HandlingLineageHeld, live.sendLineage(t, path.vaultID, path.lineage...).Handling)
 	require.Equal(t, vault.HandlingStoredPending, live.invite(t, path.proposal).Handling)
@@ -1024,7 +1024,7 @@ func TestAMemberKeepsTheRootAcceptancesALineageBrings(t *testing.T) {
 
 		live := newChainLive(t)
 		second, third := live.holder(t), live.holder(t)
-		first := live.firstVersionWithSeats(t, uuid.Must(uuid.NewV7()), live.self, second, third)
+		first := live.firstVersionOnOwnSeats(t, uuid.Must(uuid.NewV7()), live.self, second, third)
 		vaultID := live.acceptedVault(t, first)
 		require.Nil(t, live.vault(t, vaultID).RootEntry, "the premise fails")
 
@@ -1048,7 +1048,7 @@ func TestAMemberKeepsTheRootAcceptancesALineageBrings(t *testing.T) {
 
 		live := newChainLive(t)
 		second, third := live.holder(t), live.holder(t)
-		first := live.firstVersionWithSeats(t, uuid.Must(uuid.NewV7()), live.self, second, third)
+		first := live.firstVersionOnOwnSeats(t, uuid.Must(uuid.NewV7()), live.self, second, third)
 		vaultID := live.acceptedVault(t, first)
 		next := successor(t, first, live.now, map[uuid.UUID]chainHolder{third.id: live.holder(t)})
 
@@ -1079,7 +1079,7 @@ func TestALineageBeforeTheDecisionStoresNoRootEntry(t *testing.T) {
 			t.Parallel()
 
 			live := newChainLive(t)
-			first := live.firstVersionWithSeats(t, uuid.Must(uuid.NewV7()), live.self, live.holder(t), live.holder(t))
+			first := live.firstVersionOnOwnSeats(t, uuid.Must(uuid.NewV7()), live.self, live.holder(t), live.holder(t))
 			vaultID := live.decidedVault(t, first, state)
 
 			before := live.snapshot(t)
@@ -1099,12 +1099,12 @@ func TestALineageBeforeTheDecisionStoresNoRootEntry(t *testing.T) {
 // root acceptances do not verify is dropped and stores nothing. Once the root
 // is kept, a notice of a further fork is rebuilt into a lineage from it and
 // records the conflict without asking for anything.
-func TestAForkOfAVaultWithSeatsIsRecorded(t *testing.T) {
+func TestAForkIsRecordedFromTheRootsAcceptances(t *testing.T) {
 	t.Parallel()
 
 	live := newChainLive(t)
 	second, third := live.holder(t), live.holder(t)
-	first := live.firstVersionWithSeats(t, uuid.Must(uuid.NewV7()), live.self, second, third)
+	first := live.firstVersionOnOwnSeats(t, uuid.Must(uuid.NewV7()), live.self, second, third)
 	vaultID := live.acceptedVault(t, first)
 	next := successor(t, first, live.now, map[uuid.UUID]chainHolder{third.id: live.holder(t)})
 	fork := successor(t, first, live.now.Add(-time.Second), map[uuid.UUID]chainHolder{second.id: live.holder(t)})

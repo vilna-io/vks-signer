@@ -153,10 +153,10 @@ func TestOnlyAVersionOnTheChainAuthorisesACeremony(t *testing.T) {
 	require.True(t, undeclared.HeldAsVault(), "a first version in an undeclared state is still the node's vault")
 }
 
-// firstWithSeats is the first version of A, B and C under two of three, as
+// firstAccepted is the first version of A, B and C under two of three, as
 // the cast builds it, and the entry that carries an acceptance by each of
 // them.
-func (c *cast) firstWithSeats(t *testing.T) (artifacts.VaultManifest, artifacts.LineageEntry) {
+func (c *cast) firstAccepted(t *testing.T) (artifacts.VaultManifest, artifacts.LineageEntry) {
 	t.Helper()
 
 	created := c.first(t, twoOfThree(), holderA, holderB, holderC)
@@ -181,7 +181,7 @@ func rowOf(state vault.State, root artifacts.VaultManifest, entry *artifacts.Lin
 func TestVersionZeroCarriesTheStoredRootAcceptances(t *testing.T) {
 	t.Parallel()
 
-	created, entry := newCast(t).firstWithSeats(t)
+	created, entry := newCast(t).firstAccepted(t)
 	require.Len(t, entry.Acceptances, 3)
 
 	for _, state := range []vault.State{vault.StateAccepted, vault.StateJoining, vault.StateJoined} {
@@ -222,7 +222,7 @@ func TestVersionZeroCarriesTheStoredRootAcceptances(t *testing.T) {
 func TestARowAwaitsTheRootEntryOnlyWhileItsSeatsLackAcceptances(t *testing.T) {
 	t.Parallel()
 
-	created, entry := newCast(t).firstWithSeats(t)
+	created, entry := newCast(t).firstAccepted(t)
 
 	require.True(t, rowOf(vault.StateAccepted, created, nil).AwaitsRootEntry())
 	require.False(t, rowOf(vault.StateAccepted, created, &entry).AwaitsRootEntry())

@@ -193,6 +193,43 @@ func TestControlAccountCertificateRefusesAnUnknownAccount(t *testing.T) {
 	// name.
 }
 
+// A certificate of another format version does not decode, so the door
+// cannot name an account or an attempt to refuse it under: the announcement
+// ends with an error, no frame is sent and nothing is written or handed on,
+// whether or not the signer holds the account and whatever the key epoch.
+func TestACertificateOfAnotherVersionIsAnErrorAndWritesNothing(t *testing.T) {
+	t.Parallel()
+
+	for _, held := range []bool{false, true} {
+		for _, keyEpoch := range []uint64{0, 1} {
+			self := newHarness(t)
+			sample := newFixture(t)
+
+			if held {
+				self.accounts.value = sample.accountRow(account.StateProvisioning)
+			}
+
+			certificate := sample.certificate(t)
+			certificate.KeyEpoch = keyEpoch
+			certificate.Version = artifacts.AccountCertificateVersion + 1
+
+			frame, err := self.worker.Announce(t.Context(), sample.certificateControl(certificate, nil), nil)
+
+			require.ErrorIs(t, err, artifacts.ErrUnsupported, "held %v, key epoch %d", held, keyEpoch)
+			require.Nil(t, frame, "held %v, key epoch %d: a frame was sent", held, keyEpoch)
+			require.Empty(t, self.evidence.recorded, "held %v, key epoch %d: evidence was recorded", held, keyEpoch)
+
+			accounts, _ := self.histories.calls()
+			require.Empty(t, accounts, "held %v, key epoch %d: a history was recorded", held, keyEpoch)
+			require.Empty(t, self.transfers.baseCalls(), "held %v, key epoch %d: a base was recorded", held, keyEpoch)
+			require.Empty(t, self.transfers.draftCalls(), "held %v, key epoch %d: a draft was judged", held, keyEpoch)
+			require.Empty(t, self.switches.calls(), "held %v, key epoch %d: the switch was handed it", held, keyEpoch)
+			// No Ceremonies expectation is armed: an Accept or an activation
+			// fails the test as an unexpected call.
+		}
+	}
+}
+
 // A certificate whose embedded vault manifest is not the one this signer
 // locally accepted is refused before it is preaccepted -- the local check
 // compares canonical BYTES, not merely a hash a hostile Hub could have

@@ -1332,7 +1332,7 @@ func TestReplaceJoiningRootRefusedOnceDecided(t *testing.T) {
 
 	store := newVersionStore(t, newTestDatabaseOnShared(t))
 	vaultID := uuid.Must(uuid.NewV7())
-	first := newSeatedRoot(t, vaultID, store.now.Add(-time.Hour)).entry(t, store.now)
+	first := newAcceptedRoot(t, vaultID, store.now.Add(-time.Hour)).entry(t, store.now)
 	joining := store.joiningVaultOn(t, first)
 	entry := lineageEntry(joining.VaultID, 1, joining.VaultHash, store.now)
 	proposal := store.newcomerProposal(t, joining, []artifacts.LineageEntry{entry}, store.now)
@@ -1352,7 +1352,7 @@ func TestReplaceJoiningRootRefusedOnceDecided(t *testing.T) {
 
 	require.Equal(t, int64(0), replace(first), "the same root is no replacement")
 
-	root := newSeatedRoot(t, vaultID, store.now.Add(-2*time.Hour)).entry(t, store.now)
+	root := newAcceptedRoot(t, vaultID, store.now.Add(-2*time.Hour)).entry(t, store.now)
 	require.Equal(t, int64(1), replace(root))
 	require.Equal(t, root.Manifest.Hash(), store.reload(t, joining.VaultID).VaultHash)
 	require.Empty(t, store.provisionalRows(t, joining.VaultID))
@@ -1360,7 +1360,7 @@ func TestReplaceJoiningRootRefusedOnceDecided(t *testing.T) {
 
 	store.managerDecides(t, proposal, vault.InvitationStateRejected)
 
-	require.Equal(t, int64(0), replace(newSeatedRoot(t, vaultID, store.now.Add(-3*time.Hour)).entry(t, store.now)))
+	require.Equal(t, int64(0), replace(newAcceptedRoot(t, vaultID, store.now.Add(-3*time.Hour)).entry(t, store.now)))
 	require.Equal(t, root.Manifest.Hash(), store.reload(t, joining.VaultID).VaultHash)
 }
 
@@ -1900,12 +1900,12 @@ func TestAJoiningRootIsKeptWhileARejectionOnItIsRemembered(t *testing.T) {
 
 	store := newVersionStore(t, newTestDatabaseOnShared(t))
 	vaultID := uuid.Must(uuid.NewV7())
-	joining := store.joiningVaultOn(t, newSeatedRoot(t, vaultID, store.now.Add(-time.Hour)).entry(t, store.now))
+	joining := store.joiningVaultOn(t, newAcceptedRoot(t, vaultID, store.now.Add(-time.Hour)).entry(t, store.now))
 	entry := lineageEntry(joining.VaultID, 1, joining.VaultHash, store.now)
 	rejected := store.newcomerProposal(t, joining, []artifacts.LineageEntry{entry}, store.now)
 	store.nodeRejects(t, rejected, store.now)
 
-	root := newSeatedRoot(t, vaultID, store.now.Add(-2*time.Hour)).entry(t, store.now)
+	root := newAcceptedRoot(t, vaultID, store.now.Add(-2*time.Hour)).entry(t, store.now)
 	require.NotEqual(t, joining.VaultHash, root.Manifest.Hash())
 
 	replace := func(changedAt time.Time) int64 {
@@ -1933,19 +1933,19 @@ func TestAJoiningRootIsKeptWhileARejectionOnItIsRemembered(t *testing.T) {
 	require.Equal(t, root.Manifest.Hash(), store.reload(t, joining.VaultID).VaultHash)
 }
 
-// seatedRoot is a first version that names the seats of two participants,
-// whose identity keys are generated at test time so that their acceptances
+// acceptedRoot is a first version of two participants whose identity keys
+// are generated at test time, so that the acceptances its entry carries
 // verify. Nothing of it outlives the test.
-type seatedRoot struct {
+type acceptedRoot struct {
 	manifest artifacts.VaultManifest
 	keys     map[uuid.UUID]identity.PrivateKey
 	pubs     map[uuid.UUID]identity.PublicKey
 }
 
-func newSeatedRoot(t *testing.T, vaultID uuid.UUID, created time.Time) seatedRoot {
+func newAcceptedRoot(t *testing.T, vaultID uuid.UUID, created time.Time) acceptedRoot {
 	t.Helper()
 
-	root := seatedRoot{keys: map[uuid.UUID]identity.PrivateKey{}, pubs: map[uuid.UUID]identity.PublicKey{}}
+	root := acceptedRoot{keys: map[uuid.UUID]identity.PrivateKey{}, pubs: map[uuid.UUID]identity.PublicKey{}}
 	signers := []uuid.UUID{uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())}
 	slices.SortFunc(signers, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
 
@@ -1977,7 +1977,7 @@ func newSeatedRoot(t *testing.T, vaultID uuid.UUID, created time.Time) seatedRoo
 // entry is the root with an acceptance by every participant, decided at
 // decidedAt: two calls with different instants are two valid entries of the
 // same root with different bytes.
-func (r seatedRoot) entry(t *testing.T, decidedAt time.Time) artifacts.LineageEntry {
+func (r acceptedRoot) entry(t *testing.T, decidedAt time.Time) artifacts.LineageEntry {
 	t.Helper()
 
 	entry := artifacts.LineageEntry{Manifest: r.manifest, Acceptances: nil}
@@ -2085,7 +2085,7 @@ func TestSetRootEntryStoresAVerifiedRoot(t *testing.T) {
 	t.Parallel()
 
 	store := newVersionStore(t, newTestDatabaseOnShared(t))
-	root := newSeatedRoot(t, uuid.Must(uuid.NewV7()), store.now.Add(-time.Hour))
+	root := newAcceptedRoot(t, uuid.Must(uuid.NewV7()), store.now.Add(-time.Hour))
 	accepted := store.acceptedVaultOf(t, root.manifest)
 	require.Nil(t, accepted.RootEntry, "an accepted vault holds no acceptances before a lineage brings them")
 
@@ -2108,7 +2108,7 @@ func TestSetRootEntryWritesOnlyInAVaultTheNodeTakesPartIn(t *testing.T) {
 	store := newVersionStore(t, newTestDatabaseOnShared(t))
 
 	for _, state := range []vault.State{vault.StateInvited, vault.StateRejected, vault.StateExpired} {
-		root := newSeatedRoot(t, uuid.Must(uuid.NewV7()), store.now.Add(-time.Hour))
+		root := newAcceptedRoot(t, uuid.Must(uuid.NewV7()), store.now.Add(-time.Hour))
 		row := store.vaultOf(t, root.manifest, state)
 		require.Equal(t, state, row.State)
 
@@ -2116,7 +2116,7 @@ func TestSetRootEntryWritesOnlyInAVaultTheNodeTakesPartIn(t *testing.T) {
 		require.Nil(t, store.storedRootEntry(t, row.VaultID), "a root entry was stored for a vault %s", state)
 	}
 
-	root := newSeatedRoot(t, uuid.Must(uuid.NewV7()), store.now.Add(-time.Hour))
+	root := newAcceptedRoot(t, uuid.Must(uuid.NewV7()), store.now.Add(-time.Hour))
 	row := store.vaultOf(t, root.manifest, vault.StateAccepted)
 	entry := root.entry(t, store.now)
 
@@ -2130,7 +2130,7 @@ func TestASecondRootEntryIsIgnored(t *testing.T) {
 	t.Parallel()
 
 	store := newVersionStore(t, newTestDatabaseOnShared(t))
-	root := newSeatedRoot(t, uuid.Must(uuid.NewV7()), store.now.Add(-time.Hour))
+	root := newAcceptedRoot(t, uuid.Must(uuid.NewV7()), store.now.Add(-time.Hour))
 	accepted := store.acceptedVaultOf(t, root.manifest)
 
 	first, second := root.entry(t, store.now), root.entry(t, store.now.Add(time.Second))
@@ -2151,15 +2151,15 @@ func TestSetRootEntryRefusesAnotherRoot(t *testing.T) {
 
 	store := newVersionStore(t, newTestDatabaseOnShared(t))
 	vaultID := uuid.Must(uuid.NewV7())
-	root := newSeatedRoot(t, vaultID, store.now.Add(-time.Hour))
+	root := newAcceptedRoot(t, vaultID, store.now.Add(-time.Hour))
 	accepted := store.acceptedVaultOf(t, root.manifest)
 
-	other := newSeatedRoot(t, vaultID, store.now.Add(-2*time.Hour))
+	other := newAcceptedRoot(t, vaultID, store.now.Add(-2*time.Hour))
 	err := store.setRootEntry(t, accepted.VaultID, other.entry(t, store.now))
 	require.ErrorIs(t, err, errorz.StorageFailure)
 	require.Nil(t, store.storedRootEntry(t, accepted.VaultID))
 
-	missing := newSeatedRoot(t, uuid.Must(uuid.NewV7()), store.now.Add(-time.Hour))
+	missing := newAcceptedRoot(t, uuid.Must(uuid.NewV7()), store.now.Add(-time.Hour))
 	err = store.setRootEntry(t, ids.VaultID(missing.manifest.VaultID), missing.entry(t, store.now))
 	require.ErrorIs(t, err, errorz.StorageFailure)
 
@@ -2184,7 +2184,7 @@ func TestARowWithTheRootEntryOfAnotherVaultIsRefused(t *testing.T) {
 
 	store := newVersionStore(t, newTestDatabaseOnShared(t))
 	rootVault := uuid.Must(uuid.NewV7())
-	entry := newSeatedRoot(t, rootVault, store.now.Add(-time.Hour)).entry(t, store.now)
+	entry := newAcceptedRoot(t, rootVault, store.now.Add(-time.Hour)).entry(t, store.now)
 
 	row := vault.NewJoining(entry, store.now)
 	row.VaultID = ids.VaultID(uuid.Must(uuid.NewV7()))
@@ -2211,7 +2211,7 @@ func TestAJoiningRowKeepsTheEntryOfItsRoot(t *testing.T) {
 
 	store := newVersionStore(t, newTestDatabaseOnShared(t))
 	vaultID := uuid.Must(uuid.NewV7())
-	root := newSeatedRoot(t, vaultID, store.now.Add(-time.Hour))
+	root := newAcceptedRoot(t, vaultID, store.now.Add(-time.Hour))
 	entry := root.entry(t, store.now)
 
 	require.NoError(t, store.workerUnit.Do(t.Context(), func(ctx context.Context) error {
@@ -2233,13 +2233,13 @@ func TestAJoiningRowKeepsTheEntryOfItsRoot(t *testing.T) {
 		})
 	}
 
-	another := newSeatedRoot(t, vaultID, store.now.Add(-2*time.Hour)).entry(t, store.now)
+	another := newAcceptedRoot(t, vaultID, store.now.Add(-2*time.Hour)).entry(t, store.now)
 	replace(another)
 	reloaded := store.reload(t, ids.VaultID(vaultID))
 	require.Equal(t, another.Manifest.Hash(), reloaded.VaultHash)
 	require.Equal(t, another.Canonical(), reloaded.RootEntry.Canonical())
 
-	unaccepted := newSeatedRoot(t, vaultID, store.now.Add(-3*time.Hour)).manifest
+	unaccepted := newAcceptedRoot(t, vaultID, store.now.Add(-3*time.Hour)).manifest
 	err := store.workerUnit.Do(t.Context(), func(ctx context.Context) error {
 		_, _, lockErr := store.vaults.GetLockByVaultID(ctx, ids.VaultID(vaultID))
 		if lockErr != nil {

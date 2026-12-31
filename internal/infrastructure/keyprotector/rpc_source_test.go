@@ -45,12 +45,12 @@ func TestRPCSourcePurposeAndBinding(t *testing.T) {
 	reopened, err := protector.OpenRPCSource(t.Context(), binding, sealed)
 	require.NoError(t, err)
 	require.Equal(t, "secret", reopened.Headers["Authorization"])
-	legacy := []byte(`{"endpoint":"https://secret.invalid","headers":{"Authorization":"secret"}}`)
-	legacySealed, err := protector.sealConfigBytes(t.Context(), binding, legacy)
+	handWritten := []byte(`{"endpoint":"https://secret.invalid","headers":{"Authorization":"secret"}}`)
+	handWrittenSealed, err := protector.sealConfigBytes(t.Context(), binding, handWritten)
 	require.NoError(t, err)
-	legacyOpened, err := protector.OpenRPCSource(t.Context(), binding, legacySealed)
+	handWrittenOpened, err := protector.OpenRPCSource(t.Context(), binding, handWrittenSealed)
 	require.NoError(t, err)
-	require.Equal(t, "secret", legacyOpened.Headers["Authorization"])
+	require.Equal(t, "secret", handWrittenOpened.Headers["Authorization"])
 	changedSource := binding
 	changedSource.SourceID = ids.RPCSourceID(uuid.New())
 	changedChain := binding

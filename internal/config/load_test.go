@@ -259,14 +259,16 @@ func apiEnvironment(extra map[string]string) map[string]string {
 	return environment
 }
 
-// API_HTTP_MAX_IN_FLIGHT was renamed to API_HTTP_CONCURRENCY. Deployments that
-// still set the old name keep their limit and are told, once, what to set
-// instead. The test swaps the process-wide logger to read that warning, so it
-// is not parallel.
+// API_HTTP_MAX_IN_FLIGHT names no variable of the API: a deployment that sets
+// it alone gets the default limit, and the boot treats it as any other unknown
+// variable -- no error and no log line. The test swaps the process-wide logger
+// to read what the load logs, so it is not parallel.
 //
 //nolint:paralleltest // swaps the process-wide logger
-func TestTheRenamedRequestLimitIsStillRead(t *testing.T) {
-	t.Run("the old name alone sets the limit and warns", func(t *testing.T) {
+func TestAnUndeclaredRequestLimitNameIsNotRead(t *testing.T) {
+	load := func(t *testing.T, extra map[string]string) (APIEnv, string) {
+		t.Helper()
+
 		var logs bytes.Buffer
 
 		previous := log.Logger
@@ -274,34 +276,18 @@ func TestTheRenamedRequestLimitIsStillRead(t *testing.T) {
 
 		t.Cleanup(func() { log.Logger = previous })
 
-		got, err := LoadWithOptions[APIEnv](env.Options{
-			Environment: apiEnvironment(map[string]string{"API_HTTP_MAX_IN_FLIGHT": "17"}),
-		})
-
+		got, err := LoadWithOptions[APIEnv](env.Options{Environment: apiEnvironment(extra)})
 		require.NoError(t, err)
-		require.Equal(t, 17, got.HTTP.MaxInFlight)
-		require.Equal(t, 1, bytes.Count(logs.Bytes(), []byte("API_HTTP_MAX_IN_FLIGHT")),
-			"exactly one warning names the old name")
-		require.Contains(t, logs.String(), "API_HTTP_CONCURRENCY", "the warning names the new name")
-	})
 
-	t.Run("the new name wins when both are set", func(t *testing.T) {
-		got, err := LoadWithOptions[APIEnv](env.Options{
-			Environment: apiEnvironment(map[string]string{
-				"API_HTTP_MAX_IN_FLIGHT": "17",
-				"API_HTTP_CONCURRENCY":   "33",
-			}),
-		})
+		return got, logs.String()
+	}
 
-		require.NoError(t, err)
-		require.Equal(t, 33, got.HTTP.MaxInFlight)
-	})
+	defaults, _ := load(t, nil)
+	undeclared, undeclaredLogs := load(t, map[string]string{"API_HTTP_MAX_IN_FLIGHT": "17"})
+	unknown, unknownLogs := load(t, map[string]string{"API_HTTP_NOT_A_SETTING": "17"})
 
-	t.Run("the signer process does not read the old name", func(t *testing.T) {
-		got, err := resolveRetired(retiredNames, map[string]string{"API_HTTP_MAX_IN_FLIGHT": "17"},
-			reflect.TypeFor[SignerEnv]())
-
-		require.NoError(t, err)
-		require.NotContains(t, got, "API_HTTP_CONCURRENCY")
-	})
+	require.Equal(t, defaults.HTTP.MaxInFlight, undeclared.HTTP.MaxInFlight, "the default limit applies")
+	require.Equal(t, unknown, undeclared, "the name is read as any unknown variable")
+	require.Empty(t, undeclaredLogs, "the load logs nothing about the name")
+	require.Empty(t, unknownLogs, "the load logs nothing about an unknown variable")
 }

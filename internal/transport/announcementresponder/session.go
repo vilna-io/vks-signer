@@ -821,8 +821,8 @@ func recvWithin(ctx context.Context, stream Stream, bound time.Duration) (pairin
 // blocks until flow control admits the message, so a Hub that completes the
 // connection and then advertises a zero-sized window -- or a path that wedges
 // after the connection is Ready -- parks this call forever. Left unbounded it
-// parked the supervisor inside the handshake with readiness and liveness both
-// up, no reconnect and no backoff, and recovery needed an operator.
+// would park the supervisor inside the handshake with readiness and liveness
+// both up, no reconnect and no backoff, until an operator stepped in.
 //
 // The write takes no context, exactly as the read does not, so both the bound
 // and the cancellation are enforced by closing the stream -- which is what

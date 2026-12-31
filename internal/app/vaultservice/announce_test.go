@@ -385,7 +385,7 @@ func manifestAt(t *testing.T, sequence uint64) artifacts.VaultManifest {
 // A created first version is stored as a vault's first version: shown with the
 // seats its manifest names, this signer's own among them, and decided by the
 // managers like any first version.
-func TestAFirstVersionWithSeatsIsStored(t *testing.T) {
+func TestACreatedFirstVersionIsStored(t *testing.T) {
 	t.Parallel()
 
 	manager := &testManager{}

@@ -411,21 +411,6 @@ func TestFreshSchema(t *testing.T) {
 	tables := publicTables(t, testDB.owner)
 	require.Equal(t, currentProductTables(), tables)
 
-	forbiddenTables := []string{
-		"activities",
-		"activity",
-		"commands",
-		"hubs",
-		"inbox",
-		"mpc_lease",
-		"outbox",
-		"processed_messages",
-		"transaction_attempt_adoptions",
-	}
-	for _, table := range forbiddenTables {
-		require.NotContains(t, tables, table)
-	}
-
 	// No domain column hides application state in a default. The sanctioned
 	// exceptions are the Hub-owned columns of settings (whose defaults ARE the
 	// privilege boundary -- the api role's INSERT names only its own columns,
