@@ -332,14 +332,14 @@ func (*Encoder) TransactionResult(
 }
 
 // AuditInsert is the row of one audit event. An event names its actor, a
-// person or the system; one without a kind the node declares is refused
-// before any row is written.
+// person or the system; one without a kind the node declares is a fault of
+// its caller, refused as an unclassified failure before any row is written.
 func (*Encoder) AuditInsert(value *audit.Event) (sqlc.AuditEventInsertParams, error) {
 	if !value.ActorKind.IsValid() {
 		var none sqlc.AuditEventInsertParams
 
 		return none, werr.Wrapf(
-			errorz.StorageFailure, "audit event actor kind %q is not one the node declares", value.ActorKind,
+			errorz.BackendFailure, "audit event actor kind %q is not one the node declares", value.ActorKind,
 		)
 	}
 

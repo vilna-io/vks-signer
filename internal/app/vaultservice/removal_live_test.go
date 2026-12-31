@@ -270,3 +270,38 @@ func TestARemovalRecordIsTakenOnlyFromAnOwnerOfAHeldVault(t *testing.T) {
 			confirmBy(t, decisions, vaultID, offer.Hash()))
 	}
 }
+
+// A vault past its first version is shown at the version in force, and the
+// hash its managers read there is the one a removal offer replaces: the
+// offer shown names it as its previous version, and confirming the offer is
+// accepted.
+func TestTheVersionShownIsTheOneARemovalReplaces(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	reads := live.reads(t, nil)
+	decisions := live.decisions(t, nil)
+
+	member := live.memberVault(t)
+	next := successor(t, member.first, live.now, map[uuid.UUID]chainHolder{member.c.id: live.holder(t)})
+	live.invited(t, next)
+	require.NoError(t, live.makeFinal(t, live.entry(t, next)))
+
+	removing := successor(t, next, live.now.Add(time.Second), map[uuid.UUID]chainHolder{member.a.id: live.holder(t)})
+	require.Equal(t, vault.HandledAs(vault.HandlingRemovalOfferStored),
+		live.notify(t, removing, pairing.NoticeOutcomeProposed))
+
+	shown := reads.vault(t, member.vaultID)
+	require.Equal(t, next.Hash(), shown.VaultHash)
+	require.Equal(t, uint64(1), shown.Sequence)
+	require.Len(t, shown.RemovalOffers, 1)
+	require.Equal(t, shown.VaultHash, shown.RemovalOffers[0].PreviousVaultHash)
+
+	confirmed, err := decisions.confirmRemoval(t.Context(), member.vaultID, shown.RemovalOffers[0].VaultHash)
+	require.NoError(t, err)
+	require.Equal(t, shown.VaultHash, confirmed.VaultHash)
+
+	record, ok := confirmed.RemovalRecord.Get()
+	require.True(t, ok)
+	require.Equal(t, removing.Hash(), record.VaultHash)
+}

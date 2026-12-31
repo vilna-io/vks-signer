@@ -11,29 +11,30 @@ import (
 	"github.com/vilna-io/vks-core/accessrule"
 	"github.com/vilna-io/vks-core/artifacts"
 
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 )
 
 // VaultView is one vault this signer was invited to or holds a share in, as
-// a manager sees it. VaultHash, Participants and AccessRule are the first
-// version, mirrored from the manifest the vault row holds: its hash, its
-// roster and its access rule exactly as the manifest states them -- the
-// signer never re-derives quorums from them. ReceivedAt is when the vault
-// first arrived. The fields after them say where the vault stands now, from
-// the node's own memory of it: the depth of its current final version (0
-// while none is in force), its own seat, whether it still holds it, whether a
-// later version is in progress, whether a conflict is recorded, its removal
-// record and the removal offers it can confirm.
+// a manager sees it, shown at one version (vault.Memory.ShownVersion):
+// VaultHash, Sequence, Participants, AccessRule and OwnSeat are that
+// version's hash, depth, roster, access rule and this signer's seat there,
+// exactly as its manifest states them -- the signer never re-derives quorums
+// from them. ReceivedAt is when the vault first arrived. The fields after
+// them say where the vault stands, from the node's own memory of it: whether
+// the node still holds its seat, whether a later version is in progress,
+// whether a conflict is recorded, its removal record and the removal offers
+// it can confirm.
 type VaultView struct {
 	VaultID      uuid.UUID
 	State        string
 	VaultHash    string
+	Sequence     uint64
 	Participants []VaultParticipantView
 	AccessRule   VaultAccessRuleView
+	OwnSeat      string
 	ReceivedAt   time.Time
 
-	Sequence              uint64
-	OwnSeat               string
 	Membership            string
 	ReplacementInProgress bool
 	VersionConflict       bool
@@ -79,37 +80,48 @@ type RemovalOfferView struct {
 }
 
 // VaultStandingInput is what a vault is projected from: the node's memory of
-// it, read in one consistent read (its Vault set), the seat this node holds
-// there, and whether a later version's invitation of the vault is open or
-// accepted by the storage's own rule for the shown state.
+// it, read in one consistent read (its Vault set), this node's signer id, and
+// whether a later version's invitation of the vault is open or accepted by
+// the storage's own rule for the shown state.
 type VaultStandingInput struct {
 	Memory          vault.Memory
-	OwnSeat         string
+	Self            ids.SignerID
 	ReplacementOpen bool
 }
 
-// ToVaultView projects a stored vault.
+// ToVaultView projects a stored vault at the version it is shown at
+// (vault.Memory.ShownVersion). A vault whose version shown gives this node
+// no seat, which the service refuses to show, is projected at its first
+// version with no seat.
 //
 // The current version is the end of the node's chain as the memory judges it
 // (vault.Memory.CurrentFinal): none while the first version is not accepted,
 // and none for a chain the memory does not understand. A removal offer is
 // shown only while it follows that version and the node still holds its
-// seat: an offer on a version the chain has left is not one the owner can
-// confirm. A later version is in progress while such an offer is shown or a
-// later version's invitation is open or accepted. Of the managers' removal
-// records the one on the current version is shown, else the latest.
+// seat, so an offer shown always replaces the version shown: an offer on a
+// version the chain has left is not one the owner can confirm. A later
+// version is in progress while such an offer is shown or a later version's
+// invitation is open or accepted. Of the managers' removal records the one on
+// the current version is shown, else the latest.
 func ToVaultView(standing VaultStandingInput) VaultView {
 	value := standing.Memory.Vault
+
+	shown, seat, seated := standing.Memory.ShownVersion(standing.Self)
+	if !seated {
+		shown, _ = vault.VersionZero(value)
+		seat = ""
+	}
+
 	projection := VaultView{
 		VaultID:      value.VaultID.UUID(),
 		State:        string(value.State),
-		VaultHash:    value.VaultHash,
-		Participants: newVaultParticipants(value.Manifest),
-		AccessRule:   newVaultAccessRule(value.Manifest.AccessRule),
+		VaultHash:    shown.VaultHash,
+		Sequence:     shown.Sequence,
+		Participants: newVaultParticipants(shown.Manifest),
+		AccessRule:   newVaultAccessRule(shown.Manifest.AccessRule),
+		OwnSeat:      seat,
 		ReceivedAt:   value.ReceivedAt,
 
-		Sequence:              0,
-		OwnSeat:               standing.OwnSeat,
 		Membership:            string(value.Membership),
 		ReplacementInProgress: standing.ReplacementOpen,
 		VersionConflict:       len(standing.Memory.Conflicts) > 0,
@@ -121,7 +133,6 @@ func ToVaultView(standing VaultStandingInput) VaultView {
 
 	current, inForce := standing.Memory.CurrentFinal()
 	if inForce {
-		projection.Sequence = current.Sequence
 		currentHash = current.VaultHash
 	}
 

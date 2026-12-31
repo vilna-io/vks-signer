@@ -34,7 +34,7 @@ func TestAnAuditActorIsHumanOrSystem(t *testing.T) {
 
 	for name, actor := range map[string]view.AuditActorView{
 		"no kind":           {Kind: ""},
-		"an unknown kind":   {Kind: "historical_unknown"},
+		"an unknown kind":   {Kind: "robot"},
 		"a person unnamed":  {Kind: "human"},
 		"a person no login": {Kind: "human", UserID: null.From(user)},
 	} {

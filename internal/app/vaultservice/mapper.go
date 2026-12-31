@@ -6,6 +6,7 @@ import (
 	"github.com/gokern/paging"
 	"github.com/gokern/werr/v2"
 
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/view"
@@ -20,11 +21,11 @@ type RespMapper interface {
 }
 
 // VaultStanding is a vault as one consistent read holds it: the node's memory
-// of it, this signer's seat there, and whether one of its later versions is
-// open or accepted by the invitation list's own rule.
+// of it, this signer's id, and whether one of its later versions is open or
+// accepted by the invitation list's own rule.
 type VaultStanding struct {
 	Memory          vault.Memory
-	OwnSeat         string
+	Self            ids.SignerID
 	ReplacementOpen bool
 }
 
@@ -55,7 +56,7 @@ func (*respMapper) ToListAndCountResp(
 
 func toVaultView(standing VaultStanding) view.VaultView {
 	return view.ToVaultView(view.VaultStandingInput{
-		Memory: standing.Memory, OwnSeat: standing.OwnSeat, ReplacementOpen: standing.ReplacementOpen,
+		Memory: standing.Memory, Self: standing.Self, ReplacementOpen: standing.ReplacementOpen,
 	})
 }
 

@@ -502,14 +502,14 @@ func TestAtRiskList(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {
-		name    string
-		signing []ids.AccountID
-		want    []vault.AtRisk
+		name   string
+		atRisk []ids.AccountID
+		want   []vault.AtRisk
 	}{
-		{name: "nothing at risk", signing: nil, want: []vault.AtRisk{}},
+		{name: "nothing at risk", atRisk: nil, want: []vault.AtRisk{}},
 		{
-			name:    "ascending by account id",
-			signing: accountIDs(vectorThree, vectorOne, vectorTwo),
+			name:   "ascending by account id",
+			atRisk: accountIDs(vectorThree, vectorOne, vectorTwo),
 			want: []vault.AtRisk{
 				atRisk(vectorOne),
 				atRisk(vectorTwo),
@@ -517,8 +517,8 @@ func TestAtRiskList(t *testing.T) {
 			},
 		},
 		{
-			name:    "an account given twice is listed once",
-			signing: accountIDs(vectorTwo, vectorOne, vectorTwo),
+			name:   "an account given twice is listed once",
+			atRisk: accountIDs(vectorTwo, vectorOne, vectorTwo),
 			want: []vault.AtRisk{
 				atRisk(vectorOne),
 				atRisk(vectorTwo),
@@ -530,12 +530,12 @@ func TestAtRiskList(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			signing := slices.Clone(tc.signing)
+			input := slices.Clone(tc.atRisk)
 
-			got := vault.AtRiskList(tc.signing)
+			got := vault.AtRiskList(tc.atRisk)
 			require.NotNil(t, got, "the list is empty, never nil")
 			require.Equal(t, tc.want, got)
-			require.Equal(t, signing, tc.signing, "the input is not modified")
+			require.Equal(t, input, tc.atRisk, "the input is not modified")
 		})
 	}
 }

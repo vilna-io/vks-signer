@@ -830,7 +830,7 @@ func vaultViewOf(value *vault.Vault) view.VaultView {
 
 	return view.ToVaultView(view.VaultStandingInput{
 		Memory:          vault.Memory{Vault: value, Chain: []vault.Version{zero}},
-		OwnSeat:         artifacts.NewSeat(value.Manifest.Participants[0].SignerID),
+		Self:            ids.SignerID(value.Manifest.Participants[0].SignerID),
 		ReplacementOpen: false,
 	})
 }

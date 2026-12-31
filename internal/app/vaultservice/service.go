@@ -266,12 +266,12 @@ func (s *Service) standing(ctx context.Context, memory vault.Memory) (VaultStand
 		return VaultStanding{}, werr.Wrapf(err, "counting the vault's open later versions")
 	}
 
-	return VaultStanding{Memory: memory, OwnSeat: "", ReplacementOpen: open > 0}, nil
+	return VaultStanding{Memory: memory, Self: ids.SignerID{}, ReplacementOpen: open > 0}, nil
 }
 
-// seated sets this signer's own seat on every standing, read from this
-// signer's identity once. A vault that names no seat of this signer is a
-// storage fault, not a vault to show without one.
+// seated sets this signer's id on every standing, read from this signer's
+// identity once. A vault whose version shown names no seat of this signer is
+// a storage fault, not a vault to show without one.
 func (s *Service) seated(
 	ctx context.Context, standings []VaultStanding,
 ) ([]VaultStanding, error) {
@@ -285,12 +285,12 @@ func (s *Service) seated(
 	}
 
 	for index := range standings {
-		seat, ok := standings[index].Memory.OwnSeat(self.SignerID)
+		_, _, ok := standings[index].Memory.ShownVersion(self.SignerID)
 		if !ok {
 			return nil, werr.Wrapf(errorz.BackendFailure, "the vault names no seat of this signer")
 		}
 
-		standings[index].OwnSeat = seat
+		standings[index].Self = self.SignerID
 	}
 
 	return standings, nil

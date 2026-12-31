@@ -319,8 +319,8 @@ func standing(value *vault.Vault) view.VaultStandingInput {
 	zero, _ := vault.VersionZero(value)
 
 	return view.VaultStandingInput{
-		Memory:  vault.Memory{Vault: value, Chain: []vault.Version{zero}},
-		OwnSeat: artifacts.NewSeat(value.Manifest.Participants[0].SignerID), ReplacementOpen: false,
+		Memory: vault.Memory{Vault: value, Chain: []vault.Version{zero}},
+		Self:   ids.SignerID(value.Manifest.Participants[0].SignerID), ReplacementOpen: false,
 	}
 }
 
@@ -811,41 +811,100 @@ func TestTheFirstVersionInvitationIsTheVaultsOwn(t *testing.T) {
 	}
 }
 
-// The vault shows where it stands now: the depth and hash of the node's
-// current version, the node's seat, its membership and the marks the node
-// keeps; the first version's fields stay the first version's.
-func TestTheVaultShowsWhereItStandsNow(t *testing.T) {
-	t.Parallel()
-
-	cast := newVersionCast(t)
+// laterChain is the vault of the cast at its later version: the row holds
+// the first version and the chain both, in the membership given.
+func (c versionCast) laterChain(state vault.State, membership vault.Membership) vault.Memory {
 	row := &vault.Vault{
-		VaultID: ids.VaultID(cast.first.VaultID), State: vault.StateJoined, VaultHash: cast.first.Hash(),
-		Manifest: cast.first, ReceivedAt: time.Unix(100, 0).UTC(), ExpiresAt: time.Unix(400, 0).UTC(),
-		FinalSequence: 1, Membership: vault.MembershipReplaced,
+		VaultID: ids.VaultID(c.first.VaultID), State: state, VaultHash: c.first.Hash(),
+		Manifest: c.first, ReceivedAt: time.Unix(100, 0).UTC(), ExpiresAt: time.Unix(400, 0).UTC(),
+		FinalSequence: 1, Membership: membership,
 	}
 	zero, _ := vault.VersionZero(row)
 	final := vault.Version{
-		VaultID: row.VaultID, VaultHash: cast.next.Hash(), Sequence: 1, PreviousVaultHash: cast.first.Hash(),
-		Manifest: cast.next, Status: vault.VersionStatusFinal, Entry: &artifacts.LineageEntry{Manifest: cast.next},
+		VaultID: row.VaultID, VaultHash: c.next.Hash(), Sequence: 1, PreviousVaultHash: c.first.Hash(),
+		Manifest: c.next, Status: vault.VersionStatusFinal, Entry: &artifacts.LineageEntry{Manifest: c.next},
 	}
-	memory := vault.Memory{
-		Vault: row, Chain: []vault.Version{zero, final}, Versions: []vault.Version{final},
-		Conflicts: []vault.Conflict{{OwnVaultHash: cast.next.Hash(), ConflictingVaultHash: previousHash}},
-		Removals: []vault.RemovalRecord{{
-			PreviousVaultHash: cast.first.Hash(), RemovingVaultHash: cast.next.Hash(),
-			RecordedAt: time.Unix(500, 0).UTC(),
-		}},
+
+	return vault.Memory{Vault: row, Chain: []vault.Version{zero, final}, Versions: []vault.Version{final}}
+}
+
+// requireShownAt checks that every member of the version shown -- hash,
+// depth, roster, rule and this node's seat -- describes the one version.
+func requireShownAt(
+	t *testing.T, got view.VaultView, version artifacts.VaultManifest, sequence uint64, self artifacts.Participant,
+) {
+	t.Helper()
+
+	require.Equal(t, version.Hash(), got.VaultHash)
+	require.Equal(t, sequence, got.Sequence)
+
+	roster := make([]uuid.UUID, 0, len(got.Participants))
+	for _, participant := range got.Participants {
+		roster = append(roster, participant.SignerID)
+		seat, _ := version.SeatOf(participant.SignerID)
+		require.Equal(t, seat, participant.Seat)
 	}
+
+	want := make([]uuid.UUID, 0, len(version.Participants))
+	for _, participant := range version.Participants {
+		want = append(want, participant.SignerID)
+	}
+
+	require.Equal(t, want, roster)
+	require.Equal(t, uuidsOrNil(version.AccessRule.Required), got.AccessRule.RequiredSignerIDs)
+	require.Equal(t, uuidsOrNil(version.AccessRule.Optional), got.AccessRule.AdditionalSignerIDs)
+	require.Equal(t, version.AccessRule.Threshold, got.AccessRule.ThresholdK)
+
+	seat, seated := version.SeatOf(self.SignerID)
+	require.True(t, seated)
+	require.Equal(t, seat, got.OwnSeat)
+}
+
+func uuidsOrNil(values []uuid.UUID) []uuid.UUID {
+	if len(values) == 0 {
+		return nil
+	}
+
+	return values
+}
+
+// A vault the node is a member of is shown at the version in force: its
+// hash, depth, roster, rule and the node's seat there, not the first
+// version's.
+func TestAVaultIsShownAtTheVersionInForce(t *testing.T) {
+	t.Parallel()
+
+	cast := newVersionCast(t)
+	memory := cast.laterChain(vault.StateAccepted, vault.MembershipMember)
 
 	got := view.ToVaultView(view.VaultStandingInput{
-		Memory: memory, OwnSeat: artifacts.NewSeat(cast.b.SignerID), ReplacementOpen: false,
+		Memory: memory, Self: ids.SignerID(cast.a.SignerID), ReplacementOpen: false,
 	})
 
+	requireShownAt(t, got, cast.next, 1, cast.a)
+	require.Equal(t, "member", got.Membership)
+}
+
+// A vault that replaced the node is shown at the last version that seats it,
+// with the marks the node keeps: its conflict and the removal record on the
+// current version.
+func TestAReplacedVaultIsShownAtItsLastSeatedVersion(t *testing.T) {
+	t.Parallel()
+
+	cast := newVersionCast(t)
+	memory := cast.laterChain(vault.StateJoined, vault.MembershipReplaced)
+	memory.Conflicts = []vault.Conflict{{OwnVaultHash: cast.next.Hash(), ConflictingVaultHash: previousHash}}
+	memory.Removals = []vault.RemovalRecord{{
+		PreviousVaultHash: cast.first.Hash(), RemovingVaultHash: cast.next.Hash(),
+		RecordedAt: time.Unix(500, 0).UTC(),
+	}}
+
+	got := view.ToVaultView(view.VaultStandingInput{
+		Memory: memory, Self: ids.SignerID(cast.b.SignerID), ReplacementOpen: false,
+	})
+
+	requireShownAt(t, got, cast.first, 0, cast.b)
 	require.Equal(t, "joined", got.State, "the encoder shows a joined vault as accepted")
-	require.Equal(t, cast.first.Hash(), got.VaultHash)
-	require.Len(t, got.Participants, 3, "the first version's participants")
-	require.Equal(t, uint64(1), got.Sequence)
-	require.Equal(t, artifacts.NewSeat(cast.b.SignerID), got.OwnSeat)
 	require.Equal(t, "replaced", got.Membership)
 	require.True(t, got.VersionConflict)
 	require.False(t, got.ReplacementInProgress)
@@ -856,6 +915,25 @@ func TestTheVaultShowsWhereItStandsNow(t *testing.T) {
 	require.Equal(t, time.Unix(500, 0).UTC(), record.RecordedAt)
 	require.NotNil(t, got.RemovalOffers)
 	require.Empty(t, got.RemovalOffers)
+}
+
+// A vault still at its first decision is shown at its first version, whatever
+// later version the node stores.
+func TestAnInvitedVaultIsShownAtItsFirstVersion(t *testing.T) {
+	t.Parallel()
+
+	cast := newVersionCast(t)
+
+	for _, state := range []vault.State{vault.StateInvited, vault.StateRejected, vault.StateExpired} {
+		memory := cast.laterChain(state, vault.MembershipMember)
+		memory.Vault.FinalSequence = 0
+
+		got := view.ToVaultView(view.VaultStandingInput{
+			Memory: memory, Self: ids.SignerID(cast.a.SignerID), ReplacementOpen: false,
+		})
+
+		requireShownAt(t, got, cast.first, 0, cast.a)
+	}
 }
 
 // The vault shows the removal offers that follow its current version, with
@@ -880,8 +958,8 @@ func TestTheVaultShowsItsRemovalOffers(t *testing.T) {
 	stale.VaultHash, stale.PreviousVaultHash, stale.Sequence = previousHash, vaultHash, 2
 
 	got := view.ToVaultView(view.VaultStandingInput{
-		Memory:  vault.Memory{Vault: row, Chain: []vault.Version{zero}, Versions: []vault.Version{offer, stale}},
-		OwnSeat: artifacts.NewSeat(cast.b.SignerID), ReplacementOpen: false,
+		Memory: vault.Memory{Vault: row, Chain: []vault.Version{zero}, Versions: []vault.Version{offer, stale}},
+		Self:   ids.SignerID(cast.b.SignerID), ReplacementOpen: false,
 	})
 
 	require.Len(t, got.RemovalOffers, 1)
@@ -920,8 +998,8 @@ func TestTheVaultShowsTheRemovalRecordOnItsCurrentVersion(t *testing.T) {
 
 	shown := func(records ...vault.RemovalRecord) view.RemovalRecordView {
 		got := view.ToVaultView(view.VaultStandingInput{
-			Memory:  vault.Memory{Vault: row, Chain: []vault.Version{zero}, Removals: records},
-			OwnSeat: artifacts.NewSeat(cast.a.SignerID), ReplacementOpen: false,
+			Memory: vault.Memory{Vault: row, Chain: []vault.Version{zero}, Removals: records},
+			Self:   ids.SignerID(cast.a.SignerID), ReplacementOpen: false,
 		})
 
 		record, ok := got.RemovalRecord.Get()
@@ -953,8 +1031,8 @@ func TestAReplacedVaultShowsNoRemovalOffer(t *testing.T) {
 	}
 
 	got := view.ToVaultView(view.VaultStandingInput{
-		Memory:  vault.Memory{Vault: row, Chain: []vault.Version{zero}, Versions: []vault.Version{offer}},
-		OwnSeat: artifacts.NewSeat(cast.b.SignerID), ReplacementOpen: false,
+		Memory: vault.Memory{Vault: row, Chain: []vault.Version{zero}, Versions: []vault.Version{offer}},
+		Self:   ids.SignerID(cast.b.SignerID), ReplacementOpen: false,
 	})
 
 	require.Empty(t, got.RemovalOffers)

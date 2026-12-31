@@ -64,23 +64,46 @@ func (m Memory) Manifests() map[string]artifacts.VaultManifest {
 	return manifests
 }
 
-// OwnSeat is the seat this node holds in the vault: the seat the newest
-// version of its chain that seats it gives it, else the one the first
-// version the vault row holds gives it. A node that gave up its seat is
-// answered with the seat it last held.
-func (m Memory) OwnSeat(self ids.SignerID) (string, bool) {
-	for _, version := range slices.Backward(m.Chain) {
-		seat, seated := version.Manifest.SeatOf(self.UUID())
-		if seated {
-			return seat, true
-		}
-	}
+// ShownVersion is the version the vault is shown at to the node's managers,
+// with the seat the node holds there: for a vault the node is a member of,
+// its current final version; for a vault that replaced the node, the last
+// version of its chain that seats it; otherwise -- a vault still at its first
+// decision, or a chain the memory does not understand -- the first version
+// the vault row holds. It answers false when there is no row, or when the
+// version shown gives the node no seat.
+func (m Memory) ShownVersion(self ids.SignerID) (Version, string, bool) {
+	var none Version
 
+	first, _ := VersionZero(m.Vault)
 	if m.Vault == nil {
-		return "", false
+		return none, "", false
 	}
 
-	return m.Vault.Manifest.SeatOf(self.UUID())
+	shown := first
+
+	current, inForce := m.CurrentFinal()
+
+	switch {
+	case inForce && m.Vault.Membership == MembershipMember:
+		shown = current
+	case inForce && m.Vault.Membership == MembershipReplaced:
+		for _, version := range slices.Backward(m.Chain) {
+			if _, seated := version.Manifest.SeatOf(self.UUID()); seated {
+				shown = version
+
+				break
+			}
+		}
+	default:
+		// Every other vault is shown at its first version.
+	}
+
+	seat, seated := shown.Manifest.SeatOf(self.UUID())
+	if !seated {
+		return none, "", false
+	}
+
+	return shown, seat, true
 }
 
 // RemovedByAcceptances names, ascending by signer id, every participant that

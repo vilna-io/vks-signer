@@ -12,7 +12,8 @@ import (
 
 // An audit event is stored with the actor it names, a person or the system.
 // An event without a kind, or with one the node does not declare, is a fault
-// of the caller and is refused before any row is written.
+// of the caller and is refused as an unclassified failure before any row is
+// written.
 func TestAnAuditEventIsStoredOnlyWithItsActor(t *testing.T) {
 	t.Parallel()
 
@@ -20,8 +21,8 @@ func TestAnAuditEventIsStoredOnlyWithItsActor(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "system", params.ActorKind)
 
-	for _, kind := range []audit.ActorKind{"", "historical_unknown"} {
+	for _, kind := range []audit.ActorKind{"", "robot"} {
 		_, err = (&encode.Encoder{}).AuditInsert(&audit.Event{ActorKind: kind})
-		require.ErrorIs(t, err, errorz.StorageFailure, "kind %q", kind)
+		require.ErrorIs(t, err, errorz.BackendFailure, "kind %q", kind)
 	}
 }

@@ -974,10 +974,10 @@ func storeAccountsOn(
 
 // atRisk is the at-risk list the managers confirm, written out by hand: the
 // accounts that could not be brought to the version.
-func atRisk(signing ...ids.AccountID) []vault.AtRisk {
-	list := make([]vault.AtRisk, 0, len(signing))
+func atRisk(accounts ...ids.AccountID) []vault.AtRisk {
+	list := make([]vault.AtRisk, 0, len(accounts))
 
-	for _, accountID := range signing {
+	for _, accountID := range accounts {
 		list = append(list, vault.AtRisk{AccountID: accountID, Reason: vault.AtRiskReasonSigning})
 	}
 

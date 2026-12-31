@@ -334,12 +334,12 @@ func (r *invitationReader) accountsAtRisk(
 
 	manifests := memory.Manifests()
 
-	signing, err := atRiskAccounts(manifests, memory.Removed, held, proposed)
+	atRisk, err := atRiskAccounts(manifests, memory.Removed, held, proposed)
 	if err != nil {
 		return nil, err
 	}
 
-	list := vault.AtRiskList(signing)
+	list := vault.AtRiskList(atRisk)
 	r.lists[key] = list
 
 	return list, nil

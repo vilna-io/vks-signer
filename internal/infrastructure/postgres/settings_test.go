@@ -9,6 +9,7 @@ import (
 	domainsettings "github.com/vilna-io/vks-signer/internal/domain/settings"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
+	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
 )
 
 // The settings singleton is the one row both processes write, each through
@@ -88,12 +89,13 @@ func TestSettingsRepo_FreshRowCarriesTheNeutralHubHalf(t *testing.T) {
 
 // The account limit of a fresh row is the one the API's insert names: the
 // column has no default of its own, so no row can carry a limit nobody wrote,
-// and a later rename leaves the limit the managers set.
+// and a later rename leaves the limit the managers set. The writes run as the
+// API role, the one that performs them.
 func TestAFreshSettingsRowNamesItsAccountLimit(t *testing.T) {
 	t.Parallel()
 
 	testDB := newTestDatabase(t)
-	repo := postgres.NewSettingsRepo(postgres.NewHandle(testDB.owner))
+	repo := postgres.NewSettingsRepo(postgres.NewHandle(testDB.clone.Conn(t, pgtest.API)))
 
 	require.NoError(t, repo.SetName(t.Context(), "signer-01", repositoryTestTime()))
 

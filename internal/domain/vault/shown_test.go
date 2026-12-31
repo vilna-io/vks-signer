@@ -114,29 +114,34 @@ func TestRemovedByAcceptancesRefusesWhatItCannotPlace(t *testing.T) {
 	require.ErrorIs(t, err, vault.ErrIncompleteMemory)
 }
 
-// The node's seat is the one the newest version of its chain gives it; a
-// node that joined holds the seat it joined on, and a node that gave up its
-// seat is answered with the one it last held.
-func TestOwnSeatIsTheNewestSeatOfTheNode(t *testing.T) {
+// A vault is shown at the version in force for a member, joined or not, at
+// the last version that seats a node the vault replaced, and with the seat
+// the node holds there; a version that seats the node nowhere shows nothing.
+func TestTheShownVersionSeatsTheNode(t *testing.T) {
 	t.Parallel()
 
 	cast := newShownCast(t)
 
-	first := chainMemory(cast.first)
-	seat, ok := first.OwnSeat(ids.SignerID(signer(holderA)))
+	shown, seat, ok := chainMemory(cast.first).ShownVersion(ids.SignerID(signer(holderA)))
 	require.True(t, ok)
+	require.Equal(t, cast.first.Hash(), shown.VaultHash)
 	require.Equal(t, artifacts.NewSeat(signer(holderA)), seat)
 
 	joined := joinedMemory(cast.first, cast.toD)
-	seat, ok = joined.OwnSeat(ids.SignerID(signer(newcomerD)))
+	shown, seat, ok = joined.ShownVersion(ids.SignerID(signer(newcomerD)))
 	require.True(t, ok)
+	require.Equal(t, cast.toD.Hash(), shown.VaultHash)
+	require.Equal(t, uint64(1), shown.Sequence)
 	require.Equal(t, artifacts.NewSeat(signer(holderC)), seat, "the newcomer holds the seat it took")
 
-	seat, ok = joined.OwnSeat(ids.SignerID(signer(holderC)))
+	replaced := chainMemory(cast.first, cast.toD)
+	replaced.Vault.Membership = vault.MembershipReplaced
+	shown, seat, ok = replaced.ShownVersion(ids.SignerID(signer(holderC)))
 	require.True(t, ok)
-	require.Equal(t, artifacts.NewSeat(signer(holderC)), seat, "a replaced holder keeps the seat it last held")
+	require.Equal(t, cast.first.Hash(), shown.VaultHash, "a replaced node is shown its last seated version")
+	require.Equal(t, artifacts.NewSeat(signer(holderC)), seat)
 
-	_, ok = joined.OwnSeat(ids.SignerID(signer(newcomerE)))
+	_, _, ok = joined.ShownVersion(ids.SignerID(signer(newcomerE)))
 	require.False(t, ok)
 }
 

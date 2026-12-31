@@ -161,8 +161,8 @@ const atRiskListTag = "vks-accounts-at-risk-v1"
 // brought to a version (AccountsAtRisk), ascending by account id. An account given
 // twice is listed once. The list is empty, never nil, when nothing is at
 // risk. The input is not modified.
-func AtRiskList(signing []ids.AccountID) []AtRisk {
-	sorted := slices.Clone(signing)
+func AtRiskList(atRisk []ids.AccountID) []AtRisk {
+	sorted := slices.Clone(atRisk)
 	slices.SortFunc(sorted, ids.AccountID.Compare)
 	sorted = slices.Compact(sorted)
 

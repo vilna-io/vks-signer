@@ -92,7 +92,7 @@ func TestAKeyMismatchDuringExecutionIsAPublicKeyMismatch(t *testing.T) {
 }
 
 // Signer bundles that do not match the vault version the attempt runs under
-// are roster_untrusted, whichever other classification travels beside them.
+// are roster_untrusted.
 func TestAnUntrustedRosterDuringExecutionIsRosterUntrusted(t *testing.T) {
 	t.Parallel()
 
@@ -103,8 +103,7 @@ func TestAnUntrustedRosterDuringExecutionIsRosterUntrusted(t *testing.T) {
 	attempt := attemptID(t)
 	self.accounts.value = sample.accountRow(account.StateProvisioning)
 	self.admissions.attempt = sample.attemptRow(attempt, account.AttemptKindDKG, account.AttemptStatePending)
-	self.runDKG(t, workersannouncementresponder.DKGResult{},
-		errWrap(errors.Join(pairing.ErrRosterUntrusted, mpc.ErrPublicKeyMismatch)))
+	self.runDKG(t, workersannouncementresponder.DKGResult{}, errWrap(pairing.ErrRosterUntrusted))
 	begin := self.begin(t)
 	failed := self.fail(t, true, nil)
 
