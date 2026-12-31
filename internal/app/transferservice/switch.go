@@ -23,8 +23,7 @@ import (
 
 // Switches makes a final certificate that continues an account's state the
 // account's state on the node, whether or not the node holds an account row
-// of it: the one place a complete certificate above key epoch 0 is taken,
-// for the control lane and for a backup round alike.
+// of it: the one place a complete certificate above key epoch 0 is taken.
 //
 // Kind: worker-facing surface.
 type Switches struct {

@@ -17,9 +17,9 @@ import (
 // The account row lock leaves free the key share an insert referencing the
 // account takes through its foreign key. A unit that holds the audit chain
 // and files an event under the account without holding the account row (a
-// manager's decision, an announcement store, a signing result, a backup
-// confirmation) would otherwise wait for a unit of the account service that
-// holds the row and waits for the audit chain, in a cycle.
+// manager's decision, an announcement store, a signing result) would
+// otherwise wait for a unit of the account service that holds the row and
+// waits for the audit chain, in a cycle.
 func TestAnAuditInsertUnderTheAccountDoesNotWaitOnTheAccountRowLock(t *testing.T) {
 	t.Parallel()
 

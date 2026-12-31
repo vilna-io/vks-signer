@@ -47,7 +47,7 @@ WHERE account_id = sqlc.arg('account_id');
 -- KEY SHARE that an insert referencing the account takes through its foreign
 -- key. Units that hold the audit chain file audit events under an account
 -- without holding its row (a manager's decision, an announcement store, a
--- signing result, a backup confirmation), while a unit that holds this lock
+-- signing result), while a unit that holds this lock
 -- takes the audit chain last; under FOR UPDATE the two would wait for each
 -- other in a cycle.
 -- name: AccountGetLockByAccountID :one

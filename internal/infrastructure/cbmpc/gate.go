@@ -10,8 +10,8 @@ import (
 // two library steps run at once. A backend is one process's library, so the
 // process holds one backend and through it one gate.
 //
-// It is held only while the library computes. A backup call holds it for one
-// library call at a time. A ceremony takes it at entry and gives it back on
+// It is held only while the library computes. A call outside a ceremony holds
+// it for its one library call. A ceremony takes it at entry and gives it back on
 // return, but its transport (transportShim) gives it up around every Send and
 // Receive and takes it again before handing control back to the library: a
 // ceremony waiting for a peer holds no gate, so two ceremonies started in
@@ -23,18 +23,18 @@ import (
 // custody gate.
 //
 // Every holder holds it for one computing step -- a ceremony's step between
-// two transport calls, or one backup library call -- so every wait for it is
-// bounded by such steps. Waiters are served in the order they arrived: a
-// buffered channel hands a freed slot to its longest-waiting sender. A
-// ceremony that arrives while a backup call runs therefore waits for that one
-// call, and never for the rest of the backup unit, which queues behind it for
-// each of its later calls.
+// two transport calls, or one library call outside a ceremony -- so every wait
+// for it is bounded by such steps. Waiters are served in the order they
+// arrived: a buffered channel hands a freed slot to its longest-waiting
+// sender. A ceremony that arrives while such a call runs therefore waits for
+// that one call, and never for the caller's later calls, which queue behind
+// it.
 type gate chan struct{}
 
 func newGate() gate { return make(gate, 1) }
 
-// observer lets this package's tests watch the gate and the private scalar.
-// Every field is nil in a production backend.
+// observer lets this package's tests watch the gate. Every field is nil in a
+// production backend.
 type observer struct {
 	// waiting runs before the gate is asked for.
 	waiting func(ctx context.Context)
@@ -42,8 +42,6 @@ type observer struct {
 	held func(ctx context.Context)
 	// released runs just before the gate is given back.
 	released func(ctx context.Context)
-	// scalar sees the private scalar EncryptShare detaches while it is live.
-	scalar func(scalar []byte)
 }
 
 // hold takes the gate, or returns ctx's error if ctx ends first. A context

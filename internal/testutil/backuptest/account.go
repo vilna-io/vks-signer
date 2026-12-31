@@ -344,9 +344,10 @@ func accountManifest(
 // of, in the form a certificate of the second layout carries: its seat in
 // version, the own public share its backend reads from share, the key
 // generation as origin, or the key of the certificate a later certificate
-// continues, carried, or restored when restored is set. It is signed with party's custodian, as the node
-// signs the attestation it reports, and returned both as the signed pair
-// and decoded as the certificate carries it.
+// continues, carried, or restored when restored is set. It is signed with
+// party's custodian, as the node signs the attestation it reports, and
+// returned both as the signed pair and decoded as the certificate carries
+// it.
 func keyAttestation(
 	t *testing.T,
 	party Party,

@@ -348,10 +348,9 @@ func TestARecordOfTheNodesSeatThatIsNotItsOwnIsNotTrusted(t *testing.T) {
 	}
 }
 
-// A base that records no own public share, as one an earlier build made:
-// the node opens its share once, reads the public part and caches it; a
-// second try of the same key epoch under a fresh attempt reads the cache
-// and opens nothing.
+// A base that records no own public share: the node opens its share once,
+// reads the public part and caches it; a second try of the same key epoch
+// under a fresh attempt reads the cache and opens nothing.
 func TestAKeptHolderWhoseBaseRecordsNoShareReadsItOnce(t *testing.T) {
 	t.Parallel()
 

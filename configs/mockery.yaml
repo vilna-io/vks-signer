@@ -11,14 +11,9 @@ template: testify
 # Generate interaction mocks for these ports. Keep stateful protocol doubles and
 # scheduling-sensitive behavior in their owning test fixtures.
 packages:
-  github.com/vilna-io/vks-signer/internal/app/backupservice:
-    config: {}
-    interfaces:
-      Switcher:
   github.com/vilna-io/vks-signer/internal/transport/announcementresponder:
     config: {}
     interfaces:
-      BackupSessions:
       MPCReactions:
       VaultSessions:
   github.com/vilna-io/vks-signer/internal/workers/announcementresponder:

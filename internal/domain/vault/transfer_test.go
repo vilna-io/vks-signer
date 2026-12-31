@@ -268,12 +268,12 @@ func TestTargetState(t *testing.T) {
 	}
 }
 
-// The holders' identity keys of a version, read as a backup round reads
-// them: from the certificate's attestations under a first version (its key
-// attestations in the second layout, its key generation attestations in the
-// first), from the verified acceptances of the stored entry under a later
-// version, and the node's own key in every case.
-func TestHolderKeysMatchesTheRoundsReading(t *testing.T) {
+// The holders' identity keys of a version, read as the proofs of a spent key
+// epoch are judged against them: from the certificate's attestations under a
+// first version (its key attestations in the second layout, its key
+// generation attestations in the first), from the verified acceptances of the
+// stored entry under a later version, and the node's own key in every case.
+func TestHolderKeysReadsEachHoldersKeyFromItsSource(t *testing.T) {
 	t.Parallel()
 
 	chain := newTransferChain(t)

@@ -23,7 +23,7 @@ import (
 )
 
 // callLabel names the caller of a library call in its context, so an
-// observer can tell a ceremony's hold of the gate from a backup call's.
+// observer can tell a ceremony's hold of the gate from a single call's.
 type callLabel struct{}
 
 func labelled(ctx context.Context, label string) context.Context {
@@ -41,7 +41,7 @@ func labelOf(ctx context.Context) string {
 
 const (
 	ceremonyCall = "ceremony"
-	backupCall   = "backup"
+	singleCall   = "single"
 )
 
 // holderCount is an observer that counts the gate's holders and remembers
@@ -65,15 +65,13 @@ func (c *holderCount) backend() *cbmpc.Backend {
 			}
 		},
 		Released: func(context.Context) { c.inside.Add(-1) },
-		Scalar:   nil,
 	})
 }
 
 func TestOnlyOneLibraryCallRunsAtATime(t *testing.T) {
 	t.Parallel()
 
-	vault := newBackupVault(t)
-	material := vault.shares[vault.roster[0]].Material
+	material := runDKG(t, demoRoster(), demoRule())[demoRoster()[owner]].Material
 
 	var count holderCount
 
@@ -93,12 +91,7 @@ func TestOnlyOneLibraryCallRunsAtATime(t *testing.T) {
 				return
 			}
 
-			_, private, err := backend.GenerateRecoveryKey(t.Context())
-			if err == nil {
-				private.Zero()
-			}
-
-			errs[i] = err
+			_, errs[i] = backend.PublicKey(t.Context(), builtSuite, material)
 		})
 	}
 
@@ -119,9 +112,8 @@ func TestOnlyOneLibraryCallRunsAtATime(t *testing.T) {
 func TestWaitingForTheGateHonoursTheContext(t *testing.T) {
 	t.Parallel()
 
-	vault := newBackupVault(t)
+	material := runDKG(t, demoRoster(), demoRule())[demoRoster()[owner]].Material
 	backend := cbmpc.New()
-	made := vault.encrypt(t, backend, vault.roster[0], vault.keySet(t, backend))
 
 	release, err := backend.HoldForTest(t.Context())
 	require.NoError(t, err)
@@ -129,21 +121,20 @@ func TestWaitingForTheGateHonoursTheContext(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
 
-	err = backend.VerifyShare(ctx, vault.verifyRequest(made))
+	_, err = backend.OwnPublicShare(ctx, material)
 	release()
 
 	require.ErrorIs(t, err, context.DeadlineExceeded)
-	require.NotErrorIs(t, err, mpc.ErrShareRefused, "the node's own wait was reported as a verdict on the copy")
 
 	// The refused wait left nothing behind.
-	require.NoError(t, backend.VerifyShare(t.Context(), vault.verifyRequest(made)))
+	_, err = backend.OwnPublicShare(t.Context(), material)
+	require.NoError(t, err)
 }
 
 func TestACeremonyWaitingForItsPeerDoesNotHoldTheGate(t *testing.T) {
 	t.Parallel()
 
-	vault := newBackupVault(t)
-	made := vault.encrypt(t, cbmpc.New(), vault.roster[0], vault.keySet(t, cbmpc.New()))
+	material := runDKG(t, demoRoster(), demoRule())[demoRoster()[owner]].Material
 	backend := cbmpc.New()
 
 	// A two-party key generation whose peer never answers.
@@ -155,12 +146,11 @@ func TestACeremonyWaitingForItsPeerDoesNotHoldTheGate(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 
-	require.NoError(t, backend.VerifyShare(ctx, vault.verifyRequest(made)),
-		"a backup call did not run while a ceremony waited for its peer")
+	_, err := backend.OwnPublicShare(ctx, material)
+	require.NoError(t, err, "a single call did not run while a ceremony waited for its peer")
 
-	_, private, err := backend.GenerateRecoveryKey(ctx)
-	require.NoError(t, err, "a recovery key was not generated while a ceremony waited for its peer")
-	private.Zero()
+	_, err = backend.PublicKey(ctx, builtSuite, material)
+	require.NoError(t, err, "a public key was not read while a ceremony waited for its peer")
 
 	stalled.endLease()
 
@@ -199,7 +189,6 @@ func TestOverlappingCeremoniesStartedInOppositeOrdersBothComplete(t *testing.T) 
 				label := labelOf(ctx)
 				once[label].Do(func() { close(entered[label]) })
 			},
-			Scalar: nil,
 		})}
 	}
 
@@ -277,14 +266,13 @@ func TestPartiesSharingOneBackendCompleteACeremony(t *testing.T) {
 	require.Equal(t, int64(1), count.most.Load(), "two library steps ran at once")
 }
 
-func TestAWaitingBackupCallHoldsNoCustodyGate(t *testing.T) {
+func TestAWaitingLibraryCallHoldsNoCustodyGate(t *testing.T) {
 	t.Parallel()
 
-	vault := newBackupVault(t)
-	made := vault.encrypt(t, cbmpc.New(), vault.roster[0], vault.keySet(t, cbmpc.New()))
+	material := runDKG(t, demoRoster(), demoRule())[demoRoster()[owner]].Material
 	custody := newMaterialCustody(t)
 	binding := domainsigner.MaterialBinding{
-		AccountID:      ids.AccountID(vault.accountID),
+		AccountID:      ids.AccountID(uuid.Must(uuid.NewV7())),
 		KeyEpoch:       1,
 		Suite:          builtSuite,
 		BackendVersion: cbmpc.BackendVersion,
@@ -298,9 +286,12 @@ func TestAWaitingBackupCallHoldsNoCustodyGate(t *testing.T) {
 	release, err := backend.HoldForTest(t.Context())
 	require.NoError(t, err)
 
-	backupDone := make(chan error, 1)
+	callDone := make(chan error, 1)
 
-	go func() { backupDone <- backend.VerifyShare(t.Context(), vault.verifyRequest(made)) }()
+	go func() {
+		_, callErr := backend.OwnPublicShare(t.Context(), material)
+		callDone <- callErr
+	}()
 
 	opened := make(chan error, 1)
 
@@ -318,18 +309,18 @@ func TestAWaitingBackupCallHoldsNoCustodyGate(t *testing.T) {
 		require.NoError(t, err)
 	case <-time.After(10 * time.Second):
 		release()
-		require.FailNow(t, "custody was blocked while a backup call waited for the gate")
+		require.FailNow(t, "custody was blocked while a library call waited for the gate")
 	}
 
 	select {
-	case err := <-backupDone:
+	case err := <-callDone:
 		release()
-		require.FailNow(t, "a backup call ran while the gate was held", "it returned %v", err)
+		require.FailNow(t, "a library call ran while the gate was held", "it returned %v", err)
 	default:
 	}
 
 	release()
-	require.NoError(t, <-backupDone)
+	require.NoError(t, <-callDone)
 }
 
 func TestTheGateIsTakenAgainAfterACancelledReceive(t *testing.T) {
@@ -356,7 +347,6 @@ func TestTheGateIsTakenAgainAfterACancelledReceive(t *testing.T) {
 		Waiting:  nil,
 		Held:     func(ctx context.Context) { record(ctx, "held") },
 		Released: func(ctx context.Context) { record(ctx, "released") },
-		Scalar:   nil,
 	})
 
 	ctx, cancel := context.WithCancel(labelled(t.Context(), ceremonyCall))
@@ -369,7 +359,7 @@ func TestTheGateIsTakenAgainAfterACancelledReceive(t *testing.T) {
 
 	// The test takes the gate while the ceremony waits for its peer; then
 	// the context ends and the peer's wait returns.
-	release, err := backend.HoldForTest(labelled(t.Context(), backupCall))
+	release, err := backend.HoldForTest(labelled(t.Context(), singleCall))
 	require.NoError(t, err)
 
 	cancel()
@@ -409,7 +399,7 @@ func TestTheGateIsTakenAgainAfterACancelledReceive(t *testing.T) {
 
 	for _, seen := range events {
 		switch {
-		case seen.label == backupCall && seen.kind == "released":
+		case seen.label == singleCall && seen.kind == "released":
 			testReleased = true
 		case seen.label == ceremonyCall && seen.kind == "held":
 			require.False(t, holding, "the ceremony took the gate twice")
@@ -425,7 +415,7 @@ func TestTheGateIsTakenAgainAfterACancelledReceive(t *testing.T) {
 	require.True(t, testReleased)
 
 	last := indexOfLast(events, event{label: ceremonyCall, kind: "held"})
-	require.Greater(t, last, indexOf(events, event{label: backupCall, kind: "released"}),
+	require.Greater(t, last, indexOf(events, event{label: singleCall, kind: "released"}),
 		"the ceremony resumed before the test gave the gate up")
 }
 
@@ -546,9 +536,9 @@ func startKeygen(
 func TestACeremonyWaitsAtMostOneLibraryCall(t *testing.T) {
 	t.Parallel()
 
-	vault := newBackupVault(t)
-	holder, peer := vault.roster[0], vault.roster[1]
-	set := vault.keySet(t, cbmpc.New())
+	roster, version := demoRoster(), demoVersion()
+	shares := runDKGUnder(t, roster, version)
+	holder, peer := roster[owner], roster[limits]
 
 	type event struct {
 		label string
@@ -567,7 +557,7 @@ func TestACeremonyWaitsAtMostOneLibraryCall(t *testing.T) {
 		events = append(events, event{label: labelOf(ctx), kind: kind})
 	}
 
-	firstBackupHeld := make(chan struct{})
+	firstCallHeld := make(chan struct{})
 	resume := make(chan struct{})
 	ceremonyWaiting := make(chan struct{})
 
@@ -584,33 +574,41 @@ func TestACeremonyWaitsAtMostOneLibraryCall(t *testing.T) {
 		Held: func(ctx context.Context) {
 			record(ctx, "held")
 
-			// The first backup call stays inside the library until the
+			// The caller's first call stays inside the library until the
 			// ceremony is queued behind it.
-			if labelOf(ctx) == backupCall && paused.CompareAndSwap(false, true) {
-				close(firstBackupHeld)
+			if labelOf(ctx) == singleCall && paused.CompareAndSwap(false, true) {
+				close(firstCallHeld)
 				<-resume
 			}
 		},
 		Released: func(ctx context.Context) { record(ctx, "released") },
-		Scalar:   nil,
 	})
 
-	encryptDone := make(chan error, 1)
-	label := vault.label(t, holder, set)
+	// A caller outside the ceremony makes three library calls in a row, each
+	// taking the gate on its own.
+	callsDone := make(chan error, 1)
 
 	go func() {
-		_, err := backend.EncryptShare(labelled(t.Context(), backupCall), mpc.EncryptShareRequest{
-			Leaves: mpc.BackupLeaves{Version: vault.version, KeySet: set},
-			Label:  label,
-		}, vault.shares[holder].Material)
-		encryptDone <- err
+		ctx := labelled(t.Context(), singleCall)
+		material := shares[holder].Material
+
+		_, err := backend.OwnPublicShare(ctx, material)
+		if err == nil {
+			_, err = backend.PublicKey(ctx, builtSuite, material)
+		}
+
+		if err == nil {
+			_, err = backend.OwnPublicShare(ctx, material)
+		}
+
+		callsDone <- err
 	}()
 
-	<-firstBackupHeld
+	<-firstCallHeld
 
 	quorum := []ids.SignerID{holder, peer}
 	wire := newMesh(quorum)
-	requests := oneRequest("a ceremony behind a backup")
+	requests := oneRequest("a ceremony behind a single call")
 	signed := make([]error, len(quorum))
 
 	var signing sync.WaitGroup
@@ -627,11 +625,11 @@ func TestACeremonyWaitsAtMostOneLibraryCall(t *testing.T) {
 			_, signed[i] = party.SignDigests(ctx, cbmpc.SignDigestsRequest{
 				Self:          id,
 				Quorum:        quorum,
-				Version:       vault.version,
+				Version:       version,
 				Suite:         builtSuite,
 				MaterialSuite: builtSuite,
 				Requests:      requests,
-			}, vault.shares[id].Material, wire[id])
+			}, shares[id].Material, wire[id])
 		})
 	}
 
@@ -642,7 +640,7 @@ func TestACeremonyWaitsAtMostOneLibraryCall(t *testing.T) {
 	close(resume)
 
 	signing.Wait()
-	require.NoError(t, <-encryptDone)
+	require.NoError(t, <-callsDone)
 
 	for i, err := range signed {
 		require.NoErrorf(t, err, "SignDigests(%s)", quorum[i])
@@ -651,8 +649,9 @@ func TestACeremonyWaitsAtMostOneLibraryCall(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 
-	// From the moment the ceremony asked for the gate, exactly one backup
-	// call -- the one already running -- finished before the ceremony held it.
+	// From the moment the ceremony asked for the gate, exactly one of the
+	// caller's calls -- the one already running -- finished before the
+	// ceremony held it.
 	asked := indexOf(events, event{label: ceremonyCall, kind: "waiting"})
 	took := indexOf(events, event{label: ceremonyCall, kind: "held"})
 	require.Positive(t, took)
@@ -660,7 +659,7 @@ func TestACeremonyWaitsAtMostOneLibraryCall(t *testing.T) {
 	var finished, started int
 
 	for _, e := range events[asked:took] {
-		if e.label != backupCall {
+		if e.label != singleCall {
 			continue
 		}
 
@@ -673,8 +672,8 @@ func TestACeremonyWaitsAtMostOneLibraryCall(t *testing.T) {
 		}
 	}
 
-	require.Equal(t, 1, finished, "the ceremony waited for %d backup library calls", finished)
-	require.Zero(t, started, "a backup library call started while the ceremony waited")
+	require.Equal(t, 1, finished, "the ceremony waited for %d library calls", finished)
+	require.Zero(t, started, "a library call started while the ceremony waited")
 }
 
 func indexOf[T comparable](values []T, value T) int {

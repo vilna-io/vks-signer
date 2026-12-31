@@ -214,24 +214,15 @@ func (f *successorFixture) own() *artifacts.KeyAttestation {
 }
 
 // successorLocal is this signer's view of the try: its seat and key
-// attestation, its chain up to the target, and for every other seat the own
-// public share of a copy and of the pin it stores, the share the
-// predecessor records.
+// attestation and its chain up to the target.
 func (f *successorFixture) successorLocal() artifact.SuccessorLocal {
 	own := f.own()
-	shares := map[string][][]byte{}
-
-	for _, attestation := range f.attestations {
-		if attestation.Seat != own.Seat {
-			shares[attestation.Seat] = [][]byte{attestation.OwnPublicShare, attestation.OwnPublicShare}
-		}
-	}
 
 	return artifact.SuccessorLocal{
 		AccountID: ids.AccountID(f.next.account.AccountID), AccountManifestHash: f.next.account.Hash(),
 		KeyEpoch: f.next.account.KeyEpoch, TargetHash: f.next.vault.Hash(), Seat: own.Seat,
 		KeyAttestation: artifact.Signed{Canonical: own.Canonical(), IdentitySignature: own.IdentitySignature},
-		Chain:          f.successorChain(), Shares: shares,
+		Chain:          f.successorChain(),
 	}
 }
 
@@ -258,31 +249,14 @@ func (f *successorFixture) successorBinding() artifact.SuccessorBinding {
 	}
 }
 
-// otherSeat is a seat of the target other than this signer's.
-func (f *successorFixture) otherSeat() string {
-	own := f.own()
-
-	for _, attestation := range f.attestations {
-		if attestation.Seat != own.Seat {
-			return attestation.Seat
-		}
-	}
-
-	return ""
-}
-
-// The honest draft passes against what this signer stores, and against a
-// node that stores no copy and no pin of the account.
+// The honest draft passes against this signer's view of the try.
 func TestAnHonestDraftPasses(t *testing.T) {
 	t.Parallel()
 
 	fixture := newSuccessorFixture(t)
-	local := fixture.successorLocal()
 
-	require.NoError(t, artifact.VerifySuccessorDraft(fixture.predecessor, fixture.draft(), local, fixture.chains))
-
-	local.Shares = map[string][][]byte{}
-	require.NoError(t, artifact.VerifySuccessorDraft(fixture.predecessor, fixture.draft(), local, fixture.chains))
+	require.NoError(t, artifact.VerifySuccessorDraft(fixture.predecessor, fixture.draft(), fixture.successorLocal(),
+		fixture.chains))
 }
 
 // Every local check refuses a draft that differs from the node's own rows
@@ -357,21 +331,6 @@ func TestADraftIsRefusedForEachLocalMismatch(t *testing.T) {
 				}
 			},
 			is: artifact.ErrManifestMismatch, names: "this signer did not sign",
-		},
-		{
-			name: "another seat's share differing from one share the node stores for the seat",
-			change: func(t *testing.T, fixture *successorFixture, j *judged) {
-				t.Helper()
-
-				seat := fixture.otherSeat()
-				j.local.Shares[seat] = [][]byte{j.local.Shares[seat][0], ownPublicShare(t)}
-			},
-			is: artifact.ErrManifestMismatch, names: "differs from one this signer stores",
-		},
-		{
-			name:   "no stored shares given",
-			change: func(_ *testing.T, _ *successorFixture, j *judged) { j.local.Shares = nil },
-			is:     artifact.ErrLocalIncomplete, names: "no stored own public shares",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -631,11 +590,11 @@ func TestAFinalIsRefusedForEachBindingMismatch(t *testing.T) {
 }
 
 // A certificate that continues another is verified on its own where the
-// node holds no file it continues: the history and a round of an account the
-// node does not hold. Above key epoch 0 it must be of the second layout and
-// name the certificate it continues; at key epoch 0 it names none. A shape
-// outside that rule is refused before any core check runs.
-func TestAContinuingCertificateIsVerifiedOnItsOwnForHistoryAndRounds(t *testing.T) {
+// node holds no file it continues: the history of an account the node does
+// not hold. Above key epoch 0 it must be of the second layout and name the
+// certificate it continues; at key epoch 0 it names none. A shape outside
+// that rule is refused before any core check runs.
+func TestAContinuingCertificateIsVerifiedOnItsOwnForTheHistory(t *testing.T) {
 	t.Parallel()
 
 	fixture := newSuccessorFixture(t)

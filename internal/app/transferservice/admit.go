@@ -42,7 +42,6 @@ type Transfers struct {
 	tries        TryStore
 	shares       OwnShares
 	restores     RestoreStore
-	copies       CopyStore
 	library      Library
 	custody      Custody
 	settings     Settings
@@ -76,8 +75,6 @@ type TransfersParams struct {
 	OwnShares OwnShares
 	// Restores keeps the shares the node holds as a seat's new holder.
 	Restores RestoreStore
-	// Copies are the backup copies the node holds.
-	Copies CopyStore
 	// Library reads the node's own public share of its material, and
 	// Custody opens the material and signs the node's key attestation.
 	Library  Library
@@ -127,7 +124,6 @@ func NewTransfers(p TransfersParams) (*Transfers, error) {
 		{p.Tries == nil, needsTryStore},
 		{p.OwnShares == nil, "the own public share cache"},
 		{p.Restores == nil, needsRestoreStore},
-		{p.Copies == nil, "the copy store"},
 		{p.Library == nil, "the MPC library"},
 		{p.Custody == nil, "the transfer custodian"},
 		{p.Settings == nil, "the settings"},
@@ -155,7 +151,6 @@ func NewTransfers(p TransfersParams) (*Transfers, error) {
 		tries:        p.Tries,
 		shares:       p.OwnShares,
 		restores:     p.Restores,
-		copies:       p.Copies,
 		library:      p.Library,
 		custody:      p.Custody,
 		settings:     p.Settings,

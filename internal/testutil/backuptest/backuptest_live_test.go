@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/artifacts"
@@ -15,7 +14,6 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
-	"github.com/vilna-io/vks-signer/internal/domain/backup"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/secret"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
@@ -476,27 +474,6 @@ func TestAStoredNodeOpensItsShare(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, found)
 	require.Equal(t, live.account.Certificate.Canonical(), certificate.CertificateBytes)
-}
-
-// A minted round id is a well-formed UUIDv7 carrying the chosen time, which
-// is what the round id rules read.
-func TestARoundIDCarriesTheChosenTime(t *testing.T) {
-	t.Parallel()
-
-	instant := time.Now().Add(-time.Hour).Truncate(time.Millisecond)
-	earlier := backuptest.RoundID(t, instant)
-	later := backuptest.RoundID(t, instant.Add(time.Millisecond))
-
-	_, ok := backup.CheckRoundID(later, earlier, instant)
-	require.True(t, ok, "a later round id passes the rules against an earlier one")
-
-	_, ok = backup.CheckRoundID(earlier, later, instant)
-	require.False(t, ok)
-
-	ahead := backuptest.RoundID(t, instant.Add(backup.MaxRoundIDLead+time.Second))
-	refusal, ok := backup.CheckRoundID(ahead, ids.RoundID{}, instant)
-	require.False(t, ok)
-	require.Equal(t, backup.RefusalRoundIDAhead, refusal)
 }
 
 func addressOf(t *testing.T, publicKey []byte) string {

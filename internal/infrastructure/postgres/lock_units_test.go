@@ -14,7 +14,6 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
-	"github.com/vilna-io/vks-signer/internal/domain/backup"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
@@ -159,8 +158,7 @@ func TestRepos_UnitBoundMethodsPanicOutsideAUnit(t *testing.T) {
 			func(ctx context.Context) { _, _, _ = vaults.GetLockByVaultID(ctx, parent.VaultID) },
 		},
 		{"VaultRepo.UpdateDecision", func(ctx context.Context) { _, _ = vaults.UpdateDecision(ctx, parent) }},
-	}, versionUnitBound(vaults, versions, parent, now), backupUnitBound(handle, parent.VaultID, now),
-		transferUnitBound(handle))
+	}, versionUnitBound(vaults, versions, parent, now), transferUnitBound(handle))
 
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -260,45 +258,6 @@ func versionUnitBound(
 		}},
 		{"VaultRepo.SetMembership", func(ctx context.Context) {
 			_, _ = vaults.SetMembership(ctx, vaultID, vault.MembershipReplaced, now)
-		}},
-	}
-}
-
-// backupUnitBound lists the recovery key and backup methods that write, or
-// read across tables: each one runs inside the caller's unit.
-func backupUnitBound(handle postgres.Handle, vaultID ids.VaultID, now time.Time) []unitBound {
-	keys := postgres.NewRecoveryKeyRepo(handle)
-	backups := postgres.NewBackupRepo(handle)
-	accountID := ids.AccountID(uuid.Must(uuid.NewV7()))
-	roundID := ids.RoundID(uuid.Must(uuid.NewV7()))
-	signerID := ids.NewSignerID()
-
-	return []unitBound{
-		{"RecoveryKeyRepo.Insert", func(ctx context.Context) { _, _ = keys.Insert(ctx, backup.OwnKey{}) }},
-		{"RecoveryKeyRepo.PutSeen", func(ctx context.Context) { _ = keys.PutSeen(ctx, backup.SeenKey{}, now) }},
-		{"RecoveryKeyRepo.MarkConflict", func(ctx context.Context) {
-			_, _ = keys.MarkConflict(ctx, vaultID, signerID, now)
-		}},
-		{"RecoveryKeyRepo.HeldIssues", func(ctx context.Context) { _, _ = keys.HeldIssues(ctx, vaultID, signerID) }},
-		{"BackupRepo.PutAccount", func(ctx context.Context) {
-			_ = backups.PutAccount(ctx, backup.AccountRounds{}, now)
-		}},
-		{"BackupRepo.Round", func(ctx context.Context) { _, _, _ = backups.Round(ctx, accountID, roundID) }},
-		{"BackupRepo.InsertRound", func(ctx context.Context) { _ = backups.InsertRound(ctx, backup.Round{}) }},
-		{"BackupRepo.DeleteStarted", func(ctx context.Context) { _, _ = backups.DeleteStarted(ctx, accountID) }},
-		{"BackupRepo.RecordAttestation", func(ctx context.Context) {
-			_ = backups.RecordAttestation(ctx, accountID, roundID, backup.Signed{}, nil, now)
-		}},
-		{"BackupRepo.InsertPin", func(ctx context.Context) { _, _ = backups.InsertPin(ctx, backup.Pin{}) }},
-		{"BackupRepo.MarkPinMismatch", func(ctx context.Context) {
-			_, _ = backups.MarkPinMismatch(ctx, accountID, "seat-1", now)
-		}},
-		{"BackupRepo.Confirm", func(ctx context.Context) { _ = backups.Confirm(ctx, accountID, roundID, nil, now) }},
-		{"BackupRepo.DeleteOlderCopies", func(ctx context.Context) {
-			_, _ = backups.DeleteOlderCopies(ctx, accountID, roundID, nil)
-		}},
-		{"BackupRepo.DeleteEmptyRounds", func(ctx context.Context) {
-			_, _ = backups.DeleteEmptyRounds(ctx, accountID, roundID)
 		}},
 	}
 }

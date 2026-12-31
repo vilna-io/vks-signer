@@ -235,9 +235,7 @@ func (s *Service) answerCommitted(
 // judgeUnlocked is step 1 of decideLater: the caller is authorized in a
 // unit of its own, whose locks a read-only unit cannot take, and the facts
 // are then read in one consistent read, as a read of the invitation reads
-// them. The at-risk list joins several statements over the backup tables,
-// and a worker's confirmation may remove an older confirmed round with its
-// keys between two of them; one snapshot never sees that round half gone.
+// them.
 func (s *Service) judgeUnlocked(
 	ctx context.Context, principal auth.Principal, request laterRequest, now time.Time,
 ) (laterJudgement, error) {
@@ -364,8 +362,7 @@ func (s *Service) commitLaterIn(
 // event, last.
 //
 // None of these writes touches what accountsAtRisk reads -- the accounts,
-// the backup rounds and copies, the held recovery key issues, the vault's
-// versions, chain and removed participants -- and the answer of an
+// the vault's versions, chain and removed participants -- and the answer of an
 // acceptance relies on it: commitLaterIn answers with the list judged before
 // these writes. A write here to any of those would make that answer stale.
 func (s *Service) storeLater(

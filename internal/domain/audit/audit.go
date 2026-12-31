@@ -38,18 +38,11 @@ import (
 // it. The security findings are mismatch_detected and replay_detected,
 // startup_integrity_failure is the startup one, and
 // transaction_received records admission, with the related transaction events
-// preserving refusals, decisions and results across redelivery. The backup
-// events are recovery_key_issued (the node issued a recovery key for a vault),
-// recovery_key_conflict_recorded (a participant signed two different keys under
-// one issue), backup_share_mismatch_recorded (a verified copy of a seat carries
-// another own public share than the one pinned for it) and
-// backup_round_confirmed (the node confirmed a backup round of an account
-// under a target it had not recorded for it). No event records the start of a
-// round, a copy or an attestation. Of the transfer events,
-// transfer_key_attested records a key attestation the node signed for a
-// try, once per account, target version, seat, origin, own public share and
-// base certificate, however often the hub opens a try of the same facts, at
-// whatever key epoch.
+// preserving refusals, decisions and results across redelivery. Of the
+// transfer events, transfer_key_attested records a key attestation the node
+// signed for a try, once per account, target version, seat, origin, own
+// public share and base certificate, however often the hub opens a try of the
+// same facts, at whatever key epoch.
 // transfer_certificate_accepted records the node's acceptance of a draft of
 // a certificate that moves an account to a later key epoch, once per
 // account, key epoch and certificate, and account_switched the node's switch
@@ -79,10 +72,6 @@ import (
 // CertificateAccepted=certificate_accepted, StartupIntegrityFailure=startup_integrity_failure,
 // TransactionReceived=transaction_received, TransactionRefused=transaction_refused,
 // TransactionDecided=transaction_decided, TransactionSigned=transaction_signed,
-// RecoveryKeyIssued=recovery_key_issued,
-// RecoveryKeyConflictRecorded=recovery_key_conflict_recorded,
-// BackupShareMismatchRecorded=backup_share_mismatch_recorded,
-// BackupRoundConfirmed=backup_round_confirmed,
 // TransferKeyAttested=transfer_key_attested,
 // TransferCertificateAccepted=transfer_certificate_accepted, AccountSwitched=account_switched)
 //

@@ -50,12 +50,10 @@ type session struct {
 	vaultSessions VaultSessions
 	// backupSessions is the backup plane this session's backup strand
 	// attaches to, or nil when none is composed; backup is the session's
-	// backup lane. backupAnnounced is whether this session's hello announced
-	// share backups: until it did, no backup strand runs and every backup
-	// frame is dropped without a word, before it takes a place in the lane.
-	backupSessions  BackupSessions
-	backup          *backupQueue
-	backupAnnounced bool
+	// backup lane. Without a plane no backup strand runs and every try abort
+	// is dropped without a word, before it takes a place in the lane.
+	backupSessions BackupSessions
+	backup         *backupQueue
 
 	// generation is the durable fence this session was opened under. The Hub
 	// echoes it on every heartbeat, and a beat naming another one says this
@@ -109,16 +107,11 @@ type session struct {
 	// ignoredErrors counts the protocol errors this session does not act on,
 	// for the same throttle, on a plane of its own.
 	ignoredErrors atomic.Int64
-	// backupDrops counts the backup frames the lane dropped -- full, already
-	// handling the round, or outside the contract -- and backupRefusals the
-	// ones refused or failed at their stage, for the same throttle, each on a
-	// plane of its own: a hub flooding the lane must not silence the first
-	// refusal of a round.
-	backupDrops    atomic.Int64
-	backupRefusals atomic.Int64
-	// abortRefusals counts the try aborts refused or failed at their stage,
-	// on a plane of their own: a flood of them must not silence the first
-	// refusal of a round, nor the reverse.
+	// backupDrops counts the try aborts the lane dropped -- full, or already
+	// handling the attempt -- and abortRefusals the ones that failed at their
+	// stage, for the same throttle, each on a plane of its own: a hub flooding
+	// the lane must not silence the first failure.
+	backupDrops   atomic.Int64
 	abortRefusals atomic.Int64
 	// controlOverloads counts the controls answered with overload because
 	// the control lane was full, and relaySaturations the relay frames the
@@ -950,7 +943,6 @@ func (s *Supervisor) newSession(
 		vaultSessions:    s.deps.Vault,
 		backupSessions:   s.deps.Backup,
 		backup:           newBackupQueue(s.deps.Config.BackupQueueCapacity),
-		backupAnnounced:  s.deps.Announcement.AnnouncesShareBackups(),
 		generation:       generationOf(pinned),
 		settings:         s.deps.Settings,
 		announcedName:    announced,
@@ -961,7 +953,6 @@ func (s *Supervisor) newSession(
 		unknownFrames:    atomic.Int64{},
 		ignoredErrors:    atomic.Int64{},
 		backupDrops:      atomic.Int64{},
-		backupRefusals:   atomic.Int64{},
 		abortRefusals:    atomic.Int64{},
 		controlOverloads: atomic.Int64{},
 		relaySaturations: atomic.Int64{},

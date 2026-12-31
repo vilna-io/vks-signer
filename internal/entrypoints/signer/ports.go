@@ -14,14 +14,10 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
-	"github.com/vilna-io/vks-signer/internal/domain/secret"
-	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/cbmpc"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/hubclient"
-	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/mpcattempt"
-	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
 	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
 )
@@ -109,33 +105,6 @@ func (a nativeAttempts) Open(
 		Quiesce:   opened.Quiesce,
 		Release:   opened.Release,
 	}, err //nolint:wrapcheck // the registry's own wrapped error, passed through unchanged.
-}
-
-// backupAccounts is the node's account, share and certificate repositories
-// as the backup rounds' account reader: the account row, the sealed share of
-// one key epoch and the certificate of one key epoch.
-type backupAccounts struct {
-	accounts     *postgres.AccountRepo
-	materials    *postgres.MaterialRepo
-	certificates *postgres.CertificateRepo
-}
-
-func (a backupAccounts) GetByAccountID(ctx context.Context, accountID ids.AccountID) (*account.Account, bool, error) {
-	return a.accounts.GetByAccountID(ctx, accountID) //nolint:wrapcheck // the repository's own wrapped error.
-}
-
-func (a backupAccounts) Material(
-	ctx context.Context, accountID ids.AccountID, keyEpoch int64,
-) (*account.Material, bool, error) {
-	//nolint:wrapcheck // the repository's own wrapped error.
-	return a.materials.GetByAccountIDAndKeyEpoch(ctx, accountID, keyEpoch)
-}
-
-func (a backupAccounts) Certificate(
-	ctx context.Context, accountID ids.AccountID, keyEpoch int64,
-) (*account.Certificate, bool, error) {
-	//nolint:wrapcheck // the repository's own wrapped error.
-	return a.certificates.GetByAccountIDAndKeyEpoch(ctx, accountID, keyEpoch)
 }
 
 // transfersAdapter is the transfers as the announcement responder's ports: a
@@ -238,24 +207,4 @@ func (a adoptedAttempts) Attempt(ctx context.Context, attemptID ids.AttemptID) (
 	}
 
 	return a.selfTests.Attempt(ctx, attemptID) //nolint:wrapcheck // the repository's own wrapped error.
-}
-
-// backupCustody is the custodian's recovery and material halves as the share
-// backups' custody: it seals the node's recovery private keys and opens its
-// shares, and reaches no other key.
-type backupCustody struct {
-	recovery *keyprotector.RecoveryCustodian
-	material *keyprotector.MaterialCustodian
-}
-
-func (c backupCustody) SealRecoveryKey(
-	ctx context.Context, binding domainsigner.RecoveryKeyBinding, plaintext *secret.Buf,
-) (secret.Sealed, error) {
-	return c.recovery.Seal(ctx, binding, plaintext) //nolint:wrapcheck // the custodian's own wrapped error.
-}
-
-func (c backupCustody) OpenMaterial(
-	ctx context.Context, binding domainsigner.MaterialBinding, sealed secret.Sealed,
-) (*secret.Buf, error) {
-	return c.material.Open(ctx, binding, sealed) //nolint:wrapcheck // the custodian's own wrapped error.
 }

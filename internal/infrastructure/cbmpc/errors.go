@@ -190,18 +190,10 @@ var (
 type mpcOperation string
 
 const (
-	opKeygen    mpcOperation = "keygen"
-	opSign      mpcOperation = "sign"
-	opPublicKey mpcOperation = "public key"
-
-	// The share backup calls. Their refusals are verdicts about a copy's
-	// values (mpc.ErrShareRefused), not about a signing quorum.
-	opBackupRecoveryKey mpcOperation = "backup recovery key"
-	opBackupPublicShare mpcOperation = "backup public share"
-	opBackupPublicKey   mpcOperation = "backup public key"
-	opBackupDetach      mpcOperation = "backup detach scalar"
-	opBackupEncrypt     mpcOperation = "backup encrypt"
-	opBackupVerify      mpcOperation = "backup verify"
+	opKeygen         mpcOperation = "keygen"
+	opSign           mpcOperation = "sign"
+	opPublicKey      mpcOperation = "public key"
+	opOwnPublicShare mpcOperation = "own public share"
 )
 
 // passesKeyMaterial reports whether this call hands cb-mpc a key blob, which is
@@ -216,8 +208,9 @@ func (o mpcOperation) passesKeyMaterial() bool {
 }
 
 // runsUnderARule reports whether a protocol failure of this call may be the
-// access structure refusing a quorum (mpc.ErrForbiddenQuorum). The share backup
-// calls run no quorum, so their protocol failures carry no such tag.
+// access structure refusing a quorum (mpc.ErrForbiddenQuorum). The read of a
+// share's own public part runs no quorum, so its protocol failure carries no
+// such tag.
 func (o mpcOperation) runsUnderARule() bool {
 	return o == opKeygen || o == opSign || o == opPublicKey
 }

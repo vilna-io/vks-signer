@@ -265,14 +265,6 @@ type OwnShares interface {
 	Put(ctx context.Context, accountID ids.AccountID, keyEpoch int64, share []byte, at time.Time) error
 }
 
-// CopyStore reads every own public share the node stores for a seat of an
-// account, in its backup copies and its pins, once each, by seat.
-//
-// Implemented by internal/infrastructure/postgres.BackupRepo.
-type CopyStore interface {
-	SeatShares(ctx context.Context, accountID ids.AccountID) (map[string][][]byte, error)
-}
-
 // Library is the MPC library's call for the public part of a share the node
 // holds. The material it is given is borrowed and stays the caller's to
 // zero; the share it returns belongs to the caller.

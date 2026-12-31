@@ -66,12 +66,3 @@ type MaterialBinding struct {
 	Suite          protocol.Suite
 	BackendVersion string
 }
-
-// RecoveryKeyBinding is every persisted axis authenticated with a sealed
-// recovery private key besides the signer itself: the vault the key was
-// issued for and its issue number there. A caller cannot ask the recovery
-// custodian to open under any other binding.
-type RecoveryKeyBinding struct {
-	VaultID ids.VaultID
-	Issue   uint64
-}

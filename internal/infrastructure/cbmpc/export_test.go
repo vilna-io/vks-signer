@@ -8,21 +8,17 @@ import (
 
 // Observer watches a backend from this package's tests: Waiting runs before a
 // call asks for the library gate, Held and Released as it is taken and given
-// back, each with the context of the call, and Scalar sees the private scalar
-// EncryptShare detaches while it is live. A nil field is not called.
+// back, each with the context of the call. A nil field is not called.
 type Observer struct {
 	Waiting  func(ctx context.Context)
 	Held     func(ctx context.Context)
 	Released func(ctx context.Context)
-	Scalar   func(scalar []byte)
 }
 
 // NewObserved returns a backend with its own gate, watched by o.
 func NewObserved(o Observer) *Backend {
 	backend := New()
-	backend.observe = observer{
-		waiting: o.Waiting, held: o.Held, released: o.Released, scalar: o.Scalar,
-	}
+	backend.observe = observer{waiting: o.Waiting, held: o.Held, released: o.Released}
 
 	return backend
 }

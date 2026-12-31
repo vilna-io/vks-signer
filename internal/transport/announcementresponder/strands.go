@@ -3,8 +3,6 @@ package announcementresponder
 import (
 	"context"
 	"errors"
-	"sync/atomic"
-	"time"
 
 	"github.com/gokern/panics"
 	"github.com/gokern/werr/v2"
@@ -281,22 +279,19 @@ func (s *session) offerPaced(ctx, waitCtx context.Context, frame pairing.SignerF
 
 // errBackupStrandPanicked ends a session whose backup strand panicked. It
 // carries the panic's description, not the panic: everything that reaches
-// the backup strand is a hub's frame or the node's own key pass, and a
-// defect there must cost the session, never the process and the ceremonies
-// running in it.
+// the backup strand is a hub's frame, and a defect there must cost the
+// session, never the process and the ceremonies running in it.
 var errBackupStrandPanicked = errors.New("the backup strand panicked")
 
 // backupStrand is the session's one backup strand. It attaches the session
-// to the backup plane, runs a recovery key pass at once and then every
-// BackupKeyPassInterval, and between passes hands the backup frames of the
-// lane to the plane one at a time: the next frame is taken only once the
-// last one is handled, and its place in the lane is given back then.
+// to the backup plane and hands the try aborts of the lane to the plane one
+// at a time: the next abort is taken only once the last one is handled, and
+// its place in the lane is given back then.
 //
-// Nothing a frame does ends the session but a panic: a refusal is a verdict
-// on that frame and a failure is the node's own, and both are logged within
-// the session's budget while the strand goes on. A panic, in a frame's
-// handling or in a key pass, is contained and ends the session alone; the
-// supervisor connects again.
+// Nothing an abort does ends the session but a panic: a failure is the
+// node's own, and it is logged within the session's budget while the strand
+// goes on. A panic in an abort's handling is contained and ends the session
+// alone; the supervisor connects again.
 func (s *session) backupStrand(ctx context.Context) error {
 	caught := panics.CatchError(func() error {
 		s.runBackups(ctx)
@@ -320,25 +315,12 @@ func (s *session) backupStrand(ctx context.Context) error {
 
 // runBackups is the strand's loop, until the session ends.
 func (s *session) runBackups(ctx context.Context) {
-	backups := s.backupSessions.Attach(workersannouncementresponder.Link{
-		Send: func(frame pairing.SignerFrame) bool { return s.offerAtOnce(ctx, frame) },
-		Await: func(waitCtx context.Context, frame pairing.SignerFrame) bool {
-			return s.offerPaced(ctx, waitCtx, frame)
-		},
-		Directory: s.stream,
-	})
-
-	s.keyPass(ctx, backups)
-
-	passes := time.NewTicker(s.config.BackupKeyPassInterval)
-	defer passes.Stop()
+	backups := s.backupSessions.Attach()
 
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-passes.C:
-			s.keyPass(ctx, backups)
 		case <-s.backup.ready:
 			frame, ok := s.backup.pop()
 			if ok {
@@ -348,90 +330,34 @@ func (s *session) runBackups(ctx context.Context) {
 	}
 }
 
-// keyPass runs one recovery key pass. Its failure is the node's own and
-// names no byte a hub sent; the next pass tries again.
-func (*session) keyPass(ctx context.Context, backups workersannouncementresponder.BackupSession) {
-	err := backups.KeyPass(ctx)
-	if err != nil && ctx.Err() == nil {
-		log.Warn().Ctx(ctx).Err(err).Msg("a recovery key pass failed, trying again at the next one")
-	}
-}
-
-// handleBackup hands one frame to the plane and sends its answer, if any,
-// through the paced hand-over: every answer the plane gives is sent, a
-// refused frame's error frame and an answer beside the node's own failure
-// included, and a refusal or a failure is logged within the budget. The
-// frame's place in the lane is given back when it returns, panic or not,
-// and nothing of the frame is kept.
+// handleBackup hands one frame to the plane and logs its failure within the
+// budget. The frame's place in the lane is given back when it returns, panic
+// or not, and nothing of the frame is kept.
 func (s *session) handleBackup(
 	ctx context.Context, backups workersannouncementresponder.BackupSession, frame pairing.BackupFrame,
 ) {
 	defer s.backup.done(frame.Key())
 
-	answer, verdict, err := backups.Handle(ctx, frame)
-
+	err := backups.Handle(ctx, frame)
 	if err != nil && ctx.Err() == nil {
 		s.logBackupFailure(frame, err)
 	}
-
-	if verdict.Refused {
-		s.logBackupRefusal(frame, verdict.Reason)
-	}
-
-	if answer != nil {
-		s.offerPaced(ctx, ctx, *answer)
-	}
 }
 
-// logBackupRefusal and logBackupFailure log a backup frame that came to
-// nothing at its stage, apart from the lane's drops, within the stage's own
-// budget: backupRefusals for a round frame, abortRefusals for a try abort
-// (refusalCounter). They name the class, the round of a round frame and the
-// refusal's reason -- the node's own closed set of words for a round's or a
-// transfer's refusal -- or the class of the node's own failure, and no byte
-// the hub sent. A try abort names no round. Nothing is owed for a try abort:
-// no hub repeats it, and the try still ends when it is replaced or its
-// window ends.
-func (s *session) logBackupRefusal(frame pairing.BackupFrame, reason string) {
-	s.budgeted(s.refusalCounter(frame.Class), func() {
-		if frame.Class.Group() != pairing.BackupGroupRound {
-			log.Warn().Str("class", frame.Class.String()).Str("reason", reason).
-				Msg("refusing a backup frame")
-
-			return
-		}
-
-		log.Warn().Str("class", frame.Class.String()).Str("round_id", frame.RoundID.String()).
-			Str("reason", reason).Msg("refusing a backup frame")
-	})
-}
-
-// refusalCounter is the budget the refusals and failures of class are
-// logged within, by the class's group. A class this build does not declare
-// has no group and is counted with the try aborts.
-func (s *session) refusalCounter(class pairing.BackupClass) *atomic.Int64 {
-	switch class.Group() {
-	case pairing.BackupGroupRound:
-		return &s.backupRefusals
-	case pairing.BackupGroupTryAbort:
-		return &s.abortRefusals
-	}
-
-	return &s.abortRefusals
-}
-
+// logBackupFailure logs a frame that failed at its stage, apart from the
+// lane's drops, within the try aborts' own budget (abortRefusals). It names
+// the class and the class of the node's own failure, and no byte the hub
+// sent. Nothing is owed for a try abort: no hub repeats it, and the try still
+// ends when it is replaced or its window ends.
 func (s *session) logBackupFailure(frame pairing.BackupFrame, err error) {
 	failure := "backend.failure"
 	if resolved := errorz.Resolve(err); resolved != nil {
 		failure = resolved.Code
 	}
 
-	s.budgeted(s.refusalCounter(frame.Class), func() {
-		switch frame.Class.Group() {
-		case pairing.BackupGroupRound:
-			log.Warn().Str("class", frame.Class.String()).Str("round_id", frame.RoundID.String()).
-				Str("failure", failure).Msg("handling a backup frame failed, the frame stays due")
-		case pairing.BackupGroupTryAbort:
+	s.budgeted(&s.abortRefusals, func() {
+		switch frame.Class {
+		case pairing.BackupClassTryAbort:
 			log.Warn().Str("class", frame.Class.String()).Str("failure", failure).
 				Msg("handling a try abort failed, the try ends when it is replaced or its window ends")
 		default:

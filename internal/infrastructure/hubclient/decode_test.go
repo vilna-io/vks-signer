@@ -202,6 +202,9 @@ func largestActivationChallenge(t *testing.T) *artifacts.ActivationChallenge {
 	return challenge
 }
 
+// signature is a 64-byte identity signature made of tag.
+func signature(tag byte) []byte { return bytes.Repeat([]byte{tag}, 64) }
+
 // wireProof is a proof of a spent key epoch as the hub lists one: a signed
 // certificate acceptance whose canonical bytes are canonical.
 func wireProof(canonical []byte, tag byte) *relayv1.CertificateAcceptance {

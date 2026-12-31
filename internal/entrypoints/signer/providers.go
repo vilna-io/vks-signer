@@ -15,13 +15,11 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
 	"github.com/vilna-io/vks-signer/internal/app/auditservice"
-	"github.com/vilna-io/vks-signer/internal/app/backupservice"
 	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
 	"github.com/vilna-io/vks-signer/internal/app/transferservice"
 	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
 	"github.com/vilna-io/vks-signer/internal/bootstrap"
 	"github.com/vilna-io/vks-signer/internal/config"
-	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/cbmpc"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/hubclient"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/hubsupport"
@@ -129,7 +127,6 @@ func ProvideSupervisorConfig(cfg config.HubSessionConfig) announcementresponder.
 	runtime.HubPolicyMinInterval = cfg.PolicyMinInterval
 	runtime.MPCQueueCapacity = cfg.MPCQueueCapacity
 	runtime.BackupQueueCapacity = cfg.BackupQueueCapacity
-	runtime.BackupKeyPassInterval = cfg.BackupKeyPassInterval
 	runtime.DrainTimeout = cfg.DrainTimeout
 
 	return runtime
@@ -276,90 +273,12 @@ func ProvideExpirySweepLoop(
 	return transportexpirysweep.NewLoop(sweeper, cfg.Interval)
 }
 
-// The share backups. Everything that touches a share or a recovery private
-// key runs in this process, on the graph's one backend: the recovery keys
-// and the backup rounds reach the library through ProvideBackupLibrary
-// alone, so their calls take the same process-wide gate as the ceremonies'.
-
-// ProvideBackupLibrary hands the share backups the graph's one cb-mpc
-// backend.
-func ProvideBackupLibrary(backend *cbmpc.Backend) backupservice.Library { return backend }
-
-// ProvideBackupCustody splits the signer custodian into the two capabilities
-// share backups need: sealing recovery private keys and opening shares.
-func ProvideBackupCustody(custodian *keyprotector.SignerCustodian) backupservice.Custody {
-	return backupCustody{recovery: custodian.Recovery(), material: custodian.Material()}
-}
-
-// ProvideBackupAccounts presents the account, share and certificate
-// repositories as the backup rounds' account reader.
-func ProvideBackupAccounts(
-	accounts *postgres.AccountRepo, materials *postgres.MaterialRepo, certificates *postgres.CertificateRepo,
-) backupservice.AccountReader {
-	return backupAccounts{accounts: accounts, materials: materials, certificates: certificates}
-}
-
-// ProvideKeysParams composes the recovery keys' dependencies.
-func ProvideKeysParams(
-	manager *postgres.Manager,
-	vaults *postgres.VaultRepo,
-	versions *postgres.VaultVersionRepo,
-	keys *postgres.RecoveryKeyRepo,
-	library backupservice.Library,
-	custody backupservice.Custody,
-	custodian *keyprotector.SignerCustodian,
-	auditChain *auditservice.Chain,
-	now func() time.Time,
-) backupservice.KeysParams {
-	return backupservice.KeysParams{
-		Manager: manager, Vaults: vaults, Versions: versions, Keys: keys, Library: library,
-		Custody: custody, Signer: custodian, Auditor: auditChain, Now: now,
-	}
-}
-
-// ProvideRoundsParams composes the backup rounds' dependencies: the backup
-// repository in its four roles, the switch of an account to a final
-// certificate, which a round start's later certificate is taken through,
-// and the chain set this process serves, which a holder without the account
-// verifies the frame's certificate under.
-func ProvideRoundsParams(
-	manager *postgres.Manager,
-	vaults *postgres.VaultRepo,
-	versions *postgres.VaultVersionRepo,
-	keys *postgres.RecoveryKeyRepo,
-	backups *postgres.BackupRepo,
-	accounts backupservice.AccountReader,
-	library backupservice.Library,
-	custody backupservice.Custody,
-	custodian *keyprotector.SignerCustodian,
-	auditChain *auditservice.Chain,
-	switches *transferservice.Switches,
-	chains chain.Set,
-	now func() time.Time,
-) backupservice.RoundsParams {
-	return backupservice.RoundsParams{
-		Manager: manager, Vaults: vaults, Versions: versions, Keys: keys,
-		Backups: backups, Copies: backups, Results: backups, Accounts: accounts,
-		Library: library, Custody: custody, Signer: custodian, Auditor: auditChain, Switches: switches,
-		Chains: chains, Now: now,
-	}
-}
-
-// ProvideBackupPlaneParams composes the backup plane over the recovery keys,
-// the backup rounds and the transfers the hub's aborts of tries reach. The
-// plane takes part in share backups because the hello announces them
-// (announcedCapabilities); an announcement without the capability leaves it
-// silent. The switch is read from the announcement itself, the one source
-// the hello is signed from.
+// ProvideBackupPlaneParams composes the backup plane over the transfers the
+// hub's aborts of tries reach.
 func ProvideBackupPlaneParams(
-	rounds *backupservice.Rounds,
-	keys *backupservice.Keys,
 	transfers workersannouncementresponder.Transfers,
-	announcement pairing.Announcement,
 ) workersannouncementresponder.BackupPlaneParams {
-	return workersannouncementresponder.BackupPlaneParams{
-		Announced: announcement.AnnouncesShareBackups(), Rounds: rounds, Keys: keys, Transfers: transfers,
-	}
+	return workersannouncementresponder.BackupPlaneParams{Transfers: transfers}
 }
 
 // Transfers of accounts to this node. The history of an account the node
@@ -402,11 +321,10 @@ func ProvideTransferCustody(custodian *keyprotector.SignerCustodian) transferser
 // history it starts a transfer of an account without state from, the
 // acceptances it reads each account's mark from, the tries it stores, the
 // shares a kept holder reads its own public share from and the cache it
-// keeps it in, the backup copies whose seat shares a draft is compared with,
-// the library and the custodian a key attestation is read and signed with,
-// the settings it counts accounts against, the audit chain a try refused at
-// the account limit is recorded on, and the identity and chain families a
-// successor's draft is accepted with.
+// keeps it in, the library and the custodian a key attestation is read and
+// signed with, the settings it counts accounts against, the audit chain a try
+// refused at the account limit is recorded on, and the identity and chain
+// families a successor's draft is accepted with.
 func ProvideTransfersParams(
 	manager *postgres.Manager,
 	vaults *postgres.VaultRepo,
@@ -419,7 +337,6 @@ func ProvideTransfersParams(
 	recorder *transferservice.Histories,
 	tries *postgres.TransferRepo,
 	shares *postgres.OwnShareRepo,
-	backups *postgres.BackupRepo,
 	library transferservice.Library,
 	custody transferservice.Custody,
 	settings *postgres.SettingsRepo,
@@ -432,8 +349,7 @@ func ProvideTransfersParams(
 	return transferservice.TransfersParams{
 		Manager: manager, Vaults: vaults, Versions: versions, Accounts: accounts, Materials: materials,
 		Certificates: certificates, Acceptances: acceptances, Histories: histories, Recorder: recorder,
-		Tries: tries, OwnShares: shares,
-		Restores: tries, Copies: backups,
+		Tries: tries, OwnShares: shares, Restores: tries,
 		Library: library, Custody: custody, Settings: settings, Auditor: auditChain, Audits: audits,
 		Signer: custodian, Chains: chains, Now: now,
 	}

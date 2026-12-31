@@ -159,7 +159,7 @@ func (t *Transfers) lookDraft(
 			return err
 		}
 
-		judged, err = t.verifyDraft(ctx, draft, judged)
+		judged, err = t.verifyDraft(draft, judged)
 		if err != nil || judged.decided != nil {
 			return err
 		}
@@ -345,29 +345,21 @@ func continuesTry(draft *artifacts.AccountCertificate, try transfer.Try) bool {
 }
 
 // verifyDraft runs the steps the first look alone runs, after every other
-// passed: the try's key attestation, the node's own public shares of the
-// other seats, and the draft's verification against them, the predecessor
-// and the node's chain of the try's vault.
-func (t *Transfers) verifyDraft(
-	ctx context.Context, draft *artifacts.AccountCertificate, judged draftJudged,
-) (draftJudged, error) {
+// passed: the try's key attestation, and the draft's verification against
+// it, the predecessor and the node's chain of the try's vault.
+func (t *Transfers) verifyDraft(draft *artifacts.AccountCertificate, judged draftJudged) (draftJudged, error) {
 	try := judged.try
 	if try.KeyAttestation == nil {
 		return decidedDraft(refusedWith(transfer.ReasonNoKeyAttestation)), nil
 	}
 
-	shares, err := t.copies.SeatShares(ctx, try.AccountID)
-	if err != nil {
-		return draftJudged{}, werr.Wrapf(err, "reading the own public shares of the other seats")
-	}
-
-	err = artifact.VerifySuccessorDraft(judged.predecessor, draft, artifact.SuccessorLocal{
+	err := artifact.VerifySuccessorDraft(judged.predecessor, draft, artifact.SuccessorLocal{
 		AccountID: try.AccountID, AccountManifestHash: try.ManifestHash, KeyEpoch: try.KeyEpoch,
 		TargetHash: try.TargetHash, Seat: try.OwnSeat,
 		KeyAttestation: artifact.Signed{
 			Canonical: try.KeyAttestation.Canonical, IdentitySignature: try.KeyAttestation.IdentitySignature,
 		},
-		Chain: chainHashes(judged.memory), Shares: shares,
+		Chain: chainHashes(judged.memory),
 	}, t.chains)
 
 	switch {

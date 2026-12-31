@@ -183,13 +183,12 @@ type VaultSessions interface {
 
 // BackupSessions is the backup plane's seam. Attach starts the backup
 // session of one Hub session: what the session's backup strand hands each
-// backup frame to, and the key passes it runs. The backup session belongs to
-// that strand alone and is called one call at a time; it is dropped when the
-// session ends.
+// try abort to. The backup session belongs to that strand alone and is
+// called one call at a time; it is dropped when the session ends.
 //
 // Implemented in internal/workers/announcementresponder.
 type BackupSessions interface {
-	Attach(link workersannouncementresponder.Link) workersannouncementresponder.BackupSession
+	Attach() workersannouncementresponder.BackupSession
 }
 
 // SessionDrain is the bounded shutdown work that belongs to the worker layer:

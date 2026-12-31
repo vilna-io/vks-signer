@@ -25,8 +25,8 @@ import (
 )
 
 // unsupportedPayloads are the payloads the contract declares and this build
-// does not handle: none, since the backup inventory request has its handler.
-// A payload placed here is answered as unsupported by the tests below.
+// does not handle: none, since every payload has its handler. A payload
+// placed here is answered as unsupported by the tests below.
 func unsupportedPayloads() []protoreflect.Name {
 	return nil
 }
@@ -94,7 +94,6 @@ func TestAFloodOfRefusedFramesStaysInsideTheLogBudget(t *testing.T) {
 		relaytest.RuleBreakingPayload(t, relaytest.HubFramePayload(t, "relay_stored")),
 		relaytest.RuleBreakingPayload(t, relaytest.HubFramePayload(t, "ceremony_abort")),
 		unmatchedDirectoryAnswer(),
-		relaytest.EmptyPayload(t, relaytest.HubFramePayload(t, "backup_round_start")),
 		laterContractFrame(t),
 	}
 
@@ -140,6 +139,11 @@ func connectedOverTheWire(t *testing.T) (*relaytest.Relay, *harness) {
 
 	return relay, self
 }
+
+// wireWait bounds a wait for a frame on the real wire as a whole: heartbeats
+// keep every single read inside its patience, so a frame that never comes
+// would otherwise be waited for until the test binary's own timeout.
+const wireWait = 4 * patience
 
 // awaitUnsupportedOnTheWire reads what the signer sent until want
 // UNSUPPORTED_MESSAGE answers have arrived, within wireWait: heartbeats keep

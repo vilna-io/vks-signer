@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"slices"
 	"sync"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"github.com/gokern/null"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/accessrule"
 	"github.com/vilna-io/vks-core/artifacts"
@@ -178,6 +180,14 @@ func hashOf(label string) string {
 	digest := sha256.Sum256([]byte(label))
 
 	return "sha256:" + hex.EncodeToString(digest[:])
+}
+
+func fixedBytes(value byte, n int) []byte {
+	return bytes.Repeat([]byte{value}, n)
+}
+
+func errorsAsPg(err error) (*pgconn.PgError, bool) {
+	return errors.AsType[*pgconn.PgError](err)
 }
 
 // laterManifest is a layout-2 version of the vault. Its single participant is

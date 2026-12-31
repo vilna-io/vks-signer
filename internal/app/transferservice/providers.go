@@ -22,7 +22,6 @@ var (
 	_ SelfTestStore     = (*postgres.SelfTestRepo)(nil)
 	_ SelfTestLifecycle = (*postgres.SelfTestRepo)(nil)
 	_ CeremonyLookup    = (*postgres.CeremonyAttemptRepo)(nil)
-	_ CopyStore         = (*postgres.BackupRepo)(nil)
 	_ Auditor           = (*auditservice.Chain)(nil)
 	_ AuditLookup       = (*postgres.AuditEventRepo)(nil)
 	_ Signer            = (*keyprotector.SignerCustodian)(nil)

@@ -27,7 +27,6 @@ func TestIdentifierTypesAreDistinct(t *testing.T) {
 		reflect.TypeFor[ids.SessionID](),
 		reflect.TypeFor[ids.GenerationID](),
 		reflect.TypeFor[ids.InvitationID](),
-		reflect.TypeFor[ids.RoundID](),
 	}
 
 	for left := range types {
@@ -53,7 +52,6 @@ func TestIdentifiersRoundTripAtUUIDBoundaries(t *testing.T) {
 	require.Equal(t, raw, ids.SessionID(raw).UUID())
 	require.Equal(t, raw, ids.GenerationID(raw).UUID())
 	require.Equal(t, raw, ids.InvitationID(raw).UUID())
-	require.Equal(t, raw, ids.RoundID(raw).UUID())
 }
 
 func TestSignerIDOwnsTextSerialization(t *testing.T) {

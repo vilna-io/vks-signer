@@ -19,14 +19,7 @@ import (
 // account to. Seat is this node's seat in that version and KeyAttestation
 // the key attestation it signed for the try, its canonical bytes and its
 // signature, byte for byte. Chain is this node's chain of final versions of
-// the vault by hash, its first version at index 0. Shares holds, for every
-// other seat, each own public share this node stores for it: the one of
-// every backup copy of the seat it keeps and the one it pinned for the
-// seat. A seat with no entry has nothing stored to compare with, and an
-// empty map says the node stores no copy and no pin of the account. A nil
-// map is the caller's defect, not a statement about storage: it would turn
-// off the one comparison of the other seats' shares, so the check refuses
-// it (ErrLocalIncomplete).
+// the vault by hash, its first version at index 0.
 type SuccessorLocal struct {
 	AccountID           ids.AccountID
 	AccountManifestHash string
@@ -35,7 +28,6 @@ type SuccessorLocal struct {
 	Seat                string
 	KeyAttestation      Signed
 	Chain               []string
-	Shares              map[string][][]byte
 }
 
 // VerifySuccessorDraft checks a draft of a certificate that continues
@@ -51,18 +43,13 @@ type SuccessorLocal struct {
 // The core cannot say whether the draft is about this node's try. The local
 // checks then follow, in order: the draft certifies local's account, under
 // the try's manifest, at the try's key epoch and on the try's target
-// version; its lineage is this node's chain or a start of it (onChain); it
-// carries, for this node's seat, exactly the key attestation this node
-// signed; and for every other seat, the own public share its key
-// attestation names is every one this node stores for that seat. Only this
-// node knows which share it attested and which copies it verified: vks-core
-// proves each attestation is signed by its seat's holder, not that the
-// share it names is the one the copies hold.
+// version; its lineage is this node's chain or a start of it (onChain); and
+// it carries, for this node's seat, exactly the key attestation this node
+// signed. Only this node knows which key attestation it signed for the try.
 //
 // chains is the set of chain families this process serves, as for
-// VerifyCertificate. A local half without Shares is refused before any
-// check (ErrLocalIncomplete). A failed core check wraps
-// ErrCertificateInvalid, a failed local one ErrManifestMismatch. Every refusal names the check that
+// VerifyCertificate. A failed core check wraps ErrCertificateInvalid, a
+// failed local one ErrManifestMismatch. Every refusal names the check that
 // failed and quotes no byte of either certificate: an error is a channel out
 // of this process, and the certificates come from an untrusted hub.
 func VerifySuccessorDraft(
@@ -70,10 +57,6 @@ func VerifySuccessorDraft(
 ) error {
 	if predecessor == nil || draft == nil {
 		return werr.Wrapf(ErrCertificateInvalid, "no predecessor or no draft was given")
-	}
-
-	if local.Shares == nil {
-		return werr.Wrapf(ErrLocalIncomplete, "no stored own public shares of the other seats were given")
 	}
 
 	err := coreVerified(artifacts.VerifySuccessorDraft(predecessor, draft, chains))
@@ -97,7 +80,7 @@ func VerifySuccessorDraft(
 			local.AccountID)
 	}
 
-	return sharesAsStored(draft, local)
+	return nil
 }
 
 // successorOfTry refuses a draft that is not about local's try: another
@@ -120,44 +103,6 @@ func successorOfTry(draft *artifacts.AccountCertificate, local SuccessorLocal) e
 	default:
 		return nil
 	}
-}
-
-// sharesAsStored refuses a draft in which another seat's key attestation
-// names an own public share other than one this node stores for the seat.
-// vks-core's checks passed, so every seat of the draft's vault version has
-// its key attestation.
-func sharesAsStored(draft *artifacts.AccountCertificate, local SuccessorLocal) error {
-	for _, holder := range draft.VaultManifest.Participants {
-		seat, seated := draft.VaultManifest.SeatOf(holder.SignerID)
-		if !seated || seat == local.Seat {
-			continue
-		}
-
-		attestation := attestationOfSeat(draft, seat)
-		if attestation == nil {
-			return werr.Wrapf(ErrManifestMismatch, "account %s is drafted without a seat's key attestation",
-				local.AccountID)
-		}
-
-		if !everyStored(attestation.OwnPublicShare, local.Shares[seat]) {
-			return werr.Wrapf(ErrManifestMismatch,
-				"account %s is drafted under an own public share of another seat that differs from one "+
-					"this signer stores for the seat", local.AccountID)
-		}
-	}
-
-	return nil
-}
-
-// everyStored reports whether share is each of stored.
-func everyStored(share []byte, stored [][]byte) bool {
-	for _, held := range stored {
-		if !bytes.Equal(share, held) {
-			return false
-		}
-	}
-
-	return true
 }
 
 // attestationOfSeat is the first key attestation of certificate that names

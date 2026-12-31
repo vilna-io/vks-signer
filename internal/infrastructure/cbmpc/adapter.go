@@ -24,7 +24,8 @@ import (
 const signatureReceiver = 0
 
 // Backend runs this signer's ceremonies on cb-mpc's multi-party protocols in
-// their access-structure variants, and the share backup calls beside them.
+// their access-structure variants, and the read of a share's own public part
+// beside them.
 //
 // Its one piece of state is the library gate (gate.go): every call into cb-mpc
 // takes it, so no two library calls run at once. A backend is therefore one
@@ -42,7 +43,7 @@ type Backend struct {
 func New() *Backend {
 	return &Backend{
 		gate:    newGate(),
-		observe: observer{waiting: nil, held: nil, released: nil, scalar: nil},
+		observe: observer{waiting: nil, held: nil, released: nil},
 	}
 }
 
@@ -427,6 +428,38 @@ func (b *Backend) PublicKey(ctx context.Context, suite protocol.Suite, material 
 	return publicKeyOfSuite(suite, keyBlob)
 }
 
+// ownPublicShareLen is the length of a share's own public part: a SEC1
+// compressed secp256k1 point.
+const ownPublicShareLen = 33
+
+// OwnPublicShare returns the public part of this signer's own share: a
+// 33-byte compressed point. The material is borrowed, never zeroed.
+func (b *Backend) OwnPublicShare(ctx context.Context, material Material) ([]byte, error) {
+	_, keyBlob, err := decodeBlob(material.Bytes())
+	if err != nil {
+		return nil, werr.Wrapf(err, "own public share")
+	}
+
+	share, err := heldCall(ctx, b, func() ([]byte, error) {
+		share, callErr := cbmpc.ECDSAMPGetPublicShareCompressed(keyBlob)
+		if callErr != nil {
+			return nil, backendError(opOwnPublicShare, callErr)
+		}
+
+		return share, nil
+	})
+	if err != nil {
+		return nil, werr.Wrapf(err, "own public share")
+	}
+
+	if len(share) != ownPublicShareLen {
+		return nil, werr.Wrapf(ErrBackendUnclassified,
+			"own public share: the library returned %d bytes, want %d", len(share), ownPublicShareLen)
+	}
+
+	return share, nil
+}
+
 // publicKeyOfSuite reads the account's public key out of cb-mpc's own key blob
 // and checks it against the suite's profile.
 //
@@ -436,7 +469,7 @@ func (b *Backend) PublicKey(ctx context.Context, suite protocol.Suite, material 
 // verifier of this account could use, and returning it would put an
 // underivable address in a signed attestation.
 func publicKeyOfSuite(suite protocol.Suite, keyBlob []byte) ([]byte, error) {
-	key, err := publicKeySEC1(opPublicKey, keyBlob)
+	key, err := publicKeySEC1(keyBlob)
 	if err != nil {
 		return nil, err
 	}
@@ -462,13 +495,11 @@ func publicKeyOfSuite(suite protocol.Suite, keyBlob []byte) ([]byte, error) {
 	return key, nil
 }
 
-// publicKeySEC1 reads the account's public key out of cb-mpc's own key blob,
-// or out of a public blob with the scalar detached; operation names the
-// caller's call for backendError.
-func publicKeySEC1(operation mpcOperation, keyBlob []byte) ([]byte, error) {
+// publicKeySEC1 reads the account's public key out of cb-mpc's own key blob.
+func publicKeySEC1(keyBlob []byte) ([]byte, error) {
 	compressed, err := cbmpc.ECDSAMPGetPublicKeyCompressed(keyBlob)
 	if err != nil {
-		return nil, backendError(operation, err)
+		return nil, backendError(opPublicKey, err)
 	}
 
 	// cb-mpc only exposes the compressed encoding. Decompressing needs the

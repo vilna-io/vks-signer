@@ -315,27 +315,21 @@ func (q *mpcQueue) take(ctx context.Context) (mpcItem, bool) {
 	}
 }
 
-// backupQueue is the bounded backup lane: the backup frames a session holds
-// for its one backup strand, a first-in-first-out list per turn and the turns
-// served one after the other, so a hub flooding one vault's rounds cannot
-// keep another vault's waiting behind them. A round frame takes its turn by
-// its vault version, and a try abort, which names none, by its account
+// backupQueue is the bounded backup lane: the try aborts a session holds for
+// its one backup strand, a first-in-first-out list per turn and the turns
+// served one after the other. A try abort takes its turn by its account
 // (pairing.BackupFrame.Turn), so a hub flooding one account's aborts cannot
-// keep a round of another vault waiting either.
+// keep another account's waiting behind them.
 //
-// It holds at most capacity frames, the one the strand is handling included:
-// the memory a hub can make it hold is capacity times the largest frame the
-// relay contract lets it send (4 MiB), whatever it sends and however fast. A
-// frame offered to a full queue is dropped, never waited for, so the reader
-// goes straight back to the stream; the hub repeats what is still due.
+// It holds at most capacity frames, the one the strand is handling included,
+// whatever the hub sends and however fast. A frame offered to a full queue is
+// dropped, never waited for, so the reader goes straight back to the stream.
 //
-// A frame is held under its key (pairing.BackupKey: class, account, round;
-// for a try abort class, account, attempt).
+// A frame is held under its key (pairing.BackupKey: class, account, attempt).
 // A frame offered under a key already waiting replaces the waiting one in its
-// place, so a repeated round takes no second place and the later frame is
+// place, so a repeated abort takes no second place and the later frame is
 // the one handled. A frame offered under the key the strand is handling is
-// dropped: its round is being worked, and the hub repeats it if it is still
-// due once the strand is done.
+// dropped: its attempt is being worked.
 type backupQueue struct {
 	mu       sync.Mutex
 	capacity int
@@ -365,7 +359,7 @@ func newBackupQueue(capacity int) *backupQueue {
 }
 
 // offer admits one frame, reporting false when it was dropped: the queue is
-// full, or the frame's round is the one being handled. It never blocks.
+// full, or the frame's attempt is the one being handled. It never blocks.
 func (q *backupQueue) offer(frame pairing.BackupFrame) bool {
 	key := frame.Key()
 

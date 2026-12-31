@@ -1,9 +1,9 @@
-// Package backuptest builds, at test time, the world a share backup test
-// runs in: several in-process signer parties, each with its own library
-// backend, its own custodian and keys; a vault they hold together; an account
-// made by a real key generation and certified the way the product certifies
-// one; a successor version of the vault; recovery key announcements; and what
-// a node that took part stores about all of it.
+// Package backuptest builds, at test time, the world a vault, account or
+// transfer test runs in: several in-process signer parties, each with its own
+// library backend, its own custodian and keys; a vault they hold together; an
+// account made by a real key generation and certified the way the product
+// certifies one; a successor version of the vault; and what a node that took
+// part stores about all of it.
 //
 // Nothing here is a stand-in. Every fingerprint is a real key's, every share
 // comes out of a key generation run over an in-memory mesh between the

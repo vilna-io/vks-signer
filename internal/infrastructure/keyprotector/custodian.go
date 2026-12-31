@@ -49,13 +49,11 @@ type APICustodian struct {
 }
 
 // SignerCustodian owns the signer process's identity/envelope capabilities
-// and its separately exposed account-material, recovery-key and restore
-// capabilities.
+// and its separately exposed account-material and restore capabilities.
 type SignerCustodian struct {
 	metadata domainsigner.Identity
 	keys     *identityKeys
 	material *MaterialCustodian
-	recovery *RecoveryCustodian
 	restore  *RestoreCustodian
 }
 
@@ -86,23 +84,6 @@ func newMaterialCustodian(protector *Protector, signerID ids.SignerID) *Material
 	gate <- struct{}{}
 
 	return &MaterialCustodian{gate: gate, protector: protector, signerID: signerID}
-}
-
-// RecoveryCustodian seals and opens this signer's recovery private keys only
-// under the typed recovery-key binding. It shares the root protector with the
-// material custodian but has its own gate, and it cannot open account
-// material, identity keys or arbitrary sealed objects.
-type RecoveryCustodian struct {
-	gate      chan struct{}
-	protector *Protector
-	signerID  ids.SignerID
-}
-
-func newRecoveryCustodian(protector *Protector, signerID ids.SignerID) *RecoveryCustodian {
-	gate := make(chan struct{}, 1)
-	gate <- struct{}{}
-
-	return &RecoveryCustodian{gate: gate, protector: protector, signerID: signerID}
 }
 
 // OpenAPI opens an existing identity without creating either half of it.
@@ -250,13 +231,11 @@ func openSignerWithProtector(protector *Protector, bundle *domainsigner.Bundle) 
 	}
 
 	material := newMaterialCustodian(protector, bundle.SignerID)
-	recovery := newRecoveryCustodian(protector, bundle.SignerID)
 
 	return &SignerCustodian{
 		metadata: metadata,
 		keys:     keys,
 		material: material,
-		recovery: recovery,
 		restore:  newRestoreCustodian(bundle.SignerID, keys, material),
 	}, nil
 }
@@ -433,16 +412,6 @@ func (c *SignerCustodian) Material() *MaterialCustodian {
 	return c.material
 }
 
-// Recovery returns the separately scoped recovery-key capability. It does not
-// expose the underlying root protector.
-func (c *SignerCustodian) Recovery() *RecoveryCustodian {
-	if c == nil {
-		return nil
-	}
-
-	return c.recovery
-}
-
 func (c *APICustodian) SignEnrollmentChallenge(
 	ctx context.Context,
 	value domainsigner.EnrollmentChallengeCanonical,
@@ -591,44 +560,6 @@ func (c *SignerCustodian) SignAuditEvent(
 	return signIdentity(ctx, c.keys, canonical.DomainAuditEvent, []byte(value))
 }
 
-// SignRecoveryKey signs this signer's announcement of its recovery public key
-// issue in one vault. The signer id is always this signer's and the version
-// the constructor's, so a caller names only the announcement's content; a
-// held list that does not end in the issue, or any other value the artifact
-// refuses, fails before anything is signed.
-func (c *SignerCustodian) SignRecoveryKey(
-	ctx context.Context,
-	vaultID ids.VaultID,
-	issue uint64,
-	heldIssues []uint64,
-	publicKey []byte,
-	createdAtUnixMs int64,
-) (artifact.Signed, error) {
-	if c == nil || c.keys == nil {
-		return artifact.Signed{}, closedError()
-	}
-
-	value := artifacts.RecoveryKey{
-		Version:           artifacts.RecoveryKeyVersion,
-		VaultID:           vaultID.UUID(),
-		SignerID:          c.metadata.SignerID.UUID(),
-		Issue:             issue,
-		PublicKey:         publicKey,
-		HeldIssues:        heldIssues,
-		CreatedAtUnixMs:   createdAtUnixMs,
-		IdentitySignature: nil,
-	}
-
-	return signArtifact(ctx, c.keys, func(private identity.PrivateKey) (artifact.Signed, error) {
-		signed, err := artifacts.NewRecoveryKey(private, value)
-		if err != nil {
-			return artifact.Signed{}, werr.Wrapf(errors.Join(errorz.BackendFailure, err), "signing own recovery key")
-		}
-
-		return artifact.Signed{Canonical: signed.Canonical(), IdentitySignature: signed.IdentitySignature}, nil
-	})
-}
-
 // SignKeyAttestation signs this signer's statement about the account key it
 // holds a share of. The signer id in value is replaced with this signer's,
 // and the identity key it carries is the one that signs it. It is on the
@@ -657,56 +588,6 @@ func signKeyAttestation(
 		signed, err := artifacts.NewKeyAttestation(private, value)
 		if err != nil {
 			return artifact.Signed{}, werr.Wrapf(errors.Join(errorz.BackendFailure, err), "signing own key attestation")
-		}
-
-		return artifact.Signed{Canonical: signed.Canonical(), IdentitySignature: signed.IdentitySignature}, nil
-	})
-}
-
-// SignShareBackup signs this signer's encrypted copy of its own share. The
-// signer id in value is replaced with this signer's; which version and key
-// set the copy names is the caller's responsibility, as NewShareBackup
-// describes.
-func (c *SignerCustodian) SignShareBackup(
-	ctx context.Context,
-	value artifacts.ShareBackup,
-) (artifact.Signed, error) {
-	if c == nil || c.keys == nil {
-		return artifact.Signed{}, closedError()
-	}
-
-	value.SignerID = c.metadata.SignerID.UUID()
-
-	return signArtifact(ctx, c.keys, func(private identity.PrivateKey) (artifact.Signed, error) {
-		signed, err := artifacts.NewShareBackup(private, value)
-		if err != nil {
-			return artifact.Signed{}, werr.Wrapf(errors.Join(errorz.BackendFailure, err), "signing own share backup")
-		}
-
-		return artifact.Signed{Canonical: signed.Canonical(), IdentitySignature: signed.IdentitySignature}, nil
-	})
-}
-
-// SignBackupAttestation signs this signer's statement about the copies of
-// one backup round it verified. The signer id in value is replaced with this
-// signer's; what the statement asserts is the caller's to have checked, as
-// BackupAttestation describes.
-func (c *SignerCustodian) SignBackupAttestation(
-	ctx context.Context,
-	value artifacts.BackupAttestation,
-) (artifact.Signed, error) {
-	if c == nil || c.keys == nil {
-		return artifact.Signed{}, closedError()
-	}
-
-	value.SignerID = c.metadata.SignerID.UUID()
-
-	return signArtifact(ctx, c.keys, func(private identity.PrivateKey) (artifact.Signed, error) {
-		signed, err := artifacts.NewBackupAttestation(private, value)
-		if err != nil {
-			return artifact.Signed{}, werr.Wrapf(
-				errors.Join(errorz.BackendFailure, err), "signing own backup attestation",
-			)
 		}
 
 		return artifact.Signed{Canonical: signed.Canonical(), IdentitySignature: signed.IdentitySignature}, nil
@@ -899,76 +780,6 @@ func materialAAD(signerID ids.SignerID, binding domainsigner.MaterialBinding) se
 	)
 }
 
-func (r *RecoveryCustodian) Seal(
-	ctx context.Context,
-	binding domainsigner.RecoveryKeyBinding,
-	plaintext *secret.Buf,
-) (secret.Sealed, error) {
-	var result secret.Sealed
-	err := r.withProtector(ctx, func(protector *Protector) error {
-		var sealErr error
-		result, sealErr = protector.Seal(plaintext, recoveryKeyAAD(r.signerID, binding))
-
-		return sealErr
-	})
-
-	return result, err
-}
-
-func (r *RecoveryCustodian) Open(
-	ctx context.Context,
-	binding domainsigner.RecoveryKeyBinding,
-	sealed secret.Sealed,
-) (*secret.Buf, error) {
-	var result *secret.Buf
-	err := r.withProtector(ctx, func(protector *Protector) error {
-		var openErr error
-		result, openErr = protector.Unseal(sealed, recoveryKeyAAD(r.signerID, binding))
-
-		return openErr
-	})
-
-	return result, err
-}
-
-func recoveryKeyAAD(signerID ids.SignerID, binding domainsigner.RecoveryKeyBinding) secret.RecoveryKeyAAD {
-	return secret.RecoveryKeyAAD{SignerID: signerID, VaultID: binding.VaultID, Issue: binding.Issue}
-}
-
-func (r *RecoveryCustodian) withProtector(ctx context.Context, fn func(*Protector) error) error {
-	if r == nil {
-		return closedError()
-	}
-
-	select {
-	case <-ctx.Done():
-		return werr.Wrapf(ctx.Err(), "acquiring recovery key custody")
-	case <-r.gate:
-	}
-	defer func() { r.gate <- struct{}{} }()
-
-	if r.protector == nil {
-		return closedError()
-	}
-
-	return fn(r.protector)
-}
-
-// close drops this custodian's reference to the shared protector. The
-// protector itself is closed by the material custodian, after this.
-func (r *RecoveryCustodian) close(ctx context.Context) error {
-	select {
-	case <-ctx.Done():
-		return werr.Wrapf(ctx.Err(), "closing recovery key custody")
-	case <-r.gate:
-	}
-	defer func() { r.gate <- struct{}{} }()
-
-	r.protector = nil
-
-	return nil
-}
-
 func (m *MaterialCustodian) withProtector(ctx context.Context, fn func(*Protector) error) error {
 	if m == nil {
 		return closedError()
@@ -1012,12 +823,6 @@ func (c *SignerCustodian) Close(ctx context.Context) error {
 
 	if c.keys != nil {
 		closeErr := c.keys.close(ctx)
-		if closeErr != nil {
-			return closeErr
-		}
-	}
-	if c.recovery != nil {
-		closeErr := c.recovery.close(ctx)
 		if closeErr != nil {
 			return closeErr
 		}

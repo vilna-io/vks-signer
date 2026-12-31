@@ -142,9 +142,8 @@ type FinalBinding struct {
 }
 
 // VerifyFinalCertificate verifies a complete certificate of an account this
-// signer does not hold: a holder that keeps another participant's backup copy
-// verifies the certificate the copy is made under with this, and so does the
-// history of accounts; neither has a local key or address to compare it with.
+// signer does not hold: the history of accounts verifies with this a
+// certificate it has no local key or address to compare with.
 //
 // The vault manifest embedded in the certificate is the hub's claim until it
 // is matched to a version this signer verified. A hub can build a certificate

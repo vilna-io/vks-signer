@@ -13,9 +13,9 @@ FOR UPDATE;
 
 -- Stores the acceptance, or raises the stored one to it: a row moves only to
 -- a greater key epoch and never to another vault, so a second write at the
--- mark or below it, or under another vault, changes nothing. As for
--- BackupAccountUpsert in backup.sql, nothing is stored for a joining vault
--- or a vault with no row (VaultDeleteUndecidedJoining in vaults.sql).
+-- mark or below it, or under another vault, changes nothing. Nothing is
+-- stored for a joining vault or a vault with no row
+-- (VaultDeleteUndecidedJoining in vaults.sql).
 -- name: AccountAcceptanceRaise :execrows
 INSERT INTO account_acceptances (
     account_id,

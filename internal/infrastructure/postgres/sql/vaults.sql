@@ -187,15 +187,12 @@ FOR UPDATE OF a SKIP LOCKED;
 -- then the row), checking again, once its row is locked, that it is still
 -- joining and carries no decision of either kind.
 --
--- The recovery keys, announcements seen, backup accounts and account
--- acceptances reference the vault with RESTRICT, so a row of theirs would
--- block this deletion. Their writes (RecoveryKeyInsert, RecoveryKeySeenUpsert
--- in recovery_keys.sql, BackupAccountUpsert in backup.sql and
--- AccountAcceptanceRaise in account_acceptances.sql) refuse every joining
--- vault, decided or not: a decision that spares a vault here (a removal
--- record) can be deleted again. Should
--- this statement ever delete a vault in another state, change those writes
--- with it.
+-- The account acceptances reference the vault with RESTRICT, so a row of
+-- theirs would block this deletion. Their write (AccountAcceptanceRaise in
+-- account_acceptances.sql) refuses every joining vault, decided or not: a
+-- decision that spares a vault here (a removal record) can be deleted again.
+-- Should this statement ever delete a vault in another state, change that
+-- write with it.
 -- name: VaultDeleteUndecidedJoining :execrows
 WITH target AS (
     SELECT a.vault_id

@@ -98,7 +98,6 @@ func (nd *node) transfersOf(t *testing.T, with seams) *transferservice.Transfers
 		Tries:        postgres.NewTransferRepo(nd.worker),
 		OwnShares:    postgres.NewOwnShareRepo(nd.worker),
 		Restores:     postgres.NewTransferRepo(nd.worker),
-		Copies:       postgres.NewBackupRepo(nd.worker),
 		Library:      nd.self.Backend,
 		Custody:      with.custody,
 		Settings:     with.settings,

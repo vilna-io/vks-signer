@@ -18,7 +18,6 @@ type HubFrame struct {
 	RelayStored    *RelayReceipt
 	Error          *ProtocolError
 	CeremonyAbort  *CeremonyAbort
-	Backup         *BackupFrame
 }
 
 // CeremonyAbort is the Hub's own statement that one ceremony attempt is over:
@@ -57,9 +56,6 @@ type SignerFrame struct {
 	DirectoryRequest *SignerDirectoryRequest
 	LineageRequest   *VaultLineageRequest
 	ConflictReport   *VaultConflictReport
-	// Artifact is the signed artifact of a recovery key announcement, a
-	// share backup or a backup attestation, sent as the node stored it.
-	Artifact *SignedArtifact
 	// Follow is a second frame the session sends after this one, on the
 	// same session and stamped the same way; nil for none. It is never nested: a follower
 	// with a follower of its own is a defect of the node, and the session

@@ -80,10 +80,10 @@ func AcceptedKey(accountID ids.AccountID, keyEpoch uint64, certificateHash strin
 // SwitchedKey is the key the audit chain records the node's switch of an
 // account to a later certificate under: the account, the certificate it
 // switched to and that certificate's key epoch. A final certificate
-// delivered again, on the control lane or with a backup round, is answered
-// from storage and is the same fact. The key epoch stays in this key for
-// the reason AcceptedKey keeps it: the node switches only to a certificate
-// it accepted, so account.MaxAcceptancesPerCount bounds these events too.
+// delivered again is answered from storage and is the same fact. The key
+// epoch stays in this key for the reason AcceptedKey keeps it: the node
+// switches only to a certificate it accepted, so
+// account.MaxAcceptancesPerCount bounds these events too.
 func SwitchedKey(accountID ids.AccountID, keyEpoch uint64, certificateHash string) string {
 	var epoch [8]byte
 	binary.BigEndian.PutUint64(epoch[:], keyEpoch)

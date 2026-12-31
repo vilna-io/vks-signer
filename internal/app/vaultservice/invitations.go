@@ -73,7 +73,7 @@ const lookupLimit = 2
 //
 // The page, the total and everything shown about each line come from one
 // consistent read: each vault's memory is read once per page, and so are its
-// accounts and its backup facts. A line the node cannot show in full (its
+// accounts. A line the node cannot show in full (its
 // memory incomplete, the accounts at risk not computable) fails the read
 // rather than showing less. A line carries the whole at-risk list, as the
 // hash it shows needs it.

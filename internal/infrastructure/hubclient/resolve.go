@@ -53,7 +53,6 @@ func (s *Stream) ResolveSigners(
 		},
 		LineageRequest: nil,
 		ConflictReport: nil,
-		Artifact:       nil,
 		Follow:         nil,
 	}
 	if !s.queueLookup(ctx, frame) {

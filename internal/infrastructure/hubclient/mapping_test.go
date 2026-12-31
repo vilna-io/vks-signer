@@ -26,7 +26,6 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
-	"github.com/vilna-io/vks-signer/internal/domain/backup"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
@@ -54,11 +53,6 @@ func TestEveryOutboundClassIsMapped(t *testing.T) {
 
 	signerID := ids.SignerID(uuid.New())
 	artifact := pairing.SignedArtifact{Canonical: []byte("canonical"), IdentitySignature: []byte("signature")}
-	// The backup artifacts are held to the contract before they are sent.
-	backupArtifact := pairing.SignedArtifact{
-		Canonical:         []byte("canonical"),
-		IdentitySignature: bytes.Repeat([]byte{1}, 64),
-	}
 
 	cases := []struct {
 		name  string
@@ -191,21 +185,6 @@ func TestEveryOutboundClassIsMapped(t *testing.T) {
 			},
 			want: relayv1.SignerFrame_VaultConflictReport_case.String(),
 		},
-		{
-			name:  "recovery key announcement",
-			frame: pairing.SignerFrame{Kind: pairing.SignerFrameRecoveryKeyAnnouncement, Artifact: &backupArtifact},
-			want:  relayv1.SignerFrame_RecoveryKeyAnnouncement_case.String(),
-		},
-		{
-			name:  "share backup",
-			frame: pairing.SignerFrame{Kind: pairing.SignerFrameShareBackup, Artifact: &backupArtifact},
-			want:  relayv1.SignerFrame_ShareBackup_case.String(),
-		},
-		{
-			name:  "backup attestation",
-			frame: pairing.SignerFrame{Kind: pairing.SignerFrameBackupAttestation, Artifact: &backupArtifact},
-			want:  relayv1.SignerFrame_BackupAttestation_case.String(),
-		},
 	}
 
 	for _, tc := range cases {
@@ -218,7 +197,7 @@ func TestEveryOutboundClassIsMapped(t *testing.T) {
 		})
 	}
 
-	require.Len(t, cases, 16, "a class was added to the contract without a case here")
+	require.Len(t, cases, 13, "a class was added to the contract without a case here")
 }
 
 // The exact bytes travel: nothing in this repository re-encodes or re-signs a
@@ -462,11 +441,6 @@ func TestEveryInboundClassIsMapped(t *testing.T) {
 			build: func() *relayv1.HubFrame { return lineageFrame(id[:], wireVersions(1)) },
 			kind:  pairing.HubFrameControl, class: pairing.ControlVaultLineage,
 		},
-		{
-			name:  "own decisions, which this build does not read",
-			build: func() *relayv1.HubFrame { return ownDecisionsFrame(id[:], wireOwnDecisions(1)) },
-			kind:  pairing.HubFrameUnknown,
-		},
 	}
 
 	for _, tc := range cases {
@@ -483,7 +457,7 @@ func TestEveryInboundClassIsMapped(t *testing.T) {
 		})
 	}
 
-	require.Len(t, cases, 16, "a class was added to the contract without a case here")
+	require.Len(t, cases, 15, "a class was added to the contract without a case here")
 }
 
 // The schema only grows, so a frame whose payload this build does not
@@ -1861,25 +1835,6 @@ func lineageFrame(vaultID []byte, versions []*relayv1.VaultVersion) *relayv1.Hub
 	return frame
 }
 
-func wireOwnDecisions(count int) []*relayv1.VaultAcceptance {
-	decisions := make([]*relayv1.VaultAcceptance, 0, count)
-	for i := range count {
-		decisions = append(decisions, relayv1.VaultAcceptance_builder{
-			AcceptanceCanonical: []byte{'o', byte(i), byte(i >> 8)},
-			IdentitySignature:   bytes.Repeat([]byte{0x07}, 64),
-		}.Build())
-	}
-
-	return decisions
-}
-
-func ownDecisionsFrame(vaultID []byte, decisions []*relayv1.VaultAcceptance) *relayv1.HubFrame {
-	frame := &relayv1.HubFrame{}
-	frame.SetOwnDecisions(relayv1.OwnDecisions_builder{VaultId: vaultID, Decisions: decisions}.Build())
-
-	return frame
-}
-
 // withUnknownOutcome is a notice carrying an outcome a later contract added:
 // a field number this build does not declare, kept by the runtime as unknown.
 func withUnknownOutcome(t *testing.T, manifest []byte) *relayv1.VaultRevisionNotice {
@@ -2409,12 +2364,6 @@ const (
 	// planeRevision payloads are the ones announcing later vault versions
 	// makes a hub send: each must reach the later-version path.
 	planeRevision framePlane = "revision"
-	// planeBackup payloads are the rounds of share backups: each must reach
-	// the backup rounds through the backup plane.
-	planeBackup framePlane = "backup"
-	// planeUnread payloads are ones this build does not act on: each decodes
-	// as a frame this build does not know.
-	planeUnread framePlane = "unread"
 )
 
 // hubFramePlanes sorts every payload the contract declares. A payload the
@@ -2440,28 +2389,6 @@ func hubFramePlanes() map[protoreflect.Name]framePlane {
 		"vault_invitation":             planeRevision,
 		"vault_revision_notice":        planeRevision,
 		"vault_lineage":                planeRevision,
-		"own_decisions":                planeUnread,
-		"backup_inventory_request":     planeUnread,
-		"backup_round_start":           planeBackup,
-		"share_backups":                planeBackup,
-		"share_restore_request":        planeUnread,
-		"share_restore_bundle":         planeUnread,
-		"backup_round_result":          planeBackup,
-	}
-}
-
-// A payload this build does not act on decodes as a frame this build does
-// not know, whatever it carries: it reaches no plane.
-func TestEveryUnreadPayloadDecodesAsUnknown(t *testing.T) {
-	t.Parallel()
-
-	unread := payloadsOf(t, planeUnread)
-	require.NotEmpty(t, unread)
-
-	for _, field := range unread {
-		frame, err := decodeHubFrame(relaytest.RuleBreakingPayload(t, field))
-		require.NoError(t, err, "%s", field.Name())
-		require.Equal(t, pairing.HubFrameUnknown, frame.Kind, "%s was read", field.Name())
 	}
 }
 
@@ -2564,89 +2491,6 @@ func TestEveryRevisionFrameHasAHandler(t *testing.T) {
 	}
 }
 
-// The three backup round payloads a hub sends are
-// decoded and each reaches its own stage of the backup rounds through the
-// backup plane of a build that announces share backups: read through
-// Stream.Recv over the contract's own server, so the validation in front of
-// the decoder is part of what is checked.
-func TestEveryBackupFrameHasAHandler(t *testing.T) {
-	t.Parallel()
-
-	id := newBackupIDs()
-
-	frames := map[protoreflect.Name]struct {
-		wire *relayv1.HubFrame
-		want string
-	}{
-		"backup_round_start": {
-			wire: roundStartFrame(id, []*relayv1.RecoveryKeyAnnouncement{
-				wireRecoveryKey([]byte("key one"), 1), wireRecoveryKey([]byte("key two"), 2),
-			}, wireCertificate()),
-			want: "Start",
-		},
-		"share_backups": {
-			wire: shareBackupsFrame(id, []*relayv1.ShareBackup{wireShareBackup([]byte("copy"), 3)}),
-			want: "Verify",
-		},
-		"backup_round_result": {
-			wire: roundResultFrame(id, []*relayv1.SignedBackupAttestation{
-				wireAttestation([]byte("one"), 4), wireAttestation([]byte("two"), 5),
-			}),
-			want: "Confirm",
-		},
-	}
-
-	planed := payloadsOf(t, planeBackup)
-	require.Len(t, frames, len(planed), "a backup payload has no case here")
-
-	stream, relay := connectedStream(t)
-
-	for _, field := range planed {
-		tc, ok := frames[field.Name()]
-		require.True(t, ok, "the backup payload %s has no case here", field.Name())
-		require.Equal(t, field.Number(), tc.wire.ProtoReflect().WhichOneof(field.ContainingOneof()).Number())
-
-		relay.Send(t, tc.wire)
-
-		decoded, err := stream.Recv()
-		require.NoError(t, err, "%s", field.Name())
-		require.Equal(t, pairing.HubFrameBackup, decoded.Kind, "%s was not decoded as a backup frame", field.Name())
-
-		rounds := &recordingRounds{}
-		plane := workersannouncementresponder.NewBackupPlane(workersannouncementresponder.BackupPlaneParams{
-			Announced: true, Rounds: rounds, Keys: nil,
-		})
-
-		_, _, err = plane.Attach(workersannouncementresponder.Link{}).Handle(t.Context(), *decoded.Backup)
-		require.NoError(t, err)
-		require.Equal(t, []string{tc.want}, rounds.calls, "%s did not reach its stage", field.Name())
-	}
-}
-
-// recordingRounds is the backup rounds as the plane sees them, keeping the
-// name of every stage a frame reached.
-type recordingRounds struct {
-	calls []string
-}
-
-func (r *recordingRounds) Start(context.Context, pairing.BackupFrame) (backup.Outcome, error) {
-	r.calls = append(r.calls, "Start")
-
-	return backup.Outcome{}, nil
-}
-
-func (r *recordingRounds) Verify(context.Context, pairing.BackupFrame) (backup.Outcome, error) {
-	r.calls = append(r.calls, "Verify")
-
-	return backup.Outcome{}, nil
-}
-
-func (r *recordingRounds) Confirm(context.Context, pairing.BackupFrame) (backup.Outcome, error) {
-	r.calls = append(r.calls, "Confirm")
-
-	return backup.Outcome{}, nil
-}
-
 // Whatever payload the Hub sends after the handshake, breaking the contract's
 // rules, the read never reports the unmappable sentinel: a frame of a class
 // this build handles keeps its kind and reports the undecodable one, which the
@@ -2683,7 +2527,7 @@ func TestNoFrameTheHubSendsReadsAsOutsideTheContract(t *testing.T) {
 
 		switch decoded.Kind { //nolint:exhaustive // only the session frames carry nothing inland once refused.
 		case pairing.HubFrameHeartbeat, pairing.HubFrameRelayStored, pairing.HubFrameCeremonyAbort,
-			pairing.HubFrameDirectoryActivity, pairing.HubFrameBackup:
+			pairing.HubFrameDirectoryActivity:
 			require.Equal(t, pairing.HubFrame{Kind: decoded.Kind}, decoded,
 				"a refused %s carried its payload inland", field.Name())
 		default:
@@ -2693,7 +2537,6 @@ func TestNoFrameTheHubSendsReadsAsOutsideTheContract(t *testing.T) {
 	for _, kind := range []pairing.HubFrameKind{
 		pairing.HubFrameHeartbeat, pairing.HubFrameRelayStored, pairing.HubFrameCeremonyAbort,
 		pairing.HubFrameDirectoryActivity, pairing.HubFrameError, pairing.HubFrameEnvelope, pairing.HubFrameControl,
-		pairing.HubFrameBackup,
 	} {
 		require.True(t, refused[kind], "no rule-breaking frame of kind %s was sent", kind)
 	}

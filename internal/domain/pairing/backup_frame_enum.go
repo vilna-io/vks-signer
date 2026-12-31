@@ -11,12 +11,6 @@ import (
 )
 
 const (
-	// BackupClassRoundStart is a BackupClass of type round_start.
-	BackupClassRoundStart BackupClass = "round_start"
-	// BackupClassShareBackups is a BackupClass of type share_backups.
-	BackupClassShareBackups BackupClass = "share_backups"
-	// BackupClassRoundResult is a BackupClass of type round_result.
-	BackupClassRoundResult BackupClass = "round_result"
 	// BackupClassTryAbort is a BackupClass of type try_abort.
 	BackupClassTryAbort BackupClass = "try_abort"
 )
@@ -26,9 +20,6 @@ var ErrInvalidBackupClass = errors.New("not a valid BackupClass")
 // BackupClassValues returns a list of the values for BackupClass
 func BackupClassValues() []BackupClass {
 	return []BackupClass{
-		BackupClassRoundStart,
-		BackupClassShareBackups,
-		BackupClassRoundResult,
 		BackupClassTryAbort,
 	}
 }
@@ -46,10 +37,7 @@ func (x BackupClass) IsValid() bool {
 }
 
 var _BackupClassValue = map[string]BackupClass{
-	"round_start":   BackupClassRoundStart,
-	"share_backups": BackupClassShareBackups,
-	"round_result":  BackupClassRoundResult,
-	"try_abort":     BackupClassTryAbort,
+	"try_abort": BackupClassTryAbort,
 }
 
 // ParseBackupClass attempts to convert a string to a BackupClass.

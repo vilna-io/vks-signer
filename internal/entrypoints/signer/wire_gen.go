@@ -12,7 +12,6 @@ import (
 	"github.com/vilna-io/vks-core/chain"
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
 	"github.com/vilna-io/vks-signer/internal/app/auditservice"
-	"github.com/vilna-io/vks-signer/internal/app/backupservice"
 	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
 	"github.com/vilna-io/vks-signer/internal/app/transferservice"
 	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
@@ -215,10 +214,9 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	}
 	announcementresponderHistories := ProvideHistories(histories)
 	ownShareRepo := postgres.NewOwnShareRepo(handle)
-	backupRepo := postgres.NewBackupRepo(handle)
 	library := ProvideTransferLibrary(backend)
 	custody := ProvideTransferCustody(custodian)
-	transfersParams := ProvideTransfersParams(manager, vaultRepo, vaultVersionRepo, accountRepo, materialRepo, certificateRepo, acceptanceRepo, historyRepo, histories, transferRepo, ownShareRepo, backupRepo, library, custody, settingsRepo, auditserviceChain, auditEventRepo, custodian, chains, v)
+	transfersParams := ProvideTransfersParams(manager, vaultRepo, vaultVersionRepo, accountRepo, materialRepo, certificateRepo, acceptanceRepo, historyRepo, histories, transferRepo, ownShareRepo, library, custody, settingsRepo, auditserviceChain, auditEventRepo, custodian, chains, v)
 	transfers, err := transferservice.NewTransfers(transfersParams)
 	if err != nil {
 		return nil, err
@@ -265,21 +263,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	supportRepository := announcementresponder.ProvideSupportRepository(hubSupportRepo)
 	policySource := ProvidePolicySource(hubTransport)
 	vaultSessions := announcementresponder.ProvideVaultSessions(vaultPlane)
-	recoveryKeyRepo := postgres.NewRecoveryKeyRepo(handle)
-	accountReader := ProvideBackupAccounts(accountRepo, materialRepo, certificateRepo)
-	backupserviceLibrary := ProvideBackupLibrary(backend)
-	backupserviceCustody := ProvideBackupCustody(custodian)
-	roundsParams := ProvideRoundsParams(manager, vaultRepo, vaultVersionRepo, recoveryKeyRepo, backupRepo, accountReader, backupserviceLibrary, backupserviceCustody, custodian, auditserviceChain, switches, chains, v)
-	rounds, err := backupservice.NewRounds(roundsParams)
-	if err != nil {
-		return nil, err
-	}
-	keysParams := ProvideKeysParams(manager, vaultRepo, vaultVersionRepo, recoveryKeyRepo, backupserviceLibrary, backupserviceCustody, custodian, auditserviceChain, v)
-	keys, err := backupservice.NewKeys(keysParams)
-	if err != nil {
-		return nil, err
-	}
-	backupPlaneParams := ProvideBackupPlaneParams(rounds, keys, announcementresponderTransfers, announcement)
+	backupPlaneParams := ProvideBackupPlaneParams(announcementresponderTransfers)
 	backupPlane := announcementresponder2.NewBackupPlane(backupPlaneParams)
 	backupSessions := announcementresponder.ProvideBackupSessions(backupPlane)
 	announcementresponderConfig := ProvideSupervisorConfig(session)

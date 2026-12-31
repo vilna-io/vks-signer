@@ -37,15 +37,6 @@ import (
 // A unit that holds a row another unit's bound-locked statement wants is
 // therefore never waited for, and it may itself wait for the bound lock.
 //
-// A backup unit (recovery keys, rounds, copies, pins) takes the vault row
-// lock, then writes the backup rows of that vault, then the audit-chain
-// lock, and takes no bound lock and no account row lock, so it adds no edge
-// to this order. An audit event it files under an account, such as a
-// confirmed round's, takes only the key share lock of the account row,
-// which the account row lock (FOR NO KEY UPDATE) leaves free, so it does
-// not wait for a unit that holds the account row and waits for the audit
-// chain.
-//
 // The authorization locks of an API request (its session and user rows)
 // come before the vault row lock on every API path, and the signer process
 // never takes them, so they add no cycle to this order.

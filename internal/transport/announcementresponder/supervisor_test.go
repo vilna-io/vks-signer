@@ -94,9 +94,6 @@ func testConfig() announcementresponder.Config {
 	config.HubRefusedRetry = time.Hour
 	config.MPCQueueCapacity = 8
 	config.BackupQueueCapacity = 16
-	// An hour, so a test about something else sees exactly one key pass, at
-	// attach; the tests about the pass set their own interval.
-	config.BackupKeyPassInterval = time.Hour
 	config.DrainTimeout = drainStep
 
 	return config
@@ -930,15 +927,6 @@ func (f *fakeStream) push(t *testing.T, frame pairing.HubFrame) {
 	t.Helper()
 
 	offer(t, f.inbound, frame, f.signal(), "the session never read a frame the Hub offered")
-}
-
-// pushRefused hands down one frame the adapter refused, as a frame outside
-// the contract reaches the session: its kind and the refusal, nothing else.
-func (f *fakeStream) pushRefused(t *testing.T, frame pairing.HubFrame, err error) {
-	t.Helper()
-
-	offer(t, f.refusedReads, refusedRead{frame: frame, err: err}, f.signal(),
-		"the session never read a refused frame the Hub offered")
 }
 
 // offer puts value on a buffered lane the session reads. Inside a bubble

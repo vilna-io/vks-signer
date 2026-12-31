@@ -31,8 +31,6 @@ const (
 	HubFrameCeremonyAbort HubFrameKind = "ceremony_abort"
 	// HubFrameDirectoryActivity is a HubFrameKind of type directory_activity.
 	HubFrameDirectoryActivity HubFrameKind = "directory_activity"
-	// HubFrameBackup is a HubFrameKind of type backup.
-	HubFrameBackup HubFrameKind = "backup"
 )
 
 var ErrInvalidHubFrameKind = errors.New("not a valid HubFrameKind")
@@ -50,7 +48,6 @@ func HubFrameKindValues() []HubFrameKind {
 		HubFrameError,
 		HubFrameCeremonyAbort,
 		HubFrameDirectoryActivity,
-		HubFrameBackup,
 	}
 }
 
@@ -77,7 +74,6 @@ var _HubFrameKindValue = map[string]HubFrameKind{
 	"error":              HubFrameError,
 	"ceremony_abort":     HubFrameCeremonyAbort,
 	"directory_activity": HubFrameDirectoryActivity,
-	"backup":             HubFrameBackup,
 }
 
 // ParseHubFrameKind attempts to convert a string to a HubFrameKind.

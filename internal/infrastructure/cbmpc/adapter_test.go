@@ -639,6 +639,32 @@ func keyBlobOf(t *testing.T, material cbmpc.Material) []byte {
 	return parts[blobHeaderLines]
 }
 
+// OwnPublicShare reads, for every holder of a key generation, the 33-byte
+// public part of that holder's own share: the point cb-mpc itself reads out of
+// the share's key blob. The material is borrowed and left as it was.
+func TestOwnPublicShareIsThePublicPartOfTheHoldersShare(t *testing.T) {
+	t.Parallel()
+
+	roster := demoRoster()
+	shares := runDKG(t, roster, demoRule())
+	backend := cbmpc.New()
+
+	for _, id := range roster {
+		material := shares[id].Material
+		before := bytes.Clone(material.Bytes())
+
+		own, err := backend.OwnPublicShare(t.Context(), material)
+		require.NoError(t, err)
+		require.Len(t, own, 33)
+
+		want, err := cbmpclib.ECDSAMPGetPublicShareCompressed(keyBlobOf(t, material))
+		require.NoError(t, err)
+		require.Equal(t, want, own, "the own public share of %s is not its share's", id)
+		require.True(t, bytes.Equal(before, material.Bytes()), "reading the own public share changed the material")
+		clear(before)
+	}
+}
+
 // TestCreateShareRefusesAnIncoherentRequestBeforeTheWire covers the checks a
 // DKG makes on its own arguments.
 //

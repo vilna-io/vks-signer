@@ -165,7 +165,7 @@ The management API shows no recovery key, round or copy. What the operator sees 
 
 A recovery key is a key pair the node makes for one vault so that the holders can encrypt copies to it. Each key carries an issue, a number that tells a holder's keys of one vault apart. The node issues one for each vault whose current final version seats it, while it still holds that seat. A vault the node is still joining, has left or gave its seat up in gets none, and nothing the Hub sends changes that. The private key is sealed under the master key and never leaves the worker. This build issues one recovery key per vault, issue 1, and never replaces or revokes it. Each issue writes a `recovery_key_issued` audit event.
 
-The node signs an announcement of each key with its identity key and sends it to the Hub. A key pass runs when a session starts and then every `SIGNER_BACKUP_KEY_PASS_INTERVAL` (default `60s`): it issues the keys that are due, for at most 16 vaults per pass, and announces every key the session has not announced yet, so each new session announces them all again. A failed pass is logged and the next one tries again.
+The node signs an announcement of each key with its identity key and sends it to the Hub.
 
 ### Taking part in a round
 
