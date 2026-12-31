@@ -389,8 +389,9 @@ func (s *session) handleBackup(
 // (refusalCounter). They name the class, the round of a round frame and the
 // refusal's reason -- the node's own closed set of words for a round's or a
 // transfer's refusal -- or the class of the node's own failure, and no byte
-// the hub sent. A try abort names no round. Nothing is owed for a try abort: no hub repeats it, and the try still ends when it is replaced or
-// its window ends.
+// the hub sent. A try abort names no round. Nothing is owed for a try abort:
+// no hub repeats it, and the try still ends when it is replaced or its
+// window ends.
 func (s *session) logBackupRefusal(frame pairing.BackupFrame, reason string) {
 	s.budgeted(s.refusalCounter(frame.Class), func() {
 		if frame.Class.Group() != pairing.BackupGroupRound {
@@ -426,14 +427,17 @@ func (s *session) logBackupFailure(frame pairing.BackupFrame, err error) {
 	}
 
 	s.budgeted(s.refusalCounter(frame.Class), func() {
-		if frame.Class.Group() == pairing.BackupGroupRound {
+		switch frame.Class.Group() {
+		case pairing.BackupGroupRound:
 			log.Warn().Str("class", frame.Class.String()).Str("round_id", frame.RoundID.String()).
 				Str("failure", failure).Msg("handling a backup frame failed, the frame stays due")
-
-			return
+		case pairing.BackupGroupTryAbort:
+			log.Warn().Str("class", frame.Class.String()).Str("failure", failure).
+				Msg("handling a try abort failed, the try ends when it is replaced or its window ends")
+		default:
+			log.Warn().
+				Str("failure", failure).
+				Msg("handling a backup frame of a class this build does not declare failed")
 		}
-
-		log.Warn().Str("class", frame.Class.String()).Str("failure", failure).
-			Msg("handling a try abort failed, the try ends when it is replaced or its window ends")
 	})
 }

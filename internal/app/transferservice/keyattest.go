@@ -29,12 +29,12 @@ type keptBase struct {
 	material *account.Material
 }
 
-// keyAttestation is the try's key attestation for the manifest door:
-// the stored one, or one signed now and stored: of origin carried for role
-// kept, and of origin restored for a new holder whose account holds a share
-// an acceptance attests on the try's seat (attestHeld). Any other new
-// holder's try without one answers nothing. A reason is a refusal the error
-// frame answers; the try stays stored.
+// keyAttestation is the try's key attestation for its manifest: the stored
+// one, or one signed now and stored: of origin carried for role kept, and of
+// origin restored for a new holder whose account holds a share an acceptance
+// attests on the try's seat (attestHeld). Any other new holder's try without
+// one answers nothing. A reason is a refusal the error frame answers; the
+// try stays stored.
 //
 // For role kept it reads the try back by its attempt, judges the node's
 // standing in it and the base in one consistent read, reads the own public

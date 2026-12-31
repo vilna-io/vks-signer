@@ -67,9 +67,8 @@ type TransfersParams struct {
 	// mark of each.
 	Acceptances Acceptances
 	Histories   HistoryStore
-	// Recorder keeps the certificate a request carries as the history of an
-	// account the node holds no state of, when that is the try's base, and
-	// the certificate of an account the node holds active (RecordHeld).
+	// Recorder keeps the complete certificate of an account the node holds
+	// active as the base of a later try (RecordHeld).
 	Recorder *Histories
 	Tries    TryStore
 	// OwnShares caches the own public share a kept holder's key
@@ -318,12 +317,12 @@ func (t *Transfers) toldMark(
 	return outcome, nil
 }
 
-// admit judges a and stores the try it asks for, in this order: the manifest; the base the try starts from; the vault and the
-// account the base names; the target version; the node's seat in it; that
-// the target is later than the base; the base key epoch the manifest
-// names; the proofs of a spent key epoch the frame
-// names; the key epoch, unless the frame repeats the account's stored try;
-// the node's role; and the account limit.
+// admit judges a and stores the try it asks for, in this order: the
+// manifest; the base the try starts from; the vault and the account the base
+// names; the target version; the node's seat in it; that the target is later
+// than the base; the base key epoch the manifest names; the proofs of a
+// spent key epoch the frame names; the key epoch, unless the frame repeats
+// the account's stored try; the node's role; and the account limit.
 //
 // Everything is judged first in one consistent read, the account limit
 // included. Only a try that passed opens the storing unit, which takes the

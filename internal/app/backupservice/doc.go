@@ -9,11 +9,11 @@
 //
 // The hub is not trusted, and nothing it says makes the node issue a key or
 // take part: the node acts only under its own current final version of the
-// vault, as it stored it, while it holds its seat and the vault is not marked
-// as restored from a backup, and it builds every round's recovery key set
-// itself from announcements it verified. A judgement against a frame is a
-// backup.Refusal, never an error; an error is the node's own failure, after
-// which the same frame is handled again from the start.
+// vault, as it stored it, while it holds its seat, and it builds every
+// round's recovery key set itself from announcements it verified. A
+// judgement against a frame is a backup.Refusal, never an error; an error is
+// the node's own failure, after which the same frame is handled again from
+// the start.
 //
 // Every library, custody and identity call runs outside any transaction,
 // after a first judgement in one consistent read. A unit that stores what

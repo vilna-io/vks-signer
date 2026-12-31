@@ -177,10 +177,10 @@ func complete(control announcement) bool {
 }
 
 // finalOf reports whether the announced certificate is a complete
-// certificate above key epoch 0: a final certificate of a transfer, which takeFinal answers whether or not
-// the signer holds the account. A complete certificate at key epoch 0 goes
-// there too when the signer's account row is above key epoch 0 (certificate),
-// since the account moved on from it.
+// certificate above key epoch 0: a final certificate of a transfer, which
+// takeFinal answers whether or not the signer holds the account. A complete
+// certificate at key epoch 0 goes there too when the signer's account row is
+// above key epoch 0 (certificate), since the account moved on from it.
 func (*Worker) finalOf(certificate *artifacts.AccountCertificate, control announcement) bool {
 	return certificate.KeyEpoch > 0 && complete(control)
 }
@@ -220,8 +220,9 @@ func (w *Worker) takeFinal(
 	return nil, werr.Wrapf(errorz.BackendFailure, "the switch answered a final certificate with %q", switched.Outcome)
 }
 
-// successorDraftOf reports whether the announced certificate is a draft of
-// a certificate above key epoch 0: a draft the acceptance of a successor answers (successorDraft).
+// successorDraftOf reports whether the announced certificate is a draft of a
+// certificate above key epoch 0: a draft the acceptance of a successor
+// answers (successorDraft).
 func (*Worker) successorDraftOf(certificate *artifacts.AccountCertificate, control announcement) bool {
 	return len(control.Acceptances) == 0 && certificate.KeyEpoch > 0
 }

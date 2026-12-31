@@ -124,12 +124,12 @@ func CheckTransferManifestShape(manifest artifacts.AccountManifest, now time.Tim
 	return checkTransferEpochAndWindow(manifest, now)
 }
 
-// The bounds of a transfer manifest's window. A try, the answers it gave,
-// a share it restored and the account's place under the account limit all
-// live until the manifest's deadline, which the hub chooses, so the node
-// bounds how far ahead the hub can place it. They are the bounds the node
-// holds a later vault version to (artifacts.RevisionMaxWindowMs and
-// artifacts.RevisionMaxFutureSkewMs), applied to a different artifact.
+// The bounds of a transfer manifest's window. A try, a share held for it and
+// the account's place under the account limit all live until the manifest's
+// deadline, which the hub chooses, so the node bounds how far ahead the hub
+// can place it. They are the bounds the node holds a later vault version to
+// (artifacts.RevisionMaxWindowMs and artifacts.RevisionMaxFutureSkewMs),
+// applied to a different artifact.
 const (
 	// TransferMaxWindowMs is the longest window a transfer manifest may
 	// declare, ExpiresAtUnixMs - CreatedAtUnixMs: 30 days.

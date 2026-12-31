@@ -114,7 +114,7 @@ func NewSwitches(p SwitchesParams) (*Switches, error) {
 		{p.Transactions == nil, "the transaction closer"},
 		{p.Settings == nil, "the settings"},
 		{p.Library == nil, "the MPC library"},
-		{p.Custody == nil, "the restore custodian"},
+		{p.Custody == nil, "the transfer custodian"},
 		{p.Auditor == nil, "the audit chain"},
 		{p.Signer == nil, needsIdentitySigner},
 		{len(p.Chains) == 0, needsChains},
@@ -293,9 +293,9 @@ type switchSource struct {
 	restored *transfer.RestoredShare
 }
 
-// keyEpoch is the key epoch the source is sealed under. A restored share's
-// is the key epoch of the try it was restored in, which can be below the
-// key epoch of the try its acceptance was signed in.
+// keyEpoch is the key epoch the source is sealed under. A held share's is
+// the key epoch of the try it was stored for, which can be below the key
+// epoch of the try its acceptance was signed in.
 func (s switchSource) keyEpoch() uint64 {
 	if s.restored != nil {
 		return s.restored.KeyEpoch

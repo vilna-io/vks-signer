@@ -129,8 +129,8 @@ func (r *TransferRepo) DeleteTry(ctx context.Context, accountID ids.AccountID, k
 	return nil
 }
 
-// DeleteAborted deletes the try admitted under the attempt, only when it is the account's and its manifest has the hash, and reports
-// whether it did.
+// DeleteAborted deletes the try admitted under the attempt, only when it is
+// the account's and its manifest has the hash, and reports whether it did.
 func (r *TransferRepo) DeleteAborted(
 	ctx context.Context, attemptID ids.AttemptID, accountID ids.AccountID, manifestHash string,
 ) (bool, error) {
@@ -159,11 +159,11 @@ func (r *TransferRepo) ExpireSweep(ctx context.Context, now time.Time, limit int
 	return affected, nil
 }
 
-// AttestKey stores the key attestation of the try of the account at the
-// key epoch and reports whether it did: only on the try admitted under the
+// AttestKey stores the key attestation of the try of the account at the key
+// epoch and reports whether it did: only on the try admitted under the
 // attempt, and only while it has none. One out of the table's bounds is a
-// storage failure the table's checks raise; the unit cannot run further statements
-// and the caller ends it.
+// storage failure the table's checks raise; the unit cannot run further
+// statements and the caller ends it.
 func (r *TransferRepo) AttestKey(
 	ctx context.Context,
 	accountID ids.AccountID,
