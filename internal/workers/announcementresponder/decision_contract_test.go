@@ -795,8 +795,7 @@ func (s *seam) foreignBitcoinIntent(t *testing.T) *artifacts.TransactionIntent {
 func (s *seam) committedVault(t *testing.T) *vault.Vault {
 	t.Helper()
 
-	require.Nil(t, s.announce(t, s.sample.vaultControl()),
-		"an undecided vault was answered")
+	requireNotYet(t, s.announce(t, s.sample.vaultControl()), pairing.NotYetReasonVersionUndecided)
 	require.NotNil(t, s.store.vault, "the announcement stored no vault")
 
 	_, err := s.vaults.DecideAuthenticated(t.Context(), s.principal, vaultservice.DecideDTO{

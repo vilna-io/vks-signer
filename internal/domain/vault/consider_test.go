@@ -675,7 +675,7 @@ func TestConsider(t *testing.T) {
 			seatA: who.member(newcomerD), seatC: who.member(holderA),
 		}), self), vault.OutcomeRefused, vault.ReasonHolderNotFresh},
 		{"own seat kept under keys that are not the node's", member(base, replaceC, rekeyedSelf),
-			vault.OutcomeRefused, vault.ReasonOwnSeatLost},
+			vault.OutcomeRefused, vault.ReasonOwnKeysChanged},
 		{"conflict recorded", member(conflicted, replaceC, self), vault.OutcomeRefused, vault.ReasonConflictRecorded},
 		{"replaced node", member(replaced, replaceC, self), vault.OutcomeRefused, vault.ReasonMembershipReplaced},
 		{"withdrawn version", member(proposed(base, replaceC, vault.VersionStatusWithdrawn), replaceC, self),

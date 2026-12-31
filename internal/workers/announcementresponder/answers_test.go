@@ -2,6 +2,8 @@
 package announcementresponder
 
 import (
+	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/gokern/null"
@@ -11,6 +13,8 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	"github.com/vilna-io/vks-signer/internal/domain/vault"
+	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/testutil/factories/faketransaction"
 )
 
@@ -224,4 +228,157 @@ func TestACheckFailedControlIsRefusedAboutTheSubjectItNames(t *testing.T) {
 	} {
 		require.Nil(t, CheckFailedAnswer(control), name)
 	}
+}
+
+// allVaultOutcomes is every outcome the later-version path can name: each
+// handling, a refused and a deferred one under every rule, and a dropped one
+// for every drop reason, with and without a stored decision.
+func allVaultOutcomes() []vault.Handled {
+	var outcomes []vault.Handled
+
+	stored := &vault.StoredAcceptance{}
+
+	for _, handling := range vault.HandlingValues() {
+		//nolint:exhaustive // the default arm is every handling with no refinement.
+		switch handling {
+		case vault.HandlingRefused, vault.HandlingDeferred:
+			for _, reason := range vault.ReasonValues() {
+				outcomes = append(outcomes, vault.Handled{Handling: handling, Reason: reason})
+			}
+		case vault.HandlingDropped:
+			for _, drop := range vault.DropReasonValues() {
+				outcomes = append(outcomes, vault.DroppedFor(drop))
+			}
+		default:
+			outcomes = append(outcomes, vault.HandledAs(handling), vault.Handled{Handling: handling, Answer: stored})
+		}
+	}
+
+	return outcomes
+}
+
+// Every outcome of the later-version path has exactly one reply: a handling
+// has a row unless its rule or drop reason refines it, and every rule and
+// drop reason has one. On every frame kind the reply gives only a verdict the
+// frame's row of the contract's table lists, an invitation is never left
+// unanswered, and only an invitation or a client's stop is answered with a
+// decision.
+func TestEveryHandlingHasOneAnswer(t *testing.T) {
+	t.Parallel()
+
+	for _, handling := range vault.HandlingValues() {
+		_, own := vaultHandlingReplies[handling]
+		refined := handling == vault.HandlingRefused || handling == vault.HandlingDeferred ||
+			handling == vault.HandlingDropped
+		require.NotEqual(t, refined, own, "handling %s: a row and a refinement, or neither", handling)
+	}
+
+	require.Len(t, vaultHandlingReplies, len(vault.HandlingValues())-3,
+		"a row names a handling the set does not declare")
+	require.Len(t, vaultReasonReplies, len(vault.ReasonValues()))
+	require.Len(t, vaultDropReplies, len(vault.DropReasonValues()))
+
+	for _, reason := range vault.ReasonValues() {
+		_, known := vaultReasonReplies[reason]
+		require.True(t, known, "rule %s has no reply", reason)
+	}
+
+	for _, drop := range vault.DropReasonValues() {
+		_, known := vaultDropReplies[drop]
+		require.True(t, known, "drop reason %s has no reply", drop)
+	}
+
+	frames := []vaultFrame{frameInvitation, frameClientStop, frameRevision}
+	require.Len(t, vaultFrameReasons, len(frames), "a frame kind has no row")
+
+	for _, frame := range frames {
+		for _, handled := range allVaultOutcomes() {
+			reply := vaultReplyFor(handled, frame)
+			name := fmt.Sprintf("%s/%s/%s on frame %d", handled.Handling, handled.Reason, handled.Drop, frame)
+
+			switch reply.kind {
+			case replyVerdict:
+				require.NoError(t, reply.verdict.Validate(), name)
+				require.Contains(t, vaultFrameReasons[frame], reply.verdict, name)
+			case replyDecision:
+				require.NotEqual(t, frameRevision, frame, name)
+			case replyNone:
+				require.NotEqual(t, frameInvitation, frame, "%s: an invitation was left unanswered", name)
+			case replyOverload:
+			default:
+				t.Fatalf("%s: reply kind %d", name, reply.kind)
+			}
+		}
+	}
+}
+
+// The verdicts the outcomes of a vault frame earn, by class, on the frame
+// whose row lists them.
+func TestAVaultOutcomeEarnsItsVerdict(t *testing.T) {
+	t.Parallel()
+
+	undecided := vaultUndecided
+	refused := func(reason vault.Reason) vault.Handled {
+		return vault.Handled{Handling: vault.HandlingRefused, Reason: reason}
+	}
+	rejected := vault.Handled{Handling: vault.HandlingRejectedByNode, Answer: &vault.StoredAcceptance{}}
+	requested := vault.Handled{Handling: vault.HandlingLineageRequested, Reason: vault.ReasonNotNext}
+	cases := []struct {
+		handled vault.Handled
+		frame   vaultFrame
+		want    vaultReply
+	}{
+		{vault.HandledAs(vault.HandlingStoredPending), frameInvitation, undecided},
+		{vault.HandledAs(vault.HandlingAnsweredStored), frameInvitation, vaultDecision},
+		{vault.Handled{Handling: vault.HandlingDeferred, Reason: vault.ReasonSiblingLive}, frameInvitation, undecided},
+		{requested, frameInvitation, vaultBehind},
+		{vault.HandledAs(vault.HandlingLineageHeld), frameRevision, vaultBehind},
+		{vault.DroppedFor(vault.DropReasonLineageNotHeld), frameInvitation, vaultBehind},
+		{refused(vault.ReasonOwnSeatLost), frameInvitation, vaultNotMember},
+		{vault.DroppedFor(vault.DropReasonNoVault), frameInvitation, vaultNotMember},
+		{refused(vault.ReasonOwnKeysChanged), frameInvitation, vaultCheckFailed},
+		{refused(vault.ReasonForkBelow), frameInvitation, vaultLeft},
+		{refused(vault.ReasonMembershipReplaced), frameInvitation, vaultLeft},
+		{vault.HandledAs(vault.HandlingNoRoom), frameInvitation, vaultCheckFailed},
+		{vault.DroppedFor(vault.DropReasonVersionStored), frameInvitation, vaultCheckFailed},
+		{refused("a rule this build does not name"), frameInvitation, vaultCheckFailed},
+		{vault.DroppedFor(vault.DropReasonUnproven), frameRevision, vaultCheckFailed},
+		{vault.DroppedFor(vault.DropReasonUnverified), frameRevision, vaultCheckFailed},
+		{vault.DroppedFor(vault.DropReasonHeldLineageBusy), frameRevision, vaultOverload},
+		{vault.DroppedFor(vault.DropReasonNoVault), frameRevision, vaultSilent},
+		{refused(vault.ReasonMembershipReplaced), frameRevision, vaultSilent},
+		{vault.DroppedFor(vault.DropReasonLiveAcceptance), frameRevision, vaultSilent},
+		{vault.HandledAs(vault.HandlingNoticeApplied), frameRevision, vaultSilent},
+		{refused(vault.ReasonNotPending), frameClientStop, vaultSilent},
+		{vault.HandledAs(vault.HandlingAnsweredStored), frameClientStop, vaultSilent},
+		{rejected, frameClientStop, vaultDecision},
+		{rejected, frameRevision, vaultSilent},
+	}
+
+	for _, tc := range cases {
+		require.Equal(t, tc.want, vaultReplyFor(tc.handled, tc.frame),
+			"%s/%s/%s on frame %d", tc.handled.Handling, tc.handled.Reason, tc.handled.Drop, tc.frame)
+	}
+}
+
+// Every refusal of a vault's first version earns its verdict, and a cause
+// that is no refusal earns none.
+func TestEveryFirstVersionRefusalHasOneVerdict(t *testing.T) {
+	t.Parallel()
+
+	checkFailed := pairing.Refused(pairing.RefusalReasonCheckFailed)
+	for cause, want := range map[error]pairing.Verdict{
+		errorz.VaultNotParticipant:    pairing.Refused(pairing.RefusalReasonNotParticipant),
+		errorz.VaultImmutableMismatch: checkFailed,
+		errorz.VaultManifestInvalid:   checkFailed,
+		errorz.VaultAccessRuleInvalid: checkFailed,
+		errorz.VaultExpired:           checkFailed,
+	} {
+		verdict, refused := firstVersionVerdict(errors.Join(cause, errors.New("detail")))
+		require.True(t, refused, "%v", cause)
+		require.Equal(t, want, verdict, "%v", cause)
+	}
+
+	_, refused := firstVersionVerdict(errors.New("the database is away"))
+	require.False(t, refused, "a storage failure was answered as a refusal")
 }

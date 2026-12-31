@@ -30,8 +30,8 @@ func attemptID(t *testing.T) ids.AttemptID {
 }
 
 // The first announcement of a vault manifest persists exactly what the Hub
-// said and says nothing back, because nobody has decided yet.
-func TestControlVaultInvitationPersistsTheAnnouncedManifestAndAnswersNothing(t *testing.T) {
+// said and answers that the version is not decided yet, naming the version.
+func TestAnUndecidedVersionIsNotYetUndecided(t *testing.T) {
 	t.Parallel()
 
 	self := newHarness(t)
@@ -40,7 +40,8 @@ func TestControlVaultInvitationPersistsTheAnnouncedManifestAndAnswersNothing(t *
 
 	frame := self.announce(t, sample.vaultControl())
 
-	require.Nil(t, frame, "an undecided vault was answered")
+	answer := requireNotYet(t, frame, pairing.NotYetReasonVersionUndecided)
+	requireSubject(t, answer, vaultSubjectOf(t, sample.vaultManifest))
 
 	require.Len(t, self.vaults.announced, 1)
 	require.Equal(t, sample.vaultManifest.Canonical(), self.vaults.announced[0].Canonical(),
@@ -129,8 +130,8 @@ func TestControlVaultInvitationDropsAManifestItCannotDecode(t *testing.T) {
 }
 
 // An access rule whose smallest authorized quorum has one signer is refused
-// by vaultservice. The worker forwards that typed refusal without duplicating
-// admission policy.
+// by vaultservice. The worker answers that typed refusal check_failed without
+// duplicating admission policy, and records nothing.
 func TestControlVaultInvitationRefusesAManifestNoQuorumCouldSign(t *testing.T) {
 	t.Parallel()
 
@@ -141,11 +142,147 @@ func TestControlVaultInvitationRefusesAManifestNoQuorumCouldSign(t *testing.T) {
 	})
 	self.vaults.err = errWrap(errorz.VaultAccessRuleInvalid)
 
-	frame, err := self.worker.Announce(t.Context(), sample.vaultControl(), nil)
+	answer := requireRefused(t, self.announce(t, sample.vaultControl()), pairing.RefusalReasonCheckFailed)
+	requireSubject(t, answer, vaultSubjectOf(t, sample.vaultManifest))
+	require.Empty(t, self.evidence.recorded, "an ordinary refusal recorded a security event")
+}
 
-	require.Error(t, err)
-	require.Nil(t, frame, "an unsignable vault was answered")
-	require.ErrorIs(t, err, errorz.VaultAccessRuleInvalid)
+// A first version that does not name this node is refused not_participant
+// about the version it is, and nothing is recorded.
+func TestAVersionWithoutThisNodeIsNotParticipant(t *testing.T) {
+	t.Parallel()
+
+	self := newHarness(t)
+	sample := newFixture(t)
+	self.vaults.err = errWrap(errorz.VaultNotParticipant)
+
+	answer := requireRefused(t, self.announce(t, sample.vaultControl()), pairing.RefusalReasonNotParticipant)
+	requireSubject(t, answer, vaultSubjectOf(t, sample.vaultManifest))
+	require.Empty(t, self.evidence.recorded)
+
+	// A later version that gives the node's seat to another holder does not
+	// seat it either.
+	later := sample.laterManifest(t, 1)
+	self.versions.handled = vault.Handled{Handling: vault.HandlingRefused, Reason: vault.ReasonOwnSeatLost}
+
+	answer = requireRefused(t, self.announce(t, laterInvitation(later)), pairing.RefusalReasonNotParticipant)
+	requireSubject(t, answer, vaultSubjectOf(t, later))
+	require.Empty(t, self.evidence.recorded)
+}
+
+// A later version that keeps the node's seat under keys that are not the
+// node's is a check the version failed, not a version without the node.
+func TestAVersionSeatingTheNodeWithOtherKeysIsCheckFailed(t *testing.T) {
+	t.Parallel()
+
+	self := newHarness(t)
+	sample := newFixture(t)
+	later := sample.laterManifest(t, 1)
+	self.versions.handled = vault.Handled{Handling: vault.HandlingRefused, Reason: vault.ReasonOwnKeysChanged}
+
+	answer := requireRefused(t, self.announce(t, laterInvitation(later)), pairing.RefusalReasonCheckFailed)
+	requireSubject(t, answer, vaultSubjectOf(t, later))
+	require.Len(t, self.versions.invited, 1)
+	require.Empty(t, self.evidence.recorded)
+}
+
+// A later version that continues a version the node left -- an earlier
+// version of its chain, or a vault it gave up its seat in -- is refused
+// version_left.
+func TestAVersionAfterTheNodeLeftIsVersionLeft(t *testing.T) {
+	t.Parallel()
+
+	for _, reason := range []vault.Reason{vault.ReasonForkBelow, vault.ReasonMembershipReplaced} {
+		self := newHarness(t)
+		sample := newFixture(t)
+		later := sample.laterManifest(t, 2)
+		self.versions.handled = vault.Handled{Handling: vault.HandlingRefused, Reason: reason}
+
+		answer := requireRefused(t, self.announce(t, laterInvitation(later)), pairing.RefusalReasonVersionLeft)
+		requireSubject(t, answer, vaultSubjectOf(t, later))
+		require.Empty(t, self.evidence.recorded, "%s", reason)
+	}
+}
+
+// A later version the node cannot judge without versions it does not hold
+// yet is answered not yet vault_version_behind: the node asked for the
+// lineage, or holds none that leads to it.
+func TestALaterVersionWithoutItsPreviousIsNotYetBehind(t *testing.T) {
+	t.Parallel()
+
+	for _, handled := range []vault.Handled{
+		{Handling: vault.HandlingLineageRequested, Reason: vault.ReasonNotNext},
+		vault.DroppedFor(vault.DropReasonLineageNotHeld),
+	} {
+		self := newHarness(t)
+		sample := newFixture(t)
+		later := sample.laterManifest(t, 2)
+		self.versions.handled = handled
+
+		answer := requireNotYet(t, self.announce(t, laterInvitation(later)), pairing.NotYetReasonVaultVersionBehind)
+		requireSubject(t, answer, vaultSubjectOf(t, later))
+	}
+}
+
+// A lineage that conflicts with what the node holds -- it does not verify,
+// or starts at another first version -- is refused check_failed about the
+// version it ends at.
+func TestAConflictingLineageIsCheckFailed(t *testing.T) {
+	t.Parallel()
+
+	for _, drop := range []vault.DropReason{vault.DropReasonUnverified, vault.DropReasonRootMismatch} {
+		self := newHarness(t)
+		sample := newFixture(t)
+		later := sample.laterManifest(t, 1)
+		self.versions.handled = vault.DroppedFor(drop)
+
+		lineage := &pairing.VaultLineageFrame{
+			VaultID: ids.VaultID(sample.vaultID),
+			Versions: []pairing.VaultVersionFrame{
+				{ManifestCanonical: sample.vaultManifest.Canonical(), Acceptances: nil},
+				{ManifestCanonical: later.Canonical(), Acceptances: nil},
+			},
+		}
+
+		frame := self.announce(t, pairing.Control{Class: pairing.ControlVaultLineage, Lineage: lineage})
+
+		answer := requireRefused(t, frame, pairing.RefusalReasonCheckFailed)
+		requireSubject(t, answer, vaultSubjectOf(t, later))
+		require.Empty(t, self.evidence.recorded, "%s", drop)
+	}
+}
+
+// A notice about a vault the node holds no row of is answered with nothing:
+// the notice's row of the contract's table lists only vault_version_behind
+// and check_failed, and keeps silence otherwise.
+func TestANoticeOfAnUnknownVaultIsSilent(t *testing.T) {
+	t.Parallel()
+
+	self := newHarness(t)
+	sample := newFixture(t)
+	self.versions.handled = vault.DroppedFor(vault.DropReasonNoVault)
+
+	frame := self.announce(t, pairing.Control{Class: pairing.ControlVaultRevisionNotice, Notice: &pairing.VaultNotice{
+		ManifestCanonical: sample.laterManifest(t, 1).Canonical(), Outcome: pairing.NoticeOutcomeAcceptedByAll,
+	}})
+
+	require.Nil(t, frame, "a notice of an unknown vault was answered")
+	require.Len(t, self.versions.notices, 1)
+}
+
+// laterInvitation is the invitation to a later version.
+func laterInvitation(manifest artifacts.VaultManifest) pairing.Control {
+	return pairing.Control{Class: pairing.ControlVaultInvitation, Canonical: manifest.Canonical()}
+}
+
+// vaultSubjectOf names a vault version, as an answer about it must.
+func vaultSubjectOf(t *testing.T, manifest artifacts.VaultManifest) pairing.AnswerSubject {
+	t.Helper()
+
+	subject, err := pairing.VaultVersionSubject(ids.VaultID(manifest.VaultID), manifest.Hash())
+	require.NoError(t, err)
+
+	return subject
 }
 
 func optionalRoster(f *fixture) []accessrule.SignerID {
@@ -395,25 +532,24 @@ func TestALaterVersionInvitationTakesTheVersionPath(t *testing.T) {
 	require.Empty(t, self.vaults.announced, "a later version took the first-version path")
 }
 
-// A later version with nothing stored to answer, or one the node did not
-// store, is answered with nothing.
-func TestALaterVersionWithoutAStoredDecisionIsNotAnswered(t *testing.T) {
+// A later version with no decision stored is answered not yet: stored for
+// the managers, or stored before and still undecided, or waiting for another
+// live acceptance of the node.
+func TestALaterVersionWithoutAStoredDecisionIsNotYetUndecided(t *testing.T) {
 	t.Parallel()
 
 	for _, handled := range []vault.Handled{
 		vault.HandledAs(vault.HandlingStoredPending),
 		vault.HandledAs(vault.HandlingAnsweredStored),
-		{Handling: vault.HandlingRefused, Reason: vault.ReasonHolderNotFresh},
-		vault.DroppedFor(vault.DropReasonNoVault),
+		{Handling: vault.HandlingDeferred, Reason: vault.ReasonSiblingLive},
 	} {
 		self := newHarness(t)
 		sample := newFixture(t)
+		later := sample.laterManifest(t, 1)
 		self.versions.handled = handled
 
-		frame := self.announce(t, pairing.Control{
-			Class: pairing.ControlVaultInvitation, Canonical: sample.laterManifest(t, 1).Canonical(),
-		})
-		require.Nil(t, frame, "%s was answered", handled.Handling)
+		answer := requireNotYet(t, self.announce(t, laterInvitation(later)), pairing.NotYetReasonVersionUndecided)
+		requireSubject(t, answer, vaultSubjectOf(t, later))
 	}
 }
 
@@ -427,7 +563,7 @@ func TestAFirstVersionInvitationKeepsTheFirstVersionPath(t *testing.T) {
 	sample := newFixture(t)
 	self.vaults.value = sample.vaultRow(vault.StateInvited)
 
-	require.Nil(t, self.announce(t, sample.vaultControl()))
+	requireNotYet(t, self.announce(t, sample.vaultControl()), pairing.NotYetReasonVersionUndecided)
 
 	created := sample.laterManifest(t, 0)
 	decided := sample.vaultRow(vault.StateAccepted)
@@ -448,8 +584,9 @@ func TestAFirstVersionInvitationKeepsTheFirstVersionPath(t *testing.T) {
 
 // A client's stop is answered with the node's own decision on the version:
 // the rejection the later-version path stored for it, or the decision stored
-// before it, as stored bytes. Every other notice, and a stop that left no
-// decision of this node, is answered with nothing.
+// before it, as stored bytes. A decision is never the answer to any other
+// notice, and a stop that left no decision of this node is answered with
+// nothing.
 func TestAClientStopIsAnsweredWithTheNodesStoredDecision(t *testing.T) {
 	t.Parallel()
 
@@ -480,7 +617,9 @@ func TestAClientStopIsAnsweredWithTheNodesStoredDecision(t *testing.T) {
 	}{
 		{pairing.NoticeOutcomeClientStopped, vault.HandledAs(vault.HandlingNoRejectionSlot)},
 		{pairing.NoticeOutcomeClientStopped, vault.HandledAs(vault.HandlingAnsweredStored)},
-		{pairing.NoticeOutcomeClientStopped, vault.Handled{Handling: vault.HandlingRefused, Answer: stored}},
+		{pairing.NoticeOutcomeClientStopped, vault.Handled{
+			Handling: vault.HandlingRefused, Reason: vault.ReasonNotPending, Answer: stored,
+		}},
 		{pairing.NoticeOutcomeRejected, vault.Handled{Handling: vault.HandlingAnsweredStored, Answer: stored}},
 		{pairing.NoticeOutcomeAcceptedByAll, vault.Handled{Handling: vault.HandlingRejectedByNode, Answer: stored}},
 	} {
@@ -493,8 +632,10 @@ func TestAClientStopIsAnsweredWithTheNodesStoredDecision(t *testing.T) {
 }
 
 // A lineage frame reaches the later-version path decoded, the first version
-// first, each version with its decisions and the keys the hub names; one
-// whose artifacts do not decode reaches nothing. Neither is answered.
+// first, each version with its decisions and the keys the hub names, and a
+// lineage placed against the node's chain is not answered; one whose
+// artifacts do not decode reaches nothing, and is refused check_failed only
+// when its last version names a subject.
 func TestALineageFrameReachesTheVersionPath(t *testing.T) {
 	t.Parallel()
 
@@ -520,6 +661,7 @@ func TestALineageFrameReachesTheVersionPath(t *testing.T) {
 		},
 	}
 
+	self.versions.handled = vault.HandledAs(vault.HandlingLineageApplied)
 	require.Nil(t, self.announce(t, pairing.Control{Class: pairing.ControlVaultLineage, Lineage: lineage}))
 
 	require.Equal(t, []ids.VaultID{ids.VaultID(sample.vaultID)}, self.versions.vaultIDs)

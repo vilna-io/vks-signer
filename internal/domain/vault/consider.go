@@ -50,6 +50,7 @@ type Outcome string
 // window_too_long,
 // created_in_future,
 // own_seat_lost,
+// own_keys_changed,
 // newcomer_misnamed,
 // conflict_recorded,
 // sibling_live,
@@ -124,7 +125,8 @@ type ConsiderInput struct {
 //     and the proposal (artifacts.CheckSuccessor, its rule as the reason);
 //   - every holder new on its seat is fresh to the node's memory of the
 //     vault (holder_not_fresh);
-//   - the node keeps its own seat with its own keys (own_seat_lost);
+//   - the node keeps its own seat (own_seat_lost), and under its own keys
+//     (own_keys_changed);
 //   - the proposal was not created more than artifacts.RevisionMaxFutureSkewMs
 //     ahead of the node's clock (created_in_future);
 //   - no other acceptance of this node is live on the same previous version
@@ -581,7 +583,9 @@ func matches(holder artifacts.Participant, id ids.SignerID, identityKey, encrypt
 }
 
 // keepsOwnSeat: the proposal seats the node on the seat it holds in the
-// current final version, with its own signer id and both its fingerprints.
+// current final version (own_seat_lost), with its own signer id and both its
+// fingerprints (own_keys_changed: the seat names the node's signer id under
+// keys that are not the node's).
 func keepsOwnSeat(run *evaluation) (Verdict, bool) {
 	self := run.in.Self
 
@@ -591,8 +595,12 @@ func keepsOwnSeat(run *evaluation) (Verdict, bool) {
 	}
 
 	holder, ok := run.in.Proposed.HolderOf(seat)
-	if !ok || !isSelf(holder, self) {
+	if !ok || ids.SignerID(holder.SignerID) != self.SignerID {
 		return refused(ReasonOwnSeatLost)
+	}
+
+	if !isSelf(holder, self) {
+		return refused(ReasonOwnKeysChanged)
 	}
 
 	return passed()

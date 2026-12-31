@@ -1,6 +1,8 @@
 package announcementresponder
 
 import (
+	"errors"
+	"slices"
 	"sync/atomic"
 
 	"github.com/gokern/werr/v2"
@@ -11,6 +13,8 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	"github.com/vilna-io/vks-signer/internal/domain/vault"
+	"github.com/vilna-io/vks-signer/internal/errorz"
 )
 
 // Every answer this node gives to work the hub delivered is built in this
@@ -356,4 +360,286 @@ func attemptSubject(accountID uuid.UUID, attemptID ids.AttemptID) pairing.Answer
 	subject, _ := pairing.AttemptSubject(ids.AccountID(accountID), attemptID)
 
 	return subject
+}
+
+// vaultFrame names the kind of hub frame about a vault version an outcome
+// answers. The contract's table lists other reasons, and other silences, for
+// each, so one outcome of the node's vault state is answered per frame kind.
+type vaultFrame int
+
+const (
+	// frameInvitation: an invitation to a vault version. Its row keeps no
+	// silence: every outcome is answered.
+	frameInvitation vaultFrame = iota
+	// frameClientStop: a revision notice that the client stopped the
+	// revision, which the node answers with its own decision on the version.
+	frameClientStop
+	// frameRevision: every other revision notice, and a vault lineage.
+	frameRevision
+)
+
+// vaultReplyKind names what one outcome of a vault frame earns.
+type vaultReplyKind int
+
+const (
+	// replyNone: nothing; the frame's row keeps silence for it.
+	replyNone vaultReplyKind = iota
+	// replyVerdict: the verdict answer about the vault version.
+	replyVerdict
+	// replyDecision: the node's own stored decision on the version, its
+	// stored bytes; with no decision stored, the managers have not decided.
+	replyDecision
+	// replyOverload: the stream's CONTROL_OVERLOAD, for a frame the node
+	// cannot take now and takes on its next delivery.
+	replyOverload
+)
+
+// vaultReply is what one outcome of a vault frame earns.
+type vaultReply struct {
+	kind    vaultReplyKind
+	verdict pairing.Verdict
+}
+
+// The replies the vault tables are written in.
+//
+//nolint:gochecknoglobals // immutable values of the tables below.
+var (
+	vaultSilent      = vaultReply{kind: replyNone, verdict: noVerdict}
+	vaultDecision    = vaultReply{kind: replyDecision, verdict: noVerdict}
+	vaultOverload    = vaultReply{kind: replyOverload, verdict: noVerdict}
+	vaultUndecided   = vaultVerdict(pairing.NotYet(pairing.NotYetReasonVersionUndecided))
+	vaultBehind      = vaultVerdict(pairing.NotYet(pairing.NotYetReasonVaultVersionBehind))
+	vaultCheckFailed = vaultVerdict(pairing.Refused(pairing.RefusalReasonCheckFailed))
+	vaultNotMember   = vaultVerdict(pairing.Refused(pairing.RefusalReasonNotParticipant))
+	vaultLeft        = vaultVerdict(pairing.Refused(pairing.RefusalReasonVersionLeft))
+)
+
+// noVerdict is the verdict of a reply that gives none.
+//
+//nolint:gochecknoglobals // an immutable value.
+var noVerdict = pairing.Verdict{NotYet: "", Refused: ""}
+
+func vaultVerdict(verdict pairing.Verdict) vaultReply {
+	return vaultReply{kind: replyVerdict, verdict: verdict}
+}
+
+// vaultHandlingReplies is what each outcome of the later-version path earns
+// before the frame kind is applied. Refused and deferred outcomes are refined
+// by their rule (vaultReasonReplies) and dropped ones by their drop reason
+// (vaultDropReplies); they have no row here.
+//
+//nolint:gochecknoglobals,exhaustive // an immutable table; refused, deferred and dropped are refined below.
+var vaultHandlingReplies = map[vault.Handling]vaultReply{
+	vault.HandlingStoredPending:      vaultUndecided,
+	vault.HandlingAnsweredStored:     vaultDecision,
+	vault.HandlingNoRoom:             vaultCheckFailed,
+	vault.HandlingLineageRequested:   vaultBehind,
+	vault.HandlingLineageHeld:        vaultBehind,
+	vault.HandlingLineageApplied:     vaultSilent,
+	vault.HandlingNoticeApplied:      vaultSilent,
+	vault.HandlingExpiryRecorded:     vaultSilent,
+	vault.HandlingRemovalOfferStored: vaultUndecided,
+	vault.HandlingRejectedByNode:     vaultDecision,
+	vault.HandlingNoRejectionSlot:    vaultSilent,
+	vault.HandlingIgnored:            vaultSilent,
+}
+
+// vaultReasonReplies is what a version refused or deferred for each rule
+// earns. A version that leaves the node's seat to another holder does not
+// seat the node; one on an earlier version of the node's chain, or in a vault
+// the node gave up its seat in, continues a version the node left; one that
+// waits for another live acceptance of the node waits for its managers. The
+// three rules of the node's own rejection that only say it did not reject
+// leave nothing to say. Every other rule is a check the version failed.
+//
+//nolint:gochecknoglobals // an immutable table from one closed set to another.
+var vaultReasonReplies = map[vault.Reason]vaultReply{
+	vault.ReasonManifestInvalid:    vaultCheckFailed,
+	vault.ReasonFirstVersion:       vaultCheckFailed,
+	vault.ReasonNotNext:            vaultCheckFailed,
+	vault.ReasonForkBelow:          vaultLeft,
+	vault.ReasonShapeChanged:       vaultCheckFailed,
+	vault.ReasonHolderNotFresh:     vaultCheckFailed,
+	vault.ReasonQuorumLost:         vaultCheckFailed,
+	vault.ReasonNoChange:           vaultCheckFailed,
+	vault.ReasonWindowTooLong:      vaultCheckFailed,
+	vault.ReasonCreatedInFuture:    vaultCheckFailed,
+	vault.ReasonOwnSeatLost:        vaultNotMember,
+	vault.ReasonOwnKeysChanged:     vaultCheckFailed,
+	vault.ReasonNewcomerMisnamed:   vaultCheckFailed,
+	vault.ReasonConflictRecorded:   vaultCheckFailed,
+	vault.ReasonSiblingLive:        vaultUndecided,
+	vault.ReasonDeadlinePassed:     vaultCheckFailed,
+	vault.ReasonLineageMismatch:    vaultCheckFailed,
+	vault.ReasonRootMismatch:       vaultCheckFailed,
+	vault.ReasonMembershipReplaced: vaultLeft,
+	vault.ReasonWithdrawn:          vaultCheckFailed,
+	vault.ReasonNotPending:         vaultSilent,
+	vault.ReasonNotDue:             vaultSilent,
+	vault.ReasonStateChanged:       vaultSilent,
+}
+
+// vaultDropReplies is what a frame the node acted on in no way earns, for
+// each drop reason. A frame about a vault the node holds no row of names a
+// vault it takes no part in; a lineage the node cannot place yet, and an
+// expired version of a vault it is joining whose predecessor it does not
+// hold, wait for versions it does not hold yet; a lineage that meets a live
+// acceptance of the node joining the vault waits for its managers; a lineage
+// another unit holds is taken on its next delivery. A frame whose version is
+// stored already, or stands nowhere the frame could move it, leaves nothing
+// to say. Every other drop is a check the frame failed.
+//
+//nolint:gochecknoglobals // an immutable table from one closed set to another.
+var vaultDropReplies = map[vault.DropReason]vaultReply{
+	vault.DropReasonUndecodable:     vaultCheckFailed,
+	vault.DropReasonUnverified:      vaultCheckFailed,
+	vault.DropReasonOtherVault:      vaultCheckFailed,
+	vault.DropReasonRootMismatch:    vaultCheckFailed,
+	vault.DropReasonLiveAcceptance:  vaultUndecided,
+	vault.DropReasonNotJoinable:     vaultCheckFailed,
+	vault.DropReasonHeldLineageBusy: vaultOverload,
+	vault.DropReasonEntryStored:     vaultSilent,
+	vault.DropReasonVersionStored:   vaultSilent,
+	vault.DropReasonNoVault:         vaultNotMember,
+	vault.DropReasonLineageNotHeld:  vaultBehind,
+	vault.DropReasonUnproven:        vaultCheckFailed,
+	vault.DropReasonUnplaced:        vaultSilent,
+	vault.DropReasonNotOffered:      vaultCheckFailed,
+}
+
+// vaultFrameReasons is, for each frame kind, the verdicts its row of the
+// contract's table lists. A verdict a frame's row does not list is not given
+// about that frame.
+//
+//nolint:gochecknoglobals // an immutable table over closed sets.
+var vaultFrameReasons = map[vaultFrame][]pairing.Verdict{
+	frameInvitation: {
+		pairing.NotYet(pairing.NotYetReasonVersionUndecided),
+		pairing.NotYet(pairing.NotYetReasonVaultVersionBehind),
+		pairing.Refused(pairing.RefusalReasonNotParticipant),
+		pairing.Refused(pairing.RefusalReasonCheckFailed),
+		pairing.Refused(pairing.RefusalReasonVersionLeft),
+	},
+	frameClientStop: {
+		pairing.NotYet(pairing.NotYetReasonVaultVersionBehind),
+		pairing.Refused(pairing.RefusalReasonCheckFailed),
+	},
+	frameRevision: {
+		pairing.NotYet(pairing.NotYetReasonVaultVersionBehind),
+		pairing.Refused(pairing.RefusalReasonCheckFailed),
+	},
+}
+
+// handledReply is what one outcome of the later-version path earns, before
+// the frame kind is applied. A refused or deferred outcome of a rule this
+// build does not name is a check the version failed; a drop it does not name
+// leaves nothing to say.
+func handledReply(handled vault.Handled) vaultReply {
+	//nolint:exhaustive // the default arm is every handling with a row of its own.
+	switch handled.Handling {
+	case vault.HandlingRefused, vault.HandlingDeferred:
+		reply, known := vaultReasonReplies[handled.Reason]
+		if !known {
+			return vaultCheckFailed
+		}
+
+		return reply
+	case vault.HandlingDropped:
+		return vaultDropReplies[handled.Drop]
+	default:
+		return vaultHandlingReplies[handled.Handling]
+	}
+}
+
+// vaultReplyFor is what one outcome earns on a frame of the given kind.
+//
+// An invitation keeps no silence: an outcome that says nothing elsewhere is
+// a version the node will not take as an invitation, a check it failed. A
+// revision frame says only what its row lists, and nothing otherwise; only a
+// client's stop is answered with the node's decision, and only with one the
+// node stored.
+func vaultReplyFor(handled vault.Handled, frame vaultFrame) vaultReply {
+	reply := handledReply(handled)
+
+	if reply.kind == replyDecision {
+		return decisionReply(handled, frame)
+	}
+
+	if reply.kind == replyNone && frame == frameInvitation {
+		return vaultCheckFailed
+	}
+
+	if reply.kind == replyVerdict && !slices.Contains(vaultFrameReasons[frame], reply.verdict) {
+		return vaultSilent
+	}
+
+	return reply
+}
+
+// decisionReply is what an outcome answered with the node's decision earns on
+// a frame of the given kind: the decision on an invitation, and on a client's
+// stop when the node stored one; nothing on any other frame.
+func decisionReply(handled vault.Handled, frame vaultFrame) vaultReply {
+	if frame == frameInvitation || (frame == frameClientStop && handled.Answer != nil) {
+		return vaultDecision
+	}
+
+	return vaultSilent
+}
+
+// firstVersionRefusals is the verdict each refusal of a vault's first version
+// earns: a version that does not name this node, or names it under keys that
+// are not its own, does not seat it; every other refusal is a check the
+// version failed. A refusal this table does not name is no answer: the
+// control stays due, as for a storage failure.
+//
+//nolint:gochecknoglobals // an immutable table from the announce path's refusals to the contract's.
+var firstVersionRefusals = []struct {
+	cause   error
+	verdict pairing.Verdict
+}{
+	{errorz.VaultNotParticipant, pairing.Refused(pairing.RefusalReasonNotParticipant)},
+	{errorz.VaultImmutableMismatch, pairing.Refused(pairing.RefusalReasonCheckFailed)},
+	{errorz.VaultManifestInvalid, pairing.Refused(pairing.RefusalReasonCheckFailed)},
+	{errorz.VaultAccessRuleInvalid, pairing.Refused(pairing.RefusalReasonCheckFailed)},
+	{errorz.VaultExpired, pairing.Refused(pairing.RefusalReasonCheckFailed)},
+}
+
+// firstVersionVerdict is the verdict a refusal of a vault's first version
+// earns, and false for a cause that is no refusal.
+func firstVersionVerdict(cause error) (pairing.Verdict, bool) {
+	for _, refusal := range firstVersionRefusals {
+		if errors.Is(cause, refusal.cause) {
+			return refusal.verdict, true
+		}
+	}
+
+	return noVerdict, false
+}
+
+// vaultAnswer builds what a reply about one vault version says: the verdict
+// answer about the subject, the node's stored decision, the stream's
+// CONTROL_OVERLOAD, or nothing.
+func vaultAnswer(
+	reply vaultReply, decision *vault.StoredAcceptance, about announcement,
+) (*pairing.SignerFrame, error) {
+	//nolint:exhaustive // replyNone is silence, after the switch.
+	switch reply.kind {
+	case replyVerdict:
+		log.Debug().Str("subject", string(about.subject.Kind)).Str("verdict", reply.verdict.String()).
+			Msg("answering a hub frame about a vault version")
+
+		return answerFrame(about.subject, reply.verdict), nil
+	case replyDecision:
+		if decision == nil {
+			return answerFrame(about.subject, pairing.NotYet(pairing.NotYetReasonVersionUndecided)), nil
+		}
+
+		return answer(pairing.ResponseVaultAcceptance, decision.ArtifactBytes)
+	case replyOverload:
+		return overloaded("another unit is changing this vault's held lineage; retry this frame", about), nil
+	default:
+	}
+
+	return nil, nil //nolint:nilnil // the frame's row keeps silence for this outcome.
 }

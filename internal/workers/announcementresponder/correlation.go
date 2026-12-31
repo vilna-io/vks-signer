@@ -146,3 +146,22 @@ func (a announcement) forVault(manifest *artifacts.VaultManifest) announcement {
 
 	return a
 }
+
+// forLineage names the vault version a lineage frame is about: the vault the
+// frame names and the version the lineage ends at. A lineage whose last
+// version does not decode names none.
+func (a announcement) forLineage() announcement {
+	versions := a.Lineage.Versions
+	if len(versions) == 0 {
+		return a
+	}
+
+	last, err := artifacts.DecodeVaultManifest(versions[len(versions)-1].ManifestCanonical)
+	if err != nil {
+		return a
+	}
+
+	a.subject, _ = pairing.VaultVersionSubject(a.Lineage.VaultID, last.Hash())
+
+	return a
+}

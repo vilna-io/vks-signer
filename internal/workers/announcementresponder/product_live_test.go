@@ -563,7 +563,7 @@ func (l *liveVault) acceptVault(t *testing.T) {
 	for _, signer := range l.signers {
 		frame, err := signer.worker.Announce(t.Context(), control, nil)
 		require.NoError(t, err)
-		require.Nil(t, frame, "an undecided vault was answered")
+		requireNotYet(t, frame, pairing.NotYetReasonVersionUndecided)
 
 		stored, err := signer.vaults.Find(t.Context(), signer.principal, l.vaultID)
 		require.NoError(t, err)

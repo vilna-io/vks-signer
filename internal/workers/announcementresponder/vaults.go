@@ -17,77 +17,78 @@ import (
 	"github.com/vilna-io/vks-signer/internal/errorz"
 )
 
-// vaultInvitation persists a new manifest and replays any stored manager
-// decision. It never decides; an unanswered vault produces no response.
+// vaultInvitation takes an announced vault version and answers it from the
+// node's own vault state. It never decides: an undecided version is answered
+// not yet, a decided one with the decision stored for it.
 //
 // A version at sequence 1 and above is a later version of a vault, and takes
 // the later-version path; every other manifest takes the first-version path,
 // which stores a created version and refuses anything else. The decoder
 // refuses a manifest of another version before either.
 // vaultservice.Announce validates structure, signer identity, access rules
-// and expiry. This method decodes the artifact and maps identifier reuse to a
-// relay refusal.
+// and expiry. This method decodes the artifact and answers what the path
+// decided (firstVersionVerdict, vaultReplyFor).
 func (w *Worker) vaultInvitation(ctx context.Context, frame announcement) (*pairing.SignerFrame, error) {
 	manifest, err := artifacts.DecodeVaultManifest(frame.Canonical)
 	if err != nil {
 		return nil, werr.Wrapf(err, "decoding the announced vault manifest")
 	}
 
-	if manifest.Sequence >= 1 {
-		return w.laterVersion(ctx, *manifest)
-	}
-
 	// The frame carries nothing outside its artifact: the answer names the
 	// vault version the manifest is.
 	control := frame.forVault(manifest)
 
+	if manifest.Sequence >= 1 {
+		return w.laterVersion(ctx, *manifest, control)
+	}
+
 	value, err := w.vaults.Announce(ctx, *manifest)
 	if err != nil {
-		// A vault the node is only joining is named by nothing that cannot be
-		// deleted, its evidence included.
-		subject := audit.VaultSubject(ids.VaultID(manifest.VaultID))
-		if errors.Is(err, vault.ErrVaultJoining) {
-			subject = audit.NoSubject()
-		}
-
-		return w.refuseVault(ctx, control, subject, manifest.Hash(), err)
+		return w.refuseVault(ctx, control, *manifest, err)
 	}
 
-	if value == nil || value.Acceptance == nil {
-		return nil, nil //nolint:nilnil // no decision to send yet; the control stays due on the Hub.
+	var decision *vault.StoredAcceptance
+	if value != nil {
+		decision = value.Acceptance
 	}
 
-	return answer(pairing.ResponseVaultAcceptance, value.Acceptance.ArtifactBytes)
+	return vaultAnswer(vaultDecision, decision, control)
 }
 
-// refuseVault audits identifier reuse with different canonical bytes and
-// returns a relay refusal. Other errors remain subject to runtime retry without
-// a wire response.
+// refuseVault answers a first version the announce path refused. Identifier
+// reuse with different canonical bytes is audited first. A cause that is no
+// refusal remains subject to runtime retry without a wire response.
 func (w *Worker) refuseVault(
-	ctx context.Context,
-	control announcement,
-	subject audit.Subject,
-	manifestHash string,
-	cause error,
+	ctx context.Context, control announcement, manifest artifacts.VaultManifest, cause error,
 ) (*pairing.SignerFrame, error) {
-	if !errors.Is(cause, errorz.VaultImmutableMismatch) {
+	verdict, refused := firstVersionVerdict(cause)
+	if !refused {
 		return nil, werr.Wrapf(cause, "receiving the announced vault")
 	}
 
-	err := w.evidence.Record(ctx, subject, audit.EventTypeMismatchDetected, manifestHash, w.now())
-	if err != nil {
-		return nil, werr.Wrapf(err, "recording the vault conflict")
+	if errors.Is(cause, errorz.VaultImmutableMismatch) {
+		// A vault the node is only joining is named by nothing that cannot be
+		// deleted, its evidence included.
+		subject := audit.VaultSubject(ids.VaultID(manifest.VaultID))
+		if errors.Is(cause, vault.ErrVaultJoining) {
+			subject = audit.NoSubject()
+		}
+
+		err := w.evidence.Record(ctx, subject, audit.EventTypeMismatchDetected, manifest.Hash(), w.now())
+		if err != nil {
+			return nil, werr.Wrapf(err, "recording the vault conflict")
+		}
 	}
 
-	return refuse(pairing.RefusalReasonCheckFailed,
-		"this vault was already announced with different manifest bytes", control), nil
+	return vaultAnswer(vaultVerdict(verdict), nil, control)
 }
 
 // laterVersion takes a later version of a vault a hub proposes and answers
-// the decision the node stored for it, if any: the stored bytes, never signed
-// again, and nothing else -- a version stored now, or not stored, is not
-// answered.
-func (w *Worker) laterVersion(ctx context.Context, manifest artifacts.VaultManifest) (*pairing.SignerFrame, error) {
+// it from what the later-version path did: the decision the node stored for
+// it, the stored bytes, never signed again; or the verdict its outcome earns.
+func (w *Worker) laterVersion(
+	ctx context.Context, manifest artifacts.VaultManifest, control announcement,
+) (*pairing.SignerFrame, error) {
 	handled, err := w.versions.Invited(ctx, manifest)
 	if err != nil {
 		return nil, werr.Wrapf(err, "taking the proposed vault version")
@@ -95,17 +96,12 @@ func (w *Worker) laterVersion(ctx context.Context, manifest artifacts.VaultManif
 
 	w.logVaultFrame(ids.VaultID(manifest.VaultID), "a proposed vault version", handled)
 
-	if handled.Handling != vault.HandlingAnsweredStored || handled.Answer == nil {
-		return nil, nil //nolint:nilnil // nothing decided to send; the control stays due on the Hub.
-	}
-
-	return answer(pairing.ResponseVaultAcceptance, handled.Answer.ArtifactBytes)
+	return vaultAnswer(vaultReplyFor(handled, frameInvitation), handled.Answer, control)
 }
 
 // vaultRevision reacts to the vault revision classes: a notice and a lineage
-// each reach the later-version path. Only a
-// client's stop of a version is answered (vaultNotice); no answer leaves the
-// frame due at the Hub exactly as an unanswered control already is.
+// each reach the later-version path, and each is answered only with what its
+// row of the contract's table lists (vaultReplyFor).
 func (w *Worker) vaultRevision(ctx context.Context, frame announcement) (*pairing.SignerFrame, error) {
 	if frame.Class == pairing.ControlVaultLineage {
 		return w.vaultLineage(ctx, frame)
@@ -115,11 +111,12 @@ func (w *Worker) vaultRevision(ctx context.Context, frame announcement) (*pairin
 }
 
 // vaultNotice hands a hub's notice of where a vault version stands to the
-// later-version path, which verifies the decisions in it itself. Only a
-// client's stop is answered, and only with a decision of this node on the
-// version: the rejection the later-version path signed and stored for it, or
-// the decision stored before -- the stored bytes, sent once the path's unit
-// committed. Every other notice is not answered.
+// later-version path, which verifies the decisions in it itself. A client's
+// stop is answered with a decision of this node on the version: the
+// rejection the later-version path signed and stored for it, or the decision
+// stored before -- the stored bytes, sent once the path's unit committed.
+// The answer names the version the notice's manifest is; a notice whose
+// manifest does not decode names none, and is not answered.
 func (w *Worker) vaultNotice(ctx context.Context, frame announcement) (*pairing.SignerFrame, error) {
 	if frame.Notice == nil {
 		return nil, werr.Wrapf(errorz.BackendFailure, "a vault revision notice control carries no notice")
@@ -130,42 +127,43 @@ func (w *Worker) vaultNotice(ctx context.Context, frame announcement) (*pairing.
 		return nil, werr.Wrapf(err, "taking the vault revision notice")
 	}
 
-	w.logVaultFrame(noticedVault(*frame.Notice), "a vault revision notice", handled)
+	control := frame
+	vaultID := ids.VaultID{}
 
-	if frame.Notice.Outcome != pairing.NoticeOutcomeClientStopped || handled.Answer == nil ||
-		(handled.Handling != vault.HandlingRejectedByNode && handled.Handling != vault.HandlingAnsweredStored) {
-		return nil, nil //nolint:nilnil // nothing of this node's to answer; the control stays due on the Hub.
+	manifest, decodeErr := artifacts.DecodeVaultManifest(frame.Notice.ManifestCanonical)
+	if decodeErr == nil {
+		control = frame.forVault(manifest)
+		vaultID = ids.VaultID(manifest.VaultID)
 	}
 
-	return answer(pairing.ResponseVaultAcceptance, handled.Answer.ArtifactBytes)
-}
+	w.logVaultFrame(vaultID, "a vault revision notice", handled)
 
-// noticedVault is the vault a notice is about, for the log line: the vault
-// its manifest names, or none when the manifest does not decode.
-func noticedVault(notice pairing.VaultNotice) ids.VaultID {
-	manifest, err := artifacts.DecodeVaultManifest(notice.ManifestCanonical)
-	if err != nil {
-		return ids.VaultID{}
+	kind := frameRevision
+	if frame.Notice.Outcome == pairing.NoticeOutcomeClientStopped {
+		kind = frameClientStop
 	}
 
-	return ids.VaultID(manifest.VaultID)
+	return vaultAnswer(vaultReplyFor(handled, kind), handled.Answer, control)
 }
 
 // vaultLineage decodes a vault's lineage and hands it to the later-version
-// path. A lineage is never answered: the node asks for one, and what it does
-// with it is its own.
+// path. The answer names the vault the frame names and the version the
+// lineage ends at; a lineage whose last version does not decode names none,
+// and is not answered.
 func (w *Worker) vaultLineage(ctx context.Context, frame announcement) (*pairing.SignerFrame, error) {
 	if frame.Lineage == nil {
 		return nil, werr.Wrapf(errorz.BackendFailure, "a vault lineage control carries no lineage")
 	}
 
 	vaultID := frame.Lineage.VaultID
+	control := frame.forLineage()
 
 	entries, decoded := lineageEntries(frame.Lineage.Versions)
 	if !decoded {
-		w.logVaultFrame(vaultID, "a vault lineage", vault.DroppedFor(vault.DropReasonUndecodable))
+		handled := vault.DroppedFor(vault.DropReasonUndecodable)
+		w.logVaultFrame(vaultID, "a vault lineage", handled)
 
-		return nil, nil //nolint:nilnil // a lineage is never answered.
+		return vaultAnswer(vaultReplyFor(handled, frameRevision), nil, control)
 	}
 
 	handled, err := w.versions.Lineage(ctx, vaultID, entries)
@@ -175,7 +173,7 @@ func (w *Worker) vaultLineage(ctx context.Context, frame announcement) (*pairing
 
 	w.logVaultFrame(vaultID, "a vault lineage", handled)
 
-	return nil, nil //nolint:nilnil // a lineage is never answered.
+	return vaultAnswer(vaultReplyFor(handled, frameRevision), handled.Answer, control)
 }
 
 // lineageEntries decodes a lineage as the relay carries it: each version's

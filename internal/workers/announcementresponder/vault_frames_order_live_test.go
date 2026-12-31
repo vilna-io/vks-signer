@@ -642,6 +642,21 @@ func permute(prefix []int, each func([]int)) {
 	}
 }
 
+// requireNoDecisionf requires a frame about the vault to be answered at most
+// with a verdict: nobody decided anything, so no decision of the node and no
+// stream error may answer it.
+func requireNoDecisionf(t *testing.T, answer *pairing.SignerFrame, format string, args ...any) {
+	t.Helper()
+
+	if answer == nil {
+		return
+	}
+
+	require.Equal(t, pairing.SignerFrameAnswer, answer.Kind, append([]any{format}, args...)...)
+	require.NotNil(t, answer.Answer, append([]any{format}, args...)...)
+	require.Nil(t, answer.Answer.Stored, append([]any{format}, args...)...)
+}
+
 // Every order of the frames, each frame delivered twice, leaves the member
 // one consistent chain: the version accepted by all final as soon as that
 // notice arrives, at most one final version per depth, the chain reaching
@@ -704,7 +719,7 @@ func (l *framesLane) run(t *testing.T, order []int) chainState {
 
 		answer, err := l.worker.Announce(t.Context(), vlt.frames[frame], nil)
 		require.NoError(t, err, "order %v, frame %d", order, frame)
-		require.Nil(t, answer, "order %v, frame %d was answered", order, frame)
+		requireNoDecisionf(t, answer, "order %v, frame %d", order, frame)
 
 		if unbelieved {
 			require.Equal(t, before, l.store.snapshot(t, vlt.vaultID),

@@ -1436,6 +1436,19 @@ func requireRefused(t *testing.T, frame *pairing.SignerFrame, reason pairing.Ref
 	return frame.Answer
 }
 
+// requireNotYet requires frame to be an answer that its subject is not yet
+// taken for reason, and returns the answer.
+func requireNotYet(t *testing.T, frame *pairing.SignerFrame, reason pairing.NotYetReason) *pairing.Answer {
+	t.Helper()
+
+	require.NotNil(t, frame, "expected a not-yet answer, got silence")
+	require.Equal(t, pairing.SignerFrameAnswer, frame.Kind)
+	require.NotNil(t, frame.Answer)
+	require.Equal(t, pairing.NotYet(reason), frame.Answer.Verdict)
+
+	return frame.Answer
+}
+
 // requireStreamError requires frame to be a stream error carrying the named
 // code, and returns it.
 func requireStreamError(t *testing.T, frame *pairing.SignerFrame, code pairing.ErrorCode) *pairing.ProtocolError {

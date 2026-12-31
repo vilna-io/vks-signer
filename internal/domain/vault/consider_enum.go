@@ -87,6 +87,8 @@ const (
 	ReasonCreatedInFuture Reason = "created_in_future"
 	// ReasonOwnSeatLost is a Reason of type own_seat_lost.
 	ReasonOwnSeatLost Reason = "own_seat_lost"
+	// ReasonOwnKeysChanged is a Reason of type own_keys_changed.
+	ReasonOwnKeysChanged Reason = "own_keys_changed"
 	// ReasonNewcomerMisnamed is a Reason of type newcomer_misnamed.
 	ReasonNewcomerMisnamed Reason = "newcomer_misnamed"
 	// ReasonConflictRecorded is a Reason of type conflict_recorded.
@@ -127,6 +129,7 @@ func ReasonValues() []Reason {
 		ReasonWindowTooLong,
 		ReasonCreatedInFuture,
 		ReasonOwnSeatLost,
+		ReasonOwnKeysChanged,
 		ReasonNewcomerMisnamed,
 		ReasonConflictRecorded,
 		ReasonSiblingLive,
@@ -165,6 +168,7 @@ var _ReasonValue = map[string]Reason{
 	"window_too_long":     ReasonWindowTooLong,
 	"created_in_future":   ReasonCreatedInFuture,
 	"own_seat_lost":       ReasonOwnSeatLost,
+	"own_keys_changed":    ReasonOwnKeysChanged,
 	"newcomer_misnamed":   ReasonNewcomerMisnamed,
 	"conflict_recorded":   ReasonConflictRecorded,
 	"sibling_live":        ReasonSiblingLive,
