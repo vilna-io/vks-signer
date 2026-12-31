@@ -283,7 +283,6 @@ func createIdentity(protector *Protector) (*domainsigner.Bundle, error) {
 
 	return &domainsigner.Bundle{
 		SignerID:            signerID,
-		PartyName:           ids.PartyName(signerID),
 		IdentityPublicKey:   identityPublic,
 		EncryptionPublicKey: encryptionPublic,
 		SealedIdentityKey:   sealedIdentity,
@@ -298,9 +297,6 @@ func openIdentity(
 ) (domainsigner.Identity, *identityKeys, error) {
 	if bundle == nil {
 		return domainsigner.Identity{}, nil, werr.Wrapf(errorz.StorageFailure, "stored identity is absent")
-	}
-	if bundle.PartyName != ids.PartyName(bundle.SignerID) {
-		return domainsigner.Identity{}, nil, werr.Wrapf(errorz.StorageFailure, "stored identity party name is invalid")
 	}
 	err := bundle.IdentityPublicKey.Valid()
 	if err != nil {
@@ -339,7 +335,7 @@ func openIdentity(
 
 	metadata := domainsigner.Identity{
 		SignerID:              bundle.SignerID,
-		PartyName:             bundle.PartyName,
+		PartyName:             artifacts.PartyName(bundle.SignerID.UUID()),
 		IdentityPublicKey:     bytes.Clone(bundle.IdentityPublicKey),
 		EncryptionPublicKey:   bytes.Clone(bundle.EncryptionPublicKey),
 		IdentityFingerprint:   bundle.IdentityPublicKey.Fingerprint(),

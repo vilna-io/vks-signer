@@ -13,7 +13,7 @@ import (
 )
 
 const signerIdentityFind = `-- name: SignerIdentityFind :one
-SELECT singleton, signer_id, party_name, identity_public_key, identity_fingerprint, encryption_public_key, encryption_fingerprint, sealed_identity_key, sealed_encryption_key, created_at, updated_at
+SELECT singleton, signer_id, identity_public_key, identity_fingerprint, encryption_public_key, encryption_fingerprint, sealed_identity_key, sealed_encryption_key, created_at, updated_at
 FROM signer_identity
 WHERE singleton = true
 `
@@ -24,7 +24,6 @@ func (q *Queries) SignerIdentityFind(ctx context.Context, db DBTX) (SignerIdenti
 	err := row.Scan(
 		&i.Singleton,
 		&i.SignerID,
-		&i.PartyName,
 		&i.IdentityPublicKey,
 		&i.IdentityFingerprint,
 		&i.EncryptionPublicKey,
@@ -41,7 +40,6 @@ const signerIdentityInsert = `-- name: SignerIdentityInsert :one
 INSERT INTO signer_identity (
     singleton,
     signer_id,
-    party_name,
     identity_public_key,
     identity_fingerprint,
     encryption_public_key,
@@ -60,15 +58,13 @@ INSERT INTO signer_identity (
     $6,
     $7,
     $8,
-    $9,
-    $10
+    $9
 )
-RETURNING singleton, signer_id, party_name, identity_public_key, identity_fingerprint, encryption_public_key, encryption_fingerprint, sealed_identity_key, sealed_encryption_key, created_at, updated_at
+RETURNING singleton, signer_id, identity_public_key, identity_fingerprint, encryption_public_key, encryption_fingerprint, sealed_identity_key, sealed_encryption_key, created_at, updated_at
 `
 
 type SignerIdentityInsertParams struct {
 	SignerID              uuid.UUID          `db:"signer_id"`
-	PartyName             string             `db:"party_name"`
 	IdentityPublicKey     []byte             `db:"identity_public_key"`
 	IdentityFingerprint   string             `db:"identity_fingerprint"`
 	EncryptionPublicKey   []byte             `db:"encryption_public_key"`
@@ -82,7 +78,6 @@ type SignerIdentityInsertParams struct {
 func (q *Queries) SignerIdentityInsert(ctx context.Context, db DBTX, arg SignerIdentityInsertParams) (SignerIdentity, error) {
 	row := db.QueryRow(ctx, signerIdentityInsert,
 		arg.SignerID,
-		arg.PartyName,
 		arg.IdentityPublicKey,
 		arg.IdentityFingerprint,
 		arg.EncryptionPublicKey,
@@ -96,7 +91,6 @@ func (q *Queries) SignerIdentityInsert(ctx context.Context, db DBTX, arg SignerI
 	err := row.Scan(
 		&i.Singleton,
 		&i.SignerID,
-		&i.PartyName,
 		&i.IdentityPublicKey,
 		&i.IdentityFingerprint,
 		&i.EncryptionPublicKey,

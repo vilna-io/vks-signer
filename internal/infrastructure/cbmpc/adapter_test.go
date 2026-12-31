@@ -1483,7 +1483,9 @@ func TestAnInvalidVersionIsRefusedBeforeNaming(t *testing.T) {
 		"a created version on a seat named by a signer id": {
 			version: func() artifacts.VaultManifest {
 				version := demoVersion()
-				version.Participants[0].Seat = ids.PartyName(ids.SignerID(version.Participants[0].SignerID))
+				version.Participants[0].Seat = artifacts.PartyName(
+					ids.SignerID(version.Participants[0].SignerID).UUID(),
+				)
 
 				return version
 			},

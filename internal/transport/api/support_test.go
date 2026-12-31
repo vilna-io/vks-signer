@@ -240,7 +240,7 @@ func testIdentity(t *testing.T) domainsigner.Identity {
 
 	return domainsigner.Identity{
 		SignerID:              signerID,
-		PartyName:             ids.PartyName(signerID),
+		PartyName:             artifacts.PartyName(signerID.UUID()),
 		IdentityFingerprint:   coreidentity.Fingerprint(testIdentityFingerprint),
 		EncryptionFingerprint: coreidentity.Fingerprint(testEncryptionFingerprint),
 	}

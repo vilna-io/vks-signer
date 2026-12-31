@@ -1,50 +1,51 @@
 package account
 
 import (
-	"bytes"
 	"time"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 )
 
-// Certificate is the two-round certificate of one account key epoch: the
-// certificate bytes and the acceptance bytes this signer signed for it. The
-// row is append-only by (account, key epoch) -- a second, different
-// certificate for one epoch is a conflict, never an overwrite.
-type Certificate struct {
-	AccountID        ids.AccountID
-	KeyEpoch         int64
-	CertificateBytes []byte
-	CertificateHash  string
-	AcceptanceBytes  []byte
-	AcceptanceHash   string
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
+// SignedBytes is an encoded signed artifact as the node stores and answers
+// it, with the sha256:<hex> of the bytes.
+type SignedBytes struct {
+	Bytes []byte
+	Hash  string
 }
 
-// Clone returns a deep copy, safe to hand to a path that mutates the artifact
-// bytes without exposing the caller's copy to the change.
-func (c *Certificate) Clone() *Certificate {
-	if c == nil {
-		return nil
-	}
-	result := *c
-	result.CertificateBytes = bytes.Clone(c.CertificateBytes)
-	result.AcceptanceBytes = bytes.Clone(c.AcceptanceBytes)
-
-	return &result
+// SignedArtifact is a canonical artifact with the identity signature over
+// it, both halves as exact bytes.
+type SignedArtifact struct {
+	Canonical []byte
+	Signature []byte
 }
 
-// SameImmutableInput reports whether two certificate rows are two readings of
-// one certificate rather than a conflicting reuse of the epoch: same account,
-// same epoch, same hashes and byte-identical artifacts.
-func (c *Certificate) SameImmutableInput(other *Certificate) bool {
-	if c == nil || other == nil {
-		return false
-	}
+// CertificateRow is the node's record of one account certificate at one key
+// epoch: the certificate hash with the vault version it stands in, the
+// node's own acceptance of it, the final certificate file once the node holds
+// it and the node's signed statement that it stored that file. Acceptance is
+// nil for a certificate the node signed no acceptance of: a base a new holder
+// stores, or a final it holds no seat in. File is nil until the node holds
+// the final, and Stored is set only beside a File. AcceptedAt is set with
+// Acceptance and StoredAt with File.
+type CertificateRow struct {
+	AccountID       ids.AccountID
+	KeyEpoch        int64
+	VaultID         ids.VaultID
+	VaultHash       string
+	CertificateHash string
+	File            []byte
+	Acceptance      *SignedBytes
+	Stored          *SignedArtifact
+	AcceptedAt      time.Time
+	StoredAt        time.Time
+}
 
-	return c.AcceptanceHash == other.AcceptanceHash && c.CertificateHash == other.CertificateHash &&
-		c.AccountID == other.AccountID && c.KeyEpoch == other.KeyEpoch &&
-		bytes.Equal(c.CertificateBytes, other.CertificateBytes) &&
-		bytes.Equal(c.AcceptanceBytes, other.AcceptanceBytes)
+// Counts are the node's three window counts of one account at one instant:
+// the change runs it admitted, the self-tests it adopted and the acceptances
+// it signed within each count's window. A count whose window ended is zero.
+type Counts struct {
+	Runs        int32
+	SelfTests   int32
+	Acceptances int32
 }

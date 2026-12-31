@@ -24,40 +24,37 @@ type Account struct {
 	AccountManifestHash string      `db:"account_manifest_hash"`
 	PublicKey           []byte      `db:"public_key"`
 	Address             pgtype.Text `db:"address"`
-	// Read by account_id; written at activation and by the switch. No separate index is needed: account certificates are append-only and process roles cannot update or delete them.
+	// Read by account_id; written at activation and by the switch. No separate index is needed: process roles cannot delete an account certificate or change the account, key epoch or hash of one.
 	ActiveCertificateHash pgtype.Text        `db:"active_certificate_hash"`
 	FailureCode           pgtype.Text        `db:"failure_code"`
 	CreatedAt             pgtype.Timestamptz `db:"created_at"`
 	UpdatedAt             pgtype.Timestamptz `db:"updated_at"`
 }
 
-type AccountAcceptance struct {
-	AccountID       uuid.UUID          `db:"account_id"`
-	VaultID         uuid.UUID          `db:"vault_id"`
-	KeyEpoch        int64              `db:"key_epoch"`
-	CertificateHash string             `db:"certificate_hash"`
-	AcceptanceBytes []byte             `db:"acceptance_bytes"`
-	AcceptanceHash  string             `db:"acceptance_hash"`
-	AcceptedAt      pgtype.Timestamptz `db:"accepted_at"`
-}
-
-// The count of the node's acceptances of an account above key epoch zero within one life of thirty days: at most 16, never extended, counted as none past expires_at.
-type AccountAcceptanceCount struct {
-	AccountID uuid.UUID          `db:"account_id"`
-	Accepted  int32              `db:"accepted"`
-	ExpiresAt pgtype.Timestamptz `db:"expires_at"`
-	UpdatedAt pgtype.Timestamptz `db:"updated_at"`
-}
-
 type AccountCertificate struct {
-	AccountID        uuid.UUID          `db:"account_id"`
-	KeyEpoch         int64              `db:"key_epoch"`
-	CertificateBytes []byte             `db:"certificate_bytes"`
-	CertificateHash  string             `db:"certificate_hash"`
-	AcceptanceBytes  []byte             `db:"acceptance_bytes"`
-	AcceptanceHash   string             `db:"acceptance_hash"`
-	CreatedAt        pgtype.Timestamptz `db:"created_at"`
-	UpdatedAt        pgtype.Timestamptz `db:"updated_at"`
+	AccountID       uuid.UUID          `db:"account_id"`
+	KeyEpoch        int64              `db:"key_epoch"`
+	VaultID         uuid.UUID          `db:"vault_id"`
+	VaultHash       string             `db:"vault_hash"`
+	CertificateHash string             `db:"certificate_hash"`
+	CertificateFile []byte             `db:"certificate_file"`
+	AcceptanceBytes []byte             `db:"acceptance_bytes"`
+	AcceptanceHash  pgtype.Text        `db:"acceptance_hash"`
+	StoredCanonical []byte             `db:"stored_canonical"`
+	StoredSignature []byte             `db:"stored_signature"`
+	AcceptedAt      pgtype.Timestamptz `db:"accepted_at"`
+	StoredAt        pgtype.Timestamptz `db:"stored_at"`
+}
+
+type AccountCount struct {
+	AccountID           uuid.UUID          `db:"account_id"`
+	Runs                int32              `db:"runs"`
+	RunsExpireAt        pgtype.Timestamptz `db:"runs_expire_at"`
+	SelfTests           int32              `db:"self_tests"`
+	SelfTestsExpireAt   pgtype.Timestamptz `db:"self_tests_expire_at"`
+	Acceptances         int32              `db:"acceptances"`
+	AcceptancesExpireAt pgtype.Timestamptz `db:"acceptances_expire_at"`
+	UpdatedAt           pgtype.Timestamptz `db:"updated_at"`
 }
 
 type AccountEpoch struct {
@@ -68,16 +65,6 @@ type AccountEpoch struct {
 	FailureDetail pgtype.Text        `db:"failure_detail"`
 	CreatedAt     pgtype.Timestamptz `db:"created_at"`
 	UpdatedAt     pgtype.Timestamptz `db:"updated_at"`
-}
-
-type AccountHistory struct {
-	AccountID       uuid.UUID          `db:"account_id"`
-	KeyEpoch        int64              `db:"key_epoch"`
-	VaultID         uuid.UUID          `db:"vault_id"`
-	VaultHash       string             `db:"vault_hash"`
-	CertificateHash string             `db:"certificate_hash"`
-	CertificateFile []byte             `db:"certificate_file"`
-	StoredAt        pgtype.Timestamptz `db:"stored_at"`
 }
 
 type AuditEvent struct {
@@ -196,34 +183,14 @@ type KeyMaterial struct {
 	AccountID      uuid.UUID          `db:"account_id"`
 	KeyEpoch       int64              `db:"key_epoch"`
 	State          string             `db:"state"`
+	AttemptID      uuid.UUID          `db:"attempt_id"`
 	SealedBytes    []byte             `db:"sealed_bytes"`
 	SealedHash     string             `db:"sealed_hash"`
 	PublicKey      []byte             `db:"public_key"`
+	OwnPublicShare []byte             `db:"own_public_share"`
 	Suite          string             `db:"suite"`
-	BackendVersion string             `db:"backend_version"`
 	CreatedAt      pgtype.Timestamptz `db:"created_at"`
 	UpdatedAt      pgtype.Timestamptz `db:"updated_at"`
-}
-
-type OwnPublicShare struct {
-	AccountID      uuid.UUID          `db:"account_id"`
-	KeyEpoch       int64              `db:"key_epoch"`
-	OwnPublicShare []byte             `db:"own_public_share"`
-	ReadAt         pgtype.Timestamptz `db:"read_at"`
-}
-
-type RestoredShare struct {
-	AccountID uuid.UUID `db:"account_id"`
-	KeyEpoch  int64     `db:"key_epoch"`
-	// The try the share belongs to and goes with; null once an acceptance the node signed attests the share, after which no abort, replacement or sweep removes it.
-	AttemptID      pgtype.UUID        `db:"attempt_id"`
-	Seat           string             `db:"seat"`
-	Suite          string             `db:"suite"`
-	BackendVersion string             `db:"backend_version"`
-	SealedBytes    []byte             `db:"sealed_bytes"`
-	SealedHash     string             `db:"sealed_hash"`
-	OwnPublicShare []byte             `db:"own_public_share"`
-	StoredAt       pgtype.Timestamptz `db:"stored_at"`
 }
 
 // API-only owner-selected RPC configuration; versioned ciphertext bound to signer, chain and source UUID
@@ -247,7 +214,6 @@ type Setting struct {
 type SignerIdentity struct {
 	Singleton             bool               `db:"singleton"`
 	SignerID              uuid.UUID          `db:"signer_id"`
-	PartyName             string             `db:"party_name"`
 	IdentityPublicKey     []byte             `db:"identity_public_key"`
 	IdentityFingerprint   string             `db:"identity_fingerprint"`
 	EncryptionPublicKey   []byte             `db:"encryption_public_key"`
@@ -286,55 +252,6 @@ type Transaction struct {
 	UpdatedAt             pgtype.Timestamptz `db:"updated_at"`
 	View                  json.RawMessage    `db:"view"`
 	ResultForm            pgtype.Text        `db:"result_form"`
-}
-
-type TransferSelfTest struct {
-	AttemptID       uuid.UUID          `db:"attempt_id"`
-	AccountID       uuid.UUID          `db:"account_id"`
-	KeyEpoch        int64              `db:"key_epoch"`
-	TryAttemptID    uuid.UUID          `db:"try_attempt_id"`
-	QuorumSignerIds []uuid.UUID        `db:"quorum_signer_ids"`
-	State           string             `db:"state"`
-	RequestBytes    []byte             `db:"request_bytes"`
-	RequestHash     string             `db:"request_hash"`
-	ResponseBytes   []byte             `db:"response_bytes"`
-	ResponseHash    pgtype.Text        `db:"response_hash"`
-	ErrorCode       pgtype.Text        `db:"error_code"`
-	ErrorDetail     pgtype.Text        `db:"error_detail"`
-	ExpiresAt       pgtype.Timestamptz `db:"expires_at"`
-	ParentExpiresAt pgtype.Timestamptz `db:"parent_expires_at"`
-	StartedAt       pgtype.Timestamptz `db:"started_at"`
-	EndedAt         pgtype.Timestamptz `db:"ended_at"`
-	CreatedAt       pgtype.Timestamptz `db:"created_at"`
-	UpdatedAt       pgtype.Timestamptz `db:"updated_at"`
-}
-
-type TransferSelfTestCount struct {
-	AccountID uuid.UUID `db:"account_id"`
-	// The key epoch of the try that started the count.
-	KeyEpoch  int64              `db:"key_epoch"`
-	Started   int32              `db:"started"`
-	ExpiresAt pgtype.Timestamptz `db:"expires_at"`
-	UpdatedAt pgtype.Timestamptz `db:"updated_at"`
-}
-
-type TransferTry struct {
-	AccountID               uuid.UUID          `db:"account_id"`
-	KeyEpoch                int64              `db:"key_epoch"`
-	VaultID                 uuid.UUID          `db:"vault_id"`
-	AttemptID               uuid.UUID          `db:"attempt_id"`
-	ManifestCanonical       []byte             `db:"manifest_canonical"`
-	ManifestHash            string             `db:"manifest_hash"`
-	TargetVaultHash         string             `db:"target_vault_hash"`
-	BaseCertificateHash     string             `db:"base_certificate_hash"`
-	BaseKeyEpoch            int64              `db:"base_key_epoch"`
-	Role                    string             `db:"role"`
-	OwnSeat                 string             `db:"own_seat"`
-	ExpiresAt               pgtype.Timestamptz `db:"expires_at"`
-	AdmittedAt              pgtype.Timestamptz `db:"admitted_at"`
-	KeyAttestationCanonical []byte             `db:"key_attestation_canonical"`
-	KeyAttestationSignature []byte             `db:"key_attestation_signature"`
-	KeyAttestedAt           pgtype.Timestamptz `db:"key_attested_at"`
 }
 
 type Vault struct {

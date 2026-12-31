@@ -30,7 +30,6 @@ var ErrIdentityNotInitialized = errors.New("signer identity is not initialized")
 // every fmt verb.
 type Bundle struct {
 	SignerID            ids.SignerID
-	PartyName           string
 	IdentityPublicKey   identity.PublicKey
 	EncryptionPublicKey envelope.EncryptionPublicKey
 	SealedIdentityKey   secret.Sealed

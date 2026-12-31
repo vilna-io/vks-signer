@@ -12,90 +12,235 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const accountCertificateFindByAccountIDAndKeyEpoch = `-- name: AccountCertificateFindByAccountIDAndKeyEpoch :one
-SELECT account_id, key_epoch, certificate_bytes, certificate_hash, acceptance_bytes, acceptance_hash, created_at, updated_at
+const accountCertificateFind = `-- name: AccountCertificateFind :one
+
+SELECT account_id, key_epoch, vault_id, vault_hash, certificate_hash, certificate_file, acceptance_bytes, acceptance_hash, stored_canonical, stored_signature, accepted_at, stored_at
 FROM account_certificates
 WHERE account_id = $1
   AND key_epoch = $2
 `
 
-type AccountCertificateFindByAccountIDAndKeyEpochParams struct {
+type AccountCertificateFindParams struct {
 	AccountID uuid.UUID `db:"account_id"`
 	KeyEpoch  int64     `db:"key_epoch"`
 }
 
-func (q *Queries) AccountCertificateFindByAccountIDAndKeyEpoch(ctx context.Context, db DBTX, arg AccountCertificateFindByAccountIDAndKeyEpochParams) (AccountCertificate, error) {
-	row := db.QueryRow(ctx, accountCertificateFindByAccountIDAndKeyEpoch, arg.AccountID, arg.KeyEpoch)
+// The certificates of the node's accounts, one row per account and key
+// epoch. Both inserts refuse a joining vault (VaultDeleteUndecidedJoining in
+// vaults.sql).
+func (q *Queries) AccountCertificateFind(ctx context.Context, db DBTX, arg AccountCertificateFindParams) (AccountCertificate, error) {
+	row := db.QueryRow(ctx, accountCertificateFind, arg.AccountID, arg.KeyEpoch)
 	var i AccountCertificate
 	err := row.Scan(
 		&i.AccountID,
 		&i.KeyEpoch,
-		&i.CertificateBytes,
+		&i.VaultID,
+		&i.VaultHash,
 		&i.CertificateHash,
+		&i.CertificateFile,
 		&i.AcceptanceBytes,
 		&i.AcceptanceHash,
-		&i.CreatedAt,
-		&i.UpdatedAt,
+		&i.StoredCanonical,
+		&i.StoredSignature,
+		&i.AcceptedAt,
+		&i.StoredAt,
 	)
 	return i, err
 }
 
-const accountCertificateInsert = `-- name: AccountCertificateInsert :one
+const accountCertificateFindByHash = `-- name: AccountCertificateFindByHash :one
+SELECT account_id, key_epoch, vault_id, vault_hash, certificate_hash, certificate_file, acceptance_bytes, acceptance_hash, stored_canonical, stored_signature, accepted_at, stored_at
+FROM account_certificates
+WHERE certificate_hash = $1
+`
+
+func (q *Queries) AccountCertificateFindByHash(ctx context.Context, db DBTX, certificateHash string) (AccountCertificate, error) {
+	row := db.QueryRow(ctx, accountCertificateFindByHash, certificateHash)
+	var i AccountCertificate
+	err := row.Scan(
+		&i.AccountID,
+		&i.KeyEpoch,
+		&i.VaultID,
+		&i.VaultHash,
+		&i.CertificateHash,
+		&i.CertificateFile,
+		&i.AcceptanceBytes,
+		&i.AcceptanceHash,
+		&i.StoredCanonical,
+		&i.StoredSignature,
+		&i.AcceptedAt,
+		&i.StoredAt,
+	)
+	return i, err
+}
+
+const accountCertificateGreatestAccepted = `-- name: AccountCertificateGreatestAccepted :one
+SELECT key_epoch
+FROM account_certificates
+WHERE account_id = $1
+  AND acceptance_bytes IS NOT NULL
+ORDER BY key_epoch DESC
+LIMIT 1
+`
+
+// The floor: the greatest key epoch the node signed an acceptance of; no row
+// when it signed none. Read backwards through the primary key.
+func (q *Queries) AccountCertificateGreatestAccepted(ctx context.Context, db DBTX, accountID uuid.UUID) (int64, error) {
+	row := db.QueryRow(ctx, accountCertificateGreatestAccepted, accountID)
+	var key_epoch int64
+	err := row.Scan(&key_epoch)
+	return key_epoch, err
+}
+
+const accountCertificateLatestFinal = `-- name: AccountCertificateLatestFinal :one
+SELECT account_id, key_epoch, vault_id, vault_hash, certificate_hash, certificate_file, acceptance_bytes, acceptance_hash, stored_canonical, stored_signature, accepted_at, stored_at
+FROM account_certificates
+WHERE account_id = $1
+  AND certificate_file IS NOT NULL
+ORDER BY key_epoch DESC
+LIMIT 1
+`
+
+// The final certificate of the account at its greatest key epoch.
+func (q *Queries) AccountCertificateLatestFinal(ctx context.Context, db DBTX, accountID uuid.UUID) (AccountCertificate, error) {
+	row := db.QueryRow(ctx, accountCertificateLatestFinal, accountID)
+	var i AccountCertificate
+	err := row.Scan(
+		&i.AccountID,
+		&i.KeyEpoch,
+		&i.VaultID,
+		&i.VaultHash,
+		&i.CertificateHash,
+		&i.CertificateFile,
+		&i.AcceptanceBytes,
+		&i.AcceptanceHash,
+		&i.StoredCanonical,
+		&i.StoredSignature,
+		&i.AcceptedAt,
+		&i.StoredAt,
+	)
+	return i, err
+}
+
+const accountCertificatePutAcceptance = `-- name: AccountCertificatePutAcceptance :execrows
 INSERT INTO account_certificates (
     account_id,
     key_epoch,
-    certificate_bytes,
+    vault_id,
+    vault_hash,
     certificate_hash,
     acceptance_bytes,
     acceptance_hash,
-    created_at,
-    updated_at
-) VALUES (
-    $1,
-    $2,
-    $3,
-    $4,
-    $5,
-    $6,
-    $7,
-    $8
+    accepted_at
 )
+SELECT $1,
+       $2,
+       v.vault_id,
+       $3,
+       $4,
+       $5,
+       $6,
+       $7
+FROM vaults AS v
+WHERE v.vault_id = $8
+  AND v.state <> 'joining'
 ON CONFLICT DO NOTHING
-RETURNING account_id, key_epoch, certificate_bytes, certificate_hash, acceptance_bytes, acceptance_hash, created_at, updated_at
 `
 
-type AccountCertificateInsertParams struct {
-	AccountID        uuid.UUID          `db:"account_id"`
-	KeyEpoch         int64              `db:"key_epoch"`
-	CertificateBytes []byte             `db:"certificate_bytes"`
-	CertificateHash  string             `db:"certificate_hash"`
-	AcceptanceBytes  []byte             `db:"acceptance_bytes"`
-	AcceptanceHash   string             `db:"acceptance_hash"`
-	CreatedAt        pgtype.Timestamptz `db:"created_at"`
-	UpdatedAt        pgtype.Timestamptz `db:"updated_at"`
+type AccountCertificatePutAcceptanceParams struct {
+	AccountID       uuid.UUID          `db:"account_id"`
+	KeyEpoch        int64              `db:"key_epoch"`
+	VaultHash       string             `db:"vault_hash"`
+	CertificateHash string             `db:"certificate_hash"`
+	AcceptanceBytes []byte             `db:"acceptance_bytes"`
+	AcceptanceHash  pgtype.Text        `db:"acceptance_hash"`
+	AcceptedAt      pgtype.Timestamptz `db:"accepted_at"`
+	VaultID         uuid.UUID          `db:"vault_id"`
 }
 
-func (q *Queries) AccountCertificateInsert(ctx context.Context, db DBTX, arg AccountCertificateInsertParams) (AccountCertificate, error) {
-	row := db.QueryRow(ctx, accountCertificateInsert,
+// Stores the node's acceptance as a new row. A row of the account and key
+// epoch, or of the certificate hash, already there is left as it is.
+func (q *Queries) AccountCertificatePutAcceptance(ctx context.Context, db DBTX, arg AccountCertificatePutAcceptanceParams) (int64, error) {
+	result, err := db.Exec(ctx, accountCertificatePutAcceptance,
 		arg.AccountID,
 		arg.KeyEpoch,
-		arg.CertificateBytes,
+		arg.VaultHash,
 		arg.CertificateHash,
 		arg.AcceptanceBytes,
 		arg.AcceptanceHash,
-		arg.CreatedAt,
-		arg.UpdatedAt,
+		arg.AcceptedAt,
+		arg.VaultID,
 	)
-	var i AccountCertificate
-	err := row.Scan(
-		&i.AccountID,
-		&i.KeyEpoch,
-		&i.CertificateBytes,
-		&i.CertificateHash,
-		&i.AcceptanceBytes,
-		&i.AcceptanceHash,
-		&i.CreatedAt,
-		&i.UpdatedAt,
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const accountCertificatePutFinal = `-- name: AccountCertificatePutFinal :execrows
+INSERT INTO account_certificates (
+    account_id,
+    key_epoch,
+    vault_id,
+    vault_hash,
+    certificate_hash,
+    certificate_file,
+    stored_canonical,
+    stored_signature,
+    stored_at
+)
+SELECT $1,
+       $2,
+       v.vault_id,
+       $3,
+       $4,
+       $5,
+       $6,
+       $7,
+       $8
+FROM vaults AS v
+WHERE v.vault_id = $9
+  AND v.state <> 'joining'
+ON CONFLICT (account_id, key_epoch) DO UPDATE
+SET certificate_file = EXCLUDED.certificate_file,
+    stored_canonical = EXCLUDED.stored_canonical,
+    stored_signature = EXCLUDED.stored_signature,
+    stored_at = EXCLUDED.stored_at
+WHERE account_certificates.certificate_file IS NULL
+  AND account_certificates.certificate_hash = EXCLUDED.certificate_hash
+  AND account_certificates.vault_id = EXCLUDED.vault_id
+  AND account_certificates.vault_hash = EXCLUDED.vault_hash
+`
+
+type AccountCertificatePutFinalParams struct {
+	AccountID       uuid.UUID          `db:"account_id"`
+	KeyEpoch        int64              `db:"key_epoch"`
+	VaultHash       string             `db:"vault_hash"`
+	CertificateHash string             `db:"certificate_hash"`
+	CertificateFile []byte             `db:"certificate_file"`
+	StoredCanonical []byte             `db:"stored_canonical"`
+	StoredSignature []byte             `db:"stored_signature"`
+	StoredAt        pgtype.Timestamptz `db:"stored_at"`
+	VaultID         uuid.UUID          `db:"vault_id"`
+}
+
+// Stores a final certificate: a new row, or the file and the stored
+// statement on the row of the same certificate that holds no file yet. A
+// row of another certificate, or one that holds a file, is left as it is.
+func (q *Queries) AccountCertificatePutFinal(ctx context.Context, db DBTX, arg AccountCertificatePutFinalParams) (int64, error) {
+	result, err := db.Exec(ctx, accountCertificatePutFinal,
+		arg.AccountID,
+		arg.KeyEpoch,
+		arg.VaultHash,
+		arg.CertificateHash,
+		arg.CertificateFile,
+		arg.StoredCanonical,
+		arg.StoredSignature,
+		arg.StoredAt,
+		arg.VaultID,
 	)
-	return i, err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

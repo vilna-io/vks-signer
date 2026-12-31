@@ -75,29 +75,21 @@ type SigningLeftBehind interface {
 // Materials is the sealed local share of one account epoch.
 type Materials interface {
 	Insert(ctx context.Context, value *account.Material) (bool, error)
-	GetByAccountIDAndKeyEpoch(
-		ctx context.Context,
-		accountID ids.AccountID,
-		keyEpoch int64,
-	) (*account.Material, bool, error)
-	GetLockByAccountIDAndKeyEpoch(
-		ctx context.Context,
-		accountID ids.AccountID,
-		keyEpoch int64,
-	) (*account.Material, bool, error)
-	UpdateState(ctx context.Context, value *account.Material) (int64, error)
+	Get(ctx context.Context, accountID ids.AccountID, keyEpoch int64) (*account.Material, bool, error)
+	GetLock(ctx context.Context, accountID ids.AccountID, keyEpoch int64) (*account.Material, bool, error)
+	SetState(
+		ctx context.Context, accountID ids.AccountID, keyEpoch int64, state account.MaterialState, at time.Time,
+	) (int64, error)
 	QuarantinePending(ctx context.Context, updatedAt time.Time) (int64, error)
 }
 
-// Certificates is the append-only certificate of one account epoch,
-// stored with this signer's own acceptance of it.
+// Certificates is the node's certificate row of each account epoch, with its
+// own acceptance on it. PutAcceptance runs inside the unit that holds the
+// account's vault row.
 type Certificates interface {
-	Insert(ctx context.Context, value *account.Certificate) (bool, error)
-	GetByAccountIDAndKeyEpoch(
-		ctx context.Context,
-		accountID ids.AccountID,
-		keyEpoch int64,
-	) (*account.Certificate, bool, error)
+	Get(ctx context.Context, accountID ids.AccountID, keyEpoch int64) (*account.CertificateRow, bool, error)
+	GreatestAccepted(ctx context.Context, accountID ids.AccountID) (uint64, bool, error)
+	PutAcceptance(ctx context.Context, row *account.CertificateRow) (bool, error)
 }
 
 // OutermostManager opens a read-write unit of its own and refuses a context
@@ -111,15 +103,6 @@ type OutermostManager interface {
 // node holds no row of the vault.
 type VaultLocker interface {
 	GetLockByVaultID(ctx context.Context, vaultID ids.VaultID) (*vault.Vault, bool, error)
-}
-
-// Acceptances is the node's acceptance of each account at its mark, one row
-// per account. GetLock and Raise run inside the unit that holds the account's
-// vault row.
-type Acceptances interface {
-	Get(ctx context.Context, accountID ids.AccountID) (*account.Acceptance, bool, error)
-	GetLock(ctx context.Context, accountID ids.AccountID) (*account.Acceptance, bool, error)
-	Raise(ctx context.Context, a account.Acceptance) (bool, error)
 }
 
 // CertificateIdentity is the narrowest identity capability accepting a
@@ -140,7 +123,6 @@ type Ceremonies struct {
 	manager      Manager
 	outermost    OutermostManager
 	vaults       VaultLocker
-	acceptances  Acceptances
 	accounts     Accounts
 	epochs       Epochs
 	attempts     Attempts
@@ -157,12 +139,10 @@ type Ceremonies struct {
 // is a call nobody can read, and a transposed pair of them would compile.
 type CeremoniesParams struct {
 	Manager Manager
-	// Outermost, Vaults and Acceptances are what accepting a certificate
-	// stores under: a unit of its own, the account's vault row and its
-	// acceptance row.
+	// Outermost and Vaults are what accepting a certificate stores under: a
+	// unit of its own and the account's vault row.
 	Outermost    OutermostManager
 	Vaults       VaultLocker
-	Acceptances  Acceptances
 	Accounts     Accounts
 	Epochs       Epochs
 	Attempts     Attempts
@@ -182,7 +162,6 @@ func NewCeremonies(params CeremoniesParams) *Ceremonies {
 		manager:      params.Manager,
 		outermost:    params.Outermost,
 		vaults:       params.Vaults,
-		acceptances:  params.Acceptances,
 		accounts:     params.Accounts,
 		epochs:       params.Epochs,
 		attempts:     params.Attempts,
@@ -238,7 +217,7 @@ func (c *Ceremonies) Material(
 	accountID ids.AccountID,
 	keyEpoch int64,
 ) (*account.Material, bool, error) {
-	value, found, err := c.materials.GetByAccountIDAndKeyEpoch(ctx, accountID, keyEpoch)
+	value, found, err := c.materials.Get(ctx, accountID, keyEpoch)
 	if err != nil {
 		return nil, false, werr.Wrapf(err, "reading the key material")
 	}
@@ -246,14 +225,14 @@ func (c *Ceremonies) Material(
 	return value, found, nil
 }
 
-// Certificate reads the stored certificate of one account epoch, together with
-// this signer's own acceptance of it.
+// Certificate reads the stored certificate row of one account epoch,
+// together with this signer's own acceptance of it.
 func (c *Ceremonies) Certificate(
 	ctx context.Context,
 	accountID ids.AccountID,
 	keyEpoch int64,
-) (*account.Certificate, bool, error) {
-	value, found, err := c.certificates.GetByAccountIDAndKeyEpoch(ctx, accountID, keyEpoch)
+) (*account.CertificateRow, bool, error) {
+	value, found, err := c.certificates.Get(ctx, accountID, keyEpoch)
 	if err != nil {
 		return nil, false, werr.Wrapf(err, "reading the account certificate")
 	}

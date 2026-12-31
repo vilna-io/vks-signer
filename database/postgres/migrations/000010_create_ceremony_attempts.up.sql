@@ -1,9 +1,10 @@
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '60s';
 
--- The key generation and activation ceremonies the node adopted for an
--- account epoch: the request it adopted, and the response or the error it
--- ended with, under the lifecycle the shape check spells out.
+-- The key generation, activation, signing and change-of-access runs the node
+-- adopted for an account epoch: the request it adopted, and the response or
+-- the error it ended with, under the lifecycle the shape check spells out.
+-- The self-tests of a change are activation runs at the change's key epoch.
 CREATE TABLE public.ceremony_attempts (
     attempt_id uuid NOT NULL,
     account_id uuid NOT NULL,
@@ -22,7 +23,7 @@ CREATE TABLE public.ceremony_attempts (
     created_at timestamp with time zone NOT NULL,
     updated_at timestamp with time zone NOT NULL,
     CONSTRAINT ceremony_attempts_key_epoch_check CHECK ((key_epoch >= 0)),
-    CONSTRAINT ceremony_attempts_kind_check CHECK ((kind = ANY (ARRAY['dkg'::text, 'activation'::text, 'signing'::text]))),
+    CONSTRAINT ceremony_attempts_kind_check CHECK ((kind = ANY (ARRAY['dkg'::text, 'activation'::text, 'signing'::text, 'change'::text]))),
     CONSTRAINT ceremony_attempts_lifecycle_shape_check CHECK ((
 CASE state
     WHEN 'pending'::text THEN ((started_at IS NULL) AND (ended_at IS NULL) AND (response_bytes IS NULL) AND (response_hash IS NULL) AND (error_code IS NULL) AND (error_detail IS NULL))
@@ -59,6 +60,10 @@ COMMENT ON INDEX public.ceremony_attempts_epoch_identity_fkey_idx IS 'Supports f
 CREATE UNIQUE INDEX ceremony_attempts_one_live_per_epoch_kind ON public.ceremony_attempts USING btree (account_id, key_epoch, kind) WHERE ((state = ANY (ARRAY['pending'::text, 'running'::text])) AND (kind = ANY (ARRAY['dkg'::text, 'activation'::text])));
 
 COMMENT ON INDEX public.ceremony_attempts_one_live_per_epoch_kind IS 'Enforces one live key-generation or activation attempt per account epoch.';
+
+CREATE UNIQUE INDEX ceremony_attempts_one_live_change_per_account_key ON public.ceremony_attempts USING btree (account_id) WHERE ((kind = 'change'::text) AND (state = ANY (ARRAY['pending'::text, 'running'::text])));
+
+COMMENT ON INDEX public.ceremony_attempts_one_live_change_per_account_key IS 'Enforces one live change-of-access run per account, whatever its key epoch.';
 
 GRANT SELECT ON TABLE public.ceremony_attempts TO vks_signer_api;
 GRANT SELECT,INSERT ON TABLE public.ceremony_attempts TO vks_signer_signer;

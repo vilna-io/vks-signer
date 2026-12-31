@@ -9,8 +9,8 @@ one-shot migrator before starting the worker and API.
 
 | Connection | Stable NOLOGIN capability | Operations |
 | --- | --- | --- |
-| Management API | `vks_signer_api` | Reads the node's identity, pairing, Hub support record, settings, vaults with their versions and memory, accounts with their epochs, certificates and ceremony attempts, transactions and the audit chain. Writes the managers' decisions on vaults, invitations and transactions, the local name and account limit, the pairing, known participants and removal records, and appends audit events. Owns local authentication and the RPC sources. Has no privilege on `key_material`, on the transfer tables (`account_history`, `transfer_tries`, `restored_shares`, `own_public_shares`, `transfer_self_tests`, `transfer_self_test_counts`), on `account_acceptances`, `account_acceptance_counts` or `vault_pending_lineages`. |
-| Signer | `vks_signer_signer` | Creates the node's identity, reads and writes key material, ceremony attempts, accounts, certificates, transaction results, vault versions, the vault memory, the Hub support record and the transfer tables, and appends audit events. Has no privilege on the local authentication tables or `rpc_sources`, and cannot write a manager decision, a revocation or the account limit. |
+| Management API | `vks_signer_api` | Reads the node's identity, pairing, Hub support record, settings, vaults with their versions and memory, accounts with their epochs, certificates and ceremony attempts, transactions and the audit chain. Writes the managers' decisions on vaults, invitations and transactions, the local name and account limit, the pairing, known participants and removal records, and appends audit events. Owns local authentication and the RPC sources. Has no privilege on `key_material`, `account_counts` or `vault_pending_lineages`. |
+| Signer | `vks_signer_signer` | Creates the node's identity, reads, writes and erases key shares, reads and writes ceremony attempts, accounts, certificates, the account counts, transaction results, vault versions, the vault memory and the Hub support record, and appends audit events. Has no privilege on the local authentication tables or `rpc_sources`, and cannot write a manager decision, a revocation or the account limit. |
 | Migrator | None | DDL and migration ledger, with ownership of the application objects it creates. Never supplied to runtime. |
 
 The [owning migrations](https://github.com/vilna-io/vks-signer/blob/main/database/postgres/migrations/000001_initialize_postgres_baseline.up.sql)
@@ -19,17 +19,17 @@ written in the file that creates it, and nothing is granted to `PUBLIC`.
 PostgreSQL enforces these grants on each operation; startup does not audit
 catalogs, ownership, memberships or server settings. Neither runtime role may
 truncate a table, and neither may delete or rewrite an audit event, an account
-certificate, a history row or the node's identity.
+certificate or the node's identity.
 
 ## The schema
 
-The schema is fifteen migrations. The first gives the two runtime roles usage of
+The schema is thirteen migrations. The first gives the two runtime roles usage of
 the schema; each of the others creates one group of tables that belong
 together. What follows names each group, what each role may do with it and the
 guards that hold it.
 
 **Identity, pairing and settings** (000002 to 000004). `signer_identity` is
-one row: the node's signer id and party name, its public identity and
+one row: the node's signer id, its public identity and
 encryption keys with their fingerprints, and both private keys sealed under
 the master key. The signer inserts it once; both roles read it, and neither
 updates or deletes it. `hub_pairing` is the paired Hub, one row: the API
@@ -134,20 +134,29 @@ removed participant or a conflict.
 
 **Accounts** (000009 to 000011). `accounts`, `account_epochs`,
 `key_material` and `account_certificates`; `ceremony_attempts`, the key
-generation and activation ceremonies of an account epoch; `transactions`, the
-intents the node received with the managers' decision, the signing attempt
-and its result. `key_material` is the node's key share of an account at each
-key epoch, sealed under the master key; only the signer may read it. An
-account has at most one active epoch and one active share. The signer
+generation, activation, signing and change-of-access runs of an account
+epoch; `transactions`, the intents the node received with the managers'
+decision, the signing attempt and its result. `key_material` holds every key
+share the node holds of an account, one per key epoch, sealed under the
+master key, with the run that produced it and the public part of the share:
+at most one `pending` and one `active` share per account, any number of
+`accepted` ones. Only the signer may read it, and it is the one product
+table the signer deletes from: a share is erased by deleting its row.
+`account_certificates` is the node's record of each account's certificate
+per key epoch: the certificate hash with the vault version it stands in,
+the node's own acceptance, the final certificate file once the node holds it
+and the node's signed statement that it stored it. A certificate hash is
+stored once. An account has at most one active epoch, one live change run
+and, at key epoch 0, a vault at most one provisioning account. The signer
 inserts accounts, epochs, shares, certificates, attempts and transactions,
 and updates their lifecycle columns, an account's key epoch and manifest
-among them; only the switch to a later certificate rewrites the manifest. It cannot
-change an account's vault, address format, chain family or suite. Neither
-role updates or deletes an account certificate. The API reads these tables,
-`key_material` excepted, and writes only the managers' decision on a
-transaction and its state; the signer cannot write that decision. An
-account's references to its active epoch and certificate are checked at
-commit.
+among them; only the switch to a later certificate rewrites the manifest. It
+cannot change an account's vault, address format, chain family or suite. Of
+a certificate row it sets only the final file and the stored statement;
+neither role deletes one. The API reads these tables, `key_material`
+excepted, and writes only the managers' decision on a transaction and its
+state; the signer cannot write that decision. An account's references to
+its active epoch and certificate are checked at commit.
 
 **The audit chain** (000012). `audit_events`, each event signed by the
 node's identity key, with its sequence, the hash of the event before it, the
@@ -157,42 +166,12 @@ append; neither may update or delete an event. The partial index
 `transfer_key_attested`, `transfer_certificate_accepted` and
 `account_switched` events, which the chain records once per fact.
 
-**Transfers** ([transfers](overview.md#transfers)), 000013 to 000015. The API
-has no privilege on any of these tables: the management API shows a transfer
-only through the audit events it lists. None of them references `accounts`.
-
-- `account_history`: the final certificates of accounts the node verified on
-  its own chain, one row per account and key epoch, a certificate hash stored
-  once. The signer inserts and reads it; a row is never rewritten or deleted.
-- `transfer_tries`: one try per account, with its key epoch above its base key
-  epoch, attempt, manifest (at most 2048 bytes), target version, base
-  certificate, the node's role and seat, the end of the manifest's window and
-  the node's key attestation (at most 2048 bytes, a 64-byte signature, all
-  three columns set together or none). The signer inserts and deletes tries
-  and writes only the key attestation columns.
-- `restored_shares`: at most one sealed share per account held for a seat's
-  new holder, referencing its try and deleted with it unless detached from it.
-  Neither runtime role may insert a row. The signer reads and deletes rows and
-  updates only `attempt_id`. A share here is never in `key_material`.
-- `own_public_shares`: the public part of the node's own share (33 bytes) per
-  account and key epoch, referencing `key_material`. The signer inserts and
-  reads it; a row is never rewritten or deleted.
-- `transfer_self_tests`: the self-tests of tries, at most one per try and
-  quorum and at most one `pending` or `running` per try, deleted with their
-  try. Named checks hold the quorum to one to five ids, the challenge to 1 to
-  1024 bytes, the response to at most 4096 bytes and the deadline to at most
-  `parent_expires_at`. The signer inserts them and updates their lifecycle
-  columns only.
-- `transfer_self_test_counts`: one count per account, at most 320, which
-  outlives the tries it counted. The signer inserts, updates and deletes it.
-- `account_acceptances`: the node's acceptance of each account at its mark,
-  one row per account, referencing `vaults`. The signer inserts it and updates
-  every column but `account_id` and `vault_id`; neither runtime role deletes
-  it.
-- `account_acceptance_counts`: the count of the node's acceptances of each
-  account above key epoch 0, 1 to 16, with the end of its life. The signer
-  inserts it and updates the count, its end and `updated_at`; neither runtime
-  role deletes it.
+**Account counts** (000013). `account_counts`, one row per account: the
+change-of-access runs the node admitted (at most 32), the self-tests it
+adopted (at most 320) and the acceptances it signed (at most 16), each with
+the end of its window. A count past its end counts as none. The signer
+inserts and updates the row; neither role deletes it, and the API has no
+privilege on it.
 
 **Restored rows.** The guards run on update and delete, not on insert, so
 rows restored by the migration owner are admitted as they were stored,

@@ -510,7 +510,7 @@ func TestEpochAdvanceRefusesTheTerminalStates(t *testing.T) {
 	}
 }
 
-func TestMaterialActivatesOnlyFromPending(t *testing.T) {
+func TestMaterialActivatesOnlyFromPendingOrAccepted(t *testing.T) {
 	t.Parallel()
 
 	for _, from := range account.MaterialStateValues() {
@@ -521,7 +521,7 @@ func TestMaterialActivatesOnlyFromPending(t *testing.T) {
 
 			err := value.Activate(transitionInstant())
 
-			if from == account.MaterialStatePending {
+			if from == account.MaterialStatePending || from == account.MaterialStateAccepted {
 				require.NoError(t, err)
 				require.Equal(t, account.MaterialStateActive, value.State)
 				require.Equal(t, transitionInstant(), value.UpdatedAt)
@@ -530,27 +530,6 @@ func TestMaterialActivatesOnlyFromPending(t *testing.T) {
 				require.Equal(t, from, value.State, "a refused move left the row as it was")
 			}
 		})
-	}
-}
-
-// Material that no epoch can activate is abandoned, not deleted or left
-// pending. Account closure writes this transition through the repository;
-// entity commands cannot revive abandoned, quarantined or retired material.
-func TestAnAbandonedShareIsTerminalAndNeverDeleted(t *testing.T) {
-	t.Parallel()
-
-	terminal := []account.MaterialState{
-		account.MaterialStateAbandoned,
-		account.MaterialStateQuarantined,
-		account.MaterialStateRetired,
-		account.MaterialStateActive,
-	}
-
-	for _, state := range terminal {
-		value := &account.Material{State: state}
-
-		require.ErrorIs(t, value.Activate(transitionInstant()), transition.ErrForbidden)
-		require.Equal(t, state, value.State, "the share never moved")
 	}
 }
 
@@ -577,15 +556,13 @@ func TestStatePredicates(t *testing.T) {
 	}
 
 	require.True(t, account.MaterialStateActive.Active())
-	require.True(t, account.MaterialStatePending.Activatable(),
-		"pending is the one state a certificate may activate")
 	for _, state := range account.MaterialStateValues() {
 		if state != account.MaterialStateActive {
 			require.False(t, state.Active())
 		}
-		if state != account.MaterialStatePending {
-			require.False(t, state.Activatable())
-		}
+
+		activatable := state == account.MaterialStatePending || state == account.MaterialStateAccepted
+		require.Equal(t, activatable, state.Activatable(), "%s", state)
 	}
 }
 
@@ -596,26 +573,29 @@ func TestMaterialUsableForWalksEveryKind(t *testing.T) {
 		account.AttemptKindDKG:        true,
 		account.AttemptKindActivation: true,
 		account.AttemptKindSigning:    true,
+		account.AttemptKindChange:     true,
 	}
 	none := map[account.AttemptKind]bool{
 		account.AttemptKindDKG:        false,
 		account.AttemptKindActivation: false,
 		account.AttemptKindSigning:    false,
+		account.AttemptKindChange:     false,
+	}
+	allButSigning := map[account.AttemptKind]bool{
+		account.AttemptKindDKG:        true,
+		account.AttemptKindActivation: true,
+		account.AttemptKindSigning:    false,
+		account.AttemptKindChange:     true,
 	}
 
-	// The truth table the check carries: the three unusable states refuse
-	// every kind, signing demands active, and both native-run kinds admit the
-	// pending share they are about to prove or generate.
+	// The truth table the check carries: a quarantined share refuses every
+	// kind, signing demands active, and the native-run kinds admit a share
+	// they are about to prove, generate or change.
 	expected := map[account.MaterialState]map[account.AttemptKind]bool{
-		account.MaterialStatePending: {
-			account.AttemptKindDKG:        true,
-			account.AttemptKindActivation: true,
-			account.AttemptKindSigning:    false,
-		},
+		account.MaterialStatePending:     allButSigning,
+		account.MaterialStateAccepted:    allButSigning,
 		account.MaterialStateActive:      all,
-		account.MaterialStateRetired:     none,
 		account.MaterialStateQuarantined: none,
-		account.MaterialStateAbandoned:   none,
 	}
 
 	for _, state := range account.MaterialStateValues() {
@@ -791,9 +771,9 @@ func TestTheSwitchMovesAnAccountForwardOnly(t *testing.T) {
 	require.Equal(t, account.StateFailed, failed.State)
 }
 
-// Retire writes the one end the switch gives an epoch and its material: only
-// an active one retires, and the ceremony walk never reaches retired.
-func TestEpochAndMaterialRetireOnlyFromActive(t *testing.T) {
+// Retire writes the one end the switch gives an epoch: only an active one
+// retires, and the ceremony walk never reaches retired.
+func TestEpochRetiresOnlyFromActive(t *testing.T) {
 	t.Parallel()
 
 	for _, from := range account.EpochStateValues() {
@@ -817,19 +797,4 @@ func TestEpochAndMaterialRetireOnlyFromActive(t *testing.T) {
 	)
 	require.ErrorIs(t, err, transition.ErrForbidden, "the ceremony walk retired an epoch")
 	require.False(t, moved)
-
-	for _, from := range account.MaterialStateValues() {
-		value := &account.Material{State: from}
-
-		err := value.Retire(transitionInstant())
-
-		if from == account.MaterialStateActive {
-			require.NoError(t, err)
-			require.Equal(t, account.MaterialStateRetired, value.State)
-			require.Equal(t, transitionInstant(), value.UpdatedAt)
-		} else {
-			require.ErrorIs(t, err, transition.ErrForbidden, "material %s", from)
-			require.Equal(t, from, value.State)
-		}
-	}
 }

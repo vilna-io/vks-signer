@@ -88,7 +88,7 @@ type framesIdentity struct{ self framesHolder }
 
 func (i framesIdentity) Metadata(context.Context) (domainsigner.Identity, error) {
 	return domainsigner.Identity{
-		SignerID: ids.SignerID(i.self.id), PartyName: ids.PartyName(ids.SignerID(i.self.id)),
+		SignerID: ids.SignerID(i.self.id), PartyName: artifacts.PartyName(i.self.id),
 		IdentityPublicKey: i.self.public, EncryptionPublicKey: i.self.encryption,
 		IdentityFingerprint: i.self.public.Fingerprint(), EncryptionFingerprint: i.self.encryption.Fingerprint(),
 	}, nil
@@ -185,7 +185,7 @@ func newFramesStore(t *testing.T) *framesStore {
 	}
 
 	inserted, err := postgres.NewIdentityRepo(owner).Insert(t.Context(), &domainsigner.Bundle{
-		SignerID: ids.SignerID(self.id), PartyName: ids.PartyName(ids.SignerID(self.id)),
+		SignerID:          ids.SignerID(self.id),
 		IdentityPublicKey: self.public, EncryptionPublicKey: self.encryption,
 		SealedIdentityKey: sealed, SealedEncryptionKey: sealed, CreatedAtUnixMs: framesNow().UnixMilli(),
 	})

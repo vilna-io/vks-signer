@@ -83,6 +83,8 @@ const (
 	AttemptKindActivation AttemptKind = "activation"
 	// AttemptKindSigning is a AttemptKind of type signing.
 	AttemptKindSigning AttemptKind = "signing"
+	// AttemptKindChange is a AttemptKind of type change.
+	AttemptKindChange AttemptKind = "change"
 )
 
 var ErrInvalidAttemptKind = errors.New("not a valid AttemptKind")
@@ -93,6 +95,7 @@ func AttemptKindValues() []AttemptKind {
 		AttemptKindDKG,
 		AttemptKindActivation,
 		AttemptKindSigning,
+		AttemptKindChange,
 	}
 }
 
@@ -112,6 +115,7 @@ var _AttemptKindValue = map[string]AttemptKind{
 	"dkg":        AttemptKindDKG,
 	"activation": AttemptKindActivation,
 	"signing":    AttemptKindSigning,
+	"change":     AttemptKindChange,
 }
 
 // ParseAttemptKind attempts to convert a string to a AttemptKind.

@@ -88,19 +88,15 @@ var epochStateTransitions = transition.New(map[EpochState][]EpochState{
 	EpochStateQuarantined:     nil,
 })
 
-// materialStateTransitions defines allowed material states. Activate and
-// Retire are entity commands: a certificate activates a pending share, and
-// the switch to a later key epoch retires the active one (active ->
-// retired). Repository bulk updates abandon material on account closure and
-// on the switch of a provisioning account, or quarantine pending shares
-// after lost native state. Abandoned and retired material is retained, not
-// deleted.
+// materialStateTransitions defines allowed material states. Activate is the
+// entity command: a certificate activates a pending or accepted share.
+// Repository updates quarantine pending shares after lost native state. A
+// share the node lets go of is deleted, not moved to a state.
 var materialStateTransitions = transition.New(map[MaterialState][]MaterialState{
-	MaterialStatePending:     {MaterialStateActive},
-	MaterialStateActive:      {MaterialStateRetired},
-	MaterialStateRetired:     nil,
+	MaterialStatePending:     {MaterialStateAccepted, MaterialStateActive},
+	MaterialStateAccepted:    {MaterialStateActive},
+	MaterialStateActive:      nil,
 	MaterialStateQuarantined: nil,
-	MaterialStateAbandoned:   nil,
 })
 
 // allow asks the table whether the move is declared. The refusal carries both
@@ -454,9 +450,10 @@ func (e *Epoch) Advance(to EpochState, now time.Time) (bool, error) {
 }
 
 // Activate marks the share a certificate stands over as the epoch's active
-// material. The table admits the move from pending only: uncertain or partial
-// material is quarantined and never activated, and an already active share is
-// answered as a no-op by the service rather than rewritten here.
+// material. The table admits the move from pending and accepted only:
+// uncertain or partial material is quarantined and never activated, and an
+// already active share is answered as a no-op by the service rather than
+// rewritten here.
 func (m *Material) Activate(now time.Time) error {
 	err := m.allow(MaterialStateActive)
 	if err != nil {
@@ -484,22 +481,6 @@ func (e *Epoch) Retire(now time.Time) error {
 	return nil
 }
 
-// Retire records that the material of a later key epoch superseded this
-// share: the switch retires the active material before it stores the next.
-// A retired share is kept, never deleted, and never opened again. The table
-// admits the move from active only.
-func (m *Material) Retire(now time.Time) error {
-	err := m.allow(MaterialStateRetired)
-	if err != nil {
-		return err
-	}
-
-	m.State = MaterialStateRetired
-	m.UpdatedAt = now
-
-	return nil
-}
-
 // Active reports whether the account's certificate stands and the projection
 // may be read as usable. The closure path refuses to close an active account,
 // the activation path no-ops on one, and the announcement path refuses an
@@ -521,23 +502,24 @@ func (s AttemptState) Succeeded() bool { return s == AttemptStateSucceeded }
 func (s MaterialState) Active() bool { return s == MaterialStateActive }
 
 // Activatable reports whether a certificate may activate the share: pending
-// is the one state still waiting for one, and the certificate path refuses to
-// activate anything else.
-func (s MaterialState) Activatable() bool { return s == MaterialStatePending }
+// and accepted are the states still waiting for one, and the certificate path
+// refuses to activate anything else.
+func (s MaterialState) Activatable() bool {
+	return s == MaterialStatePending || s == MaterialStateAccepted
+}
 
 // UsableFor reports whether an attempt of this kind may open a share in this
 // state.
 //
-// quarantined, retired and abandoned are refused for every kind: uncertain,
-// partial or superseded key material is never used again, and an abandoned
-// share is one no epoch will ever activate. On top of that a signing attempt
-// requires active, which is the state the account certificate writes -- so no
-// transaction is ever signed under a key whose account was never published. A
-// DKG attempt reaches the check only for an epoch it is generating, and the
-// activation self-test is what turns pending into active, so both admit
-// anything the first rule leaves.
+// quarantined is refused for every kind: uncertain or partial key material is
+// never used again. On top of that a signing attempt requires active, which
+// is the state the account certificate writes -- so no transaction is ever
+// signed under a key whose account was never published. A key generation
+// reaches the check only for an epoch it is generating, and the activation
+// self-test is what turns pending into active, so both admit anything the
+// first rule leaves.
 func (s MaterialState) UsableFor(kind AttemptKind) bool {
-	if s == MaterialStateQuarantined || s == MaterialStateRetired || s == MaterialStateAbandoned {
+	if s == MaterialStateQuarantined {
 		return false
 	}
 

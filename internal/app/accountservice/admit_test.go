@@ -143,6 +143,8 @@ type admitAccounts struct {
 	count  int64
 	stored map[ids.AccountID]*account.Account
 	epochs int
+	// certified are the accounts the node stores a certificate of.
+	certified map[ids.AccountID]bool
 }
 
 //nolint:revive // Two booleans of different meaning; the port names them (created, vaultHeld).
@@ -189,13 +191,17 @@ func (a *admitAccounts) Count(context.Context) (int64, error) { return a.count, 
 
 func (a *admitAccounts) CountNonterminal(context.Context) (int64, error) { return a.count, nil }
 
+func (a *admitAccounts) HasCertificate(_ context.Context, accountID ids.AccountID) (bool, error) {
+	return a.certified[accountID], nil
+}
+
 // CountUnfinishedByVault counts what the index indexes: the vault's accounts
-// still in PROVISIONING.
+// still in PROVISIONING at key epoch zero.
 func (a *admitAccounts) CountUnfinishedByVault(_ context.Context, vaultID ids.VaultID) (int64, error) {
 	var unfinished int64
 
 	for _, stored := range a.stored {
-		if stored.VaultID == vaultID && stored.State == account.StateProvisioning {
+		if stored.VaultID == vaultID && stored.State == account.StateProvisioning && stored.KeyEpoch == 0 {
 			unfinished++
 		}
 	}
@@ -614,4 +620,23 @@ func TestAdmitRefusesAMalformedManifestReusingAStoredAccountID(t *testing.T) {
 	again, err := harness.service.Admit(t.Context(), manifest)
 	require.NoError(t, err)
 	require.Equal(t, stored.AccountID, again.AccountID)
+}
+
+// An account id the node holds a certificate of is not a key generation,
+// whatever else would admit it: the manifest is refused as one that cannot
+// be admitted, before the ceiling and the vault are asked, and nothing is
+// written or recorded.
+func TestAnAccountTheNodeHoldsACertificateOfIsNotAdmitted(t *testing.T) {
+	t.Parallel()
+
+	harness := newAdmitHarness(vault.StateAccepted, 1000)
+	manifest := liveManifest(ids.AccountID(uuid.Must(uuid.NewV7())))
+	harness.vaults.vault = admittedVault(manifest.VaultHash, vault.StateAccepted)
+	harness.accounts.certified = map[ids.AccountID]bool{ids.AccountID(manifest.AccountID): true}
+
+	_, err := harness.service.Admit(t.Context(), manifest)
+	require.ErrorIs(t, err, errorz.AccountManifestInvalid)
+
+	require.Empty(t, harness.accounts.stored, "a refused admission created an account")
+	require.Empty(t, harness.auditor.events, "a refused admission wrote evidence")
 }

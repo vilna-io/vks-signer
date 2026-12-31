@@ -1231,7 +1231,7 @@ func (h *harness) epochOf(t *testing.T, epoch *account.Epoch) {
 // acceptCertificate arms one Accept call, answering with the canned
 // certificate or error.
 func (h *harness) acceptCertificate(
-	t *testing.T, certificate *account.Certificate, err error,
+	t *testing.T, certificate *account.CertificateRow, err error,
 ) <-chan workersannouncementresponder.CertificateAcceptance {
 	t.Helper()
 

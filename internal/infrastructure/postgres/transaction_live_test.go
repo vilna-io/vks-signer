@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,300 +19,11 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
-	"github.com/vilna-io/vks-signer/internal/domain/vault"
-	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
-	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
 )
-
-// switchStore writes the rows of an account's switch through the
-// repositories as the signer process, under one accepted vault. The
-// transactions and their attempts are set up by the owner, since a
-// manager's decision is not the signer process's to write.
-type switchStore struct {
-	*versionStore
-
-	accounts     *postgres.AccountRepo
-	epochs       *postgres.EpochRepo
-	materials    *postgres.MaterialRepo
-	certificates *postgres.CertificateRepo
-	transactions *postgres.TransactionRepo
-	ownerUnit    *postgres.Manager
-	attempts     *postgres.CeremonyAttemptRepo
-	setup        *postgres.TransactionRepo
-	parent       *vault.Vault
-}
-
-func newSwitchStore(t *testing.T, testDB *testDatabase) *switchStore {
-	t.Helper()
-
-	store := newVersionStore(t, testDB)
-	owner := postgres.NewHandle(store.owner)
-
-	return &switchStore{
-		versionStore: store,
-		accounts:     postgres.NewAccountRepo(store.worker), epochs: postgres.NewEpochRepo(store.worker),
-		materials: postgres.NewMaterialRepo(store.worker), certificates: postgres.NewCertificateRepo(store.worker),
-		transactions: postgres.NewTransactionRepo(store.worker),
-		ownerUnit:    postgres.NewManager(owner), attempts: postgres.NewCeremonyAttemptRepo(owner),
-		setup: postgres.NewTransactionRepo(owner), parent: store.acceptedVault(t),
-	}
-}
-
-// unit runs fn in one signer-process unit.
-func (s *switchStore) unit(t *testing.T, fn func(ctx context.Context) error) {
-	t.Helper()
-
-	require.NoError(t, s.workerUnit.Do(t.Context(), fn))
-}
-
-// provisioning creates an account of the store's vault at key epoch 0 with
-// its first epoch.
-func (s *switchStore) provisioning(t *testing.T) *account.Account {
-	t.Helper()
-
-	value, epoch := repositoryTestAccount(s.parent)
-	s.unit(t, func(ctx context.Context) error {
-		created, _, err := s.accounts.Create(ctx, value, epoch)
-		require.True(t, created)
-
-		return err
-	})
-
-	return value
-}
-
-// certificateAt is the account's certificate row at the key epoch, distinct
-// from every other one.
-func certificateAt(accountID ids.AccountID, keyEpoch int64) *account.Certificate {
-	label := fmt.Sprintf("%s at %d", accountID, keyEpoch)
-	now := repositoryTestTime()
-
-	return &account.Certificate{
-		AccountID: accountID, KeyEpoch: keyEpoch,
-		CertificateBytes: []byte("certificate of " + label), CertificateHash: hashOf("certificate of " + label),
-		AcceptanceBytes: []byte("acceptance of " + label), AcceptanceHash: hashOf("acceptance of " + label),
-		CreatedAt: now, UpdatedAt: now,
-	}
-}
-
-// active creates an account of the store's vault active at key epoch 0
-// under its certificate.
-func (s *switchStore) active(t *testing.T) *account.Account {
-	t.Helper()
-
-	value := s.provisioning(t)
-	certificate := certificateAt(value.AccountID, 0)
-	require.NoError(t, value.Activate(0, certificate.CertificateHash, "0xfirst", []byte{0x04, 0x01},
-		repositoryTestTime()))
-
-	s.unit(t, func(ctx context.Context) error {
-		inserted, err := s.certificates.Insert(ctx, certificate)
-		require.True(t, inserted)
-
-		if err != nil {
-			return err
-		}
-
-		affected, err := s.accounts.UpdateProjection(ctx, value)
-		require.Equal(t, int64(1), affected)
-
-		return err
-	})
-
-	return value
-}
-
-// projection is the account's state at the key epoch, under its certificate
-// row at that epoch.
-func projection(value *account.Account, keyEpoch uint64) account.Projection {
-	manifest := value.Manifest
-	manifest.KeyEpoch = keyEpoch
-
-	return account.Projection{
-		VaultID: value.VaultID, Manifest: manifest, PublicKey: []byte{0x04, 0x02, byte(keyEpoch)},
-		Address:         fmt.Sprintf("0xstate%d", keyEpoch),
-		CertificateHash: certificateAt(value.AccountID, int64(keyEpoch)).CertificateHash,
-	}
-}
-
-// stateAt inserts the account's epoch and certificate rows at the key epoch
-// in the caller's unit.
-func (s *switchStore) stateAt(ctx context.Context, t *testing.T, accountID ids.AccountID, keyEpoch int64) error {
-	t.Helper()
-
-	now := repositoryTestTime()
-	inserted, err := s.epochs.Insert(ctx, &account.Epoch{
-		AccountID: accountID, KeyEpoch: keyEpoch, State: account.EpochStateActive, CreatedAt: now, UpdatedAt: now,
-	})
-	if err != nil {
-		return err
-	}
-
-	require.True(t, inserted)
-
-	inserted, err = s.certificates.Insert(ctx, certificateAt(accountID, keyEpoch))
-	require.True(t, inserted)
-
-	return err
-}
-
-// switchTo moves the account to its state at the next key epoch from the
-// state and key epoch it holds, with the rows of that state, in one unit,
-// and reports the rows the switch rewrote.
-func (s *switchStore) switchTo(t *testing.T, value *account.Account) int64 {
-	t.Helper()
-
-	keyEpoch := uint64(value.KeyEpoch) + 1
-
-	expectedEpoch, expectedState := value.KeyEpoch, value.State
-	require.NoError(t, value.Switch(projection(value, keyEpoch), repositoryTestTime().Add(time.Hour)))
-
-	var affected int64
-
-	s.unit(t, func(ctx context.Context) error {
-		err := s.stateAt(ctx, t, value.AccountID, int64(keyEpoch))
-		if err != nil {
-			return err
-		}
-
-		affected, err = s.accounts.Switch(ctx, value, expectedEpoch, expectedState)
-
-		return err
-	})
-
-	return affected
-}
-
-func (s *switchStore) storedAccount(t *testing.T, accountID ids.AccountID) *account.Account {
-	t.Helper()
-
-	stored, found, err := s.accounts.GetByAccountID(t.Context(), accountID)
-	require.NoError(t, err)
-	require.True(t, found)
-
-	return stored
-}
-
-// A new holder's account row is inserted active before its certificate row
-// exists, which the deferred reference to the certificate admits until the
-// unit commits; without the certificate row the commit is refused.
-func TestANewHolderRowIsInsertedActiveBeforeItsCertificate(t *testing.T) {
-	t.Parallel()
-
-	store := newSwitchStore(t, newTestDatabaseOnShared(t))
-
-	newHolder := func(t *testing.T, withCertificate bool) (*account.Account, error) {
-		t.Helper()
-
-		manifest := repositoryTestAccountManifest(store.parent)
-		manifest.KeyEpoch = 2
-		value, err := account.NewAccount(store.parent.VaultID, manifest, repositoryTestTime())
-		require.NoError(t, err)
-		require.NoError(t, value.Switch(projection(value, 2), repositoryTestTime()))
-
-		err = store.workerUnit.Do(t.Context(), func(ctx context.Context) error {
-			inserted, insertErr := store.accounts.InsertActive(ctx, value)
-			if insertErr != nil {
-				return insertErr
-			}
-
-			require.True(t, inserted)
-
-			now := repositoryTestTime()
-			_, insertErr = store.epochs.Insert(ctx, &account.Epoch{
-				AccountID: value.AccountID,
-				KeyEpoch:  2,
-				State:     account.EpochStateActive,
-				CreatedAt: now,
-				UpdatedAt: now,
-			})
-			if insertErr != nil {
-				return insertErr
-			}
-
-			material := repositoryTestMaterial(value, 2, []byte("sealed again"), '5')
-			material.State = account.MaterialStateActive
-			_, insertErr = store.materials.Insert(ctx, material)
-			if insertErr != nil || !withCertificate {
-				return insertErr
-			}
-
-			_, insertErr = store.certificates.Insert(ctx, certificateAt(value.AccountID, 2))
-
-			return insertErr
-		})
-
-		return value, err
-	}
-
-	value, err := newHolder(t, true)
-	require.NoError(t, err)
-	require.Equal(t, value, store.storedAccount(t, value.AccountID))
-
-	var repeated bool
-	store.unit(t, func(ctx context.Context) error {
-		var insertErr error
-		repeated, insertErr = store.accounts.InsertActive(ctx, value)
-
-		return insertErr
-	})
-	require.False(t, repeated, "a second insert of the account stored a row")
-
-	orphan, err := newHolder(t, false)
-	postgresError, ok := errorsAsPg(err)
-	require.True(t, ok, "%v", err)
-	require.Equal(t, "accounts_active_certificate_fkey", postgresError.ConstraintName)
-
-	_, found, err := store.accounts.GetByAccountID(t.Context(), orphan.AccountID)
-	require.NoError(t, err)
-	require.False(t, found, "a row without its certificate was committed")
-}
-
-// The switch rewrites the row from the state and key epoch it expects: a
-// second switch from the same expectation finds nothing, and a failed row
-// becomes active without its failure code.
-func TestTheSwitchRewritesOnlyTheRowItExpects(t *testing.T) {
-	t.Parallel()
-
-	store := newSwitchStore(t, newTestDatabaseOnShared(t))
-
-	held := store.active(t)
-	stale := held.Clone()
-	require.Equal(t, int64(1), store.switchTo(t, held))
-	require.Equal(t, held, store.storedAccount(t, held.AccountID))
-	require.Equal(t, int64(1), held.KeyEpoch)
-
-	var affected int64
-
-	store.unit(t, func(ctx context.Context) error {
-		var err error
-		affected, err = store.accounts.Switch(ctx, stale, 0, account.StateActive)
-
-		return err
-	})
-	require.Zero(t, affected, "a switch from a state the row left rewrote it")
-	require.Equal(t, held, store.storedAccount(t, held.AccountID))
-
-	failed := store.provisioning(t)
-	require.NoError(t, failed.Close("account.closed", repositoryTestTime()))
-	store.unit(t, func(ctx context.Context) error {
-		closed, err := store.accounts.UpdateProjection(ctx, failed)
-		require.Equal(t, int64(1), closed)
-
-		return err
-	})
-
-	require.Equal(t, int64(1), store.switchTo(t, failed))
-
-	stored := store.storedAccount(t, failed.AccountID)
-	require.Equal(t, failed, stored)
-	require.Equal(t, account.StateActive, stored.State)
-	require.False(t, stored.FailureCode.Valid, "the switch kept the failure code")
-}
 
 // signingAttempt adopts a signing attempt of the account at the key epoch and
 // moves it to the state.
-func (s *switchStore) signingAttempt(
+func (s *accountStore) signingAttempt(
 	ctx context.Context, t *testing.T, accountID ids.AccountID, keyEpoch int64, state account.AttemptState,
 ) (ids.AttemptID, error) {
 	t.Helper()
@@ -362,7 +72,7 @@ func (s *switchStore) signingAttempt(
 // transaction stores a transaction of the account at the key epoch and moves
 // it to the state; a transaction past approved signs under an attempt in the
 // attempt state.
-func (s *switchStore) transaction(
+func (s *accountStore) transaction(
 	t *testing.T, accountID ids.AccountID, keyEpoch int64,
 	state transactiondomain.State, attemptState account.AttemptState,
 ) *transactiondomain.Transaction {
@@ -443,7 +153,7 @@ func (s *switchStore) transaction(
 }
 
 // stateOf reads the transaction's state, failure code and attempt.
-func (s *switchStore) stateOf(t *testing.T, value *transactiondomain.Transaction) *transactiondomain.Transaction {
+func (s *accountStore) stateOf(t *testing.T, value *transactiondomain.Transaction) *transactiondomain.Transaction {
 	t.Helper()
 
 	stored, found, err := s.transactions.GetByIntentID(t.Context(), value.IntentID)
@@ -455,7 +165,7 @@ func (s *switchStore) stateOf(t *testing.T, value *transactiondomain.Transaction
 
 // requireClosed holds that the transaction failed under the closure's code
 // and kept its decision and attempt.
-func (s *switchStore) requireClosed(t *testing.T, value *transactiondomain.Transaction) {
+func (s *accountStore) requireClosed(t *testing.T, value *transactiondomain.Transaction) {
 	t.Helper()
 
 	stored := s.stateOf(t, value)
@@ -471,9 +181,9 @@ func (s *switchStore) requireClosed(t *testing.T, value *transactiondomain.Trans
 func TestTransactionsOfOtherEpochsAreClosed(t *testing.T) {
 	t.Parallel()
 
-	store := newSwitchStore(t, newTestDatabaseOnShared(t))
+	store := newAccountStore(t, newTestDatabaseOnShared(t))
 	value := store.active(t)
-	store.unit(t, func(ctx context.Context) error { return store.stateAt(ctx, t, value.AccountID, 1) })
+	store.unit(t, func(ctx context.Context) error { return store.stateAt(ctx, t, value, 1) })
 
 	pending := store.transaction(t, value.AccountID, 0, transactiondomain.StatePendingDecision, "")
 	approved := store.transaction(t, value.AccountID, 0, transactiondomain.StateApproved, "")
@@ -513,7 +223,7 @@ func TestTransactionsOfOtherEpochsAreClosed(t *testing.T) {
 func TestSigningRowsOfOtherEpochsWithAnEndedAttemptAreClosed(t *testing.T) {
 	t.Parallel()
 
-	store := newSwitchStore(t, newTestDatabase(t))
+	store := newAccountStore(t, newTestDatabase(t))
 	moved := store.active(t)
 	other := store.active(t)
 
@@ -636,7 +346,7 @@ func statementOf(t *testing.T, file, name string) string {
 func TestTheRestartClosureReadsTheLiveAttempts(t *testing.T) {
 	t.Parallel()
 
-	store := newSwitchStore(t, newTestDatabase(t))
+	store := newAccountStore(t, newTestDatabase(t))
 	moved := store.active(t)
 	ended := store.transaction(t, moved.AccountID, 0, transactiondomain.StateSigning, account.AttemptStateFailed)
 	live := store.transaction(t, moved.AccountID, 0, transactiondomain.StateSigning, account.AttemptStateRunning)
@@ -763,7 +473,7 @@ func (n planNode) walk(fn func(planNode)) {
 func TestTheSwitchClosuresReadOnlyTheOpenTransactions(t *testing.T) {
 	t.Parallel()
 
-	store := newSwitchStore(t, newTestDatabase(t))
+	store := newAccountStore(t, newTestDatabase(t))
 	moved := store.active(t)
 	other := store.active(t)
 
@@ -952,48 +662,4 @@ func TestTheSwitchClosuresReadOnlyTheOpenTransactions(t *testing.T) {
 
 		require.Positive(t, served, "no index serves %s", name)
 	}
-}
-
-// The account row lock still excludes what it must: while one unit holds
-// it, a second taker of the account row lock and the FOR SHARE of the unit
-// that ends a signing attempt both wait for it.
-func TestTheAccountRowLockExcludesASecondHolderAndTheSigningEndsShareLock(t *testing.T) {
-	t.Parallel()
-
-	store := newSwitchStore(t, newTestDatabase(t))
-	value := store.active(t)
-
-	release, holder := heldUnit(t, store.worker, func(ctx context.Context) error {
-		locked, found, err := store.accounts.GetLockByAccountID(ctx, value.AccountID)
-		require.True(t, found)
-		require.Equal(t, value, locked)
-
-		return err
-	})
-
-	locker := store.secondWorker(t)
-	locked := unitResult(t, locker, func(ctx context.Context) error {
-		_, _, err := postgres.NewAccountRepo(locker).GetLockByAccountID(ctx, value.AccountID)
-
-		return err
-	})
-
-	sharer := connectAsRole(t, store.testDB, signerRole)
-	shared := make(chan error, 1)
-
-	go func() {
-		shared <- pgx.BeginFunc(context.WithoutCancel(t.Context()), sharer, func(tx pgx.Tx) error {
-			_, err := tx.Exec(t.Context(), `SELECT 1 FROM accounts WHERE account_id = $1 FOR SHARE`, value.AccountID.UUID())
-
-			return err
-		})
-	}()
-
-	pgtest.AwaitRowLockWaiters(t, store.testDB.clone, 2, 5*time.Second,
-		"the account row lock and FOR SHARE of the account row must wait for the held account row lock")
-
-	release()
-	require.NoError(t, <-holder)
-	require.NoError(t, <-locked)
-	require.NoError(t, <-shared)
 }

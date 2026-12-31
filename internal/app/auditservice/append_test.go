@@ -209,7 +209,7 @@ func newAppendFixture(t *testing.T) *appendFixture {
 	identity := &appendIdentity{
 		metadata: domainsigner.Identity{
 			SignerID:            signerID,
-			PartyName:           ids.PartyName(signerID),
+			PartyName:           artifacts.PartyName(signerID.UUID()),
 			IdentityPublicKey:   coreidentity.PublicKey(public),
 			IdentityFingerprint: coreidentity.PublicKey(public).Fingerprint(),
 		},

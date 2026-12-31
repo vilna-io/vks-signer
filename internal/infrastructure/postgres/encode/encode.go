@@ -111,21 +111,6 @@ func (*Encoder) AccountProjection(value *account.Account) sqlc.AccountUpdateProj
 	}
 }
 
-// AccountInsertActive carries a new holder's account row as the switch
-// inserts it: every column of the active row, the state named by the
-// statement.
-func (*Encoder) AccountInsertActive(value *account.Account) sqlc.AccountInsertActiveParams {
-	return sqlc.AccountInsertActiveParams{
-		AccountID: value.AccountID.UUID(), VaultID: value.VaultID.UUID(),
-		AddressFormat: string(value.AddressFormat), ChainFamily: string(value.Family),
-		Suite: string(value.Suite), KeyEpoch: value.KeyEpoch,
-		ManifestCanonical: value.Manifest.Canonical(), AccountManifestHash: value.AccountManifestHash,
-		PublicKey: value.PublicKey, Address: pgconv.TextNullable(value.Address),
-		ActiveCertificateHash: pgconv.TextNullable(value.ActiveCertificateHash),
-		CreatedAt:             pgconv.Timestamptz(value.CreatedAt), UpdatedAt: pgconv.Timestamptz(value.UpdatedAt),
-	}
-}
-
 // AccountSwitch carries the state the switch writes onto the account row
 // and the state and key epoch it expects the row to hold.
 func (*Encoder) AccountSwitch(
@@ -159,26 +144,51 @@ func (*Encoder) EpochState(value *account.Epoch) sqlc.AccountEpochUpdateStatePar
 func (*Encoder) MaterialInsert(value *account.Material) sqlc.KeyMaterialInsertParams {
 	return sqlc.KeyMaterialInsertParams{
 		AccountID: value.AccountID.UUID(), KeyEpoch: value.KeyEpoch, State: string(value.State),
-		SealedBytes: value.SealedBytes, SealedHash: value.SealedHash,
-		PublicKey: value.PublicKey, Suite: string(value.Suite), BackendVersion: value.BackendVersion,
+		AttemptID: value.AttemptID.UUID(), SealedBytes: value.SealedBytes, SealedHash: value.SealedHash,
+		PublicKey: value.PublicKey, OwnPublicShare: value.OwnPublicShare, Suite: string(value.Suite),
 		CreatedAt: pgconv.Timestamptz(value.CreatedAt), UpdatedAt: pgconv.Timestamptz(value.UpdatedAt),
 	}
 }
 
-func (*Encoder) MaterialState(value *account.Material) sqlc.KeyMaterialUpdateStateParams {
-	return sqlc.KeyMaterialUpdateStateParams{
-		State: string(value.State), UpdatedAt: pgconv.Timestamptz(value.UpdatedAt),
-		AccountID: value.AccountID.UUID(), KeyEpoch: value.KeyEpoch,
+// CertificateAcceptance carries a row that holds the node's acceptance and
+// no file. A row without an acceptance is not this statement's to store.
+func (*Encoder) CertificateAcceptance(
+	value *account.CertificateRow,
+) (sqlc.AccountCertificatePutAcceptanceParams, error) {
+	if value.Acceptance == nil {
+		return sqlc.AccountCertificatePutAcceptanceParams{}, werr.Wrapf(errorz.BackendFailure,
+			"a certificate row of account %s to accept carries no acceptance", value.AccountID)
 	}
+
+	return sqlc.AccountCertificatePutAcceptanceParams{
+		AccountID: value.AccountID.UUID(), KeyEpoch: value.KeyEpoch, VaultID: value.VaultID.UUID(),
+		VaultHash: value.VaultHash, CertificateHash: value.CertificateHash,
+		AcceptanceBytes: value.Acceptance.Bytes, AcceptanceHash: pgconv.Text(value.Acceptance.Hash),
+		AcceptedAt: pgconv.Timestamptz(value.AcceptedAt),
+	}, nil
 }
 
-func (*Encoder) CertificateInsert(value *account.Certificate) sqlc.AccountCertificateInsertParams {
-	return sqlc.AccountCertificateInsertParams{
-		AccountID: value.AccountID.UUID(), KeyEpoch: value.KeyEpoch,
-		CertificateBytes: value.CertificateBytes, CertificateHash: value.CertificateHash,
-		AcceptanceBytes: value.AcceptanceBytes, AcceptanceHash: value.AcceptanceHash,
-		CreatedAt: pgconv.Timestamptz(value.CreatedAt), UpdatedAt: pgconv.Timestamptz(value.UpdatedAt),
+// CertificateFinal carries a row that holds the final file and, when the
+// node signed one, its stored statement. A row without a file is not this
+// statement's to store.
+func (*Encoder) CertificateFinal(value *account.CertificateRow) (sqlc.AccountCertificatePutFinalParams, error) {
+	if len(value.File) == 0 {
+		return sqlc.AccountCertificatePutFinalParams{}, werr.Wrapf(errorz.BackendFailure,
+			"a final row of account %s carries no certificate file", value.AccountID)
 	}
+
+	params := sqlc.AccountCertificatePutFinalParams{
+		AccountID: value.AccountID.UUID(), KeyEpoch: value.KeyEpoch, VaultID: value.VaultID.UUID(),
+		VaultHash: value.VaultHash, CertificateHash: value.CertificateHash, CertificateFile: value.File,
+		StoredCanonical: nil, StoredSignature: nil, StoredAt: pgconv.Timestamptz(value.StoredAt),
+	}
+
+	if value.Stored != nil {
+		params.StoredCanonical = value.Stored.Canonical
+		params.StoredSignature = value.Stored.Signature
+	}
+
+	return params, nil
 }
 
 func (*Encoder) AttemptInsert(value *account.Attempt) sqlc.CeremonyAttemptInsertParams {

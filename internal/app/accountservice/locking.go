@@ -17,7 +17,7 @@ import (
 //
 // The node-wide order these rows sit in is the vault row, the settings row,
 // the account row, then the rows below an account (its attempts and their
-// leaf rows), then the account's acceptance row, then the audit chain.
+// leaf rows, its key shares and its certificate rows), then the audit chain.
 // Accepting a certificate is the one ceremony unit that takes the vault row:
 // it does so before the account row, and no unit here takes the vault row
 // after an account row. The units here take the account row through one lock,

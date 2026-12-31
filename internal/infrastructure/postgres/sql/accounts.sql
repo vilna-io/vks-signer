@@ -74,45 +74,6 @@ FROM accounts
 WHERE account_id = sqlc.arg('account_id')
 FOR SHARE;
 
--- A seat's new holder inserts the account row active at the key epoch of
--- the certificate it switches to, before that certificate's row exists:
--- accounts_active_certificate_fkey and accounts_active_epoch_fkey are
--- checked at commit. The caller locked the account row and saw none, so a
--- conflict on the account is a failure.
--- name: AccountInsertActive :execrows
-INSERT INTO accounts (
-    account_id,
-    vault_id,
-    address_format,
-    chain_family,
-    suite,
-    key_epoch,
-    state,
-    manifest_canonical,
-    account_manifest_hash,
-    public_key,
-    address,
-    active_certificate_hash,
-    created_at,
-    updated_at
-) VALUES (
-    sqlc.arg('account_id'),
-    sqlc.arg('vault_id'),
-    sqlc.arg('address_format'),
-    sqlc.arg('chain_family'),
-    sqlc.arg('suite'),
-    sqlc.arg('key_epoch'),
-    'active',
-    sqlc.arg('manifest_canonical'),
-    sqlc.arg('account_manifest_hash'),
-    sqlc.arg('public_key'),
-    sqlc.arg('address'),
-    sqlc.arg('active_certificate_hash'),
-    sqlc.arg('created_at'),
-    sqlc.arg('updated_at')
-)
-ON CONFLICT (account_id) DO NOTHING;
-
 -- The switch rewrites the row from the state and key epoch it judged under
 -- its lock to the state of a later certificate: the projection and the
 -- manifest half the signer process may update. The vault binding, address
@@ -165,13 +126,25 @@ SELECT count(*)
 FROM accounts
 WHERE state IN ('provisioning', 'active');
 
+-- name: AccountHoldsCertificate :one
+-- Reports whether the node stores any certificate of the account: the
+-- account exists elsewhere or existed here, so a manifest of it at key epoch
+-- zero is not a key generation.
+SELECT EXISTS (
+    SELECT 1
+    FROM account_certificates
+    WHERE account_id = sqlc.arg('account_id')
+)::boolean AS held;
+
 -- name: AccountCountUnfinishedByVault :one
 -- Counts the accounts of one vault whose key generation has not finished. The
--- state literal is the one accounts_one_provisioning_per_vault_key indexes, so
--- the admission gate and the index that backstops it ask the same question.
+-- predicate is the one accounts_one_provisioning_per_vault_key indexes, so
+-- the admission gate and the index that backstops it ask the same question:
+-- an account the node is becoming a holder of through a change of access is
+-- provisioning above key epoch zero and runs no key generation.
 SELECT count(*)
 FROM accounts
-WHERE vault_id = sqlc.arg('vault_id') AND state = 'provisioning';
+WHERE vault_id = sqlc.arg('vault_id') AND state = 'provisioning' AND key_epoch = 0;
 
 -- name: AccountSelectByVaultID :many
 -- Lists the accounts of one vault that hold or are generating a key:

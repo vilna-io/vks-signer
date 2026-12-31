@@ -392,7 +392,6 @@ func seedLiveIdentity(t *testing.T, handle postgres.Handle) *liveIdentity {
 
 	inserted, err := postgres.NewIdentityRepo(handle).Insert(t.Context(), &domainsigner.Bundle{
 		SignerID:            signerID,
-		PartyName:           ids.PartyName(signerID),
 		IdentityPublicKey:   coreidentity.PublicKey(public),
 		EncryptionPublicKey: encryption.PublicKey().Bytes(),
 		SealedIdentityKey:   sealed,
@@ -405,7 +404,7 @@ func seedLiveIdentity(t *testing.T, handle postgres.Handle) *liveIdentity {
 	return &liveIdentity{
 		metadata: domainsigner.Identity{
 			SignerID:              signerID,
-			PartyName:             ids.PartyName(signerID),
+			PartyName:             artifacts.PartyName(signerID.UUID()),
 			IdentityPublicKey:     coreidentity.PublicKey(public),
 			IdentityFingerprint:   coreidentity.PublicKey(public).Fingerprint(),
 			EncryptionFingerprint: coreidentity.PublicKey(encryption.PublicKey().Bytes()).Fingerprint(),

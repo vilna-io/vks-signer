@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/canonical"
 	coreidentity "github.com/vilna-io/vks-core/identity"
 
@@ -333,7 +334,7 @@ func newStubIdentity(t *testing.T) *stubIdentity {
 	return &stubIdentity{
 		metadata: domainsigner.Identity{
 			SignerID:              signerID,
-			PartyName:             ids.PartyName(signerID),
+			PartyName:             artifacts.PartyName(signerID.UUID()),
 			IdentityPublicKey:     coreidentity.PublicKey(public),
 			EncryptionPublicKey:   encryption.PublicKey().Bytes(),
 			IdentityFingerprint:   coreidentity.PublicKey(public).Fingerprint(),

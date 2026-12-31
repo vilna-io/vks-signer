@@ -233,7 +233,7 @@ func TestTheActivationSelfTestVerifiesWhatTheBackendHandedIt(t *testing.T) {
 		AccountID: live.accountID, KeyEpoch: 0, State: account.MaterialStateActive,
 		PublicKey:      publicKey,
 		Suite:          live.account.Suite,
-		BackendVersion: "cb-mpc/test",
+		OwnPublicShare: []byte{0x02, 0x01},
 		SealedBytes: secret.Sealed{
 			KDFVersion: 1, WrappedDEK: []byte{0x01}, DEKNonce: []byte{0x02},
 			Nonce: []byte{0x03}, Ciphertext: []byte{0x04},

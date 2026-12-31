@@ -302,7 +302,6 @@ func insertIdentityRow(t *testing.T, handle postgres.Handle, identity *stubIdent
 
 	inserted, err := postgres.NewIdentityRepo(handle).Insert(t.Context(), &domainsigner.Bundle{
 		SignerID:            identity.metadata.SignerID,
-		PartyName:           identity.metadata.PartyName,
 		IdentityPublicKey:   identity.metadata.IdentityPublicKey,
 		EncryptionPublicKey: identity.metadata.EncryptionPublicKey,
 		SealedIdentityKey:   sealed,

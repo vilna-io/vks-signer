@@ -33,7 +33,7 @@ func (r *CeremonyAttemptRepo) MarkNonTerminalNativeStateLost(
 
 // QuarantinePending moves every pending share to quarantined. Uncertain or
 // partial key material is quarantined and never activated.
-func (r *MaterialRepo) QuarantinePending(ctx context.Context, updatedAt time.Time) (int64, error) {
+func (r *KeyShareRepo) QuarantinePending(ctx context.Context, updatedAt time.Time) (int64, error) {
 	client := r.TxClient(ctx)
 
 	affected, err := r.sql.KeyMaterialQuarantinePending(ctx, client, pgconv.Timestamptz(updatedAt))

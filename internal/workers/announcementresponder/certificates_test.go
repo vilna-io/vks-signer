@@ -115,11 +115,10 @@ func TestControlAccountCertificateAcceptsADraftAndAnswersTheAcceptance(t *testin
 
 	accepted := self.acceptCertificate(
 		t,
-		&account.Certificate{
-			AccountID:       ids.AccountID(sample.accountID),
-			KeyEpoch:        0,
-			AcceptanceBytes: signed.Encode(),
-			AcceptanceHash:  artifact.Hash(signed.Encode()),
+		&account.CertificateRow{
+			AccountID:  ids.AccountID(sample.accountID),
+			KeyEpoch:   0,
+			Acceptance: &account.SignedBytes{Bytes: signed.Encode(), Hash: artifact.Hash(signed.Encode())},
 		},
 		nil,
 	)
@@ -148,10 +147,10 @@ func TestControlAccountCertificateActivatesOnTheCompleteRound(t *testing.T) {
 
 	accepted := self.acceptCertificate(
 		t,
-		&account.Certificate{
-			AcceptanceBytes: artifact.Signed{
+		&account.CertificateRow{
+			Acceptance: &account.SignedBytes{Bytes: artifact.Signed{
 				Canonical: []byte("my acceptance"), IdentitySignature: []byte("my signature"),
-			}.Encode(),
+			}.Encode()},
 		},
 		nil,
 	)
@@ -252,8 +251,8 @@ func TestCertificateActivationRefusesTerminatedAccount(t *testing.T) {
 
 	self, sample := withAcceptedCertificateFixture(t, 2)
 	certificate := sample.certificate(t)
-	stored := &account.Certificate{
-		AcceptanceBytes: artifact.Signed{Canonical: []byte("accepted")}.Encode(),
+	stored := &account.CertificateRow{
+		Acceptance: &account.SignedBytes{Bytes: artifact.Signed{Canonical: []byte("accepted")}.Encode()},
 	}
 	self.acceptCertificate(t, stored, nil)
 	self.acceptCertificate(t, stored, nil)
@@ -296,8 +295,10 @@ func TestACertificateIsAcceptedAndActivatesTheAccount(t *testing.T) {
 	self, sample, own := withCertificateFixture(t, 2)
 	certificate := sample.certificateWith(t, own)
 
-	stored := &account.Certificate{
-		AcceptanceBytes: artifact.Signed{Canonical: []byte("my acceptance"), IdentitySignature: []byte("sig")}.Encode(),
+	stored := &account.CertificateRow{
+		Acceptance: &account.SignedBytes{
+			Bytes: artifact.Signed{Canonical: []byte("my acceptance"), IdentitySignature: []byte("sig")}.Encode(),
+		},
 	}
 	draftAccepted := self.acceptCertificate(t, stored, nil)
 
@@ -411,8 +412,8 @@ func TestARefusedCompleteCertificateIsAnsweredWithItsRefusal(t *testing.T) {
 		{name: "its account turned terminal", reason: pairing.RefusalReasonCheckFailed,
 			prepare: func(t *testing.T, self *harness, acceptances []pairing.SignedArtifact) []pairing.SignedArtifact {
 				t.Helper()
-				self.acceptCertificate(t, &account.Certificate{
-					AcceptanceBytes: artifact.Signed{Canonical: []byte("accepted")}.Encode(),
+				self.acceptCertificate(t, &account.CertificateRow{
+					Acceptance: &account.SignedBytes{Bytes: artifact.Signed{Canonical: []byte("accepted")}.Encode()},
 				}, nil)
 				self.activate(t, errWrap(errorz.AccountStateInvalid))
 

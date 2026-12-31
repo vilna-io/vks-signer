@@ -1,6 +1,7 @@
 package postgres_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -542,7 +543,7 @@ func TestAccountRepo_UpdateProjectionWritesTheActiveHalf(t *testing.T) {
 
 	_, value := repositoryTestSeededAccount(t, database)
 	certificate := repositoryTestCertificate(value, 0, '7')
-	inserted, err := postgres.NewCertificateRepo(database).Insert(t.Context(), certificate)
+	inserted, err := repositoryTestPutAcceptance(t, database, certificate)
 	require.NoError(t, err)
 	require.True(t, inserted)
 
@@ -624,7 +625,7 @@ func TestSelectByVaultIDSkipsFailedAccounts(t *testing.T) {
 		case account.StateProvisioning:
 		case account.StateActive:
 			certificate := repositoryTestCertificate(value, 0, byte('a'+index))
-			certified, certifyErr := postgres.NewCertificateRepo(database).Insert(t.Context(), certificate)
+			certified, certifyErr := repositoryTestPutAcceptance(t, database, certificate)
 			require.NoError(t, certifyErr)
 			require.True(t, certified)
 
@@ -692,7 +693,7 @@ func TestAccountArtifactRepositories_KeepEpochMaterialCertificateAndAttemptAxesI
 
 	_, value := repositoryTestSeededAccount(t, database)
 	epochRepo := postgres.NewEpochRepo(database)
-	materialRepo := postgres.NewMaterialRepo(database)
+	materialRepo := postgres.NewKeyShareRepo(database)
 	certificateRepo := postgres.NewCertificateRepo(database)
 	attemptRepo := postgres.NewCeremonyAttemptRepo(database)
 	now := repositoryTestTime()
@@ -751,27 +752,25 @@ func TestAccountArtifactRepositories_KeepEpochMaterialCertificateAndAttemptAxesI
 	require.NoError(t, err)
 	require.False(t, inserted)
 
-	foundMaterial, _, err := materialRepo.GetByAccountIDAndKeyEpoch(t.Context(), value.AccountID, value.KeyEpoch)
+	foundMaterial, _, err := materialRepo.Get(t.Context(), value.AccountID, value.KeyEpoch)
 	require.NoError(t, err)
-	require.Equal(t, material, foundMaterial)
-	require.Equal(t, []byte{0x00, 0x80, 0xff}, foundMaterial.SealedBytes)
+	require.True(t, material.SameImmutableInput(foundMaterial), "the stored share is not the one inserted")
+	require.Equal(t, material.State, foundMaterial.State)
+	require.True(t, bytes.Equal([]byte{0x00, 0x80, 0xff}, foundMaterial.SealedBytes), "the first sealed bytes are gone")
 
 	certificate := repositoryTestCertificate(value, 0, '5')
-	inserted, err = certificateRepo.Insert(t.Context(), certificate)
+	inserted, err = repositoryTestPutAcceptance(t, database, certificate)
 	require.NoError(t, err)
 	require.True(t, inserted)
-	inserted, err = certificateRepo.Insert(t.Context(), certificate.Clone())
+	inserted, err = repositoryTestPutAcceptance(t, database, certificate)
 	require.NoError(t, err)
 	require.False(t, inserted)
 
-	changedCertificate := certificate.Clone()
-	changedCertificate.CertificateBytes = []byte{0x00, 0x11, 0xfe}
-	changedCertificate.CertificateHash = repositoryTestHash('6')
-	inserted, err = certificateRepo.Insert(t.Context(), changedCertificate)
+	inserted, err = repositoryTestPutAcceptance(t, database, repositoryTestCertificate(value, 0, '6'))
 	require.NoError(t, err)
 	require.False(t, inserted)
 
-	foundCertificate, _, err := certificateRepo.GetByAccountIDAndKeyEpoch(t.Context(), value.AccountID, value.KeyEpoch)
+	foundCertificate, _, err := certificateRepo.Get(t.Context(), value.AccountID, value.KeyEpoch)
 	require.NoError(t, err)
 	require.Equal(t, certificate, foundCertificate)
 
@@ -1475,15 +1474,35 @@ func repositoryTestSeededAccount(t *testing.T, database postgres.Handle) (*vault
 	return parent, value
 }
 
-func repositoryTestCertificate(value *account.Account, keyEpoch int64, fill byte) *account.Certificate {
-	now := repositoryTestTime()
-
-	return &account.Certificate{
-		AccountID: value.AccountID, KeyEpoch: keyEpoch,
-		CertificateBytes: []byte{fill, 0x00, 0xff}, CertificateHash: repositoryTestHash(fill),
-		AcceptanceBytes: []byte{fill, 0xff, 0x00}, AcceptanceHash: repositoryTestHash(fill + 1),
-		CreatedAt: now, UpdatedAt: now,
+func repositoryTestCertificate(value *account.Account, keyEpoch int64, fill byte) *account.CertificateRow {
+	return &account.CertificateRow{
+		AccountID:       value.AccountID,
+		KeyEpoch:        keyEpoch,
+		VaultID:         value.VaultID,
+		VaultHash:       value.Manifest.VaultHash,
+		CertificateHash: hashOf(fmt.Sprintf("%s %d %c", value.AccountID, keyEpoch, fill)),
+		Acceptance:      &account.SignedBytes{Bytes: []byte{fill, 0xff, 0x00}, Hash: repositoryTestHash(fill + 1)},
+		AcceptedAt:      repositoryTestTime(),
 	}
+}
+
+// repositoryTestPutAcceptance stores the row through the certificate
+// repository in a unit of its own, as its writers do.
+func repositoryTestPutAcceptance(
+	t *testing.T, database postgres.Handle, row *account.CertificateRow,
+) (bool, error) {
+	t.Helper()
+
+	var inserted bool
+
+	err := postgres.NewManager(database).Do(t.Context(), func(ctx context.Context) error {
+		var putErr error
+		inserted, putErr = postgres.NewCertificateRepo(database).PutAcceptance(ctx, row)
+
+		return putErr
+	})
+
+	return inserted, err
 }
 
 func repositoryTestMaterial(
@@ -1497,7 +1516,7 @@ func repositoryTestMaterial(
 	return &account.Material{
 		AccountID: value.AccountID, KeyEpoch: keyEpoch, State: account.MaterialStatePending,
 		SealedBytes: sealedBytes, SealedHash: repositoryTestHash(fill),
-		PublicKey: []byte{0x04, 0x02, 0x80}, Suite: value.Suite, BackendVersion: "cb-mpc/1",
+		PublicKey: []byte{0x04, 0x02, 0x80}, Suite: value.Suite, OwnPublicShare: []byte{0x02, 0x01},
 		CreatedAt: now, UpdatedAt: now,
 	}
 }
@@ -1536,11 +1555,11 @@ func repositoryTestSignerIdentity(t *testing.T, conn *pgx.Conn, signerID uuid.UU
 
 	_, err := conn.Exec(t.Context(), `
 		INSERT INTO signer_identity (
-			singleton, signer_id, party_name, identity_public_key, identity_fingerprint,
+			singleton, signer_id, identity_public_key, identity_fingerprint,
 			encryption_public_key, encryption_fingerprint, sealed_identity_key,
 			sealed_encryption_key, created_at, updated_at
-		) VALUES (true, $1, $2, $3, $4, $5, $6, $7, $8, $9, $9)`,
-		signerID, "urn:vks:signer:"+signerID.String(), []byte("identity public key"),
+		) VALUES (true, $1, $2, $3, $4, $5, $6, $7, $8, $8)`,
+		signerID, []byte("identity public key"),
 		repositoryTestHash('f'), []byte("encryption public key"), repositoryTestHash('0'),
 		[]byte("sealed identity key"), []byte("sealed encryption key"), now)
 	require.NoError(t, err)

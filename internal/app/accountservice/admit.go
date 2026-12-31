@@ -423,6 +423,11 @@ func (s *Lifecycle) admitLocked(
 		return converge(existing, manifest)
 	}
 
+	err = s.noCertificateHeld(ctx, admitted.AccountID)
+	if err != nil {
+		return nil, err
+	}
+
 	if !hasSettings {
 		// The manager has never named this signer, so no ceiling exists to
 		// admit against. Refused rather than defaulted: a ceiling nobody set
@@ -508,6 +513,25 @@ func (s *Lifecycle) write(
 	}
 
 	return persisted, nil
+}
+
+// noCertificateHeld refuses a key generation for an account of which the
+// node stores a certificate. Such an account exists elsewhere or existed
+// here, so a manifest of it at key epoch 0 is not a key generation, and the
+// row a generation would leave behind would stand in the way of the account's
+// own rows. It is refused as a manifest that cannot be admitted, with no
+// evidence: it is not a decision about the ceiling or the vault.
+func (s *Lifecycle) noCertificateHeld(ctx context.Context, accountID ids.AccountID) error {
+	held, err := s.accounts.HasCertificate(ctx, accountID)
+	if err != nil {
+		return werr.Wrapf(err, "reading the account's certificates")
+	}
+
+	if !held {
+		return nil
+	}
+
+	return werr.Wrapf(errorz.AccountManifestInvalid, "the node holds a certificate of the account")
 }
 
 // underCeiling enforces the manager's account ceiling against the settings

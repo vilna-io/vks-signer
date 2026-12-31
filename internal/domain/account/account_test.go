@@ -164,7 +164,7 @@ func TestMaterialCloneAndImmutableInput(t *testing.T) {
 		SealedHash:     "sha256:aa",
 		PublicKey:      []byte{0x02},
 		Suite:          protocol.SuiteCBMPCEcdsaMPACv1,
-		BackendVersion: "cb-mpc/1",
+		OwnPublicShare: []byte{0x02, 0x01},
 	}
 
 	same := base.Clone()
@@ -181,37 +181,17 @@ func TestMaterialCloneAndImmutableInput(t *testing.T) {
 	other.KeyEpoch = 3
 	require.False(t, base.SameImmutableInput(other))
 
+	otherRun := base.Clone()
+	otherRun.AttemptID = ids.AttemptID(uuid.Must(uuid.NewV7()))
+	require.False(t, base.SameImmutableInput(otherRun), "a share of another run is a conflict")
+
+	otherShare := base.Clone()
+	otherShare.OwnPublicShare[0] = 0xff
+	require.Equal(t, []byte{0x02, 0x01}, base.OwnPublicShare)
+	require.False(t, base.SameImmutableInput(otherShare), "another own public share is a conflict")
+
 	require.False(t, base.SameImmutableInput(nil))
 	require.Nil(t, (*account.Material)(nil).Clone())
-}
-
-func TestCertificateCloneAndImmutableInput(t *testing.T) {
-	t.Parallel()
-
-	base := &account.Certificate{
-		AccountID:        ids.AccountID(uuid.Must(uuid.NewV7())),
-		KeyEpoch:         1,
-		CertificateBytes: []byte{0x01},
-		CertificateHash:  "sha256:aa",
-		AcceptanceBytes:  []byte{0x02},
-		AcceptanceHash:   "sha256:bb",
-	}
-
-	require.True(t, base.SameImmutableInput(base.Clone()))
-
-	clone := base.Clone()
-	clone.CertificateBytes[0] = 0xff
-	clone.AcceptanceBytes[0] = 0xff
-	require.Equal(t, []byte{0x01}, base.CertificateBytes)
-	require.Equal(t, []byte{0x02}, base.AcceptanceBytes)
-	require.False(t, base.SameImmutableInput(clone))
-
-	other := base.Clone()
-	other.KeyEpoch = 2
-	require.False(t, base.SameImmutableInput(other))
-
-	require.False(t, base.SameImmutableInput(nil))
-	require.Nil(t, (*account.Certificate)(nil).Clone())
 }
 
 func validManifest() artifacts.AccountManifest {

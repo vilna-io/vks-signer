@@ -108,7 +108,7 @@ func newSeamIdentity(t *testing.T, sample *fixture) *seamIdentity {
 func (i *seamIdentity) Metadata(context.Context) (domainsigner.Identity, error) {
 	return domainsigner.Identity{
 		SignerID:              i.signerID,
-		PartyName:             ids.PartyName(i.signerID),
+		PartyName:             artifacts.PartyName(i.signerID.UUID()),
 		IdentityPublicKey:     i.public,
 		IdentityFingerprint:   i.public.Fingerprint(),
 		EncryptionFingerprint: i.encryptionFingerprint,

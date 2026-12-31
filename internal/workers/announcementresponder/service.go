@@ -113,7 +113,7 @@ type Attempts interface {
 // Certification is the two rounds that turn a verified certificate into an
 // active account.
 type Certification interface {
-	Accept(ctx context.Context, certification CertificateAcceptance) (*account.Certificate, error)
+	Accept(ctx context.Context, certification CertificateAcceptance) (*account.CertificateRow, error)
 	Activate(ctx context.Context, activation Activation) error
 }
 

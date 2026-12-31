@@ -12,21 +12,36 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const keyMaterialAbandonByAccount = `-- name: KeyMaterialAbandonByAccount :execrows
-UPDATE key_material
-SET state = 'abandoned',
-    updated_at = $1
-WHERE account_id = $2
+const keyMaterialDeleteBelow = `-- name: KeyMaterialDeleteBelow :execrows
+DELETE FROM key_material
+WHERE account_id = $1
+  AND key_epoch < $2
+`
+
+type KeyMaterialDeleteBelowParams struct {
+	AccountID uuid.UUID `db:"account_id"`
+	KeyEpoch  int64     `db:"key_epoch"`
+}
+
+// Erases every share of the account below the key epoch the switch takes.
+func (q *Queries) KeyMaterialDeleteBelow(ctx context.Context, db DBTX, arg KeyMaterialDeleteBelowParams) (int64, error) {
+	result, err := db.Exec(ctx, keyMaterialDeleteBelow, arg.AccountID, arg.KeyEpoch)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const keyMaterialDeletePending = `-- name: KeyMaterialDeletePending :execrows
+DELETE FROM key_material
+WHERE account_id = $1
   AND state = 'pending'
 `
 
-type KeyMaterialAbandonByAccountParams struct {
-	UpdatedAt pgtype.Timestamptz `db:"updated_at"`
-	AccountID uuid.UUID          `db:"account_id"`
-}
-
-func (q *Queries) KeyMaterialAbandonByAccount(ctx context.Context, db DBTX, arg KeyMaterialAbandonByAccountParams) (int64, error) {
-	result, err := db.Exec(ctx, keyMaterialAbandonByAccount, arg.UpdatedAt, arg.AccountID)
+// Erases the pending share of the account, if any: a share no run will
+// finish, the admission of a new run or the closure of the account.
+func (q *Queries) KeyMaterialDeletePending(ctx context.Context, db DBTX, accountID uuid.UUID) (int64, error) {
+	result, err := db.Exec(ctx, keyMaterialDeletePending, accountID)
 	if err != nil {
 		return 0, err
 	}
@@ -34,7 +49,7 @@ func (q *Queries) KeyMaterialAbandonByAccount(ctx context.Context, db DBTX, arg 
 }
 
 const keyMaterialFindByAccountIDAndKeyEpoch = `-- name: KeyMaterialFindByAccountIDAndKeyEpoch :one
-SELECT account_id, key_epoch, state, sealed_bytes, sealed_hash, public_key, suite, backend_version, created_at, updated_at
+SELECT account_id, key_epoch, state, attempt_id, sealed_bytes, sealed_hash, public_key, own_public_share, suite, created_at, updated_at
 FROM key_material
 WHERE account_id = $1
   AND key_epoch = $2
@@ -52,11 +67,12 @@ func (q *Queries) KeyMaterialFindByAccountIDAndKeyEpoch(ctx context.Context, db 
 		&i.AccountID,
 		&i.KeyEpoch,
 		&i.State,
+		&i.AttemptID,
 		&i.SealedBytes,
 		&i.SealedHash,
 		&i.PublicKey,
+		&i.OwnPublicShare,
 		&i.Suite,
-		&i.BackendVersion,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
@@ -64,7 +80,7 @@ func (q *Queries) KeyMaterialFindByAccountIDAndKeyEpoch(ctx context.Context, db 
 }
 
 const keyMaterialGetLockByAccountIDAndKeyEpoch = `-- name: KeyMaterialGetLockByAccountIDAndKeyEpoch :one
-SELECT account_id, key_epoch, state, sealed_bytes, sealed_hash, public_key, suite, backend_version, created_at, updated_at
+SELECT account_id, key_epoch, state, attempt_id, sealed_bytes, sealed_hash, public_key, own_public_share, suite, created_at, updated_at
 FROM key_material
 WHERE account_id = $1
   AND key_epoch = $2
@@ -77,9 +93,7 @@ type KeyMaterialGetLockByAccountIDAndKeyEpochParams struct {
 }
 
 // FOR NO KEY UPDATE, as the account row lock (accounts.sql): no update of
-// the row changes its key, and the cache of the node's own public share,
-// written in a unit that holds no other row, takes a FOR KEY SHARE of the
-// material row this mode leaves free.
+// the row changes its key.
 func (q *Queries) KeyMaterialGetLockByAccountIDAndKeyEpoch(ctx context.Context, db DBTX, arg KeyMaterialGetLockByAccountIDAndKeyEpochParams) (KeyMaterial, error) {
 	row := db.QueryRow(ctx, keyMaterialGetLockByAccountIDAndKeyEpoch, arg.AccountID, arg.KeyEpoch)
 	var i KeyMaterial
@@ -87,11 +101,12 @@ func (q *Queries) KeyMaterialGetLockByAccountIDAndKeyEpoch(ctx context.Context, 
 		&i.AccountID,
 		&i.KeyEpoch,
 		&i.State,
+		&i.AttemptID,
 		&i.SealedBytes,
 		&i.SealedHash,
 		&i.PublicKey,
+		&i.OwnPublicShare,
 		&i.Suite,
-		&i.BackendVersion,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
@@ -99,15 +114,17 @@ func (q *Queries) KeyMaterialGetLockByAccountIDAndKeyEpoch(ctx context.Context, 
 }
 
 const keyMaterialInsert = `-- name: KeyMaterialInsert :one
+
 INSERT INTO key_material (
     account_id,
     key_epoch,
     state,
+    attempt_id,
     sealed_bytes,
     sealed_hash,
     public_key,
+    own_public_share,
     suite,
-    backend_version,
     created_at,
     updated_at
 ) VALUES (
@@ -120,35 +137,39 @@ INSERT INTO key_material (
     $7,
     $8,
     $9,
-    $10
+    $10,
+    $11
 )
-ON CONFLICT DO NOTHING
-RETURNING account_id, key_epoch, state, sealed_bytes, sealed_hash, public_key, suite, backend_version, created_at, updated_at
+ON CONFLICT (account_id, key_epoch) DO NOTHING
+RETURNING account_id, key_epoch, state, attempt_id, sealed_bytes, sealed_hash, public_key, own_public_share, suite, created_at, updated_at
 `
 
 type KeyMaterialInsertParams struct {
 	AccountID      uuid.UUID          `db:"account_id"`
 	KeyEpoch       int64              `db:"key_epoch"`
 	State          string             `db:"state"`
+	AttemptID      uuid.UUID          `db:"attempt_id"`
 	SealedBytes    []byte             `db:"sealed_bytes"`
 	SealedHash     string             `db:"sealed_hash"`
 	PublicKey      []byte             `db:"public_key"`
+	OwnPublicShare []byte             `db:"own_public_share"`
 	Suite          string             `db:"suite"`
-	BackendVersion string             `db:"backend_version"`
 	CreatedAt      pgtype.Timestamptz `db:"created_at"`
 	UpdatedAt      pgtype.Timestamptz `db:"updated_at"`
 }
 
+// Every key share the node holds of an account, one per key epoch.
 func (q *Queries) KeyMaterialInsert(ctx context.Context, db DBTX, arg KeyMaterialInsertParams) (KeyMaterial, error) {
 	row := db.QueryRow(ctx, keyMaterialInsert,
 		arg.AccountID,
 		arg.KeyEpoch,
 		arg.State,
+		arg.AttemptID,
 		arg.SealedBytes,
 		arg.SealedHash,
 		arg.PublicKey,
+		arg.OwnPublicShare,
 		arg.Suite,
-		arg.BackendVersion,
 		arg.CreatedAt,
 		arg.UpdatedAt,
 	)
@@ -157,11 +178,12 @@ func (q *Queries) KeyMaterialInsert(ctx context.Context, db DBTX, arg KeyMateria
 		&i.AccountID,
 		&i.KeyEpoch,
 		&i.State,
+		&i.AttemptID,
 		&i.SealedBytes,
 		&i.SealedHash,
 		&i.PublicKey,
+		&i.OwnPublicShare,
 		&i.Suite,
-		&i.BackendVersion,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)

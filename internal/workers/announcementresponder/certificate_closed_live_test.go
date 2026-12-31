@@ -74,7 +74,7 @@ func TestDelayedDraftCertificateForClosedAccountIsRefusedWithoutAcceptance(t *te
 	accountService := accountservice.NewLifecycle(accountservice.LifecycleParams{
 		Manager:   manager,
 		Accounts:  accounts,
-		Materials: postgres.NewMaterialRepo(handle),
+		Materials: postgres.NewKeyShareRepo(handle),
 		Epochs:    postgres.NewEpochRepo(handle),
 		Auditor:   auditor,
 		Now:       testNow,
@@ -83,11 +83,10 @@ func TestDelayedDraftCertificateForClosedAccountIsRefusedWithoutAcceptance(t *te
 		Manager:      manager,
 		Outermost:    manager,
 		Vaults:       postgres.NewVaultRepo(handle),
-		Acceptances:  postgres.NewAcceptanceRepo(handle),
 		Accounts:     accounts,
 		Epochs:       postgres.NewEpochRepo(handle),
 		Attempts:     attempts,
-		Materials:    postgres.NewMaterialRepo(handle),
+		Materials:    postgres.NewKeyShareRepo(handle),
 		Certificates: certificates,
 		Auditor:      auditor,
 		Identity:     identity,
@@ -111,7 +110,7 @@ func TestDelayedDraftCertificateForClosedAccountIsRefusedWithoutAcceptance(t *te
 	requireRefused(t, frame, pairing.RefusalReasonCheckFailed)
 	require.Zero(t, identity.signCalls, "the closed account's draft was signed")
 
-	_, found, err := certificates.GetByAccountIDAndKeyEpoch(
+	_, found, err := certificates.Get(
 		t.Context(), ids.AccountID(sample.accountID), 0)
 	require.NoError(t, err)
 	require.False(t, found)

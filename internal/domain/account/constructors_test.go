@@ -106,7 +106,7 @@ func materialParams() account.MaterialParams {
 		KeyEpoch:       2,
 		PublicKey:      []byte{1, 2, 3},
 		Suite:          "suite",
-		BackendVersion: "backend-1",
+		OwnPublicShare: []byte{0x02, 0x01},
 		SealedBytes:    []byte("sealed"),
 		SealedHash:     digest(),
 	}
@@ -141,7 +141,7 @@ func TestNewMaterialRefusesWhatTheTableRefuses(t *testing.T) {
 		"a negative key epoch": func(p *account.MaterialParams) { p.KeyEpoch = -1 },
 		"no public key":        func(p *account.MaterialParams) { p.PublicKey = nil },
 		"no suite":             func(p *account.MaterialParams) { p.Suite = "" },
-		"no backend version":   func(p *account.MaterialParams) { p.BackendVersion = "" },
+		"no own public share":  func(p *account.MaterialParams) { p.OwnPublicShare = nil },
 		"no sealed bytes":      func(p *account.MaterialParams) { p.SealedBytes = nil },
 		"a malformed digest":   func(p *account.MaterialParams) { p.SealedHash = "sha256:ab" },
 	} {

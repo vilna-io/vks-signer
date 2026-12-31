@@ -89,7 +89,6 @@ func repositoryIdentityBundle(t *testing.T) *domainsigner.Bundle {
 
 	return &domainsigner.Bundle{
 		SignerID:            signerID,
-		PartyName:           ids.PartyName(signerID),
 		IdentityPublicKey:   identityPublic,
 		EncryptionPublicKey: encryptionPublic,
 		SealedIdentityKey: secret.Sealed{

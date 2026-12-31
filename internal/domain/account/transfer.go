@@ -46,16 +46,6 @@ const MaxManifestCanonicalBytes = 2048
 // challenge the core validates, with a 65-byte public key, is well within it.
 const MaxActivationChallengeCanonicalBytes = 1024
 
-// MarkOf is the node's mark of an account: the key epoch of its stored
-// acceptance, and absent when it accepted none.
-func MarkOf(stored *Acceptance) null.Null[uint64] {
-	if stored == nil {
-		return null.Null[uint64]{}
-	}
-
-	return null.From(stored.KeyEpoch)
-}
-
 // StorableEpoch reports whether a key epoch fits the int64 columns every key
 // epoch is stored in. An epoch past them names nothing the node can hold, so
 // a frame that names one is judged on that before any read.

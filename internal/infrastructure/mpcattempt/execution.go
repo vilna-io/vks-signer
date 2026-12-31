@@ -340,7 +340,7 @@ func (e *Execution) keep(
 		return none, werr.Wrapf(err, "reading the public part of this signer's share")
 	}
 
-	material, err := e.seal(ctx, adopted, descriptor, result)
+	material, err := e.seal(ctx, adopted, descriptor, result, ownPublicShare)
 	if err != nil {
 		return none, err
 	}
@@ -455,16 +455,17 @@ func (e *Execution) runnable(suite protocol.Suite) (mpc.Descriptor, error) {
 	)
 }
 
-// seal turns the backend's plaintext share into the row the Worker persists.
-// The sealed bytes are authenticated with every axis they are stored under,
-// so a row whose epoch or suite was rewritten does not open at all. The row
-// records the descriptor's build description beside the share as information;
-// the binding does not include it.
+// seal turns the backend's plaintext share into the row the Worker persists,
+// with the run that produced it and the public part of the share read before
+// sealing. The sealed bytes are authenticated with every axis they are
+// stored under, so a row whose epoch or suite was rewritten does not open at
+// all.
 func (e *Execution) seal(
 	ctx context.Context,
 	adopted *account.Attempt,
 	descriptor mpc.Descriptor,
 	result mpc.CreateShareResult,
+	ownPublicShare []byte,
 ) (*account.Material, error) {
 	binding := domainsigner.MaterialBinding{
 		AccountID: adopted.AccountID,
@@ -486,9 +487,10 @@ func (e *Execution) seal(
 	material, err := account.NewMaterial(account.MaterialParams{
 		AccountID:      adopted.AccountID,
 		KeyEpoch:       adopted.KeyEpoch,
+		AttemptID:      adopted.AttemptID,
 		PublicKey:      result.PublicKey,
+		OwnPublicShare: ownPublicShare,
 		Suite:          descriptor.Suite,
-		BackendVersion: descriptor.Version,
 		SealedBytes:    sealedBytes,
 		SealedHash:     artifact.Hash(sealedBytes),
 	}, e.now())

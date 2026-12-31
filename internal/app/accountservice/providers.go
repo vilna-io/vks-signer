@@ -16,14 +16,13 @@ var (
 	_ AccountReader     = (*postgres.AccountRepo)(nil)
 	_ AccountRepository = (*postgres.AccountRepo)(nil)
 	_ Accounts          = (*postgres.AccountRepo)(nil)
-	_ CloseMaterials    = (*postgres.MaterialRepo)(nil)
-	_ Materials         = (*postgres.MaterialRepo)(nil)
+	_ CloseMaterials    = (*postgres.KeyShareRepo)(nil)
+	_ Materials         = (*postgres.KeyShareRepo)(nil)
 	_ CloseEpochs       = (*postgres.EpochRepo)(nil)
 	_ Epochs            = (*postgres.EpochRepo)(nil)
 	_ Attempts          = (*postgres.CeremonyAttemptRepo)(nil)
 	_ SigningLeftBehind = (*postgres.TransactionRepo)(nil)
 	_ Certificates      = (*postgres.CertificateRepo)(nil)
-	_ Acceptances       = (*postgres.AcceptanceRepo)(nil)
 	_ VaultLocker       = (*postgres.VaultRepo)(nil)
 	_ OutermostManager  = (*postgres.Manager)(nil)
 	_ VersionReader     = (*postgres.VaultVersionRepo)(nil)
@@ -40,7 +39,7 @@ func ProvideAccountReader(repo *postgres.AccountRepo) AccountReader { return rep
 
 func ProvideAccountRepository(repo *postgres.AccountRepo) AccountRepository { return repo }
 
-func ProvideCloseMaterials(repo *postgres.MaterialRepo) CloseMaterials { return repo }
+func ProvideCloseMaterials(repo *postgres.KeyShareRepo) CloseMaterials { return repo }
 
 func ProvideCloseEpochs(repo *postgres.EpochRepo) CloseEpochs { return repo }
 
@@ -60,11 +59,9 @@ func ProvideAttempts(repo *postgres.CeremonyAttemptRepo) Attempts { return repo 
 
 func ProvideSigningLeftBehind(repo *postgres.TransactionRepo) SigningLeftBehind { return repo }
 
-func ProvideMaterials(repo *postgres.MaterialRepo) Materials { return repo }
+func ProvideMaterials(repo *postgres.KeyShareRepo) Materials { return repo }
 
 func ProvideCertificates(repo *postgres.CertificateRepo) Certificates { return repo }
-
-func ProvideAcceptances(repo *postgres.AcceptanceRepo) Acceptances { return repo }
 
 func ProvideVaultLocker(repo *postgres.VaultRepo) VaultLocker { return repo }
 

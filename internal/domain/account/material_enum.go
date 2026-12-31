@@ -13,14 +13,12 @@ import (
 const (
 	// MaterialStatePending is a MaterialState of type pending.
 	MaterialStatePending MaterialState = "pending"
+	// MaterialStateAccepted is a MaterialState of type accepted.
+	MaterialStateAccepted MaterialState = "accepted"
 	// MaterialStateActive is a MaterialState of type active.
 	MaterialStateActive MaterialState = "active"
-	// MaterialStateRetired is a MaterialState of type retired.
-	MaterialStateRetired MaterialState = "retired"
 	// MaterialStateQuarantined is a MaterialState of type quarantined.
 	MaterialStateQuarantined MaterialState = "quarantined"
-	// MaterialStateAbandoned is a MaterialState of type abandoned.
-	MaterialStateAbandoned MaterialState = "abandoned"
 )
 
 var ErrInvalidMaterialState = errors.New("not a valid MaterialState")
@@ -29,10 +27,9 @@ var ErrInvalidMaterialState = errors.New("not a valid MaterialState")
 func MaterialStateValues() []MaterialState {
 	return []MaterialState{
 		MaterialStatePending,
+		MaterialStateAccepted,
 		MaterialStateActive,
-		MaterialStateRetired,
 		MaterialStateQuarantined,
-		MaterialStateAbandoned,
 	}
 }
 
@@ -50,10 +47,9 @@ func (x MaterialState) IsValid() bool {
 
 var _MaterialStateValue = map[string]MaterialState{
 	"pending":     MaterialStatePending,
+	"accepted":    MaterialStateAccepted,
 	"active":      MaterialStateActive,
-	"retired":     MaterialStateRetired,
 	"quarantined": MaterialStateQuarantined,
-	"abandoned":   MaterialStateAbandoned,
 }
 
 // ParseMaterialState attempts to convert a string to a MaterialState.

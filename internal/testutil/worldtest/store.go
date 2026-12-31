@@ -14,7 +14,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
-	"github.com/vilna-io/vks-signer/internal/infrastructure/cbmpc"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
 )
@@ -47,8 +46,7 @@ import (
 // certified: its identity; the vault row of version, the vault's first version,
 // accepted by its managers; the account row active with the certificate's key
 // and address; its share sealed by its own material custodian and active; and
-// the final certificate with its own acceptance, which is also its acceptance
-// row at the certificate's key epoch. db is one node's database:
+// the certificate's row with its own acceptance. db is one node's database:
 // a test stores each node in a database of its own.
 func StoreNode(t *testing.T, db *pgtest.Database, self Party, version artifacts.VaultManifest, certified *Account) {
 	t.Helper()
@@ -58,7 +56,7 @@ func StoreNode(t *testing.T, db *pgtest.Database, self Party, version artifacts.
 	vaultID := ids.VaultID(version.VaultID)
 
 	material := sealedMaterial(t, self, certified, instant)
-	certificate := storedCertificate(t, self, certified, instant)
+	certificate := storedCertificate(t, self, version, certified, instant)
 	accepted := acceptedVault(t, self, version, instant)
 
 	require.NoError(t, postgres.NewManager(handle).Do(t.Context(), func(ctx context.Context) error {
@@ -66,21 +64,13 @@ func StoreNode(t *testing.T, db *pgtest.Database, self Party, version artifacts.
 		storeAcceptedVault(ctx, t, handle, accepted)
 		storeAccount(ctx, t, handle, vaultID, certified, instant)
 
-		inserted, insertErr := postgres.NewMaterialRepo(handle).Insert(ctx, material)
+		inserted, insertErr := postgres.NewKeyShareRepo(handle).Insert(ctx, material)
 		require.NoError(t, insertErr)
 		require.True(t, inserted)
 
-		inserted, insertErr = postgres.NewCertificateRepo(handle).Insert(ctx, certificate)
+		inserted, insertErr = postgres.NewCertificateRepo(handle).PutAcceptance(ctx, certificate)
 		require.NoError(t, insertErr)
 		require.True(t, inserted)
-
-		raised, raiseErr := postgres.NewAcceptanceRepo(handle).Raise(ctx, account.Acceptance{
-			AccountID: certified.ID, VaultID: vaultID, KeyEpoch: certified.Manifest.KeyEpoch,
-			CertificateHash: certificate.CertificateHash, Bytes: certificate.AcceptanceBytes,
-			Hash: certificate.AcceptanceHash, AcceptedAt: instant,
-		})
-		require.NoError(t, raiseErr)
-		require.True(t, raised)
 
 		activate(ctx, t, handle, certified, material, instant)
 
@@ -89,7 +79,8 @@ func StoreNode(t *testing.T, db *pgtest.Database, self Party, version artifacts.
 }
 
 // sealedMaterial is self's share sealed under its own material custodian,
-// the row the key generation stores.
+// the row the key generation stores, with the public part of the share as
+// self's key attestation in the certificate carries it.
 func sealedMaterial(t *testing.T, self Party, stored *Account, instant time.Time) *account.Material {
 	t.Helper()
 
@@ -103,12 +94,23 @@ func sealedMaterial(t *testing.T, self Party, stored *Account, instant time.Time
 
 	sealedBytes := sealed.Encode()
 
+	var ownPublicShare []byte
+
+	for _, attestation := range stored.Certificate.KeyAttestations {
+		if attestation.SignerID == self.ID.UUID() {
+			ownPublicShare = attestation.OwnPublicShare
+		}
+	}
+
+	require.NotEmpty(t, ownPublicShare, "party %s attested no share of the account", self.ID)
+
 	material, err := account.NewMaterial(account.MaterialParams{
 		AccountID:      stored.ID,
 		KeyEpoch:       int64(stored.Manifest.KeyEpoch),
+		AttemptID:      ids.AttemptID(stored.Certificate.DKGAttemptID),
 		PublicKey:      stored.Certificate.PublicKey,
+		OwnPublicShare: ownPublicShare,
 		Suite:          stored.Manifest.Suite,
-		BackendVersion: cbmpc.BuildDescription,
 		SealedBytes:    sealedBytes,
 		SealedHash:     artifact.Hash(sealedBytes),
 	}, instant)
@@ -117,9 +119,12 @@ func sealedMaterial(t *testing.T, self Party, stored *Account, instant time.Time
 	return material
 }
 
-// storedCertificate is the certificate row: its canonical bytes and hash,
-// and self's own acceptance of it as the stored signed pair.
-func storedCertificate(t *testing.T, self Party, stored *Account, instant time.Time) *account.Certificate {
+// storedCertificate is the certificate row: the certificate's hash under the
+// vault version it stands in, and self's own acceptance of it as the stored
+// signed pair.
+func storedCertificate(
+	t *testing.T, self Party, version artifacts.VaultManifest, stored *Account, instant time.Time,
+) *account.CertificateRow {
 	t.Helper()
 
 	var own *artifacts.CertificateAcceptance
@@ -134,15 +139,17 @@ func storedCertificate(t *testing.T, self Party, stored *Account, instant time.T
 
 	acceptance := artifact.Signed{Canonical: own.Canonical(), IdentitySignature: own.IdentitySignature}.Encode()
 
-	return &account.Certificate{
-		AccountID:        stored.ID,
-		KeyEpoch:         int64(stored.Manifest.KeyEpoch),
-		CertificateBytes: stored.Certificate.Canonical(),
-		CertificateHash:  stored.Certificate.Hash(),
-		AcceptanceBytes:  acceptance,
-		AcceptanceHash:   artifact.Hash(acceptance),
-		CreatedAt:        instant,
-		UpdatedAt:        instant,
+	return &account.CertificateRow{
+		AccountID:       stored.ID,
+		KeyEpoch:        int64(stored.Manifest.KeyEpoch),
+		VaultID:         ids.VaultID(version.VaultID),
+		VaultHash:       stored.Manifest.VaultHash,
+		CertificateHash: stored.Certificate.Hash(),
+		File:            nil,
+		Acceptance:      &account.SignedBytes{Bytes: acceptance, Hash: artifact.Hash(acceptance)},
+		Stored:          nil,
+		AcceptedAt:      instant,
+		StoredAt:        time.Time{},
 	}
 }
 
@@ -218,7 +225,8 @@ func activate(
 
 	require.NoError(t, material.Activate(instant))
 
-	affected, err := postgres.NewMaterialRepo(handle).UpdateState(ctx, material)
+	affected, err := postgres.NewKeyShareRepo(handle).SetState(
+		ctx, material.AccountID, material.KeyEpoch, material.State, instant)
 	require.NoError(t, err)
 	require.Equal(t, int64(1), affected)
 

@@ -525,7 +525,7 @@ func (unusedPorts) Fail(context.Context, ids.AttemptID, account.AttemptState, ac
 func (unusedPorts) Accept(
 	context.Context,
 	workersannouncementresponder.CertificateAcceptance,
-) (*account.Certificate, error) {
+) (*account.CertificateRow, error) {
 	panic("unused")
 }
 

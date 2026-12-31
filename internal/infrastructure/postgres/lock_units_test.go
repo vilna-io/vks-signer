@@ -42,7 +42,7 @@ func TestRepos_UnitBoundMethodsPanicOutsideAUnit(t *testing.T) {
 	handle := postgres.NewHandle(pool)
 	accounts := postgres.NewAccountRepo(handle)
 	epochs := postgres.NewEpochRepo(handle)
-	materials := postgres.NewMaterialRepo(handle)
+	materials := postgres.NewKeyShareRepo(handle)
 	attempts := postgres.NewCeremonyAttemptRepo(handle)
 	audits := postgres.NewAuditEventRepo(handle)
 	users := postgres.NewAuthRepo(handle)
@@ -54,7 +54,6 @@ func TestRepos_UnitBoundMethodsPanicOutsideAUnit(t *testing.T) {
 
 	parent := repositoryTestVault(uuid.Must(uuid.NewV7()))
 	subject, firstEpoch := repositoryTestAccount(parent)
-	material := repositoryTestMaterial(subject, 1, []byte("sealed"), 0x01)
 	attempt := repositoryTestAttempt(uuid.Must(uuid.NewV7()), subject, []byte("request"))
 	intent := repositoryTestTransaction(uuid.Must(uuid.NewV7()), subject.AccountID, []byte("intent"))
 	accountID := subject.AccountID
@@ -68,7 +67,6 @@ func TestRepos_UnitBoundMethodsPanicOutsideAUnit(t *testing.T) {
 			func(ctx context.Context) { _, _, _ = accounts.GetLockByAccountID(ctx, accountID) },
 		},
 		{"AccountRepo.UpdateProjection", func(ctx context.Context) { _, _ = accounts.UpdateProjection(ctx, subject) }},
-		{"AccountRepo.InsertActive", func(ctx context.Context) { _, _ = accounts.InsertActive(ctx, subject) }},
 		{"AccountRepo.Switch", func(ctx context.Context) {
 			_, _ = accounts.Switch(ctx, subject, 0, account.StateActive)
 		}},
@@ -80,12 +78,13 @@ func TestRepos_UnitBoundMethodsPanicOutsideAUnit(t *testing.T) {
 		{"EpochRepo.QuarantineWithQuarantinedMaterial", func(ctx context.Context) {
 			_, _ = epochs.QuarantineWithQuarantinedMaterial(ctx, now)
 		}},
-		{"MaterialRepo.GetLockByAccountIDAndKeyEpoch", func(ctx context.Context) {
-			_, _, _ = materials.GetLockByAccountIDAndKeyEpoch(ctx, accountID, 1)
+		{"KeyShareRepo.GetLock", func(ctx context.Context) { _, _, _ = materials.GetLock(ctx, accountID, 1) }},
+		{"KeyShareRepo.SetState", func(ctx context.Context) {
+			_, _ = materials.SetState(ctx, accountID, 1, account.MaterialStateActive, now)
 		}},
-		{"MaterialRepo.UpdateState", func(ctx context.Context) { _, _ = materials.UpdateState(ctx, material) }},
-		{"MaterialRepo.Abandon", func(ctx context.Context) { _, _ = materials.Abandon(ctx, accountID, now) }},
-		{"MaterialRepo.QuarantinePending", func(ctx context.Context) { _, _ = materials.QuarantinePending(ctx, now) }},
+		{"KeyShareRepo.DeletePending", func(ctx context.Context) { _, _ = materials.DeletePending(ctx, accountID) }},
+		{"KeyShareRepo.DeleteBelow", func(ctx context.Context) { _, _ = materials.DeleteBelow(ctx, accountID, 1) }},
+		{"KeyShareRepo.QuarantinePending", func(ctx context.Context) { _, _ = materials.QuarantinePending(ctx, now) }},
 		{"CeremonyAttemptRepo.GetLockByAttemptID", func(ctx context.Context) {
 			_, _, _ = attempts.GetLockByAttemptID(ctx, attemptID)
 		}},
@@ -157,7 +156,7 @@ func TestRepos_UnitBoundMethodsPanicOutsideAUnit(t *testing.T) {
 			func(ctx context.Context) { _, _, _ = vaults.GetLockByVaultID(ctx, parent.VaultID) },
 		},
 		{"VaultRepo.UpdateDecision", func(ctx context.Context) { _, _ = vaults.UpdateDecision(ctx, parent) }},
-	}, versionUnitBound(vaults, versions, parent, now), acceptanceUnitBound(handle))
+	}, versionUnitBound(vaults, versions, parent, now), certificateUnitBound(handle, parent, now))
 
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -261,16 +260,29 @@ func versionUnitBound(
 	}
 }
 
-// acceptanceUnitBound lists the lock and the raise of an acceptance row: each
-// one runs inside the caller's unit.
-func acceptanceUnitBound(handle postgres.Handle) []unitBound {
-	acceptances := postgres.NewAcceptanceRepo(handle)
+// certificateUnitBound lists the writes of a certificate row and the takes
+// of an account's counts: each one runs inside the caller's unit, after the
+// locks its caller takes.
+func certificateUnitBound(handle postgres.Handle, parent *vault.Vault, now time.Time) []unitBound {
+	certificates := postgres.NewCertificateRepo(handle)
+	counts := postgres.NewCountRepo(handle)
 	accountID := ids.AccountID(uuid.Must(uuid.NewV7()))
+	row := &account.CertificateRow{
+		AccountID: accountID, VaultID: parent.VaultID, VaultHash: parent.VaultHash,
+		CertificateHash: repositoryTestHash(0x0c), File: []byte("file"),
+		Acceptance: &account.SignedBytes{Bytes: []byte("acceptance"), Hash: repositoryTestHash(0x0a)},
+		AcceptedAt: now, StoredAt: now,
+	}
 
 	return []unitBound{
-		{"AcceptanceRepo.GetLock", func(ctx context.Context) { _, _, _ = acceptances.GetLock(ctx, accountID) }},
-		{"AcceptanceRepo.Raise", func(ctx context.Context) {
-			_, _ = acceptances.Raise(ctx, account.Acceptance{AccountID: accountID})
+		{"CertificateRepo.PutAcceptance", func(ctx context.Context) { _, _ = certificates.PutAcceptance(ctx, row) }},
+		{"CertificateRepo.PutFinal", func(ctx context.Context) { _, _ = certificates.PutFinal(ctx, row) }},
+		{"CountRepo.TakeRun", func(ctx context.Context) { _, _ = counts.TakeRun(ctx, accountID, 1, now, now) }},
+		{"CountRepo.TakeSelfTest", func(ctx context.Context) {
+			_, _ = counts.TakeSelfTest(ctx, accountID, 1, now, now)
+		}},
+		{"CountRepo.TakeAcceptance", func(ctx context.Context) {
+			_, _ = counts.TakeAcceptance(ctx, accountID, 1, now, now)
 		}},
 	}
 }

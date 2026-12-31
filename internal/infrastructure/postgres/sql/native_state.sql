@@ -8,9 +8,10 @@ SET state = 'native_state_lost',
     updated_at = sqlc.arg('ended_at')
 WHERE state IN ('pending', 'running');
 
--- Quarantine incomplete native work, not successfully committed DKG material.
--- A committed share can remain pending while activation completes; quarantining
--- it on restart would make an otherwise recoverable activation impossible.
+-- Quarantine incomplete native work, not a share a key generation or a
+-- change of access committed. A committed share can remain pending while its
+-- self-test and certificate complete; quarantining it on restart would make
+-- an otherwise recoverable activation impossible.
 -- name: KeyMaterialQuarantinePending :execrows
 UPDATE key_material AS m
 SET state = 'quarantined',
@@ -21,7 +22,7 @@ WHERE m.state = 'pending'
       FROM ceremony_attempts AS a
       WHERE a.account_id = m.account_id
         AND a.key_epoch = m.key_epoch
-        AND a.kind = 'dkg'
+        AND a.kind IN ('dkg', 'change')
         AND a.state = 'succeeded'
   );
 

@@ -113,16 +113,14 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	accountserviceManager := accountservice.ProvideManager(manager)
 	outermostManager := accountservice.ProvideOutermostManager(manager)
 	accountserviceVaultLocker := accountservice.ProvideVaultLocker(vaultRepo)
-	acceptanceRepo := postgres.NewAcceptanceRepo(handle)
-	acceptances := accountservice.ProvideAcceptances(acceptanceRepo)
 	accountRepo := postgres.NewAccountRepo(handle)
 	accounts := accountservice.ProvideAccounts(accountRepo)
 	epochRepo := postgres.NewEpochRepo(handle)
 	epochs := accountservice.ProvideEpochs(epochRepo)
 	ceremonyAttemptRepo := postgres.NewCeremonyAttemptRepo(handle)
 	attempts := accountservice.ProvideAttempts(ceremonyAttemptRepo)
-	materialRepo := postgres.NewMaterialRepo(handle)
-	materials := accountservice.ProvideMaterials(materialRepo)
+	keyShareRepo := postgres.NewKeyShareRepo(handle)
+	materials := accountservice.ProvideMaterials(keyShareRepo)
 	certificateRepo := postgres.NewCertificateRepo(handle)
 	certificates := accountservice.ProvideCertificates(certificateRepo)
 	accountserviceAuditAppender := accountservice.ProvideAuditAppender(auditserviceChain)
@@ -133,7 +131,6 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 		Manager:      accountserviceManager,
 		Outermost:    outermostManager,
 		Vaults:       accountserviceVaultLocker,
-		Acceptances:  acceptances,
 		Accounts:     accounts,
 		Epochs:       epochs,
 		Attempts:     attempts,
@@ -150,7 +147,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	accountserviceVersionReader := accountservice.ProvideVersionReader(vaultVersionRepo)
 	settingsRepo := postgres.NewSettingsRepo(handle)
 	settingsReader := accountservice.ProvideSettingsReader(settingsRepo)
-	closeMaterials := accountservice.ProvideCloseMaterials(materialRepo)
+	closeMaterials := accountservice.ProvideCloseMaterials(keyShareRepo)
 	closeEpochs := accountservice.ProvideCloseEpochs(epochRepo)
 	backendDescriptors := ProvideAccountDescriptors(backend)
 	lifecycleParams := accountservice.LifecycleParams{
@@ -195,7 +192,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	adoptedAttempts := ProvideAdoptedAttempts(ceremonies)
 	relay := announcementresponder2.NewRelay(envelopes, adoptedAttempts, v)
 	mpcattemptAttempts := ProvideNativeAttempts(relay)
-	bindings := ProvideAttemptBindings(accountRepo, vaultVersionRepo, materialRepo)
+	bindings := ProvideAttemptBindings(accountRepo, vaultVersionRepo, keyShareRepo)
 	materialCustody := ProvideMaterialCustody(custodian)
 	attestor := ProvideAttestor(custodian)
 	attemptExecution := ProvideAttemptExecution(mpc, mpcattemptAttempts, bindings, materialCustody, attestor, chains, v)
@@ -258,16 +255,14 @@ func WireReconciler(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian)
 	outermostManager := accountservice.ProvideOutermostManager(manager)
 	vaultRepo := postgres.NewVaultRepo(handle)
 	vaultLocker := accountservice.ProvideVaultLocker(vaultRepo)
-	acceptanceRepo := postgres.NewAcceptanceRepo(handle)
-	acceptances := accountservice.ProvideAcceptances(acceptanceRepo)
 	accountRepo := postgres.NewAccountRepo(handle)
 	accounts := accountservice.ProvideAccounts(accountRepo)
 	epochRepo := postgres.NewEpochRepo(handle)
 	epochs := accountservice.ProvideEpochs(epochRepo)
 	ceremonyAttemptRepo := postgres.NewCeremonyAttemptRepo(handle)
 	attempts := accountservice.ProvideAttempts(ceremonyAttemptRepo)
-	materialRepo := postgres.NewMaterialRepo(handle)
-	materials := accountservice.ProvideMaterials(materialRepo)
+	keyShareRepo := postgres.NewKeyShareRepo(handle)
+	materials := accountservice.ProvideMaterials(keyShareRepo)
 	certificateRepo := postgres.NewCertificateRepo(handle)
 	certificates := accountservice.ProvideCertificates(certificateRepo)
 	auditEventRepo := postgres.NewAuditEventRepo(handle)
@@ -283,7 +278,6 @@ func WireReconciler(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian)
 		Manager:      accountserviceManager,
 		Outermost:    outermostManager,
 		Vaults:       vaultLocker,
-		Acceptances:  acceptances,
 		Accounts:     accounts,
 		Epochs:       epochs,
 		Attempts:     attempts,

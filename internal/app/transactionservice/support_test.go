@@ -287,7 +287,7 @@ func (i *testIdentity) Metadata(context.Context) (domainsigner.Identity, error) 
 
 	return domainsigner.Identity{
 		SignerID:          i.signerID,
-		PartyName:         ids.PartyName(i.signerID),
+		PartyName:         artifacts.PartyName(i.signerID.UUID()),
 		IdentityPublicKey: i.public,
 	}, nil
 }

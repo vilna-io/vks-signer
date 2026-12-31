@@ -24,7 +24,7 @@ func closeLiveService(live *liveCeremonies) *accountservice.Lifecycle {
 	return accountservice.NewLifecycle(accountservice.LifecycleParams{
 		Manager:   manager,
 		Accounts:  postgres.NewAccountRepo(live.handle),
-		Materials: postgres.NewMaterialRepo(live.handle),
+		Materials: postgres.NewKeyShareRepo(live.handle),
 		Epochs:    postgres.NewEpochRepo(live.handle),
 		Auditor:   auditservice.NewChain(postgres.NewAuditEventRepo(live.handle), live.identity),
 		Now:       liveNow,
@@ -62,7 +62,7 @@ func TestCloseRetiresProvisioningAccount(t *testing.T) {
 	require.Equal(t, seeded.manifest.Hash(), event.EventPayloadHash)
 }
 
-func TestCloseAbandonsPendingShare(t *testing.T) {
+func TestCloseErasesThePendingShare(t *testing.T) {
 	t.Parallel()
 
 	live := newLiveCeremonies(t)
@@ -77,9 +77,9 @@ func TestCloseAbandonsPendingShare(t *testing.T) {
 		t.Context(), seeded.accountID, seeded.manifest.Hash())
 	require.NoError(t, err)
 
-	material, _, err = live.ceremonies.Material(t.Context(), seeded.accountID, 0)
+	_, found, err := live.ceremonies.Material(t.Context(), seeded.accountID, 0)
 	require.NoError(t, err)
-	require.Equal(t, account.MaterialStateAbandoned, material.State)
+	require.False(t, found, "the closure kept the pending share")
 }
 
 func TestCloseWithLiveAttemptRetiresAccountAndLeavesAttemptToItsDoor(t *testing.T) {
@@ -288,21 +288,25 @@ func (l *liveCeremonies) seedMovedIn(t *testing.T, vaultID ids.VaultID, accountI
 
 			share, shareErr := account.NewMaterial(account.MaterialParams{
 				AccountID: accountID, KeyEpoch: keyEpoch, PublicKey: []byte{0x02, byte(keyEpoch)},
-				Suite: record.Suite, BackendVersion: "a build", SealedBytes: sealed,
+				Suite: record.Suite, OwnPublicShare: []byte{0x02, 0x01}, SealedBytes: sealed,
 				SealedHash: artifact.Hash(sealed),
 			}, now)
 			require.NoError(t, shareErr)
 
-			inserted, insertErr = postgres.NewMaterialRepo(l.handle).Insert(ctx, share)
+			if keyEpoch == 1 {
+				share.State = account.MaterialStateAccepted
+			}
+
+			inserted, insertErr = postgres.NewKeyShareRepo(l.handle).Insert(ctx, share)
 			require.NoError(t, insertErr)
 			require.True(t, inserted)
 		}
 
-		inserted, insertErr = postgres.NewCertificateRepo(l.handle).Insert(ctx, &account.Certificate{
-			AccountID: accountID, KeyEpoch: 1,
-			CertificateBytes: certificateBytes, CertificateHash: artifact.Hash(certificateBytes),
-			AcceptanceBytes: acceptanceBytes, AcceptanceHash: artifact.Hash(acceptanceBytes),
-			CreatedAt: now, UpdatedAt: now,
+		inserted, insertErr = postgres.NewCertificateRepo(l.handle).PutAcceptance(ctx, &account.CertificateRow{
+			AccountID: accountID, KeyEpoch: 1, VaultID: vaultID, VaultHash: record.Manifest.VaultHash,
+			CertificateHash: artifact.Hash(certificateBytes),
+			Acceptance:      &account.SignedBytes{Bytes: acceptanceBytes, Hash: artifact.Hash(acceptanceBytes)},
+			AcceptedAt:      now,
 		})
 		require.NoError(t, insertErr)
 		require.True(t, inserted)
@@ -321,7 +325,7 @@ func (l *liveCeremonies) readMovedIn(t *testing.T, accountID ids.AccountID) move
 
 	var read movedInAccount
 
-	shares := postgres.NewMaterialRepo(l.handle)
+	shares := postgres.NewKeyShareRepo(l.handle)
 
 	err := l.manager.Do(t.Context(), func(ctx context.Context) error {
 		stored, found, getErr := postgres.NewAccountRepo(l.handle).GetByAccountID(ctx, accountID)
@@ -336,7 +340,7 @@ func (l *liveCeremonies) readMovedIn(t *testing.T, accountID ids.AccountID) move
 		read.epochs = epochs
 
 		for _, keyEpoch := range []int64{1, 2} {
-			share, held, shareErr := shares.GetByAccountIDAndKeyEpoch(ctx, accountID, keyEpoch)
+			share, held, shareErr := shares.Get(ctx, accountID, keyEpoch)
 			require.NoError(t, shareErr)
 			require.True(t, held, "no share at key epoch %d", keyEpoch)
 

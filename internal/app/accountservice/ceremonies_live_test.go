@@ -103,11 +103,10 @@ func liveCeremoniesParams(
 		Manager:      manager,
 		Outermost:    manager,
 		Vaults:       postgres.NewVaultRepo(handle),
-		Acceptances:  postgres.NewAcceptanceRepo(handle),
 		Accounts:     postgres.NewAccountRepo(handle),
 		Epochs:       postgres.NewEpochRepo(handle),
 		Attempts:     postgres.NewCeremonyAttemptRepo(handle),
-		Materials:    postgres.NewMaterialRepo(handle),
+		Materials:    postgres.NewKeyShareRepo(handle),
 		Certificates: postgres.NewCertificateRepo(handle),
 		Auditor:      auditservice.NewChain(postgres.NewAuditEventRepo(handle), identity),
 		Identity:     identity,
@@ -283,7 +282,7 @@ func (*liveCeremonies) material(seeded seededAccount, state account.MaterialStat
 		SealedHash:     artifact.Hash(sealed),
 		PublicKey:      append([]byte{0x04}, bytes.Repeat([]byte{0x07}, 64)...),
 		Suite:          protocol.SuiteCBMPCEcdsaMPACv1,
-		BackendVersion: "cb-mpc/v0.2.1+cb-mpc-go/v0.1.0-beta",
+		OwnPublicShare: []byte{0x02, 0x01},
 		CreatedAt:      liveNow(),
 		UpdatedAt:      liveNow(),
 	}
@@ -294,7 +293,7 @@ func (l *liveCeremonies) seedMaterial(t *testing.T, seeded seededAccount) {
 
 	sealed := []byte("sealed share")
 
-	_, err := postgres.NewMaterialRepo(l.handle).Insert(t.Context(), &account.Material{
+	_, err := postgres.NewKeyShareRepo(l.handle).Insert(t.Context(), &account.Material{
 		AccountID:      seeded.accountID,
 		KeyEpoch:       0,
 		State:          account.MaterialStatePending,
@@ -302,7 +301,7 @@ func (l *liveCeremonies) seedMaterial(t *testing.T, seeded seededAccount) {
 		SealedHash:     artifact.Hash(sealed),
 		PublicKey:      append([]byte{0x04}, bytes.Repeat([]byte{0x07}, 64)...),
 		Suite:          protocol.SuiteCBMPCEcdsaMPACv1,
-		BackendVersion: "cb-mpc/v0.2.1+cb-mpc-go/v0.1.0-beta",
+		OwnPublicShare: []byte{0x02, 0x01},
 		CreatedAt:      liveNow(),
 		UpdatedAt:      liveNow(),
 	})
@@ -364,7 +363,6 @@ func seedLiveIdentity(t *testing.T, handle postgres.Handle) *liveIdentity {
 
 	inserted, err := postgres.NewIdentityRepo(handle).Insert(t.Context(), &domainsigner.Bundle{
 		SignerID:            signerID,
-		PartyName:           ids.PartyName(signerID),
 		IdentityPublicKey:   coreidentity.PublicKey(public),
 		EncryptionPublicKey: encryption.PublicKey().Bytes(),
 		SealedIdentityKey:   sealed,
@@ -377,7 +375,7 @@ func seedLiveIdentity(t *testing.T, handle postgres.Handle) *liveIdentity {
 	return &liveIdentity{
 		metadata: domainsigner.Identity{
 			SignerID:            signerID,
-			PartyName:           ids.PartyName(signerID),
+			PartyName:           artifacts.PartyName(signerID.UUID()),
 			IdentityPublicKey:   coreidentity.PublicKey(public),
 			IdentityFingerprint: coreidentity.PublicKey(public).Fingerprint(),
 		},
@@ -415,7 +413,6 @@ func (*liveCeremonies) certification(
 		AccountID:           seeded.accountID,
 		KeyEpoch:            0,
 		AccountManifestHash: seeded.manifest.Hash(),
-		CertificateBytes:    certificateBytes,
 		CertificateHash:     artifact.Hash(certificateBytes),
 	}
 }
@@ -444,11 +441,11 @@ func (l *liveCeremonies) seedAttemptExpiring(
 }
 
 // storedRows is what the node keeps of an account's acceptances: how many
-// certificate rows it holds, the one of key epoch 0 and its acceptance row.
+// certificate rows it holds and the one of key epoch 0, with the acceptance
+// on it.
 type storedRows struct {
 	certificates int
-	certificate  *account.Certificate
-	acceptance   *account.Acceptance
+	certificate  *account.CertificateRow
 }
 
 func (l *liveCeremonies) storedRows(t *testing.T, seeded seededAccount) storedRows {
@@ -462,9 +459,6 @@ func (l *liveCeremonies) storedRows(t *testing.T, seeded seededAccount) storedRo
 	require.NoError(t, err)
 
 	rows.certificate, _, err = l.ceremonies.Certificate(t.Context(), seeded.accountID, 0)
-	require.NoError(t, err)
-
-	rows.acceptance, _, err = postgres.NewAcceptanceRepo(l.handle).Get(t.Context(), seeded.accountID)
 	require.NoError(t, err)
 
 	return rows

@@ -308,23 +308,23 @@ func (_m *MockCeremonies) EXPECT() *MockCeremonies_Expecter {
 }
 
 // Accept provides a mock function for the type MockCeremonies
-func (_mock *MockCeremonies) Accept(ctx context.Context, certification CertificateAcceptance) (*account.Certificate, error) {
+func (_mock *MockCeremonies) Accept(ctx context.Context, certification CertificateAcceptance) (*account.CertificateRow, error) {
 	ret := _mock.Called(ctx, certification)
 
 	if len(ret) == 0 {
 		panic("no return value specified for Accept")
 	}
 
-	var r0 *account.Certificate
+	var r0 *account.CertificateRow
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, CertificateAcceptance) (*account.Certificate, error)); ok {
+	if returnFunc, ok := ret.Get(0).(func(context.Context, CertificateAcceptance) (*account.CertificateRow, error)); ok {
 		return returnFunc(ctx, certification)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, CertificateAcceptance) *account.Certificate); ok {
+	if returnFunc, ok := ret.Get(0).(func(context.Context, CertificateAcceptance) *account.CertificateRow); ok {
 		r0 = returnFunc(ctx, certification)
 	} else {
 		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(*account.Certificate)
+			r0 = ret.Get(0).(*account.CertificateRow)
 		}
 	}
 	if returnFunc, ok := ret.Get(1).(func(context.Context, CertificateAcceptance) error); ok {
@@ -365,12 +365,12 @@ func (_c *MockCeremonies_Accept_Call) Run(run func(ctx context.Context, certific
 	return _c
 }
 
-func (_c *MockCeremonies_Accept_Call) Return(certificate *account.Certificate, err error) *MockCeremonies_Accept_Call {
-	_c.Call.Return(certificate, err)
+func (_c *MockCeremonies_Accept_Call) Return(certificateRow *account.CertificateRow, err error) *MockCeremonies_Accept_Call {
+	_c.Call.Return(certificateRow, err)
 	return _c
 }
 
-func (_c *MockCeremonies_Accept_Call) RunAndReturn(run func(ctx context.Context, certification CertificateAcceptance) (*account.Certificate, error)) *MockCeremonies_Accept_Call {
+func (_c *MockCeremonies_Accept_Call) RunAndReturn(run func(ctx context.Context, certification CertificateAcceptance) (*account.CertificateRow, error)) *MockCeremonies_Accept_Call {
 	_c.Call.Return(run)
 	return _c
 }

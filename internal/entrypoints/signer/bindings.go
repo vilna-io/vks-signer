@@ -27,7 +27,7 @@ import (
 type attemptBindings struct {
 	accounts  *postgres.AccountRepo
 	versions  *postgres.VaultVersionRepo
-	materials *postgres.MaterialRepo
+	materials *postgres.KeyShareRepo
 }
 
 func (b attemptBindings) Account(
@@ -84,7 +84,7 @@ func (b attemptBindings) CurrentFinal(ctx context.Context, vaultID ids.VaultID) 
 func (b attemptBindings) Material(
 	ctx context.Context, accountID ids.AccountID, keyEpoch int64,
 ) (*account.Material, bool, error) {
-	stored, found, err := b.materials.GetByAccountIDAndKeyEpoch(ctx, accountID, keyEpoch)
+	stored, found, err := b.materials.Get(ctx, accountID, keyEpoch)
 	if err != nil {
 		return nil, false, werr.Wrapf(err, "reading the sealed share an attempt reuses")
 	}

@@ -205,7 +205,7 @@ func (c *Ceremonies) persistMaterial(ctx context.Context, material *account.Mate
 // key material already. The same sealed bytes are a repeat of this write; any
 // other is a share that must never replace the stored one.
 func (c *Ceremonies) settleStoredMaterial(ctx context.Context, material *account.Material) error {
-	stored, found, err := c.materials.GetByAccountIDAndKeyEpoch(ctx, material.AccountID, material.KeyEpoch)
+	stored, found, err := c.materials.Get(ctx, material.AccountID, material.KeyEpoch)
 	if err != nil {
 		return werr.Wrapf(err, "reading the stored key material")
 	}

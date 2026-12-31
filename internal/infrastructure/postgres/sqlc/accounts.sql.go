@@ -43,12 +43,14 @@ func (q *Queries) AccountCountNonterminal(ctx context.Context, db DBTX) (int64, 
 const accountCountUnfinishedByVault = `-- name: AccountCountUnfinishedByVault :one
 SELECT count(*)
 FROM accounts
-WHERE vault_id = $1 AND state = 'provisioning'
+WHERE vault_id = $1 AND state = 'provisioning' AND key_epoch = 0
 `
 
 // Counts the accounts of one vault whose key generation has not finished. The
-// state literal is the one accounts_one_provisioning_per_vault_key indexes, so
-// the admission gate and the index that backstops it ask the same question.
+// predicate is the one accounts_one_provisioning_per_vault_key indexes, so
+// the admission gate and the index that backstops it ask the same question:
+// an account the node is becoming a holder of through a change of access is
+// provisioning above key epoch zero and runs no key generation.
 func (q *Queries) AccountCountUnfinishedByVault(ctx context.Context, db DBTX, vaultID uuid.UUID) (int64, error) {
 	row := db.QueryRow(ctx, accountCountUnfinishedByVault, vaultID)
 	var count int64
@@ -169,6 +171,24 @@ func (q *Queries) AccountGetShareLockByAccountID(ctx context.Context, db DBTX, a
 	return i, err
 }
 
+const accountHoldsCertificate = `-- name: AccountHoldsCertificate :one
+SELECT EXISTS (
+    SELECT 1
+    FROM account_certificates
+    WHERE account_id = $1
+)::boolean AS held
+`
+
+// Reports whether the node stores any certificate of the account: the
+// account exists elsewhere or existed here, so a manifest of it at key epoch
+// zero is not a key generation.
+func (q *Queries) AccountHoldsCertificate(ctx context.Context, db DBTX, accountID uuid.UUID) (bool, error) {
+	row := db.QueryRow(ctx, accountHoldsCertificate, accountID)
+	var held bool
+	err := row.Scan(&held)
+	return held, err
+}
+
 const accountInsert = `-- name: AccountInsert :one
 INSERT INTO accounts (
     account_id,
@@ -252,84 +272,6 @@ func (q *Queries) AccountInsert(ctx context.Context, db DBTX, arg AccountInsertP
 		&i.UpdatedAt,
 	)
 	return i, err
-}
-
-const accountInsertActive = `-- name: AccountInsertActive :execrows
-INSERT INTO accounts (
-    account_id,
-    vault_id,
-    address_format,
-    chain_family,
-    suite,
-    key_epoch,
-    state,
-    manifest_canonical,
-    account_manifest_hash,
-    public_key,
-    address,
-    active_certificate_hash,
-    created_at,
-    updated_at
-) VALUES (
-    $1,
-    $2,
-    $3,
-    $4,
-    $5,
-    $6,
-    'active',
-    $7,
-    $8,
-    $9,
-    $10,
-    $11,
-    $12,
-    $13
-)
-ON CONFLICT (account_id) DO NOTHING
-`
-
-type AccountInsertActiveParams struct {
-	AccountID             uuid.UUID          `db:"account_id"`
-	VaultID               uuid.UUID          `db:"vault_id"`
-	AddressFormat         string             `db:"address_format"`
-	ChainFamily           string             `db:"chain_family"`
-	Suite                 string             `db:"suite"`
-	KeyEpoch              int64              `db:"key_epoch"`
-	ManifestCanonical     []byte             `db:"manifest_canonical"`
-	AccountManifestHash   string             `db:"account_manifest_hash"`
-	PublicKey             []byte             `db:"public_key"`
-	Address               pgtype.Text        `db:"address"`
-	ActiveCertificateHash pgtype.Text        `db:"active_certificate_hash"`
-	CreatedAt             pgtype.Timestamptz `db:"created_at"`
-	UpdatedAt             pgtype.Timestamptz `db:"updated_at"`
-}
-
-// A seat's new holder inserts the account row active at the key epoch of
-// the certificate it switches to, before that certificate's row exists:
-// accounts_active_certificate_fkey and accounts_active_epoch_fkey are
-// checked at commit. The caller locked the account row and saw none, so a
-// conflict on the account is a failure.
-func (q *Queries) AccountInsertActive(ctx context.Context, db DBTX, arg AccountInsertActiveParams) (int64, error) {
-	result, err := db.Exec(ctx, accountInsertActive,
-		arg.AccountID,
-		arg.VaultID,
-		arg.AddressFormat,
-		arg.ChainFamily,
-		arg.Suite,
-		arg.KeyEpoch,
-		arg.ManifestCanonical,
-		arg.AccountManifestHash,
-		arg.PublicKey,
-		arg.Address,
-		arg.ActiveCertificateHash,
-		arg.CreatedAt,
-		arg.UpdatedAt,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
 }
 
 const accountSelectAll = `-- name: AccountSelectAll :many

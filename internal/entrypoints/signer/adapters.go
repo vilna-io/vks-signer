@@ -61,7 +61,7 @@ func (a ceremoniesAdapter) Succeed(
 func (a ceremoniesAdapter) Accept(
 	ctx context.Context,
 	acceptance workersannouncementresponder.CertificateAcceptance,
-) (*account.Certificate, error) {
+) (*account.CertificateRow, error) {
 	return a.Ceremonies.Accept(
 		ctx,
 		accountservice.Certification(acceptance),

@@ -32,10 +32,8 @@ func currentProductTables() []string {
 	tables := append(
 		productTables(),
 		"auth_settings", "auth_users", "auth_sessions", "auth_totp", "rpc_sources", "hub_support",
-		"account_acceptances", "account_acceptance_counts",
 	)
 	tables = append(tables, vaultVersionTables()...)
-	tables = append(tables, transferTables()...)
 	slices.Sort(tables)
 
 	return tables
@@ -44,6 +42,7 @@ func currentProductTables() []string {
 func productTables() []string {
 	return []string{
 		"account_certificates",
+		"account_counts",
 		"account_epochs",
 		"accounts",
 		"audit_events",
@@ -68,21 +67,6 @@ func vaultVersionTables() []string {
 		"vault_conflicts",
 		"vault_removal_records",
 		"vault_pending_lineages",
-	}
-}
-
-// transferTables are the tables of transfers of accounts to this node: the
-// final certificates of accounts the node verified, held or not, the tries
-// it admitted, the shares a seat's new holder holds, the cache of its own
-// public shares, and the self-tests of tries with their counts.
-func transferTables() []string {
-	return []string{
-		"account_history",
-		"own_public_shares",
-		"restored_shares",
-		"transfer_self_test_counts",
-		"transfer_self_tests",
-		"transfer_tries",
 	}
 }
 
@@ -439,7 +423,6 @@ func TestFreshSchema(t *testing.T) {
 	for _, constraint := range []string{
 		"signer_identity_singleton_key",
 		"signer_identity_singleton_check",
-		"signer_identity_party_name_check",
 		"hub_pairing_singleton_key",
 		"hub_pairing_singleton_check",
 		"settings_singleton_key",
@@ -519,10 +502,12 @@ func TestFreshSchema(t *testing.T) {
 		assertIndexExists(t, testDB.owner, index)
 	}
 
+	assertAccountStorageShape(t, testDB.owner)
+
 	now := time.Date(2026, time.September, 6, 12, 0, 0, 0, time.UTC)
 
-	t.Run("signer identity derives its party name from its id", func(t *testing.T) {
-		assertSignerIdentityPartyName(t, testDB.owner, now)
+	t.Run("signer identity is one row", func(t *testing.T) {
+		assertSignerIdentitySingleton(t, testDB.owner, now)
 	})
 	t.Run("audit event payload hash", func(t *testing.T) {
 		assertAuditEventPayloadHash(t, testDB.owner, now)
@@ -647,31 +632,25 @@ func insertAccountInTx(
 	return accountID, nil
 }
 
-func assertSignerIdentityPartyName(t *testing.T, conn *pgx.Conn, now time.Time) {
+func assertSignerIdentitySingleton(t *testing.T, conn *pgx.Conn, now time.Time) {
 	t.Helper()
 
-	signerID := uuid.Must(uuid.NewV7())
-	_, err := conn.Exec(t.Context(), `
-		INSERT INTO signer_identity (
-			singleton, signer_id, party_name, identity_public_key, identity_fingerprint,
-			encryption_public_key, encryption_fingerprint, sealed_identity_key,
-			sealed_encryption_key, created_at, updated_at
-		) VALUES (true, $1, $2, $3, $4, $5, $6, $7, $8, $9, $9)`,
-		signerID, "urn:vks:signer:"+uuid.Must(uuid.NewV7()).String(), []byte("identity public key"),
-		hashValue('4'), []byte("encryption public key"), hashValue('5'),
-		[]byte("sealed identity key"), []byte("sealed encryption key"), now)
-	require.Equal(t, "23514", postgresCode(t, err), "the party name must be derived from the stored signer id")
+	insert := func(signerID uuid.UUID) error {
+		_, err := conn.Exec(t.Context(), `
+			INSERT INTO signer_identity (
+				singleton, signer_id, identity_public_key, identity_fingerprint,
+				encryption_public_key, encryption_fingerprint, sealed_identity_key,
+				sealed_encryption_key, created_at, updated_at
+			) VALUES (true, $1, $2, $3, $4, $5, $6, $7, $8, $8)`,
+			signerID, []byte("identity public key"),
+			hashValue('4'), []byte("encryption public key"), hashValue('5'),
+			[]byte("sealed identity key"), []byte("sealed encryption key"), now)
 
-	_, err = conn.Exec(t.Context(), `
-		INSERT INTO signer_identity (
-			singleton, signer_id, party_name, identity_public_key, identity_fingerprint,
-			encryption_public_key, encryption_fingerprint, sealed_identity_key,
-			sealed_encryption_key, created_at, updated_at
-		) VALUES (true, $1, $2, $3, $4, $5, $6, $7, $8, $9, $9)`,
-		signerID, "urn:vks:signer:"+signerID.String(), []byte("identity public key"),
-		hashValue('4'), []byte("encryption public key"), hashValue('5'),
-		[]byte("sealed identity key"), []byte("sealed encryption key"), now)
-	require.NoError(t, err)
+		return err
+	}
+
+	require.NoError(t, insert(uuid.Must(uuid.NewV7())))
+	require.Equal(t, "23505", postgresCode(t, insert(uuid.Must(uuid.NewV7()))), "a second identity was stored")
 }
 
 func assertAuditEventPayloadHash(t *testing.T, conn *pgx.Conn, now time.Time) {
@@ -958,57 +937,35 @@ func assertEpochUniqueness(t *testing.T, conn *pgx.Conn, vaultID uuid.UUID, now 
 func assertMaterialAndCertificateShape(t *testing.T, conn *pgx.Conn, accountID uuid.UUID, now time.Time) {
 	t.Helper()
 
-	_, err := conn.Exec(t.Context(), `
-		INSERT INTO key_material (
-			account_id, key_epoch, state, sealed_bytes, sealed_hash, public_key,
-			suite, backend_version, created_at, updated_at
-		) VALUES ($1, 0, 'pending', $2, $3, $4, 'cb-mpc/ecdsa-mp-ac/v1', 'cb-mpc/1', $5, $5)`,
-		accountID, []byte("sealed share"), hashValue('e'), make([]byte, 65), now)
-	require.NoError(t, err)
+	insertShare := func(keyEpoch int64, state string) error {
+		_, err := conn.Exec(t.Context(), `
+			INSERT INTO key_material (
+				account_id, key_epoch, state, attempt_id, sealed_bytes, sealed_hash, public_key,
+				own_public_share, suite, created_at, updated_at
+			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'cb-mpc/ecdsa-mp-ac/v1', $9, $9)`,
+			accountID, keyEpoch, state, uuid.Must(uuid.NewV7()), []byte("sealed share"), hashValue('e'),
+			make([]byte, 65), []byte{0x02, 0x01}, now)
 
-	_, err = conn.Exec(t.Context(), `
-		INSERT INTO key_material (
-			account_id, key_epoch, state, sealed_bytes, sealed_hash, public_key,
-			suite, backend_version, created_at, updated_at
-		) VALUES ($1, 0, 'active', $2, $3, $4, 'cb-mpc/ecdsa-mp-ac/v1', 'cb-mpc/1', $5, $5)`,
-		accountID, []byte("sealed share"), hashValue('e'), make([]byte, 65), now)
-	require.Equal(t, "23505", postgresCode(t, err), "one material row per account epoch")
+		return err
+	}
 
-	// An abandoned share is an ordinary row on an epoch of its own: the
-	// account was retired before any certificate activated it, and the
-	// no-recovery policy keeps the sealed bytes instead of deleting them.
-	// Nothing reads the state back here -- refusing to unseal it is the
-	// roster's door, not the schema's -- so the schema's whole obligation is
-	// that the CHECK admits the value at all.
-	_, err = conn.Exec(t.Context(), `
-		INSERT INTO account_epochs (account_id, key_epoch, state, created_at, updated_at)
-		VALUES ($1, 1, 'preparing', $2, $2)`, accountID, now)
-	require.NoError(t, err)
+	require.NoError(t, insertShare(0, "pending"))
+	require.Equal(t, "23505", postgresCode(t, insertShare(0, "active")), "one material row per account epoch")
 
-	_, err = conn.Exec(t.Context(), `
-		INSERT INTO key_material (
-			account_id, key_epoch, state, sealed_bytes, sealed_hash, public_key,
-			suite, backend_version, created_at, updated_at
-		) VALUES ($1, 1, 'abandoned', $2, $3, $4, 'cb-mpc/ecdsa-mp-ac/v1', 'cb-mpc/1', $5, $5)`,
-		accountID, []byte("sealed share"), hashValue('e'), make([]byte, 65), now)
-	require.NoError(t, err, "the CHECK admits an abandoned share")
+	insertCertificate := func(hash string) error {
+		_, err := conn.Exec(t.Context(), `
+			INSERT INTO account_certificates (
+				account_id, key_epoch, vault_id, vault_hash, certificate_hash,
+				acceptance_bytes, acceptance_hash, accepted_at
+			) SELECT $1, 0, a.vault_id, $2, $3, $4, $5, $6 FROM accounts AS a WHERE a.account_id = $1`,
+			accountID, hashValue('c'), hash, []byte("acceptance"), hashValue('1'), now)
 
-	_, err = conn.Exec(t.Context(), `
-		INSERT INTO account_certificates (
-			account_id, key_epoch, certificate_bytes, certificate_hash,
-			acceptance_bytes, acceptance_hash, created_at, updated_at
-		) VALUES ($1, 0, $2, $3, $4, $5, $6, $6)`,
-		accountID, []byte("certificate"), hashValue('f'), []byte("acceptance"), hashValue('1'), now)
-	require.NoError(t, err)
+		return err
+	}
 
-	_, err = conn.Exec(t.Context(), `
-		INSERT INTO account_certificates (
-			account_id, key_epoch, certificate_bytes, certificate_hash,
-			acceptance_bytes, acceptance_hash, created_at, updated_at
-		) VALUES ($1, 0, $2, $3, $4, $5, $6, $6)`,
-		accountID, []byte("different certificate"), hashValue('2'),
-		[]byte("different acceptance"), hashValue('3'), now)
-	require.Equal(t, "23505", postgresCode(t, err), "a certificate is append-only by account epoch")
+	require.NoError(t, insertCertificate(hashValue('f')))
+	require.Equal(t, "23505", postgresCode(t, insertCertificate(hashValue('2'))),
+		"one certificate row per account epoch")
 }
 
 type decisionProbe struct {
@@ -1782,10 +1739,11 @@ func assertRelationalIdentityConstraints(t *testing.T, conn *pgx.Conn, now time.
 		t, conn, "material rejects a foreign epoch", "23503", func(tx pgx.Tx) error {
 			_, err := tx.Exec(t.Context(), `
 				INSERT INTO key_material (
-					account_id, key_epoch, state, sealed_bytes, sealed_hash, public_key,
-					suite, backend_version, created_at, updated_at
-				) VALUES ($1, 5, 'pending', $2, $3, $4, 'cb-mpc/ecdsa-mp-ac/v1', 'cb-mpc/1', $5, $5)`,
-				accountA, []byte("sealed share"), hashValue('e'), make([]byte, 65), now)
+					account_id, key_epoch, state, attempt_id, sealed_bytes, sealed_hash, public_key,
+					own_public_share, suite, created_at, updated_at
+				) VALUES ($1, 5, 'pending', $2, $3, $4, $5, $6, 'cb-mpc/ecdsa-mp-ac/v1', $7, $7)`,
+				accountA, uuid.Must(uuid.NewV7()), []byte("sealed share"), hashValue('e'), make([]byte, 65),
+				[]byte{0x02, 0x01}, now)
 
 			return err
 		},
@@ -1998,13 +1956,14 @@ func TestRolesKeepLeastPrivilege(t *testing.T) {
 	api := connectAsRole(t, testDB, apiRole)
 	signer := connectAsRole(t, testDB, signerRole)
 
-	// The signer deletes only what it may evict or clear; the guards on vaults,
-	// vault_versions and vault_invitations narrow that further to undecided
-	// rows. The API deletes nothing of the product tables.
+	// The signer deletes only what it may evict, clear or erase; the guards on
+	// vaults, vault_versions and vault_invitations narrow that further to
+	// undecided rows, and of the account tables it erases key shares alone.
+	// The API deletes nothing of the product tables.
 	deletes := map[string][]string{
 		signerRole: {
 			"vaults", "vault_versions", "vault_invitations", "vault_removal_records",
-			"vault_pending_lineages",
+			"vault_pending_lineages", "key_material",
 		},
 	}
 	tables := slices.Concat(productTables(), vaultVersionTables())
@@ -2088,17 +2047,36 @@ func TestRolesKeepLeastPrivilege(t *testing.T) {
 
 	assertCrossRoleTransitions(t, testDB.owner, api, signer)
 
-	// The append-only tables admit no UPDATE for either process role.
-	for _, table := range []string{"audit_events", "account_certificates"} {
+	// The audit chain admits no UPDATE for either process role.
+	for _, conn := range []*pgx.Conn{api, signer} {
+		_, err = conn.Exec(t.Context(), "UPDATE audit_events SET updated_at = updated_at WHERE false")
+		require.Equal(t, "42501", postgresCode(t, err), "audit_events must remain append-only")
+	}
+
+	// A certificate row keeps its account, key epoch, vault, certificate and
+	// acceptance for either process role; the signer sets the final file and
+	// the stored statement only.
+	for _, column := range []string{
+		"account_id", "key_epoch", "vault_id", "vault_hash", "certificate_hash",
+		"acceptance_bytes", "acceptance_hash", "accepted_at",
+	} {
+		query := fmt.Sprintf(
+			"UPDATE account_certificates SET %[1]s = %[1]s WHERE false",
+			pgx.Identifier{column}.Sanitize(),
+		)
+
 		for _, conn := range []*pgx.Conn{api, signer} {
-			query := fmt.Sprintf(
-				"UPDATE %s SET updated_at = updated_at WHERE false",
-				pgx.Identifier{table}.Sanitize(),
-			)
 			_, err = conn.Exec(t.Context(), query)
-			require.Equal(t, "42501", postgresCode(t, err), "%s must remain append-only", table)
+			require.Equal(t, "42501", postgresCode(t, err), "account_certificates.%s was rewritten", column)
 		}
 	}
+
+	_, err = signer.Exec(t.Context(), `
+		UPDATE account_certificates
+		SET certificate_file = certificate_file, stored_canonical = stored_canonical,
+			stored_signature = stored_signature, stored_at = stored_at
+		WHERE false`)
+	require.NoError(t, err, "signer must store a final certificate on its row")
 }
 
 func assertHubPairingPrivilegeBoundary(t *testing.T, owner, api, signer *pgx.Conn) {

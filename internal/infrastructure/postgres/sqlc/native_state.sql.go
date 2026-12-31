@@ -64,14 +64,15 @@ WHERE m.state = 'pending'
       FROM ceremony_attempts AS a
       WHERE a.account_id = m.account_id
         AND a.key_epoch = m.key_epoch
-        AND a.kind = 'dkg'
+        AND a.kind IN ('dkg', 'change')
         AND a.state = 'succeeded'
   )
 `
 
-// Quarantine incomplete native work, not successfully committed DKG material.
-// A committed share can remain pending while activation completes; quarantining
-// it on restart would make an otherwise recoverable activation impossible.
+// Quarantine incomplete native work, not a share a key generation or a
+// change of access committed. A committed share can remain pending while its
+// self-test and certificate complete; quarantining it on restart would make
+// an otherwise recoverable activation impossible.
 func (q *Queries) KeyMaterialQuarantinePending(ctx context.Context, db DBTX, updatedAt pgtype.Timestamptz) (int64, error) {
 	result, err := db.Exec(ctx, keyMaterialQuarantinePending, updatedAt)
 	if err != nil {

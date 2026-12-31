@@ -138,7 +138,7 @@ func ProvideSupervisorConfig(cfg config.HubSessionConfig) announcementresponder.
 func ProvideAttemptBindings(
 	accounts *postgres.AccountRepo,
 	versions *postgres.VaultVersionRepo,
-	materials *postgres.MaterialRepo,
+	materials *postgres.KeyShareRepo,
 ) mpcattempt.Bindings {
 	return attemptBindings{accounts: accounts, versions: versions, materials: materials}
 }

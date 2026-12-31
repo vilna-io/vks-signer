@@ -186,12 +186,12 @@ func newGuardVault(t *testing.T, removed ...int) *guardVault {
 	sealed := secret.Sealed{KDFVersion: 1, Ciphertext: []byte("a sealed share")}.Encode()
 	material, err := account.NewMaterial(account.MaterialParams{
 		AccountID: created.AccountID, KeyEpoch: 0, PublicKey: accountKey.PubKey().SerializeUncompressed(),
-		Suite: descriptor.Suite, BackendVersion: descriptor.Version,
+		Suite: descriptor.Suite, OwnPublicShare: []byte{0x02, 0x01},
 		SealedBytes: sealed, SealedHash: artifact.Hash(sealed),
 	}, now)
 	require.NoError(t, err)
 
-	_, err = postgres.NewMaterialRepo(owner).Insert(t.Context(), material)
+	_, err = postgres.NewKeyShareRepo(owner).Insert(t.Context(), material)
 	require.NoError(t, err)
 
 	// Version 1, in which D took C's seat, final; and a conflicting version 1.
@@ -263,7 +263,7 @@ func newGuardVault(t *testing.T, removed ...int) *guardVault {
 		Backend:  guardBackend{steps: live.steps},
 		Attempts: guardAttempts{holders: holders, lookups: live.lookups, steps: live.steps},
 		Bindings: ProvideAttemptBindings(
-			postgres.NewAccountRepo(worker), postgres.NewVaultVersionRepo(worker), postgres.NewMaterialRepo(worker),
+			postgres.NewAccountRepo(worker), postgres.NewVaultVersionRepo(worker), postgres.NewKeyShareRepo(worker),
 		),
 		Custody:  guardCustody{},
 		Identity: guardIdentity{self: holders[0]},

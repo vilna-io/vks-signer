@@ -157,7 +157,6 @@ func (w *Worker) ceremonyCertificate(
 		AccountID:           accountID,
 		KeyEpoch:            int64(certificate.KeyEpoch),
 		AccountManifestHash: certificate.AccountManifestHash,
-		CertificateBytes:    control.Canonical,
 		CertificateHash:     certificate.Hash(),
 	})
 	if err != nil {
@@ -173,7 +172,7 @@ func (w *Worker) ceremonyCertificate(
 		}
 	}
 
-	return answer(pairing.ResponseCertificateAcceptance, stored.AcceptanceBytes)
+	return answer(pairing.ResponseCertificateAcceptance, stored.Acceptance.Bytes)
 }
 
 // resolveCertificateLocal builds the local half every certificate check

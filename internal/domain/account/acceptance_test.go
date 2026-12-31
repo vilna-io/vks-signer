@@ -4,56 +4,69 @@ import (
 	"math"
 	"testing"
 
+	"github.com/gokern/null"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 )
 
 // The node signs one acceptance per account and key epoch, and only above its
-// mark; at the mark it sends the acceptance it stored again, and it refuses
-// another certificate at the mark or any epoch below it.
+// floor; a row it stores at the epoch decides first: the acceptance it
+// stored there is sent again, and another certificate, or one it stored
+// without accepting, is refused.
 func TestJudgeAcceptance(t *testing.T) {
 	t.Parallel()
 
 	const (
-		hashAtZero  = "sha256:h0"
-		otherHash   = "sha256:h1"
-		hashAtThree = "sha256:h3"
+		hash      = "sha256:h3"
+		otherHash = "sha256:h1"
 	)
 
-	atZero := &account.Acceptance{KeyEpoch: 0, CertificateHash: hashAtZero}
-	atThree := &account.Acceptance{KeyEpoch: 3, CertificateHash: hashAtThree}
+	accepted := &account.CertificateRow{
+		KeyEpoch: 3, CertificateHash: hash, Acceptance: &account.SignedBytes{Bytes: []byte{0x01}, Hash: "sha256:a"},
+	}
+	unaccepted := &account.CertificateRow{KeyEpoch: 3, CertificateHash: hash, File: []byte{0x01}}
+	none := null.Null[uint64]{}
+	three := null.From[uint64](3)
 
 	tests := []struct {
 		name     string
-		stored   *account.Acceptance
+		stored   *account.CertificateRow
+		floor    null.Null[uint64]
 		keyEpoch uint64
 		hash     string
 		want     account.AcceptanceVerdict
 	}{
-		{"no row signs", nil, 0, hashAtZero, account.AcceptanceVerdictSign},
-		{"the stored certificate at the mark is sent again", atZero, 0, hashAtZero, account.AcceptanceVerdictResend},
-		{"another certificate at the mark is refused", atZero, 0, otherHash, account.AcceptanceVerdictRefuse},
-		{"an epoch above the mark signs", atZero, 1, otherHash, account.AcceptanceVerdictSign},
-		{"an epoch below the mark is refused", atThree, 2, otherHash, account.AcceptanceVerdictRefuse},
+		{"nothing accepted signs", nil, none, 0, hash, account.AcceptanceVerdictSign},
+		{"the accepted certificate is sent again", accepted, three, 3, hash, account.AcceptanceVerdictResend},
 		{
-			"the stored certificate at a later mark is sent again",
-			atThree,
+			"another certificate at an accepted epoch is refused",
+			accepted,
+			three,
 			3,
-			hashAtThree,
-			account.AcceptanceVerdictResend,
+			otherHash,
+			account.AcceptanceVerdictRefuse,
 		},
-		{"another certificate at a later mark is refused", atThree, 3, otherHash, account.AcceptanceVerdictRefuse},
-		{"the next epoch signs", atThree, 4, otherHash, account.AcceptanceVerdictSign},
-		// The window above the mark is the transfer rule's, not this one's.
-		{"the greatest epoch signs", atThree, math.MaxUint64, otherHash, account.AcceptanceVerdictSign},
+		{
+			"a certificate stored without an acceptance is refused",
+			unaccepted,
+			none,
+			3,
+			hash,
+			account.AcceptanceVerdictRefuse,
+		},
+		{"an epoch below the floor is refused", nil, three, 2, otherHash, account.AcceptanceVerdictRefuse},
+		{"the floor without its row is refused", nil, three, 3, hash, account.AcceptanceVerdictRefuse},
+		{"the next epoch signs", nil, three, 4, otherHash, account.AcceptanceVerdictSign},
+		// How far above the floor an epoch may lie is not this rule's to bound.
+		{"the greatest epoch signs", nil, three, math.MaxUint64, otherHash, account.AcceptanceVerdictSign},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			require.Equal(t, tc.want, account.JudgeAcceptance(tc.stored, tc.keyEpoch, tc.hash))
+			require.Equal(t, tc.want, account.JudgeAcceptance(tc.stored, tc.floor, tc.keyEpoch, tc.hash))
 		})
 	}
 }

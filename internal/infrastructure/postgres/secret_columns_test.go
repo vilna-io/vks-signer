@@ -64,9 +64,9 @@ func TestIdentityRepo_InsertFailureCarriesNoSecret(t *testing.T) {
 		Nonce:      []byte("nonce-private-marker-123"),
 		Ciphertext: []byte("ciphertext-private-marker"),
 	}
-	// The party name must be the urn of the signer id: any other value fails the
-	// row's CHECK after every column, the sealed keys included, has been bound.
-	bundle.PartyName = ids.PartyName(ids.SignerID(uuid.Must(uuid.NewV7())))
+	// An identity without its public key fails the row's CHECK after every
+	// column, the sealed keys included, has been bound.
+	bundle.IdentityPublicKey = bundle.IdentityPublicKey[:0]
 
 	_, err := repo.Insert(t.Context(), bundle)
 
@@ -74,7 +74,7 @@ func TestIdentityRepo_InsertFailureCarriesNoSecret(t *testing.T) {
 		[]byte("ciphertext-private-marker"), []byte("wrapped-dek-private-marker"))
 }
 
-func TestMaterialRepo_InsertFailureCarriesNoSecret(t *testing.T) {
+func TestKeyShareRepo_InsertFailureCarriesNoSecret(t *testing.T) {
 	t.Parallel()
 
 	testDB := newTestDatabaseOnShared(t)
@@ -85,7 +85,7 @@ func TestMaterialRepo_InsertFailureCarriesNoSecret(t *testing.T) {
 	material := repositoryTestMaterial(owner, owner.KeyEpoch, sealed, 0x01)
 	material.SealedHash = "sha256:too-short"
 
-	_, err := postgres.NewMaterialRepo(database).Insert(t.Context(), material)
+	_, err := postgres.NewKeyShareRepo(database).Insert(t.Context(), material)
 
 	requireCarriesNone(t, err, sealed)
 }
@@ -169,4 +169,32 @@ func TestRPCSourceRepo_ReplaceFailureCarriesNoCiphertext(t *testing.T) {
 	})
 
 	requireCarriesNone(t, err, ciphertext)
+}
+
+// Every column that holds a secret, sealed or encrypted, and the runtime
+// roles that may read it: the sealed identity keys by both processes, which
+// each open the identity; the local credentials, TOTP seeds and RPC sources
+// by the API alone; the sealed key shares by the signer alone.
+func TestEverySecretColumnIsReadOnlyByItsOwnRole(t *testing.T) {
+	t.Parallel()
+
+	testDB := newTestDatabaseOnShared(t)
+
+	both := map[string]bool{apiRole: true, signerRole: true}
+	api := map[string]bool{apiRole: true, signerRole: false}
+	signer := map[string]bool{apiRole: false, signerRole: true}
+
+	for column, readers := range map[[2]string]map[string]bool{
+		{"signer_identity", "sealed_identity_key"}:   both,
+		{"signer_identity", "sealed_encryption_key"}: both,
+		{"auth_users", "password_phc"}:               api,
+		{"auth_totp", "ciphertext"}:                  api,
+		{"rpc_sources", "config_ciphertext"}:         api,
+		{"key_material", "sealed_bytes"}:             signer,
+	} {
+		for role, reads := range readers {
+			require.Equal(t, reads, hasColumnPrivilege(t, testDB.owner, role, column[0], column[1], "SELECT"),
+				"%s reads %s.%s", role, column[0], column[1])
+		}
+	}
 }

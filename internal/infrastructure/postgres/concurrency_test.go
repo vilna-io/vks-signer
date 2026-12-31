@@ -288,9 +288,7 @@ func prepareCertificateRace(t *testing.T, database postgres.Handle) immutableRac
 	repositoryTestLaterEpoch(t, database, value)
 	same := repositoryTestCertificate(value, 0, 'b')
 	differentLeft := repositoryTestCertificate(value, 1, 'c')
-	differentRight := differentLeft.Clone()
-	differentRight.CertificateBytes = []byte{0x42}
-	differentRight.CertificateHash = repositoryTestHash('d')
+	differentRight := repositoryTestCertificate(value, 1, 'e')
 
 	return immutableRaceFixture{
 		table: "account_certificates", sameLeft: certificateInsert(same), sameRight: certificateInsert(same),
@@ -303,7 +301,10 @@ func prepareMaterialRace(t *testing.T, database postgres.Handle) immutableRaceFi
 
 	_, value := repositoryTestSeededAccount(t, database)
 	repositoryTestLaterEpoch(t, database, value)
+	// The share of key epoch 0 is active: an account holds one pending share,
+	// and the race below is over a pending one at key epoch 1.
 	same := repositoryTestMaterial(value, 0, []byte{0x50}, 'f')
+	same.State = account.MaterialStateActive
 	differentLeft := repositoryTestMaterial(value, 1, []byte{0x51}, '0')
 	differentRight := differentLeft.Clone()
 	differentRight.SealedBytes = []byte{0x52}
@@ -341,14 +342,14 @@ func attemptInsert(value *account.Attempt) concurrentInsert {
 	}
 }
 
-func certificateInsert(value *account.Certificate) concurrentInsert {
+func certificateInsert(value *account.CertificateRow) concurrentInsert {
 	return func(ctx context.Context, database postgres.Handle) (bool, error) {
-		return postgres.NewCertificateRepo(database).Insert(ctx, value.Clone())
+		return postgres.NewCertificateRepo(database).PutAcceptance(ctx, value)
 	}
 }
 
 func materialInsert(value *account.Material) concurrentInsert {
 	return func(ctx context.Context, database postgres.Handle) (bool, error) {
-		return postgres.NewMaterialRepo(database).Insert(ctx, value.Clone())
+		return postgres.NewKeyShareRepo(database).Insert(ctx, value.Clone())
 	}
 }

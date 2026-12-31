@@ -695,81 +695,54 @@ func TestVaultVersionGrantsHoldUnderTheRuntimeRoles(t *testing.T) {
 	})
 }
 
-// The tables of transfers are the signer process's alone, and the API holds
-// no grant on them. A history row is never rewritten or deleted. A try is
-// admitted, replaced, aborted and swept, and only its key attestation is ever
-// written after it was stored. A new holder's share is read, deleted when the
-// switch takes it, and otherwise only detached from its try; no runtime role
-// stores one. A cached own public share is stored once and never rewritten
-// or deleted. A self-test changes only its lifecycle and goes only with its
-// try; a count is taken, started again with the key epoch of the try that
-// takes it, and swept. An acceptance row's mark is raised in place, never
-// moved to another vault, and the row is never deleted.
+// The signer erases a key share by deleting its row, and deletes nothing
+// else of an account: no certificate, account, epoch, run, count or
+// transaction. It moves a share's state only, sets a certificate's final
+// file and stored statement only, and takes counts in place. The API reads
+// the certificates, which hold nothing secret, and has no grant on the
+// shares or the counts.
 //
 //nolint:tparallel // Subtests deliberately share one connection.
-func TestTransferTablesHoldExactlyTheirGrants(t *testing.T) {
+func TestTheSignerMayDeleteKeyMaterialAndNothingElse(t *testing.T) {
 	t.Parallel()
 
 	testDB := newTestDatabaseOnShared(t)
 	owner := testDB.owner
 
 	requireExactGrants(t, owner, map[string]map[string]grantsOf{
-		"account_history": {
-			apiRole:    {},
-			signerRole: {selects: true, insert: allColumns(t, owner, "account_history")},
-		},
-		"transfer_tries": {
+		"key_material": {
 			apiRole: {},
 			signerRole: {
-				selects: true, insert: allColumns(t, owner, "transfer_tries"), delete: true,
+				selects: true, insert: allColumns(t, owner, "key_material"), delete: true,
+				update: []string{"state", "updated_at"},
+			},
+		},
+		"account_certificates": {
+			apiRole: {selects: true},
+			signerRole: {
+				selects: true, insert: allColumns(t, owner, "account_certificates"),
+				update: []string{"certificate_file", "stored_canonical", "stored_signature", "stored_at"},
+			},
+		},
+		"account_counts": {
+			apiRole: {},
+			signerRole: {
+				selects: true, insert: allColumns(t, owner, "account_counts"),
 				update: []string{
-					"key_attestation_canonical", "key_attestation_signature", "key_attested_at",
+					"runs", "runs_expire_at", "self_tests", "self_tests_expire_at", "acceptances",
+					"acceptances_expire_at", "updated_at",
 				},
-			},
-		},
-		"restored_shares": {
-			apiRole: {},
-			signerRole: {
-				selects: true, delete: true,
-				update: []string{"attempt_id"},
-			},
-		},
-		"own_public_shares": {
-			apiRole:    {},
-			signerRole: {selects: true, insert: allColumns(t, owner, "own_public_shares")},
-		},
-		"account_acceptances": {
-			apiRole: {},
-			signerRole: {
-				selects: true, insert: allColumns(t, owner, "account_acceptances"),
-				update: []string{"key_epoch", "certificate_hash", "acceptance_bytes", "acceptance_hash", "accepted_at"},
-			},
-		},
-		"account_acceptance_counts": {
-			apiRole: {},
-			signerRole: {
-				selects: true, insert: allColumns(t, owner, "account_acceptance_counts"),
-				update: []string{"accepted", "expires_at", "updated_at"},
-			},
-		},
-		"transfer_self_tests": {
-			apiRole: {},
-			signerRole: {
-				selects: true, insert: allColumns(t, owner, "transfer_self_tests"),
-				update: []string{
-					"state", "response_bytes", "response_hash", "error_code", "error_detail", "started_at",
-					"ended_at", "updated_at",
-				},
-			},
-		},
-		"transfer_self_test_counts": {
-			apiRole: {},
-			signerRole: {
-				selects: true, insert: allColumns(t, owner, "transfer_self_test_counts"), delete: true,
-				update: []string{"key_epoch", "started", "expires_at", "updated_at"},
 			},
 		},
 	})
+
+	for _, table := range []string{
+		"account_certificates", "accounts", "account_epochs", "ceremony_attempts", "account_counts", "transactions",
+	} {
+		for _, role := range []string{apiRole, signerRole} {
+			require.False(t, hasTablePrivilege(t, owner, role, table, "DELETE"), "%s deletes from %s", role, table)
+		}
+	}
 }
 
 // The signer process writes the account row's projection and, for the

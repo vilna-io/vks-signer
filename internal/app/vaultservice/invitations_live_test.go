@@ -946,11 +946,11 @@ func storeAccountsOn(
 				string(template.Suite), now, manifests, hashes}},
 		{`INSERT INTO account_epochs (account_id, key_epoch, state, created_at, updated_at)
 		  SELECT id::uuid, 0, 'active', $2, $2 FROM unnest($1::text[]) AS id`, []any{accountIDs, now}},
-		{`INSERT INTO account_certificates (account_id, key_epoch, certificate_bytes, certificate_hash,
-			acceptance_bytes, acceptance_hash, created_at, updated_at)
-		  SELECT id::uuid, 0, '\x01'::bytea, 'sha256:' || encode(sha256(uuid_send(id::uuid)), 'hex'),
-			'\x01'::bytea, 'sha256:' || encode(sha256(uuid_send(id::uuid)), 'hex'), $2, $2
-		  FROM unnest($1::text[]) AS id`, []any{accountIDs, now}},
+		{`INSERT INTO account_certificates (account_id, key_epoch, vault_id, vault_hash, certificate_hash,
+			acceptance_bytes, acceptance_hash, accepted_at)
+		  SELECT id::uuid, 0, $3, $4, 'sha256:' || encode(sha256(uuid_send(id::uuid)), 'hex'),
+			'\x01'::bytea, 'sha256:' || encode(sha256(uuid_send(id::uuid)), 'hex'), $2
+		  FROM unnest($1::text[]) AS id`, []any{accountIDs, now, vaultID.UUID(), template.Manifest.VaultHash}},
 		{`UPDATE accounts SET state = 'active',
 			active_certificate_hash = 'sha256:' || encode(sha256(uuid_send(account_id)), 'hex')
 		  WHERE account_id = ANY($1::text[]::uuid[])`, []any{accountIDs}},

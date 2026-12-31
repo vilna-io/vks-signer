@@ -19,16 +19,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 )
 
-// The mark is the key epoch of the node's acceptance row, and a node that
-// accepted nothing has no mark.
-func TestTheMarkIsTheKeyEpochOfTheAcceptanceRow(t *testing.T) {
-	t.Parallel()
-
-	require.False(t, account.MarkOf(nil).Valid, "no acceptance row gives no mark")
-	require.Equal(t, null.From(uint64(0)), account.MarkOf(&account.Acceptance{KeyEpoch: 0}))
-	require.Equal(t, null.From(uint64(5)), account.MarkOf(&account.Acceptance{KeyEpoch: 5}))
-}
-
 // A transfer names a key epoch above both the base's and the mark, at most
 // TransferEpochWindow above the greater of them, and storable as an int64.
 func TestCheckTransferEpoch(t *testing.T) {

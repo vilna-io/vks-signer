@@ -138,9 +138,9 @@ func (s *Lifecycle) retire(ctx context.Context, locked *account.Account) error {
 		return werr.Wrapf(errorz.StorageFailure, "the account projection update matched no row")
 	}
 
-	_, err = s.materials.Abandon(ctx, locked.AccountID, now)
+	_, err = s.materials.DeletePending(ctx, locked.AccountID)
 	if err != nil {
-		return werr.Wrapf(err, "abandoning the account's pending material")
+		return werr.Wrapf(err, "erasing the account's pending share")
 	}
 
 	_, err = s.epochs.Close(ctx, locked.AccountID, account.ReasonAccountClosed, now)

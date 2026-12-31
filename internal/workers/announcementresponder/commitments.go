@@ -59,7 +59,6 @@ type CertificateAcceptance struct {
 	AccountID           ids.AccountID
 	KeyEpoch            int64
 	AccountManifestHash string
-	CertificateBytes    []byte
 	CertificateHash     string
 }
 

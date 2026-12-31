@@ -101,7 +101,7 @@ type liveSigner struct {
 func (s *liveSigner) Metadata(context.Context) (domainsigner.Identity, error) {
 	return domainsigner.Identity{
 		SignerID:              s.signerID,
-		PartyName:             ids.PartyName(s.signerID),
+		PartyName:             artifacts.PartyName(s.signerID.UUID()),
 		IdentityPublicKey:     s.public,
 		IdentityFingerprint:   s.public.Fingerprint(),
 		EncryptionFingerprint: s.encPublic.Fingerprint(),
@@ -220,7 +220,7 @@ func (c *liveCustody) aad(binding domainsigner.MaterialBinding) secret.AAD {
 type liveBindings struct {
 	accounts  *postgres.AccountRepo
 	versions  *postgres.VaultVersionRepo
-	materials *postgres.MaterialRepo
+	materials *postgres.KeyShareRepo
 }
 
 func (b liveBindings) Membership(ctx context.Context, vaultID ids.VaultID) (vault.Membership, bool, error) {
@@ -255,7 +255,7 @@ func (b liveBindings) VersionByHash(ctx context.Context, vaultHash string) (vaul
 func (b liveBindings) Material(
 	ctx context.Context, accountID ids.AccountID, keyEpoch int64,
 ) (*account.Material, bool, error) {
-	stored, found, err := b.materials.GetByAccountIDAndKeyEpoch(ctx, accountID, keyEpoch)
+	stored, found, err := b.materials.Get(ctx, accountID, keyEpoch)
 	if err != nil {
 		return nil, false, err
 	}
@@ -335,11 +335,10 @@ func newLiveSigner(t *testing.T, hub *relayhubtest.Hub, name string) *liveSigner
 		Manager:      manager,
 		Outermost:    manager,
 		Vaults:       postgres.NewVaultRepo(handle),
-		Acceptances:  postgres.NewAcceptanceRepo(handle),
 		Accounts:     accounts,
 		Epochs:       postgres.NewEpochRepo(handle),
 		Attempts:     attemptRepo,
-		Materials:    postgres.NewMaterialRepo(handle),
+		Materials:    postgres.NewKeyShareRepo(handle),
 		Certificates: postgres.NewCertificateRepo(handle),
 		Auditor:      auditor,
 		Identity:     self,
@@ -377,7 +376,7 @@ func newLiveSigner(t *testing.T, hub *relayhubtest.Hub, name string) *liveSigner
 		Backend:  entrypoint.NewMPCBackend(cbmpc.New()),
 		Attempts: entrypoint.NewNativeAttempts(self.relay),
 		Bindings: liveBindings{accounts: accounts, versions: versionRepo,
-			materials: postgres.NewMaterialRepo(handle)},
+			materials: postgres.NewKeyShareRepo(handle)},
 		Custody:  newLiveCustody(t, self.signerID),
 		Identity: self,
 		Chains:   testChains,
@@ -424,7 +423,6 @@ func seedIdentityRow(t *testing.T, self *liveSigner) {
 
 	inserted, err := postgres.NewIdentityRepo(self.handle).Insert(t.Context(), &domainsigner.Bundle{
 		SignerID:            self.signerID,
-		PartyName:           ids.PartyName(self.signerID),
 		IdentityPublicKey:   self.public,
 		EncryptionPublicKey: self.encPublic,
 		SealedIdentityKey:   sealed,
@@ -858,16 +856,13 @@ func (l *liveVault) activate(t *testing.T) {
 
 	for _, signer := range l.signers {
 		require.NoError(t, postgres.NewManager(signer.handle).Do(t.Context(), func(ctx context.Context) error {
-			materials := postgres.NewMaterialRepo(signer.handle)
+			materials := postgres.NewKeyShareRepo(signer.handle)
 
-			material, found, err := materials.GetLockByAccountIDAndKeyEpoch(ctx, accountID, 0)
+			material, found, err := materials.GetLock(ctx, accountID, 0)
 			require.NoError(t, err)
 			require.True(t, found)
 
-			material.State = account.MaterialStateActive
-			material.UpdatedAt = productNow()
-
-			affected, err := materials.UpdateState(ctx, material)
+			affected, err := materials.SetState(ctx, accountID, 0, account.MaterialStateActive, productNow())
 			require.NoError(t, err)
 			require.Equal(t, int64(1), affected)
 
@@ -903,25 +898,16 @@ func (l *liveVault) activate(t *testing.T) {
 			// the certificate ceremony's own write.
 			certificateBytes := []byte("the live vault's first account certificate")
 
-			inserted, err := postgres.NewCertificateRepo(signer.handle).Insert(ctx, &account.Certificate{
-				AccountID: accountID, KeyEpoch: 0,
-				CertificateBytes: certificateBytes, CertificateHash: artifact.Hash(certificateBytes),
-				AcceptanceBytes: certificateBytes, AcceptanceHash: artifact.Hash(certificateBytes),
-				CreatedAt: productNow(), UpdatedAt: productNow(),
+			inserted, err := postgres.NewCertificateRepo(signer.handle).PutAcceptance(ctx, &account.CertificateRow{
+				AccountID: accountID, KeyEpoch: 0, VaultID: projection.VaultID,
+				VaultHash: projection.Manifest.VaultHash, CertificateHash: artifact.Hash(certificateBytes),
+				Acceptance: &account.SignedBytes{Bytes: certificateBytes, Hash: artifact.Hash(certificateBytes)},
+				AcceptedAt: productNow(),
 			})
 			require.NoError(t, err)
 			require.True(t, inserted)
 
 			certificate := artifact.Hash(certificateBytes)
-
-			// Every certificate row stands with its acceptance row, as the
-			// acceptance stores them together.
-			raised, err := postgres.NewAcceptanceRepo(signer.handle).Raise(ctx, account.Acceptance{
-				AccountID: accountID, VaultID: projection.VaultID, KeyEpoch: 0,
-				CertificateHash: certificate, Bytes: certificateBytes, Hash: certificate, AcceptedAt: productNow(),
-			})
-			require.NoError(t, err)
-			require.True(t, raised)
 
 			projection.State = account.StateActive
 			projection.PublicKey = material.PublicKey
@@ -946,13 +932,13 @@ func seedPendingMaterial(t *testing.T, signer *liveSigner, accountID uuid.UUID) 
 	sealed := []byte("a share whose ceremony never finished")
 	descriptor := cbmpc.New().Descriptors()[0]
 
-	inserted, err := postgres.NewMaterialRepo(signer.handle).Insert(t.Context(), &account.Material{
+	inserted, err := postgres.NewKeyShareRepo(signer.handle).Insert(t.Context(), &account.Material{
 		AccountID: ids.AccountID(accountID), KeyEpoch: 0,
 		State:       account.MaterialStatePending,
 		SealedBytes: sealed, SealedHash: artifact.Hash(sealed),
 		PublicKey:      make([]byte, 65),
 		Suite:          descriptor.Suite,
-		BackendVersion: descriptor.Version,
+		OwnPublicShare: []byte{0x02, 0x01},
 		CreatedAt:      productNow(), UpdatedAt: productNow(),
 	})
 	require.NoError(t, err)

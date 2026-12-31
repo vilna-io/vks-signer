@@ -64,7 +64,7 @@ func seedChainIdentity(t *testing.T, handle postgres.Handle, self chainHolder) *
 	}
 
 	inserted, err := postgres.NewIdentityRepo(handle).Insert(t.Context(), &domainsigner.Bundle{
-		SignerID: self.signerID(), PartyName: ids.PartyName(self.signerID()),
+		SignerID:          self.signerID(),
 		IdentityPublicKey: self.public, EncryptionPublicKey: self.encryption,
 		SealedIdentityKey: sealed, SealedEncryptionKey: sealed, CreatedAtUnixMs: time.Now().UnixMilli(),
 	})
@@ -73,7 +73,7 @@ func seedChainIdentity(t *testing.T, handle postgres.Handle, self chainHolder) *
 
 	return &liveIdentity{
 		metadata: domainsigner.Identity{
-			SignerID: self.signerID(), PartyName: ids.PartyName(self.signerID()),
+			SignerID: self.signerID(), PartyName: artifacts.PartyName(self.signerID().UUID()),
 			IdentityPublicKey: self.public, EncryptionPublicKey: self.encryption,
 			IdentityFingerprint: self.public.Fingerprint(), EncryptionFingerprint: self.encryption.Fingerprint(),
 		},

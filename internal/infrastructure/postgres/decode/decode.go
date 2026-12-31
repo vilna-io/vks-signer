@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/gokern/null"
 	"github.com/gokern/werr/v2"
@@ -191,22 +192,42 @@ func (d *Decoder) Attempts(rows []sqlc.CeremonyAttempt) []*account.Attempt {
 	return result
 }
 
-func (*Decoder) Certificate(row sqlc.AccountCertificate) *account.Certificate {
-	return &account.Certificate{
-		AccountID: ids.AccountID(row.AccountID), KeyEpoch: row.KeyEpoch,
-		CertificateBytes: bytes.Clone(row.CertificateBytes), CertificateHash: row.CertificateHash,
-		AcceptanceBytes: bytes.Clone(row.AcceptanceBytes), AcceptanceHash: row.AcceptanceHash,
-		CreatedAt: pgconv.UTC(row.CreatedAt), UpdatedAt: pgconv.UTC(row.UpdatedAt),
+// Certificate decodes one certificate row. The table's checks hold the
+// acceptance columns null together and the stored statement beside a file.
+func (*Decoder) Certificate(row sqlc.AccountCertificate) *account.CertificateRow {
+	value := &account.CertificateRow{
+		AccountID: ids.AccountID(row.AccountID), KeyEpoch: row.KeyEpoch, VaultID: ids.VaultID(row.VaultID),
+		VaultHash: row.VaultHash, CertificateHash: row.CertificateHash, File: bytes.Clone(row.CertificateFile),
+		Acceptance: nil, Stored: nil, AcceptedAt: time.Time{}, StoredAt: time.Time{},
 	}
+
+	if row.AcceptanceBytes != nil {
+		value.Acceptance = &account.SignedBytes{
+			Bytes: bytes.Clone(row.AcceptanceBytes), Hash: row.AcceptanceHash.String,
+		}
+		value.AcceptedAt = pgconv.UTC(row.AcceptedAt)
+	}
+
+	if row.StoredCanonical != nil {
+		value.Stored = &account.SignedArtifact{
+			Canonical: bytes.Clone(row.StoredCanonical), Signature: bytes.Clone(row.StoredSignature),
+		}
+	}
+
+	if row.CertificateFile != nil {
+		value.StoredAt = pgconv.UTC(row.StoredAt)
+	}
+
+	return value
 }
 
 func (*Decoder) Material(row sqlc.KeyMaterial) *account.Material {
 	return &account.Material{
 		AccountID: ids.AccountID(row.AccountID), KeyEpoch: row.KeyEpoch,
-		State:       account.MaterialState(row.State),
+		State: account.MaterialState(row.State), AttemptID: ids.AttemptID(row.AttemptID),
 		SealedBytes: bytes.Clone(row.SealedBytes), SealedHash: row.SealedHash,
-		PublicKey: bytes.Clone(row.PublicKey), Suite: protocol.Suite(row.Suite),
-		BackendVersion: row.BackendVersion, CreatedAt: pgconv.UTC(row.CreatedAt), UpdatedAt: pgconv.UTC(row.UpdatedAt),
+		PublicKey: bytes.Clone(row.PublicKey), OwnPublicShare: bytes.Clone(row.OwnPublicShare),
+		Suite: protocol.Suite(row.Suite), CreatedAt: pgconv.UTC(row.CreatedAt), UpdatedAt: pgconv.UTC(row.UpdatedAt),
 	}
 }
 

@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/canonical"
 	coreidentity "github.com/vilna-io/vks-core/identity"
 
@@ -286,7 +287,6 @@ func seedLiveIdentity(t *testing.T, handle postgres.Handle) *liveAuditIdentity {
 
 	inserted, err := postgres.NewIdentityRepo(handle).Insert(t.Context(), &domainsigner.Bundle{
 		SignerID:            signerID,
-		PartyName:           ids.PartyName(signerID),
 		IdentityPublicKey:   coreidentity.PublicKey(public),
 		EncryptionPublicKey: encryption.PublicKey().Bytes(),
 		SealedIdentityKey:   sealed,
@@ -299,7 +299,7 @@ func seedLiveIdentity(t *testing.T, handle postgres.Handle) *liveAuditIdentity {
 	return &liveAuditIdentity{
 		metadata: domainsigner.Identity{
 			SignerID:            signerID,
-			PartyName:           ids.PartyName(signerID),
+			PartyName:           artifacts.PartyName(signerID.UUID()),
 			IdentityPublicKey:   coreidentity.PublicKey(public),
 			IdentityFingerprint: coreidentity.PublicKey(public).Fingerprint(),
 		},

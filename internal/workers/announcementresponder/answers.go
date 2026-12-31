@@ -127,6 +127,8 @@ func frameOf(attempt *account.Attempt) attemptFrame {
 		return frameSelfTest
 	case account.AttemptKindSigning:
 		return frameSigning
+	case account.AttemptKindChange:
+		return frameChange
 	case account.AttemptKindDKG:
 		if attempt.KeyEpoch > 0 {
 			return frameChange

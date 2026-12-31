@@ -81,7 +81,6 @@ func encodeIdentity(bundle *domainsigner.Bundle) (sqlc.SignerIdentityInsertParam
 
 	return sqlc.SignerIdentityInsertParams{
 		SignerID:              bundle.SignerID.UUID(),
-		PartyName:             bundle.PartyName,
 		IdentityPublicKey:     bytes.Clone(bundle.IdentityPublicKey),
 		IdentityFingerprint:   string(bundle.IdentityPublicKey.Fingerprint()),
 		EncryptionPublicKey:   bytes.Clone(bundle.EncryptionPublicKey),
@@ -117,7 +116,6 @@ func decodeIdentity(row sqlc.SignerIdentity) (*domainsigner.Bundle, error) {
 
 	return &domainsigner.Bundle{
 		SignerID:            ids.SignerID(row.SignerID),
-		PartyName:           row.PartyName,
 		IdentityPublicKey:   identityPublic,
 		EncryptionPublicKey: encryptionPublic,
 		SealedIdentityKey:   sealedIdentity,

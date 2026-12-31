@@ -12,9 +12,10 @@ import (
 
 // AttemptKind names the ceremony an attempt runs. The values are lowercase,
 // like every enum in the new canon, and they match ceremony_attempts_kind_check
-// in the baseline migration.
+// in the baseline migration. A change of access runs as change; its
+// self-tests are activation attempts at the change's key epoch.
 //
-// ENUM(DKG=dkg, activation, signing)
+// ENUM(DKG=dkg, activation, signing, change)
 //
 //go:generate go tool go-enum --values
 type AttemptKind string

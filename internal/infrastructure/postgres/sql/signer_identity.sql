@@ -2,7 +2,6 @@
 INSERT INTO signer_identity (
     singleton,
     signer_id,
-    party_name,
     identity_public_key,
     identity_fingerprint,
     encryption_public_key,
@@ -14,7 +13,6 @@ INSERT INTO signer_identity (
 ) VALUES (
     true,
     sqlc.arg('signer_id'),
-    sqlc.arg('party_name'),
     sqlc.arg('identity_public_key'),
     sqlc.arg('identity_fingerprint'),
     sqlc.arg('encryption_public_key'),

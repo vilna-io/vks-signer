@@ -304,7 +304,7 @@ func seedPreservedOwnerState(t *testing.T, pool *pgxpool.Pool) {
 		`INSERT INTO vaults(vault_id,vault_hash,state,manifest_canonical,received_at,expires_at,created_at,updated_at) VALUES('11111111-1111-4111-8111-111111111111','sha256:'||repeat('b',64),'invited','synthetic manifest',now(),now()+interval '1 hour',now(),now())`,
 		`INSERT INTO accounts(account_id,vault_id,address_format,chain_family,suite,key_epoch,state,manifest_canonical,account_manifest_hash,created_at,updated_at) VALUES('22222222-2222-4222-8222-222222222222','11111111-1111-4111-8111-111111111111','synthetic','evm','synthetic',0,'provisioning','synthetic manifest',repeat('c',64),now(),now())`,
 		`INSERT INTO account_epochs(account_id,key_epoch,state,created_at,updated_at) VALUES('22222222-2222-4222-8222-222222222222',0,'material_pending',now(),now())`,
-		`INSERT INTO key_material(account_id,key_epoch,state,sealed_bytes,sealed_hash,public_key,suite,backend_version,created_at,updated_at) VALUES('22222222-2222-4222-8222-222222222222',0,'pending','synthetic sealed share','sha256:'||repeat('d',64),'synthetic public key','synthetic','synthetic',now(),now())`,
+		`INSERT INTO key_material(account_id,key_epoch,state,attempt_id,sealed_bytes,sealed_hash,public_key,own_public_share,suite,created_at,updated_at) VALUES('22222222-2222-4222-8222-222222222222',0,'pending',gen_random_uuid(),'synthetic sealed share','sha256:'||repeat('d',64),'synthetic public key','synthetic own public share','synthetic',now(),now())`,
 	}
 	for _, statement := range statements {
 		_, err = tx.Exec(t.Context(), statement)

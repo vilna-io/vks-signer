@@ -26,16 +26,19 @@ type AccountRepository interface {
 	// accounts in provisioning or active. Failed accounts remain history but
 	// do not consume a live-account slot.
 	CountNonterminal(ctx context.Context) (int64, error)
+	// HasCertificate reports whether the node stores any certificate of the
+	// account: such an account exists elsewhere or existed here, and a
+	// manifest of it is not a key generation.
+	HasCertificate(ctx context.Context, accountID ids.AccountID) (bool, error)
 	// CountUnfinishedByVault is the one-key-generation-per-vault gate's read.
 	// It is meaningful only under the admission's own lock, which is where
 	// Admit calls it.
 	CountUnfinishedByVault(ctx context.Context, vaultID ids.VaultID) (int64, error)
 }
 
-// CloseMaterials retires every pending share belonging to an account without
-// opening or deleting sealed material.
+// CloseMaterials erases the pending share of an account without opening it.
 type CloseMaterials interface {
-	Abandon(ctx context.Context, accountID ids.AccountID, updatedAt time.Time) (int64, error)
+	DeletePending(ctx context.Context, accountID ids.AccountID) (int64, error)
 }
 
 // CloseEpochs terminates the account's open epoch with the Hub's reason.

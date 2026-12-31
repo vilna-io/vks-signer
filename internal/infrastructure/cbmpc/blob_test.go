@@ -128,13 +128,13 @@ func TestAPartyNameCannotCarryAFramingSeparator(t *testing.T) {
 
 	names := make([]string, 0, 2*samples+len(roster))
 	for _, id := range roster {
-		names = append(names, ids.PartyName(id))
+		names = append(names, artifacts.PartyName(id.UUID()))
 	}
 
 	for range samples {
 		id := ids.NewSignerID()
 
-		names = append(names, ids.PartyName(id), artifacts.NewSeat(uuid.New()))
+		names = append(names, artifacts.PartyName(id.UUID()), artifacts.NewSeat(uuid.New()))
 	}
 
 	for _, name := range names {

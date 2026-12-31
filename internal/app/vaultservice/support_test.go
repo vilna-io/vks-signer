@@ -352,7 +352,7 @@ func (i *testIdentity) Metadata(context.Context) (domainsigner.Identity, error) 
 	// which is the untrusted half.
 	return domainsigner.Identity{
 		SignerID:              i.signerID,
-		PartyName:             ids.PartyName(i.signerID),
+		PartyName:             artifacts.PartyName(i.signerID.UUID()),
 		IdentityPublicKey:     i.public,
 		IdentityFingerprint:   testFingerprint(0x11),
 		EncryptionFingerprint: testFingerprint(0x21),

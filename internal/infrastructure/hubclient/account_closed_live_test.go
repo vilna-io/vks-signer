@@ -107,7 +107,7 @@ func TestAccountClosedWireFrameRetiresTheStoredAccount(t *testing.T) {
 	closer := accountservice.NewLifecycle(accountservice.LifecycleParams{
 		Manager:   manager,
 		Accounts:  accounts,
-		Materials: postgres.NewMaterialRepo(handle),
+		Materials: postgres.NewKeyShareRepo(handle),
 		Epochs:    postgres.NewEpochRepo(handle),
 		Auditor:   closureAudit{},
 		Now:       accountClosedTestNow,

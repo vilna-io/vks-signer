@@ -1,6 +1,7 @@
 package worldtest_test
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"slices"
@@ -391,7 +392,7 @@ func TestAStoredNodeOpensItsShare(t *testing.T) {
 
 	handle := postgres.NewHandle(db.Pool(t, pgtest.Owner, 3))
 
-	stored, found, err := postgres.NewMaterialRepo(handle).GetByAccountIDAndKeyEpoch(t.Context(), live.account.ID, 0)
+	stored, found, err := postgres.NewKeyShareRepo(handle).Get(t.Context(), live.account.ID, 0)
 	require.NoError(t, err)
 	require.True(t, found)
 	require.Equal(t, account.MaterialStateActive, stored.State)
@@ -406,7 +407,11 @@ func TestAStoredNodeOpensItsShare(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(opened.Zero)
 
-	require.Equal(t, live.account.Shares[self.ID].Bytes(), opened.Bytes())
+	require.True(
+		t,
+		bytes.Equal(live.account.Shares[self.ID].Bytes(), opened.Bytes()),
+		"the stored share opens to another share",
+	)
 
 	row, found, err := postgres.NewAccountRepo(handle).GetByAccountID(t.Context(), live.account.ID)
 	require.NoError(t, err)
@@ -414,11 +419,11 @@ func TestAStoredNodeOpensItsShare(t *testing.T) {
 	require.Equal(t, account.StateActive, row.State)
 	require.Equal(t, live.account.Certificate.Hash(), row.ActiveCertificateHash.Val)
 
-	certificate, found, err := postgres.NewCertificateRepo(handle).GetByAccountIDAndKeyEpoch(
-		t.Context(), live.account.ID, 0)
+	certificate, found, err := postgres.NewCertificateRepo(handle).Get(t.Context(), live.account.ID, 0)
 	require.NoError(t, err)
 	require.True(t, found)
-	require.Equal(t, live.account.Certificate.Canonical(), certificate.CertificateBytes)
+	require.Equal(t, live.account.Certificate.Hash(), certificate.CertificateHash)
+	require.NotNil(t, certificate.Acceptance, "the row carries no acceptance")
 }
 
 func addressOf(t *testing.T, publicKey []byte) string {

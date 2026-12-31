@@ -148,19 +148,6 @@ func (r *AccountRepo) GetShareLock(ctx context.Context, accountID ids.AccountID)
 	return stored, true, nil
 }
 
-// InsertActive inserts a seat's new holder's account row active, before its
-// epoch and certificate rows, which the caller's unit inserts after it: the
-// row's references to both are checked when the unit commits. It reports
-// whether a row was inserted; false means a row of the account exists.
-func (r *AccountRepo) InsertActive(ctx context.Context, value *account.Account) (bool, error) {
-	affected, err := r.sql.AccountInsertActive(ctx, r.TxClient(ctx), r.encoder.AccountInsertActive(value))
-	if err != nil {
-		return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "inserting an active account")
-	}
-
-	return affected == 1, nil
-}
-
 // Switch rewrites the account row to the state value holds, from the key
 // epoch and state the caller judged under its lock, and reports how many
 // rows it rewrote: zero when the row holds another key epoch or state.
@@ -212,7 +199,8 @@ func (r *AccountRepo) SelectAll(ctx context.Context, pager paging.PagerSQL) ([]*
 }
 
 // CountUnfinishedByVault reports how many accounts of one vault are still
-// provisioning. It is the admission gate's read, and it is meaningful only
+// provisioning at key epoch zero: the key generations of the vault that have
+// not finished. It is the admission gate's read, and it is meaningful only
 // under the lock the admission already holds: without one, two admissions each
 // read zero and both insert, which is what
 // accounts_one_provisioning_per_vault_key then refuses.
@@ -250,6 +238,18 @@ func (r *AccountRepo) Count(ctx context.Context) (int64, error) {
 	}
 
 	return count, nil
+}
+
+// HasCertificate reports whether the node stores any certificate of the
+// account, whatever its key epoch and whether or not it holds an account row
+// of it.
+func (r *AccountRepo) HasCertificate(ctx context.Context, accountID ids.AccountID) (bool, error) {
+	held, err := r.sql.AccountHoldsCertificate(ctx, r.Client(ctx), accountID.UUID())
+	if err != nil {
+		return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading whether a certificate is held")
+	}
+
+	return held, nil
 }
 
 // CountNonterminal counts what the account limit is compared with: the

@@ -10,50 +10,49 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 )
 
-// MaterialState is one epoch's sealed key material lifecycle. The values are
-// lowercase and match key_material_state_check in the baseline migration.
-// Material never flows between states on its own: pending marks what DKG
-// produced and sealed, active what a certificate activated, retired what a
-// later epoch superseded, quarantined what could not be trusted (the
-// quarantine is a state of its own, not a failure code). abandoned marks a
-// sealed share whose account was retired before any certificate activated it.
-// It is not quarantined -- nothing about it is untrusted -- and it is not
-// deleted, because the no-recovery policy deletes nothing; it is simply a
-// share no epoch will ever activate, and saying so is what keeps a retired
-// account's material from looking like a share still waiting for its
-// certificate.
+// MaterialState is the lifecycle of one key share the node holds. The values
+// are lowercase and match key_material_state_check in the baseline migration.
+// pending marks a share a run produced and sealed that the node has not
+// accepted yet, accepted a share above the active one the node signed an
+// acceptance of, active the share the node signs with and quarantined a
+// share that cannot be trusted (the quarantine is a state of its own, not a
+// failure code). A share the node lets go of is erased: its row is
+// deleted.
 //
-// ENUM(pending, active, retired, quarantined, abandoned)
+// ENUM(pending, accepted, active, quarantined)
 //
 //go:generate go tool go-enum --values
 type MaterialState string
 
-// Material is one account epoch's sealed key material: the sealed bytes and
-// the public key they answer to, on the (account, key epoch) axis. The public
-// key's encoding is the suite's business -- the column stores exactly what
-// the suite's artifacts carry, which is why there is no SEC1 in the field
-// name any more.
+// Material is one key share the node holds of an account at a key epoch:
+// the sealed bytes, the public key they answer to, the run that produced them
+// and the public part of the share itself. The encodings of the public key
+// and of the own public share are the suite's business: the columns store
+// exactly what the suite's artifacts carry.
 type Material struct {
 	AccountID      ids.AccountID
 	KeyEpoch       int64
 	State          MaterialState
+	AttemptID      ids.AttemptID
 	SealedBytes    []byte
 	SealedHash     string
 	PublicKey      []byte
+	OwnPublicShare []byte
 	Suite          protocol.Suite
-	BackendVersion string
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
 }
 
 // MaterialParams is what a share is stored from: the epoch it belongs to, the
-// public key it answers, and the sealed envelope that holds the private part.
+// run that produced it, the public key it answers, the public part of the
+// share and the sealed envelope that holds the private part.
 type MaterialParams struct {
 	AccountID      ids.AccountID
 	KeyEpoch       int64
+	AttemptID      ids.AttemptID
 	PublicKey      []byte
+	OwnPublicShare []byte
 	Suite          protocol.Suite
-	BackendVersion string
 	SealedBytes    []byte
 	SealedHash     string
 }
@@ -69,10 +68,10 @@ func NewMaterial(params MaterialParams, now time.Time) (*Material, error) {
 		return nil, werr.Wrapf(ErrInvalidMaterial, "key epoch %d is negative", params.KeyEpoch)
 	case len(params.PublicKey) == 0:
 		return nil, werr.Wrapf(ErrInvalidMaterial, "the public key is empty")
+	case len(params.OwnPublicShare) == 0:
+		return nil, werr.Wrapf(ErrInvalidMaterial, "the own public share is empty")
 	case params.Suite == "":
 		return nil, werr.Wrapf(ErrInvalidMaterial, "the suite is empty")
-	case params.BackendVersion == "":
-		return nil, werr.Wrapf(ErrInvalidMaterial, "the backend version is empty")
 	case len(params.SealedBytes) == 0:
 		return nil, werr.Wrapf(ErrInvalidMaterial, "the sealed share carries no bytes")
 	case !wellFormedHash(params.SealedHash):
@@ -83,11 +82,12 @@ func NewMaterial(params MaterialParams, now time.Time) (*Material, error) {
 		AccountID:      params.AccountID,
 		KeyEpoch:       params.KeyEpoch,
 		State:          MaterialStatePending,
+		AttemptID:      params.AttemptID,
 		SealedBytes:    params.SealedBytes,
 		SealedHash:     params.SealedHash,
 		PublicKey:      params.PublicKey,
+		OwnPublicShare: params.OwnPublicShare,
 		Suite:          params.Suite,
-		BackendVersion: params.BackendVersion,
 		CreatedAt:      now,
 		UpdatedAt:      now,
 	}, nil
@@ -110,20 +110,23 @@ func (m *Material) Clone() *Material {
 	result := *m
 	result.SealedBytes = bytes.Clone(m.SealedBytes)
 	result.PublicKey = bytes.Clone(m.PublicKey)
+	result.OwnPublicShare = bytes.Clone(m.OwnPublicShare)
 
 	return &result
 }
 
 // SameImmutableInput reports whether two material rows are two readings of
 // one epoch's material rather than a conflicting reuse of the axis: same
-// account, same epoch, same suite, same backend, same sealed hash, and
-// byte-identical sealed and public material.
+// account, epoch, run, suite and sealed hash, and byte-identical sealed
+// bytes, public key and own public share. The suite and the material format
+// the sealing binds carry the share's compatibility.
 func (m *Material) SameImmutableInput(other *Material) bool {
 	if m == nil || other == nil {
 		return false
 	}
 
-	return m.BackendVersion == other.BackendVersion && m.SealedHash == other.SealedHash &&
-		m.Suite == other.Suite && m.AccountID == other.AccountID && m.KeyEpoch == other.KeyEpoch &&
-		bytes.Equal(m.SealedBytes, other.SealedBytes) && bytes.Equal(m.PublicKey, other.PublicKey)
+	return m.SealedHash == other.SealedHash && m.Suite == other.Suite &&
+		m.AccountID == other.AccountID && m.KeyEpoch == other.KeyEpoch && m.AttemptID == other.AttemptID &&
+		bytes.Equal(m.SealedBytes, other.SealedBytes) && bytes.Equal(m.PublicKey, other.PublicKey) &&
+		bytes.Equal(m.OwnPublicShare, other.OwnPublicShare)
 }

@@ -1,4 +1,4 @@
--- Local-auth operational script v1, for a schema migrated through 000015 or later.
+-- Local-auth operational script v1, for a schema migrated through 000013 or later.
 -- Run with both processes stopped.
 \set ON_ERROR_STOP on
 \set ECHO none
@@ -8,7 +8,7 @@
 BEGIN;
 DO $guard$
 BEGIN
- IF NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version >= 15 AND NOT dirty) THEN
+ IF NOT EXISTS (SELECT 1 FROM schema_migrations WHERE version >= 13 AND NOT dirty) THEN
   RAISE EXCEPTION 'local-auth schema migration is missing or dirty';
  END IF;
 END

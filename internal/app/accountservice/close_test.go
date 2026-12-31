@@ -89,13 +89,17 @@ func (*closeAccounts) CountNonterminal(context.Context) (int64, error) {
 	panic("close counts nothing")
 }
 
+func (*closeAccounts) HasCertificate(context.Context, ids.AccountID) (bool, error) {
+	panic("close reads no certificate")
+}
+
 func (*closeAccounts) CountUnfinishedByVault(context.Context, ids.VaultID) (int64, error) {
 	panic("close counts nothing")
 }
 
 type closeMaterials struct{ calls int }
 
-func (m *closeMaterials) Abandon(context.Context, ids.AccountID, time.Time) (int64, error) {
+func (m *closeMaterials) DeletePending(context.Context, ids.AccountID) (int64, error) {
 	m.calls++
 
 	return 1, nil

@@ -89,7 +89,7 @@ func TestARepeatedAcceptanceTakesNoLock(t *testing.T) {
 
 	release()
 	require.NoError(t, err, "the repeat waited on a lock")
-	require.Equal(t, stored.AcceptanceBytes, again.AcceptanceBytes)
+	require.Equal(t, stored.Acceptance.Bytes, again.Acceptance.Bytes)
 	require.Equal(t, signatures, live.identity.acceptanceSignatures.Load(), "the repeat signed again")
 }
 
@@ -129,7 +129,7 @@ func TestAnAcceptanceWaitsForTheVaultBeforeItsAccount(t *testing.T) {
 
 	rows := live.storedRows(t, seeded)
 	require.Equal(t, 1, rows.certificates)
-	require.NotNil(t, rows.acceptance)
+	require.NotNil(t, rows.certificate.Acceptance)
 }
 
 // steppedVaults runs at once the first vault row lock taken through it is
@@ -353,7 +353,7 @@ func (a *arrivingVaults) GetLockByVaultID(ctx context.Context, vaultID ids.Vault
 }
 
 type accepted struct {
-	certificate *account.Certificate
+	certificate *account.CertificateRow
 	err         error
 }
 
@@ -404,11 +404,10 @@ func TestTwoAcceptancesOfOneAccountStoreOne(t *testing.T) {
 
 	rows := live.storedRows(t, seeded)
 	require.Equal(t, 1, rows.certificates)
-	require.NotNil(t, rows.acceptance)
-	require.Equal(t, rows.certificate.AcceptanceBytes, results[0].certificate.AcceptanceBytes)
-	require.Equal(t, rows.certificate.AcceptanceBytes, results[1].certificate.AcceptanceBytes)
-	require.Equal(t, rows.certificate.AcceptanceBytes, rows.acceptance.Bytes)
-	require.Equal(t, 1, live.acceptedEvents(t, rows.acceptance.Hash))
+	require.NotNil(t, rows.certificate.Acceptance)
+	require.Equal(t, rows.certificate.Acceptance.Bytes, results[0].certificate.Acceptance.Bytes)
+	require.Equal(t, rows.certificate.Acceptance.Bytes, results[1].certificate.Acceptance.Bytes)
+	require.Equal(t, 1, live.acceptedEvents(t, rows.certificate.Acceptance.Hash))
 }
 
 // Two different first certificates of one account and epoch at once: the
@@ -438,9 +437,9 @@ func TestTwoDifferentFirstCertificatesStoreOne(t *testing.T) {
 	rows := live.storedRows(t, seeded)
 	require.Equal(t, 1, rows.certificates)
 	require.Equal(t, results[winner].certificate.CertificateHash, rows.certificate.CertificateHash)
-	require.Equal(t, results[winner].certificate.CertificateHash, rows.acceptance.CertificateHash)
-	require.Equal(t, results[winner].certificate.AcceptanceBytes, rows.acceptance.Bytes)
-	require.Equal(t, 1, live.acceptedEvents(t, rows.acceptance.Hash))
+	require.Equal(t, results[winner].certificate.CertificateHash, rows.certificate.CertificateHash)
+	require.Equal(t, results[winner].certificate.Acceptance.Bytes, rows.certificate.Acceptance.Bytes)
+	require.Equal(t, 1, live.acceptedEvents(t, rows.certificate.Acceptance.Hash))
 }
 
 // unitlessIdentity records whether the acceptance was signed inside a unit.

@@ -476,7 +476,7 @@ func TestClosedAccountReleasesItsCeilingSlotForASuccessor(t *testing.T) {
 
 	closer := accountservice.NewLifecycle(accountservice.LifecycleParams{
 		Manager: live.manager, Accounts: postgres.NewAccountRepo(live.handle),
-		Materials: postgres.NewMaterialRepo(live.handle), Epochs: postgres.NewEpochRepo(live.handle),
+		Materials: postgres.NewKeyShareRepo(live.handle), Epochs: postgres.NewEpochRepo(live.handle),
 		Auditor: auditservice.NewChain(postgres.NewAuditEventRepo(live.handle), live.identity),
 		Now:     liveNow,
 	})

@@ -17,9 +17,9 @@ import (
 
 	"github.com/gokern/probez"
 	"github.com/stretchr/testify/require"
+	"github.com/vilna-io/vks-core/artifacts"
 
 	"github.com/vilna-io/vks-signer/internal/app/pairingservice"
-	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
@@ -362,7 +362,7 @@ func seedIdentity(t *testing.T, database *testDatabase, dataDir string) {
 	metadata, err := custodian.Metadata(t.Context())
 	require.NoError(t, err)
 	require.False(t, metadata.SignerID.IsZero())
-	require.Equal(t, ids.PartyName(metadata.SignerID), metadata.PartyName)
+	require.Equal(t, artifacts.PartyName(metadata.SignerID.UUID()), metadata.PartyName)
 
 	require.NoError(t, custodian.Close(t.Context()))
 }

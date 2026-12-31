@@ -18,15 +18,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/testutil/factories/fakevault"
 )
 
-func TestUsableForRefusesAbandoned(t *testing.T) {
-	t.Parallel()
-
-	for _, kind := range account.AttemptKindValues() {
-		require.False(t, account.MaterialStateAbandoned.UsableFor(kind),
-			"abandoned material was usable for %s", kind)
-	}
-}
-
 // TestKeyGenerationRosterIsOrderedBySeat pins the party order every
 // participant of a key generation derives on its own. cb-mpc addresses
 // parties by position, so two nodes that ordered one roster differently would

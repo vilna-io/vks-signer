@@ -321,7 +321,7 @@ func TestReplacementAdoptionAndLateOutcomeUseAccountThenAttemptOrder(t *testing.
 		Accounts:     accounts,
 		Epochs:       postgres.NewEpochRepo(live.handle),
 		Attempts:     attempts,
-		Materials:    postgres.NewMaterialRepo(live.handle),
+		Materials:    postgres.NewKeyShareRepo(live.handle),
 		Certificates: postgres.NewCertificateRepo(live.handle),
 		Auditor:      auditor,
 		Identity:     live.identity,

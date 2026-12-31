@@ -102,12 +102,12 @@ func (l *chainLive) guardedVaultOn(
 	sealed := secret.Sealed{KDFVersion: 1, Ciphertext: []byte("a sealed share")}.Encode()
 	material, err := account.NewMaterial(account.MaterialParams{
 		AccountID: created.AccountID, KeyEpoch: 0, PublicKey: key.PubKey().SerializeUncompressed(),
-		Suite: descriptor.Suite, BackendVersion: descriptor.Version,
+		Suite: descriptor.Suite, OwnPublicShare: []byte{0x02, 0x01},
 		SealedBytes: sealed, SealedHash: artifact.Hash(sealed),
 	}, l.now)
 	require.NoError(t, err)
 
-	_, err = postgres.NewMaterialRepo(l.owner).Insert(t.Context(), material)
+	_, err = postgres.NewKeyShareRepo(l.owner).Insert(t.Context(), material)
 	require.NoError(t, err)
 
 	guarded := &guardedVault{
@@ -120,7 +120,7 @@ func (l *chainLive) guardedVaultOn(
 		Attempts: guardAttempts{live: l, lookups: guarded.lookups, steps: guarded.steps},
 		Bindings: signer.ProvideAttemptBindings(
 			postgres.NewAccountRepo(l.worker), postgres.NewVaultVersionRepo(l.worker),
-			postgres.NewMaterialRepo(l.worker),
+			postgres.NewKeyShareRepo(l.worker),
 		),
 		Custody:  guardCustody{},
 		Identity: guardIdentity{self: l.self},
