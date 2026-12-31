@@ -14,13 +14,13 @@ import (
 // later certificate really continues an earlier one, because a certificate
 // names its predecessor by hash only. VerifySuccessor is that comparison, so a
 // verifier holding both files can follow one account key through a change of
-// holders. Its seven checks, in order:
+// holders. Its six checks, in order:
 //
 //   - "both certificates verify": prev and next each pass Verify under set;
 //   - "successor names its predecessor": next's previous certificate hash is
 //     prev's hash;
 //   - "account, key and address are unchanged": the same account id, public
-//     key, address, address format and protocol block;
+//     key, address, address format and suite;
 //   - "key epoch increases": next's key epoch is greater than prev's;
 //   - "predecessor lineage is a proper prefix": prev's vault lineage is
 //     shorter than next's and every one of its versions is, by hash, the
@@ -28,17 +28,21 @@ import (
 //     to a version and then diverge are siblings, and each can be valid on its own:
 //     only this check refuses a successor from a sibling history, and it
 //     also refuses a successor at the predecessor's own version;
-//   - "origins match holder changes": for every seat of next's vault version,
-//     the key attestation of that seat is by its holder, and is carried when
-//     the holder is prev's holder of the seat (the same signer id and key
-//     fingerprints) and restored otherwise;
-//   - "own public shares are unchanged": every seat's own public share in
-//     next equals the one prev's key attestation of that seat records.
+//   - "own public shares are new at every seat": for every participant of
+//     next's vault version, next has a key attestation of the participant's
+//     seat, and its own public share differs from the one prev's key
+//     attestation of the same seat records. A seat prev does not have fails
+//     the check: seats are stable across versions.
 //
-// An own public share is each holder's own signed claim about its share.
-// This function checks only that a seat's share stays the same between the
-// two certificates; it cannot tell whether a claimed share is the one the
-// holder actually holds.
+// A successor carries a new sharing of the same key, so no seat keeps its
+// share. An own public share is each holder's own signed claim about its
+// share; this function cannot tell whether a claimed share is the one the
+// holder actually holds. Each holder, before signing its acceptance of any
+// certificate, compares the own public share the certificate records for its
+// seat with the share it holds, matched to its pending run by the
+// certificate's DKGAttemptID. No check compares the other seats' shares with
+// a run's public-share map. That the attestation of a seat is by the seat's
+// holder is Verify's check 20.
 //
 // Two different successors of one predecessor, on sibling vault versions of
 // the same depth, can each pass against it. Choosing between them is the
@@ -46,8 +50,8 @@ import (
 //
 // Each check is evaluated on its own, whatever the others found. A nil
 // certificate fails every check. A nil key attestation fails "both
-// certificates verify", since Verify refuses it; the origin and own-share
-// checks skip it, and fail only for a seat left with no key attestation.
+// certificates verify", since Verify refuses it; the own-share check skips
+// it, and fails only for a seat left with no key attestation.
 func VerifySuccessor(prev, next *AccountCertificate, set chain.Set) VerifyResult {
 	return VerifyResult{Checks: append([]Check{
 		checkBothCertificatesVerify(prev, next, set),
@@ -61,14 +65,14 @@ func VerifySuccessor(prev, next *AccountCertificate, set chain.Set) VerifyResult
 //
 // VerifySuccessor cannot do this: its first check runs Verify on next, which
 // requires every holder's acceptance. VerifySuccessorDraft replaces that
-// check with two and runs the six relation checks of VerifySuccessor
+// check with two and runs the five relation checks of VerifySuccessor
 // unchanged, in the same order, so a draft and the final certificate are held
-// to the same relation with the predecessor. Its eight checks:
+// to the same relation with the predecessor. Its seven checks:
 //
 //   - "predecessor verifies": prev passes Verify under set. The predecessor
 //     is a final certificate, never a draft;
 //   - "successor verifies as a draft": next passes VerifyDraft under set;
-//   - the six checks VerifySuccessor lists after its first, under the same
+//   - the five checks VerifySuccessor lists after its first, under the same
 //     names.
 //
 // VerifySuccessorDraft does not read next's acceptances: next passes with
@@ -80,8 +84,8 @@ func VerifySuccessor(prev, next *AccountCertificate, set chain.Set) VerifyResult
 // successors holds here as well. Like VerifySuccessor, it evaluates each
 // check on its own, fails every check for a nil certificate and never
 // panics. A nil key attestation fails "predecessor verifies" or "successor
-// verifies as a draft", whichever certificate carries it; the origin and
-// own-share checks treat it as they do in VerifySuccessor.
+// verifies as a draft", whichever certificate carries it; the own-share
+// check treats it as it does in VerifySuccessor.
 func VerifySuccessorDraft(prev, next *AccountCertificate, set chain.Set) VerifyResult {
 	return VerifyResult{Checks: append([]Check{
 		checkPredecessorVerifies(prev, next, set),
@@ -98,8 +102,7 @@ func successorRelationChecks(prev, next *AccountCertificate) []Check {
 		checkAccountKeyAndAddressUnchanged(prev, next),
 		checkKeyEpochIncreases(prev, next),
 		checkPredecessorLineageIsProperPrefix(prev, next),
-		checkOriginsMatchHolderChanges(prev, next),
-		checkOwnPublicSharesUnchanged(prev, next),
+		checkOwnPublicSharesAreNew(prev, next),
 	}
 }
 
@@ -202,9 +205,6 @@ func checkAccountKeyAndAddressUnchanged(prev, next *AccountCertificate) Check {
 		return Check{name, false, detail}
 	}
 
-	nextProtocol := encodeProtocolBlock(next.AccountManifest.Protocol)
-	prevProtocol := encodeProtocolBlock(prev.AccountManifest.Protocol)
-
 	var detail string
 
 	switch {
@@ -217,8 +217,9 @@ func checkAccountKeyAndAddressUnchanged(prev, next *AccountCertificate) Check {
 	case next.AccountManifest.AddressFormat != prev.AccountManifest.AddressFormat:
 		detail = fmt.Sprintf("the successor's address format is %q, the predecessor's %q",
 			next.AccountManifest.AddressFormat, prev.AccountManifest.AddressFormat)
-	case !bytes.Equal(nextProtocol, prevProtocol):
-		detail = "the successor's protocol block is not the predecessor's"
+	case next.AccountManifest.Suite != prev.AccountManifest.Suite:
+		detail = fmt.Sprintf("the successor's suite is %q, the predecessor's %q",
+			next.AccountManifest.Suite, prev.AccountManifest.Suite)
 	default:
 		return Check{name, true, ""}
 	}
@@ -279,8 +280,8 @@ func keyAttestationOfSeat(c *AccountCertificate, seat string) (*KeyAttestation, 
 	return nil, false
 }
 
-func checkOriginsMatchHolderChanges(prev, next *AccountCertificate) Check {
-	const name = "origins match holder changes"
+func checkOwnPublicSharesAreNew(prev, next *AccountCertificate) Check {
+	const name = "own public shares are new at every seat"
 	if detail := missingCertificate(prev, next); detail != "" {
 		return Check{name, false, detail}
 	}
@@ -290,7 +291,7 @@ func checkOriginsMatchHolderChanges(prev, next *AccountCertificate) Check {
 	}
 
 	for _, holder := range next.VaultManifest.Participants {
-		if detail := originDetail(prev, next, holder); detail != "" {
+		if detail := newShareDetail(prev, next, holder); detail != "" {
 			return Check{name, false, detail}
 		}
 	}
@@ -298,62 +299,9 @@ func checkOriginsMatchHolderChanges(prev, next *AccountCertificate) Check {
 	return Check{name, true, ""}
 }
 
-// originDetail checks the origin holder attests in next for its seat.
-func originDetail(prev, next *AccountCertificate, holder Participant) string {
-	seat, ok := next.VaultManifest.SeatOf(holder.SignerID)
-	if !ok {
-		return fmt.Sprintf("participant %s holds no seat in the successor's vault version", holder.SignerID)
-	}
-
-	attestation, ok := keyAttestationOfSeat(next, seat)
-	if !ok {
-		return fmt.Sprintf("seat %q has no key attestation in the successor", seat)
-	}
-
-	if attestation.SignerID != holder.SignerID {
-		return fmt.Sprintf("the key attestation of seat %q is by %s, the seat's holder is %s",
-			seat, attestation.SignerID, holder.SignerID)
-	}
-
-	want, why := KeyOriginRestored, "changed"
-	if held, kept := prev.VaultManifest.HolderOf(seat); kept && sameHolder(held, holder) {
-		want, why = KeyOriginCarried, "is unchanged"
-	}
-
-	if attestation.Origin != want {
-		return fmt.Sprintf("seat %q attests a %q share, want %q: its holder %s since the predecessor",
-			seat, attestation.Origin, want, why)
-	}
-
-	return ""
-}
-
-func checkOwnPublicSharesUnchanged(prev, next *AccountCertificate) Check {
-	const name = "own public shares are unchanged"
-	if detail := missingCertificate(prev, next); detail != "" {
-		return Check{name, false, detail}
-	}
-
-	if prev.Version != AccountCertificateVersion {
-		return Check{name, false, fmt.Sprintf("the predecessor's version %d is not supported", prev.Version)}
-	}
-
-	if len(next.VaultManifest.Participants) == 0 {
-		return Check{name, false, "the successor's vault version names no participant"}
-	}
-
-	for _, holder := range next.VaultManifest.Participants {
-		if detail := ownShareDetail(prev, next, holder); detail != "" {
-			return Check{name, false, detail}
-		}
-	}
-
-	return Check{name, true, ""}
-}
-
-// ownShareDetail compares the own public share of holder's seat in next
-// with the one prev records for that seat.
-func ownShareDetail(prev, next *AccountCertificate, holder Participant) string {
+// newShareDetail compares the own public share of holder's seat in next
+// with the one prev records for that seat: they must differ.
+func newShareDetail(prev, next *AccountCertificate, holder Participant) string {
 	seat, ok := next.VaultManifest.SeatOf(holder.SignerID)
 	if !ok {
 		return fmt.Sprintf("participant %s holds no seat in the successor's vault version", holder.SignerID)
@@ -369,8 +317,8 @@ func ownShareDetail(prev, next *AccountCertificate, holder Participant) string {
 		return fmt.Sprintf("seat %q has no key attestation in the predecessor", seat)
 	}
 
-	if !bytes.Equal(now.OwnPublicShare, before.OwnPublicShare) {
-		return fmt.Sprintf("the own public share of seat %q differs from the predecessor's", seat)
+	if bytes.Equal(now.OwnPublicShare, before.OwnPublicShare) {
+		return fmt.Sprintf("the own public share of seat %q is the predecessor's", seat)
 	}
 
 	return ""

@@ -313,63 +313,7 @@ func TestTheLargestAcceptanceFits(t *testing.T) {
 	require.LessOrEqual(t, len(stored), account.MaxAcceptanceBytes)
 }
 
-// takeAcceptanceCount takes one acceptance from the account's count in one
-// signer-process unit.
-func takeAcceptanceCount(
-	t *testing.T, store *versionStore, repo *postgres.AcceptanceRepo, accountID ids.AccountID, takenAt time.Time,
-) bool {
-	t.Helper()
-
-	var taken bool
-
-	require.NoError(t, store.workerUnit.Do(t.Context(), func(ctx context.Context) error {
-		var err error
-
-		taken, err = repo.TakeCount(ctx, accountID, account.MaxAcceptancesPerCount,
-			account.AcceptanceCountEnd(takenAt), takenAt)
-
-		return err
-	}))
-
-	return taken
-}
-
-// A count takes account.MaxAcceptancesPerCount acceptances and no more
-// within its life, keeps the end its first take set, and past that end
-// counts none and starts again at one with an end of its own. An account
-// that took none reads none.
-func TestAnAcceptanceCountHoldsItsCapForItsLife(t *testing.T) {
-	t.Parallel()
-
-	store := newVersionStore(t, newTestDatabaseOnShared(t))
-	repo := postgres.NewAcceptanceRepo(store.worker)
-	accountID := newAccountID()
-
-	counted, err := repo.Counted(t.Context(), accountID, store.now)
-	require.NoError(t, err)
-	require.Zero(t, counted)
-
-	for i := range account.MaxAcceptancesPerCount {
-		require.True(t, takeAcceptanceCount(t, store, repo, accountID, store.now.Add(time.Duration(i)*time.Hour)),
-			"take %d was refused below the cap", i+1)
-	}
-
-	late := store.now.Add(account.AcceptanceCountLifetime - time.Second)
-	require.False(t, takeAcceptanceCount(t, store, repo, accountID, late), "a take past the cap was counted")
-
-	counted, err = repo.Counted(t.Context(), accountID, late)
-	require.NoError(t, err)
-	require.EqualValues(t, account.MaxAcceptancesPerCount, counted, "a later take moved the count's end")
-
-	ended := store.now.Add(account.AcceptanceCountLifetime)
-
-	counted, err = repo.Counted(t.Context(), accountID, ended)
-	require.NoError(t, err)
-	require.Zero(t, counted, "a count past its end still counts")
-
-	require.True(t, takeAcceptanceCount(t, store, repo, accountID, ended), "a count past its end was not started again")
-
-	counted, err = repo.Counted(t.Context(), accountID, ended.Add(account.AcceptanceCountLifetime-time.Second))
-	require.NoError(t, err)
-	require.EqualValues(t, 1, counted, "the count started again does not run a life of its own")
+// newAccountID is a fresh account id.
+func newAccountID() ids.AccountID {
+	return ids.AccountID(uuid.Must(uuid.NewV7()))
 }

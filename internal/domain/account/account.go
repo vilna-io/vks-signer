@@ -101,7 +101,7 @@ func NewAccount(vaultID ids.VaultID, manifest artifacts.AccountManifest, now tim
 		VaultID:               vaultID,
 		AddressFormat:         manifest.AddressFormat,
 		Family:                family,
-		Suite:                 manifest.Protocol.Suite,
+		Suite:                 manifest.Suite,
 		KeyEpoch:              int64(manifest.KeyEpoch),
 		State:                 StateProvisioning,
 		Manifest:              manifest,

@@ -197,10 +197,6 @@ func hashOf(label string) string {
 	return "sha256:" + hex.EncodeToString(digest[:])
 }
 
-func fixedBytes(value byte, n int) []byte {
-	return bytes.Repeat([]byte{value}, n)
-}
-
 func errorsAsPg(err error) (*pgconn.PgError, bool) {
 	return errors.AsType[*pgconn.PgError](err)
 }

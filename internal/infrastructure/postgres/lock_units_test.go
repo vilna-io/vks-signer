@@ -15,7 +15,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
-	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 )
@@ -158,7 +157,7 @@ func TestRepos_UnitBoundMethodsPanicOutsideAUnit(t *testing.T) {
 			func(ctx context.Context) { _, _, _ = vaults.GetLockByVaultID(ctx, parent.VaultID) },
 		},
 		{"VaultRepo.UpdateDecision", func(ctx context.Context) { _, _ = vaults.UpdateDecision(ctx, parent) }},
-	}, versionUnitBound(vaults, versions, parent, now), transferUnitBound(handle))
+	}, versionUnitBound(vaults, versions, parent, now), acceptanceUnitBound(handle))
 
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -262,25 +261,13 @@ func versionUnitBound(
 	}
 }
 
-// transferUnitBound lists the transfer methods that lock a try or write one
-// or a held share, and the lock and the raise of an acceptance row: each one
-// runs inside the caller's unit.
-func transferUnitBound(handle postgres.Handle) []unitBound {
-	tries := postgres.NewTransferRepo(handle)
+// acceptanceUnitBound lists the lock and the raise of an acceptance row: each
+// one runs inside the caller's unit.
+func acceptanceUnitBound(handle postgres.Handle) []unitBound {
 	acceptances := postgres.NewAcceptanceRepo(handle)
 	accountID := ids.AccountID(uuid.Must(uuid.NewV7()))
-	attemptID := ids.AttemptID(uuid.Must(uuid.NewV7()))
 
 	return []unitBound{
-		{"TransferRepo.LockAccountTry", func(ctx context.Context) { _, _, _ = tries.LockAccountTry(ctx, accountID) }},
-		{"TransferRepo.PutTry", func(ctx context.Context) { _, _ = tries.PutTry(ctx, transfer.Try{}) }},
-		{"TransferRepo.DeleteTry", func(ctx context.Context) { _ = tries.DeleteTry(ctx, accountID, 1) }},
-		{"TransferRepo.DeleteAborted", func(ctx context.Context) {
-			_, _ = tries.DeleteAborted(ctx, attemptID, accountID, "")
-		}},
-		{"TransferRepo.LockRestored", func(ctx context.Context) { _, _, _ = tries.LockRestored(ctx, accountID) }},
-		{"TransferRepo.Detach", func(ctx context.Context) { _, _ = tries.Detach(ctx, accountID, attemptID) }},
-		{"TransferRepo.Consume", func(ctx context.Context) { _, _ = tries.Consume(ctx, accountID, "") }},
 		{"AcceptanceRepo.GetLock", func(ctx context.Context) { _, _, _ = acceptances.GetLock(ctx, accountID) }},
 		{"AcceptanceRepo.Raise", func(ctx context.Context) {
 			_, _ = acceptances.Raise(ctx, account.Acceptance{AccountID: accountID})

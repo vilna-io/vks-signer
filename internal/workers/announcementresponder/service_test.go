@@ -175,17 +175,11 @@ func newFixture(t *testing.T) *fixture {
 	publicKey := accountKey.PubKey().SerializeUncompressed()
 
 	accountManifest := artifacts.AccountManifest{
-		Version:       artifacts.AccountManifestVersion,
-		AccountID:     accountID,
-		VaultHash:     vaultManifest.Hash(),
-		AddressFormat: protocol.AddressFormatEVM,
-		Protocol: artifacts.ProtocolBlock{
-			Suite:          protocol.SuiteCBMPCEcdsaMPACv1,
-			Scheme:         protocol.SchemeECDSAMPC,
-			Curve:          protocol.CurveSecp256k1,
-			Backend:        "cb-mpc-go",
-			BackendVersion: "cb-mpc/v0.2.1+cb-mpc-go/v0.1.0-beta",
-		},
+		Version:         artifacts.AccountManifestVersion,
+		AccountID:       accountID,
+		VaultHash:       vaultManifest.Hash(),
+		AddressFormat:   protocol.AddressFormatEVM,
+		Suite:           protocol.SuiteCBMPCEcdsaMPACv1,
 		KeyEpoch:        0,
 		CreatedAtUnixMs: testNow().Add(-time.Hour).UnixMilli(),
 		ExpiresAtUnixMs: testNow().Add(time.Hour).UnixMilli(),
@@ -534,13 +528,17 @@ func (f *fixture) keyAttestation(t *testing.T, attempt ids.AttemptID) artifact.S
 		SignerID:            f.signerID.UUID(),
 		Seat:                seat,
 		OwnPublicShare:      share.PubKey().SerializeCompressed(),
-		Origin:              artifacts.KeyOriginDKG,
+		LibrarySessionID:    fixtureSessionID(),
 		CreatedAtUnixMs:     testNow().UnixMilli(),
 	})
 	require.NoError(t, err)
 
 	return artifact.Signed{Canonical: attestation.Canonical(), IdentitySignature: attestation.IdentitySignature}
 }
+
+// fixtureSessionID is the library session id of the fixture's key
+// generation, named by every member's key attestation.
+func fixtureSessionID() []byte { return bytes.Repeat([]byte{0x5a}, 32) }
 
 // ownAttestation is this signer's key attestation of the fixture's account
 // under its key generation attempt, signed once.
@@ -653,7 +651,7 @@ func (f *fixture) keyAttestationOf(t *testing.T, id ids.SignerID) *artifacts.Key
 		SignerID:            id.UUID(),
 		Seat:                seat,
 		OwnPublicShare:      share.PubKey().SerializeCompressed(),
-		Origin:              artifacts.KeyOriginDKG,
+		LibrarySessionID:    fixtureSessionID(),
 		CreatedAtUnixMs:     testNow().UnixMilli(),
 	})
 	require.NoError(t, err)
@@ -1102,10 +1100,6 @@ type harness struct {
 	evidence       *fakeEvidence
 	execution      *workersannouncementresponder.MockAttemptExecution
 	closer         *fakeCloser
-	histories      *fakeHistories
-	transfers      *fakeTransfers
-	switches       *fakeSwitches
-	trySelfTests   *workersannouncementresponder.MockTrySelfTests
 	relay          *workersannouncementresponder.Relay
 	worker         *workersannouncementresponder.Worker
 	now            func() time.Time
@@ -1127,10 +1121,6 @@ func newHarness(t *testing.T) *harness {
 		evidence:       new(fakeEvidence),
 		execution:      workersannouncementresponder.NewMockAttemptExecution(t),
 		closer:         new(fakeCloser),
-		histories:      new(fakeHistories),
-		transfers:      new(fakeTransfers),
-		switches:       new(fakeSwitches),
-		trySelfTests:   workersannouncementresponder.NewMockTrySelfTests(t),
 		relay:          nil,
 		worker:         nil,
 		now:            testNow,
@@ -1156,10 +1146,6 @@ func (h *harness) dependencies() workersannouncementresponder.Dependencies {
 		Evidence:       h.evidence,
 		Execution:      h.execution,
 		Closer:         h.closer,
-		Histories:      h.histories,
-		Transfers:      h.transfers,
-		Switches:       h.switches,
-		TrySelfTests:   h.trySelfTests,
 		Relay:          h.relay,
 		Chains:         testChains,
 		Now:            h.now,

@@ -15,16 +15,17 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 )
 
-// successorFixture is the certified world one transfer later: the
+// successorFixture is the certified world one change of access later: the
 // account's final certificate at key epoch 0 under the vault's first
 // version (predecessor), and the version after it that gives the seat of
 // parties[2] to a newcomer, with the account's manifest at key epoch 1
-// under it and the try's attempt (next). Every holder of the later version
-// attests the key for the try, the kept holders as carried and the
-// newcomer as restored, each naming the own public share the predecessor
-// records for its seat; every minimal quorum of the later version passes
-// its activation test under the account's key. Every signature is made at
-// run time. parties[0] is this signer, a holder that keeps its seat.
+// under it and the change's attempt (next). Every holder of the later
+// version attests the key for the change, each naming a new own public
+// share of its own, the change's library session id and the predecessor as
+// the certificate the change started from; every minimal quorum of the
+// later version passes its activation test under the account's key. Every
+// signature is made at run time. parties[0] is this signer, a holder that
+// keeps its seat.
 type successorFixture struct {
 	*certifiedWorld
 
@@ -85,6 +86,7 @@ func newSuccessorFixture(t *testing.T) *successorFixture {
 	next.account.VaultHash = target.Hash()
 	next.account.KeyEpoch = 1
 	next.dkgAttemptID = uuid.New()
+	next.sessionID = librarySessionID(t)
 	require.NoError(t, next.account.Validate())
 
 	fixture := &successorFixture{
@@ -103,10 +105,10 @@ func newSuccessorFixture(t *testing.T) *successorFixture {
 	return fixture
 }
 
-// attestUnder is every holder's key attestation of the try for the key of
-// the certificate with hash base, in signer order: carried by a holder the
-// predecessor seats on the same seat, restored by the newcomer, each with
-// the own public share the predecessor records for the seat.
+// attestUnder is every holder's key attestation of the change for the key
+// of the certificate with hash base, in signer order: each names a new own
+// public share, one the predecessor records for no seat, and the change's
+// library session id.
 func (f *successorFixture) attestUnder(t *testing.T, base string) []*artifacts.KeyAttestation {
 	t.Helper()
 
@@ -116,16 +118,11 @@ func (f *successorFixture) attestUnder(t *testing.T, base string) []*artifacts.K
 		seat, seated := f.next.vault.SeatOf(party.signerID)
 		require.True(t, seated)
 
-		origin := artifacts.KeyOriginRestored
-		if held, kept := f.predecessor.VaultManifest.HolderOf(seat); kept && held.SignerID == party.signerID {
-			origin = artifacts.KeyOriginCarried
-		}
-
 		attestations = append(attestations, f.signAttestation(t, party, artifacts.KeyAttestation{
 			AccountID: f.next.account.AccountID, AccountManifestHash: f.next.account.Hash(),
 			KeyEpoch: f.next.account.KeyEpoch, AttemptID: f.next.dkgAttemptID, PublicKey: f.next.publicKey,
 			Address: f.next.address, SignerID: party.signerID, Seat: seat,
-			OwnPublicShare: f.recordedShare(t, seat), Origin: origin, BaseCertificateHash: base,
+			OwnPublicShare: f.newShare(t), LibrarySessionID: f.next.sessionID, BaseCertificateHash: base,
 			CreatedAtUnixMs: f.next.now.UnixMilli(),
 		}))
 	}
@@ -144,19 +141,17 @@ func (*successorFixture) signAttestation(
 	return attestation
 }
 
-// recordedShare is the own public share the predecessor records for seat.
-func (f *successorFixture) recordedShare(t *testing.T, seat string) []byte {
+// newShare is an own public share the predecessor records for no seat.
+func (f *successorFixture) newShare(t *testing.T) []byte {
 	t.Helper()
 
+	share := ownPublicShare(t)
+
 	for _, attestation := range f.predecessor.KeyAttestations {
-		if attestation.Seat == seat {
-			return attestation.OwnPublicShare
-		}
+		require.False(t, bytes.Equal(attestation.OwnPublicShare, share), "a fresh share repeats a recorded one")
 	}
 
-	require.FailNow(t, "assertion failed", "the predecessor records no share of a seat")
-
-	return nil
+	return share
 }
 
 // draftOf is the successor's draft of the try, continuing the certificate

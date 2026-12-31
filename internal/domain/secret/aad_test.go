@@ -29,7 +29,6 @@ func TestTheMaterialAADEncodingIsUnchanged(t *testing.T) {
 		accountID,
 		9,
 		protocol.SuiteCBMPCEcdsaMPACv1,
-		"cb-mpc/v1",
 	).Canonical()
 
 	want := canonical.New().
@@ -38,7 +37,6 @@ func TestTheMaterialAADEncodingIsUnchanged(t *testing.T) {
 		Bytes(rawAccountID[:]).
 		Uint64(9).
 		String(string(protocol.SuiteCBMPCEcdsaMPACv1)).
-		String("cb-mpc/v1").
 		Uint64(1).
 		Finish()
 
@@ -53,7 +51,6 @@ func TestTheMaterialAADEncodingIsUnchanged(t *testing.T) {
 			Bytes(noAccount[:]).
 			Uint64(0).
 			String("").
-			String("").
 			Uint64(0).
 			Finish()
 
@@ -66,7 +63,7 @@ func TestKeyAADAndMaterialAADNeverCollide(t *testing.T) {
 
 	signerID := ids.SignerID(uuid.New())
 	key := secret.KeyAAD(secret.KindMaterial, signerID)
-	material := secret.MaterialAAD(signerID, ids.AccountID{}, 0, "", "")
+	material := secret.MaterialAAD(signerID, ids.AccountID{}, 0, "")
 
 	require.False(t, bytes.Equal(key.Canonical(), material.Canonical()),
 		"a key AAD and a material AAD encode to the same bytes")

@@ -1209,7 +1209,7 @@ func roundTripSignerHello(t *testing.T) {
 		SessionGeneration: 42, SentAtUnixMs: 1_700_000_000_000,
 		ProtocolVersion: protocol.SignerProtocolV1, IdentitySignature: []byte("sig"), Name: "owner",
 		Release:      support.Release{Major: 0, Minor: 10, Patch: 2},
-		Capabilities: []support.Capability{support.AccountDKGV1, support.FamilyV1(protocol.FamilyEVM)},
+		Capabilities: []support.Capability{support.FamilyV1(protocol.FamilyEVM), support.FamilyV1(protocol.FamilyTron)},
 	}
 
 	frame, err := encodeSignerFrame(
@@ -1226,7 +1226,7 @@ func roundTripSignerHello(t *testing.T) {
 	require.Equal(t, hello.IdentitySignature, wire.GetIdentitySignature())
 	require.Equal(t, hello.Name, wire.GetName())
 	require.Equal(t, "0.10.2", wire.GetReleaseVersion())
-	require.Equal(t, []string{"account.dkg.v1", "family.evm.v1"}, wire.GetCapabilities(),
+	require.Equal(t, []string{"family.evm.v1", "family.tron.v1"}, wire.GetCapabilities(),
 		"the capabilities are signed in this order, so the wire must carry exactly it")
 	require.Len(t, wire.GetBackendDescriptors(), 1)
 }

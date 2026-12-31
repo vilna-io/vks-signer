@@ -344,11 +344,6 @@ func TestTheWorkerGraphHoldsOneBackend(t *testing.T) {
 	require.Len(t, calls["ProvideAttemptExecution"], 1)
 	require.Equal(t, assigned[mpcBackend], argument(t, calls["ProvideAttemptExecution"][0], 0),
 		"the attempt executor runs on another backend than the graph's one")
-
-	// The transfers read own public shares through the same backend.
-	require.Len(t, calls["ProvideTransferLibrary"], 1)
-	require.Equal(t, backend, argument(t, calls["ProvideTransferLibrary"][0], 0),
-		"the transfer library is not built from the graph's one backend")
 }
 
 // argument is the name of the variable a call passes at position i.

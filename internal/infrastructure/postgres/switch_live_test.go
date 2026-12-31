@@ -18,10 +18,8 @@ import (
 	"github.com/vilna-io/vks-core/chain"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
-	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
-	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
@@ -954,63 +952,6 @@ func TestTheSwitchClosuresReadOnlyTheOpenTransactions(t *testing.T) {
 
 		require.Positive(t, served, "no index serves %s", name)
 	}
-}
-
-// The switch deletes the one attested share it sealed again, by its sealed
-// hash: a share attached to its try, and an attested share under another
-// sealed hash, stay.
-func TestTheSwitchConsumesOnlyTheShareItSealedAgain(t *testing.T) {
-	t.Parallel()
-
-	store := newTransferStore(t, newTestDatabaseOnShared(t))
-
-	shareOf := func(t *testing.T, label string, marker byte, detach bool) (transfer.Try, string) {
-		t.Helper()
-
-		value := store.try(newAccountID(), 1, label, transfer.RoleNew)
-		require.True(t, store.putTry(t, value))
-
-		share := store.restoredShare(value, marker)
-		require.NoError(t, store.putRestored(t, share))
-
-		if detach {
-			require.True(t, store.detach(t, value.AccountID, value.AttemptID))
-		}
-
-		return value, artifact.Hash(share.Sealed.Encode())
-	}
-
-	consume := func(t *testing.T, accountID ids.AccountID, sealedHash string) bool {
-		t.Helper()
-
-		var consumed bool
-
-		require.NoError(t, store.do(t, func(ctx context.Context) error {
-			var err error
-			consumed, err = store.tries.Consume(ctx, accountID, sealedHash)
-
-			return err
-		}))
-
-		return consumed
-	}
-
-	attached, attachedHash := shareOf(t, "attached", 0x21, false)
-	require.False(t, consume(t, attached.AccountID, attachedHash), "a share attached to its try was consumed")
-
-	_, found := store.restored(t, attached.AccountID)
-	require.True(t, found)
-
-	detached, detachedHash := shareOf(t, "detached", 0x22, true)
-	require.False(t, consume(t, detached.AccountID, attachedHash), "a share under another sealed hash was consumed")
-
-	_, found = store.restored(t, detached.AccountID)
-	require.True(t, found)
-
-	require.True(t, consume(t, detached.AccountID, detachedHash))
-
-	_, found = store.restored(t, detached.AccountID)
-	require.False(t, found, "the consumed share stayed")
 }
 
 // The account row lock still excludes what it must: while one unit holds

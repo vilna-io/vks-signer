@@ -2,6 +2,7 @@
 package keyprotector
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -448,10 +449,9 @@ func TestCustodians_CloseZeroizesPrivateKeysWithinTheDeadline(t *testing.T) {
 		signature,
 	))
 	binding := domainsigner.MaterialBinding{
-		AccountID:      ids.AccountID(uuid.MustParse("01993c3c-0000-7000-8000-000000000301")),
-		KeyEpoch:       4,
-		Suite:          protocol.SuiteCBMPCEcdsaMPACv1,
-		BackendVersion: "cb-mpc/v1",
+		AccountID: ids.AccountID(uuid.MustParse("01993c3c-0000-7000-8000-000000000301")),
+		KeyEpoch:  4,
+		Suite:     protocol.SuiteCBMPCEcdsaMPACv1,
 	}
 	plaintext := secret.WrapBuf([]byte{0x00, 0xff, 0x80})
 	defer plaintext.Zero()
@@ -599,7 +599,7 @@ func TestOwnKeyAttestationIsSignedByThisSigner(t *testing.T) {
 		SignerID:            uuid.New(),
 		Seat:                artifacts.SeatPrefix + uuid.NewString(),
 		OwnPublicShare:      ownPublicShare,
-		Origin:              artifacts.KeyOriginDKG,
+		LibrarySessionID:    bytes.Repeat([]byte{0x5a}, 32),
 		BaseCertificateHash: "",
 		IdentityPublicKey:   nil,
 		CreatedAtUnixMs:     1,
@@ -627,30 +627,14 @@ func TestOwnKeyAttestationIsSignedByThisSigner(t *testing.T) {
 	require.ErrorIs(t, err, errorz.BackendFailure, "a generated key naming a base certificate was signed")
 }
 
-// The API process never seals a share of a transfer: its custodian has
-// neither the transfer capability nor its sealing method.
-func TestTheAPICustodianHasNoRestoreCapability(t *testing.T) {
+// The API process never seals or opens a share: its custodian has no
+// material capability, which the signer custodian alone carries.
+func TestTheAPICustodianHasNoMaterialCapability(t *testing.T) {
 	t.Parallel()
 
-	restoreMethods := []string{
-		"Restore",
-		"SealMaterial",
-	}
+	_, found := reflect.TypeFor[*SignerCustodian]().MethodByName("Material")
+	require.True(t, found, "the signer custodian has no material capability")
 
-	signer := reflect.TypeFor[*SignerCustodian]()
-	_, found := signer.MethodByName("Restore")
-	require.True(t, found, "the signer custodian has no restore capability")
-
-	restore := reflect.TypeFor[*RestoreCustodian]()
-	api := reflect.TypeFor[*APICustodian]()
-
-	for _, name := range restoreMethods {
-		if name != "Restore" {
-			_, found = restore.MethodByName(name)
-			require.True(t, found, "the restore custodian lacks %s", name)
-		}
-
-		_, found = api.MethodByName(name)
-		require.False(t, found, "the API custodian has %s", name)
-	}
+	_, found = reflect.TypeFor[*APICustodian]().MethodByName("Material")
+	require.False(t, found, "the API custodian has a material capability")
 }

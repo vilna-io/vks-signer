@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/canonical"
 	"github.com/vilna-io/vks-core/identity"
+	"github.com/vilna-io/vks-core/protocol"
 	"github.com/vilna-io/vks-core/support"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
@@ -116,8 +117,11 @@ func TestAHelloThatCannotBeAnnouncedIsNeverSigned(t *testing.T) {
 	supervisor := NewSupervisor(Dependencies{
 		Identity: custodian,
 		Announcement: pairing.Announcement{
-			Release:      support.Release{Major: 1, Minor: 0, Patch: 0},
-			Capabilities: []support.Capability{support.VaultAcceptV1, support.AccountDKGV1},
+			Release: support.Release{Major: 1, Minor: 0, Patch: 0},
+			Capabilities: []support.Capability{
+				support.FamilyV1(protocol.FamilyTron),
+				support.FamilyV1(protocol.FamilyEVM),
+			},
 		},
 	}, nil)
 

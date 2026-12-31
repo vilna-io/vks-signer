@@ -16,14 +16,11 @@ import (
 // the attempt write that runs under it.
 //
 // The node-wide order these rows sit in is the vault row, the settings row,
-// the account row, then the rows below an account (its attempts, its transfer
-// tries and their leaf rows), then the account's acceptance row, then the
-// audit chain. Accepting a certificate is the one ceremony unit that takes the
-// vault row: it does so before the account row, and no unit here takes the
-// vault row after an account row. The switch of an account to a later
-// certificate (transferservice.Switches) takes the vault row, then the
-// settings row when it may insert the account row, before the account row.
-// The switch and the units here take the account row through the same lock,
+// the account row, then the rows below an account (its attempts and their
+// leaf rows), then the account's acceptance row, then the audit chain.
+// Accepting a certificate is the one ceremony unit that takes the vault row:
+// it does so before the account row, and no unit here takes the vault row
+// after an account row. The units here take the account row through one lock,
 // FOR NO KEY UPDATE, so they run one after the other, while an insert that
 // references the account, the epoch or the key material, such as an audit
 // event another unit files under the account while it holds the audit

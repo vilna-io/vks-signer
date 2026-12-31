@@ -297,6 +297,22 @@ func TestCreateShareRefusesUnknownSuiteBeforeAnyFrame(t *testing.T) {
 	require.ErrorIs(t, err, mpc.ErrSuiteUnsupported)
 }
 
+// A key generation hands every party the session id the library returned for
+// the run: 32 bytes, the same at every party.
+func TestKeyGenerationReturnsA32ByteLibrarySessionID(t *testing.T) {
+	t.Parallel()
+
+	roster := demoRoster()
+	shares := runDKG(t, roster, demoRule())
+	first := shares[roster[0]].LibrarySessionID
+
+	for _, id := range roster {
+		require.Lenf(t, shares[id].LibrarySessionID, 32, "party %s holds no session id of the run", id)
+		require.Truef(t, bytes.Equal(first, shares[id].LibrarySessionID),
+			"party %s holds another session id than the first party", id)
+	}
+}
+
 // A real DKG must bind material to each roster member's protocol party name,
 // not a vault-local role label. cb-mpc requires access-tree leaves to match job
 // party names, so the resulting header exposes the names used by the ceremony.

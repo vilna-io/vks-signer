@@ -18,6 +18,7 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/identity"
+	"github.com/vilna-io/vks-core/protocol"
 	"github.com/vilna-io/vks-core/support"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
@@ -179,7 +180,7 @@ func hubSupportHandler(
 func TestHandler_GetHubSupport(t *testing.T) {
 	t.Parallel()
 
-	allCapabilities := []support.Capability{support.AccountActivateV1, support.TransactionSignV1}
+	allCapabilities := []support.Capability{support.FamilyV1(protocol.FamilyEVM), support.FamilyV1(protocol.FamilyTron)}
 
 	for name, tc := range map[string]struct {
 		record *pairing.HubSupport
@@ -206,7 +207,7 @@ func TestHandler_GetHubSupport(t *testing.T) {
 				UpdateRequired:       true, Reason: support.ReasonPatchRequired, Detail: "update to 1.4.5",
 			})),
 			want: `{"item":{
-				"release_version":"1.4.2","capabilities":["account.activate.v1","transaction.sign.v1"],
+				"release_version":"1.4.2","capabilities":["family.evm.v1","family.tron.v1"],
 				"hub_release_version":"3.1.0","state":"update_available","latest_release":"1.4.5",
 				"supported_until":"2027-01-15T00:00:00Z","update_required":true,
 				"reason":"patch_required","detail":"update to 1.4.5",
@@ -223,7 +224,7 @@ func TestHandler_GetHubSupport(t *testing.T) {
 				ObservedAt: time.Time{},
 			}),
 			want: `{"item":{
-				"release_version":"1.4.2","capabilities":["account.activate.v1","transaction.sign.v1"],
+				"release_version":"1.4.2","capabilities":["family.evm.v1","family.tron.v1"],
 				"state":"update_required","minimum_release":"1.5.0","update_required":true,
 				"reason":"line_expired","detail":"line 1.4 ended",
 				"observed_at":"2026-12-20T10:30:00Z"}}`,
@@ -234,7 +235,7 @@ func TestHandler_GetHubSupport(t *testing.T) {
 				SupportedUntilUnixMs: 0, UpdateRequired: false, Reason: support.ReasonNone, Detail: "",
 			})),
 			want: `{"item":{
-				"release_version":"1.4.2","capabilities":["account.activate.v1","transaction.sign.v1"],
+				"release_version":"1.4.2","capabilities":["family.evm.v1","family.tron.v1"],
 				"hub_release_version":"3.1.0","state":"unknown","latest_release":"2.0.0",
 				"update_required":false,"observed_at":"2026-12-20T10:30:00Z"}}`,
 		},
@@ -245,7 +246,7 @@ func TestHandler_GetHubSupport(t *testing.T) {
 				UpdateRequired:       false, Reason: support.ReasonNone, Detail: "line 1.4 ends in March",
 			})),
 			want: `{"item":{
-				"release_version":"1.4.2","capabilities":["account.activate.v1","transaction.sign.v1"],
+				"release_version":"1.4.2","capabilities":["family.evm.v1","family.tron.v1"],
 				"hub_release_version":"3.1.0","state":"update_available","latest_release":"1.5.0",
 				"supported_until":"2027-03-01T00:00:00Z","update_required":false,
 				"detail":"line 1.4 ends in March","observed_at":"2026-12-20T10:30:00Z"}}`,
@@ -261,7 +262,7 @@ func TestHandler_GetHubSupport(t *testing.T) {
 				return record
 			}(),
 			want: `{"item":{
-				"release_version":"1.4.2","capabilities":["account.activate.v1","transaction.sign.v1"],
+				"release_version":"1.4.2","capabilities":["family.evm.v1","family.tron.v1"],
 				"hub_release_version":"3.1.0","state":"supported","latest_release":"1.4.2",
 				"update_required":false,"observed_at":"2026-12-20T10:30:00Z",
 				"policy":{"issued_at":"2026-12-19T08:00:00Z","lines":[
@@ -284,7 +285,7 @@ func TestHandler_GetHubSupport(t *testing.T) {
 				return record
 			}(),
 			want: `{"item":{
-				"release_version":"1.4.2","capabilities":["account.activate.v1","transaction.sign.v1"],
+				"release_version":"1.4.2","capabilities":["family.evm.v1","family.tron.v1"],
 				"hub_release_version":"3.1.0","state":"supported","latest_release":"1.4.2",
 				"update_required":false,"observed_at":"2026-12-20T10:30:00Z"}}`,
 		},

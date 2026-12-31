@@ -20,7 +20,6 @@ import (
 	"github.com/vilna-io/vks-core/accessrule"
 	"github.com/vilna-io/vks-core/canonical"
 	"github.com/vilna-io/vks-core/identity"
-	"github.com/vilna-io/vks-core/protocol"
 )
 
 // VaultManifestVersion is the only VaultManifest format this package
@@ -57,9 +56,11 @@ const (
 // therefore cannot influence the vault hash — a node renaming itself does not
 // invalidate a manifest managers have already accepted.
 //
-// The cb-mpc party name is the participant's seat. It is stored, because a
-// seat keeps its name when its holder changes, and it is covered by the vault
-// hash like every other field.
+// A seat is the stable name of a position in the vault's access rule; it
+// outlives its holder. The signing library names a participant by its
+// holder: PartyName(SignerID). A holder that keeps its seat keeps its party
+// name across versions; a new holder of a seat has a party name of its own.
+// The seat is stored and covered by the vault hash like every other field.
 type Participant struct {
 	SignerID uuid.UUID
 	// Seat is the participant's seat (see ValidateSeat).
@@ -69,25 +70,18 @@ type Participant struct {
 }
 
 // PartyName names a signer: "urn:vks:signer:" followed by its signer id. It
-// is not a seat, and ValidateSeat refuses it: a seat outlives the signer
-// holding it, a signer's name does not.
+// is the library's name of the participant: the leaves of an account's
+// access structure are the party names of the holders of the version the
+// account's state stands on, the tree's shape is the version's rule by
+// seats. It is not a seat, and ValidateSeat refuses it: a seat outlives the
+// signer holding it, a signer's name does not.
 func PartyName(id uuid.UUID) string { return partyNamePrefix + id.String() }
-
-// ProtocolBlock names the cryptographic protocol an account's key was
-// produced under.
-type ProtocolBlock struct {
-	Suite          protocol.Suite
-	Scheme         protocol.Scheme
-	Curve          protocol.Curve
-	Backend        string
-	BackendVersion string
-}
 
 // VaultManifest is the invitation a manager decides on, and the single
 // immutable identity of a set of signers under one access rule. Its hash is
 // the vault hash every account inside it points back to.
 //
-// What is NOT in it is as load-bearing as what is: no protocol block, no
+// What is NOT in it is as load-bearing as what is: no suite, no
 // address format, no account template. A vault says who may sign and in what
 // combination; which keys exist inside it is each AccountManifest's own
 // statement, so an account can be created inside an accepted vault without
@@ -366,40 +360,6 @@ func validateParticipantFingerprints(
 	seenEncryptionKeys[participant.EncryptionKeyFingerprint] = struct{}{}
 
 	return nil
-}
-
-// validateProtocolBlock checks a block against protocol's own authoritative
-// suite tables: the curve and the scheme must be the ones the suite selects,
-// and the backend must name itself.
-func validateProtocolBlock(block ProtocolBlock) error {
-	curve, ok := protocol.CurveOf(block.Suite)
-	if !ok || curve != block.Curve {
-		return fmt.Errorf(
-			"%w: suite %q does not use curve %q", ErrUnsupported, block.Suite, block.Curve)
-	}
-
-	if block.Scheme == "" || block.Backend == "" || block.BackendVersion == "" {
-		return fmt.Errorf(
-			"%w: protocol scheme, backend and backend_version are required", ErrInvalid)
-	}
-
-	scheme, ok := protocol.SchemeOf(block.Suite)
-	if !ok || scheme != block.Scheme {
-		return fmt.Errorf(
-			"%w: suite %q does not use scheme %q", ErrUnsupported, block.Suite, block.Scheme)
-	}
-
-	return nil
-}
-
-func encodeProtocolBlock(block ProtocolBlock) []byte {
-	return canonical.New().
-		String(string(block.Suite)).
-		String(string(block.Scheme)).
-		String(string(block.Curve)).
-		String(block.Backend).
-		String(block.BackendVersion).
-		Finish()
 }
 
 // validCanonicalHash reports whether value has the shape every Hash method in

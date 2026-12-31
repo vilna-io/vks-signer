@@ -81,7 +81,7 @@ func New() *Backend {
 func (b *Backend) CreateShare(
 	ctx context.Context, req CreateShareRequest, transport Transport,
 ) (CreateShareResult, error) {
-	empty := CreateShareResult{Material: nil, PublicKey: nil}
+	empty := CreateShareResult{Material: nil, PublicKey: nil, LibrarySessionID: nil}
 
 	_, err := descriptorFor(req.Suite)
 	if err != nil {
@@ -134,7 +134,7 @@ func (b *Backend) CreateShare(
 
 	// The DKG quorum is the whole roster: every party contributes randomness to
 	// the joint secret, so no proper subset of the parties ever knew it.
-	keyBlob, _, err := cbmpc.ECDSAMPDKGAC(ctx, job, cbmpc.CurveSecp256k1, nil, tree, job.PartyNames)
+	keyBlob, sessionID, err := cbmpc.ECDSAMPDKGAC(ctx, job, cbmpc.CurveSecp256k1, nil, tree, job.PartyNames)
 	if err != nil {
 		return empty, backendError(opKeygen, err)
 	}
@@ -144,14 +144,30 @@ func (b *Backend) CreateShare(
 	// that. What the caller ends up owning is the copy.
 	defer cbmpc.Zeroize(keyBlob)
 
-	key, err := publicKeyOfSuite(req.Suite, keyBlob)
+	return keyGenerated(req.Suite, access, keyBlob, sessionID)
+}
+
+// keyGenerated is what a finished key generation hands the caller: the framed
+// copy of the library's key blob, the account's public key in the encoding of
+// suite's profile, and a copy of the session id the library returned. The key
+// blob stays the caller's to zeroize.
+func keyGenerated(
+	suite protocol.Suite, access accessStructure, keyBlob, sessionID []byte,
+) (CreateShareResult, error) {
+	session, err := librarySessionID(sessionID)
 	if err != nil {
-		return empty, err
+		return CreateShareResult{Material: nil, PublicKey: nil, LibrarySessionID: nil}, err
+	}
+
+	key, err := publicKeyOfSuite(suite, keyBlob)
+	if err != nil {
+		return CreateShareResult{Material: nil, PublicKey: nil, LibrarySessionID: nil}, err
 	}
 
 	return CreateShareResult{
-		Material:  secret.WrapBuf(encodeBlob(access, keyBlob)),
-		PublicKey: key,
+		Material:         secret.WrapBuf(encodeBlob(access, keyBlob)),
+		PublicKey:        key,
+		LibrarySessionID: session,
 	}, nil
 }
 
@@ -431,6 +447,23 @@ func (b *Backend) PublicKey(ctx context.Context, suite protocol.Suite, material 
 // ownPublicShareLen is the length of a share's own public part: a SEC1
 // compressed secp256k1 point.
 const ownPublicShareLen = 33
+
+// librarySessionIDLen is the length of the session id the library returns for
+// a key generation: a SHA-256 value.
+const librarySessionIDLen = 32
+
+// librarySessionID checks the session id a key generation returned and copies
+// it. The id is the library's output, the same at every party of the run; a
+// key attestation carries it, and one of another length names no run a
+// verifier accepts.
+func librarySessionID(sessionID []byte) ([]byte, error) {
+	if len(sessionID) != librarySessionIDLen {
+		return nil, werr.Wrapf(ErrBackendUnclassified,
+			"keygen: the library returned a session id of %d bytes, want %d", len(sessionID), librarySessionIDLen)
+	}
+
+	return slices.Clone(sessionID), nil
+}
 
 // OwnPublicShare returns the public part of this signer's own share: a
 // 33-byte compressed point. The material is borrowed, never zeroed.

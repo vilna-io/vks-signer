@@ -2,19 +2,13 @@ package signer
 
 import (
 	"context"
-	"time"
 
-	"github.com/gokern/null"
 	"github.com/vilna-io/vks-core/chain"
 	"github.com/vilna-io/vks-core/protocol"
 
-	"github.com/vilna-io/vks-signer/internal/app/transferservice"
-	"github.com/vilna-io/vks-signer/internal/domain/account"
-	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
-	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/cbmpc"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/hubclient"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/mpcattempt"
@@ -105,101 +99,4 @@ func (a nativeAttempts) Open(
 		Quiesce:   opened.Quiesce,
 		Release:   opened.Release,
 	}, err //nolint:wrapcheck // the registry's own wrapped error, passed through unchanged.
-}
-
-// transfersAdapter is the transfers as the announcement responder's ports: a
-// transfer's account manifest reaches the admission through the manifest
-// door, naming the base key epoch the frame carried; a held account's complete
-// certificate reaches the record of a try's base as it arrived; and a
-// successor's draft reaches the acceptance. Each outcome comes back as the
-// service answered it.
-type transfersAdapter struct {
-	transfers *transferservice.Transfers
-}
-
-func (a transfersAdapter) AdmitManifest(
-	ctx context.Context, manifest workersannouncementresponder.TransferManifest,
-) (transfer.Outcome, error) {
-	//nolint:wrapcheck // the service's own wrapped error.
-	return a.transfers.AdmitManifest(ctx, transferservice.Admission{
-		AccountID: manifest.AccountID, AttemptID: manifest.AttemptID, Manifest: manifest.Manifest,
-		BaseKeyEpoch: null.From(manifest.BaseKeyEpoch), Proofs: manifest.Proofs,
-	})
-}
-
-func (a transfersAdapter) RecordHeld(
-	ctx context.Context, accountID ids.AccountID, frame pairing.CertificateFrame,
-) error {
-	return a.transfers.RecordHeld(ctx, accountID, frame) //nolint:wrapcheck // the service's own wrapped error.
-}
-
-func (a transfersAdapter) AcceptDraft(
-	ctx context.Context, accountID ids.AccountID, frame pairing.CertificateFrame,
-) (transfer.Outcome, error) {
-	return a.transfers.AcceptDraft(ctx, accountID, frame) //nolint:wrapcheck // the service's own wrapped error.
-}
-
-// trySelfTests is the self-tests of transfer tries as the announcement
-// responder's port: a request reaches the admission as the frame carried it,
-// and each answer comes back as the service gave it.
-type trySelfTests struct {
-	selfTests *transferservice.SelfTests
-}
-
-func (a trySelfTests) Admit(
-	ctx context.Context, req workersannouncementresponder.TrySelfTestRequest,
-) (workersannouncementresponder.TrySelfTestAdmission, error) {
-	admitted, err := a.selfTests.Admit(ctx, transferservice.SelfTestRequest{
-		AttemptID: req.AttemptID, Challenge: req.Challenge, Quorum: req.Quorum, DeadlineUnixMs: req.DeadlineUnixMs,
-	})
-
-	return workersannouncementresponder.TrySelfTestAdmission{
-		Attempt: admitted.Attempt, ParentExpiresAt: admitted.ParentExpiresAt, Quorum: admitted.Quorum,
-		Refusal: admitted.Refusal, Silent: admitted.Silent,
-	}, err //nolint:wrapcheck // the service's own wrapped error.
-}
-
-//nolint:revive // the attempt, its cap, whether it is stored, and the failure.
-func (a trySelfTests) Attempt(
-	ctx context.Context, attemptID ids.AttemptID,
-) (*account.Attempt, time.Time, bool, error) {
-	return a.selfTests.Attempt(ctx, attemptID) //nolint:wrapcheck // the service's own wrapped error.
-}
-
-func (a trySelfTests) Begin(ctx context.Context, attemptID ids.AttemptID) error {
-	return a.selfTests.Begin(ctx, attemptID) //nolint:wrapcheck // the service's own wrapped error.
-}
-
-func (a trySelfTests) Succeed(
-	ctx context.Context, attemptID ids.AttemptID, response artifact.Response,
-) (*account.Attempt, error) {
-	return a.selfTests.Succeed(ctx, attemptID, response) //nolint:wrapcheck // the service's own wrapped error.
-}
-
-func (a trySelfTests) Fail(
-	ctx context.Context, attemptID ids.AttemptID, state account.AttemptState, code string,
-) (bool, error) {
-	return a.selfTests.Fail(ctx, attemptID, state, code) //nolint:wrapcheck // the service's own wrapped error.
-}
-
-// adoptedAttempts is the attempts the relay answers for when this process
-// is not running them: the ceremony attempts first, then the self-tests of
-// transfer tries. The rule holds one way only: a self-test never takes an id
-// a ceremony attempt holds, but a ceremony attempt is adopted without reading
-// the self-tests, so it can later take an id a self-test holds. From then on
-// the ceremony's row is the one read for that id, and a later run of the
-// self-test is answered, or refused once that row has ended, by it. Both
-// attempts are the hub's own, and neither reaches the other's key material.
-type adoptedAttempts struct {
-	ceremonies workersannouncementresponder.AdoptedAttempts
-	selfTests  workersannouncementresponder.AdoptedAttempts
-}
-
-func (a adoptedAttempts) Attempt(ctx context.Context, attemptID ids.AttemptID) (*account.Attempt, bool, error) {
-	attempt, found, err := a.ceremonies.Attempt(ctx, attemptID)
-	if err != nil || found {
-		return attempt, found, err //nolint:wrapcheck // the service's own wrapped error.
-	}
-
-	return a.selfTests.Attempt(ctx, attemptID) //nolint:wrapcheck // the repository's own wrapped error.
 }

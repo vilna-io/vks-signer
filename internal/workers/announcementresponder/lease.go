@@ -59,23 +59,12 @@ func (w *Worker) ExtendLease(ctx context.Context, attemptID ids.AttemptID, annou
 
 // leaseTerms reads the row of the live attempt of binding and the parent
 // window its lease is capped by; false when this process holds no row for
-// it. The self-test of a transfer try is read from the self-tests, with the
-// cap stored beside it; every other attempt from the ceremony attempts, with
-// its parentWindow.
+// it, read from the ceremony attempts with its parentWindow.
 //
 //nolint:revive // the attempt, its cap, whether it is stored, and the failure.
 func (w *Worker) leaseTerms(
 	ctx context.Context, binding mpc.AttemptBinding,
 ) (*account.Attempt, time.Time, bool, error) {
-	if binding.OfTry {
-		attempt, parent, held, err := w.trySelfTests.Attempt(ctx, binding.AttemptID)
-		if err != nil {
-			return nil, time.Time{}, false, werr.Wrapf(err, "reading the self-test a lease extension names")
-		}
-
-		return attempt, parent, held, nil
-	}
-
 	attempt, held, err := w.ceremonies.Attempt(ctx, binding.AttemptID)
 	if err != nil {
 		return nil, time.Time{}, false, werr.Wrapf(err, "reading the attempt a lease extension names")

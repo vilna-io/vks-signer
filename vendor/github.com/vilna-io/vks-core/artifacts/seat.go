@@ -9,7 +9,7 @@ import (
 )
 
 // SeatPrefix begins every seat. A seat is the name a share of a vault's key
-// is bound to: the cb-mpc party name of one position in the vault. A seat
+// is bound to: the name of one position in the vault's access rule. A seat
 // outlives the signer holding it, so the signer on a seat can change while
 // every account's shares stay bound to the same names.
 //

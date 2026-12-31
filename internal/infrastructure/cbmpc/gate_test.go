@@ -272,10 +272,9 @@ func TestAWaitingLibraryCallHoldsNoCustodyGate(t *testing.T) {
 	material := runDKG(t, demoRoster(), demoRule())[demoRoster()[owner]].Material
 	custody := newMaterialCustody(t)
 	binding := domainsigner.MaterialBinding{
-		AccountID:      ids.AccountID(uuid.Must(uuid.NewV7())),
-		KeyEpoch:       1,
-		Suite:          builtSuite,
-		BackendVersion: cbmpc.BuildDescription,
+		AccountID: ids.AccountID(uuid.Must(uuid.NewV7())),
+		KeyEpoch:  1,
+		Suite:     builtSuite,
 	}
 
 	sealed, err := custody.Seal(t.Context(), binding, secret.WrapBuf([]byte("a share this signer holds")))

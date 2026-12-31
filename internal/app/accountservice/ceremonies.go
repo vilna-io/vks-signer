@@ -64,15 +64,6 @@ type Attempts interface {
 	) ([]*account.Attempt, error)
 }
 
-// SelfTestLoss is the self-tests of transfer tries, as a restart sees them:
-// MarkNonTerminalNativeStateLost moves every pending or running one to
-// native_state_lost in the caller's unit and reports how many it moved. The
-// tries, their key attestations, the counts and the restored shares are not
-// touched.
-type SelfTestLoss interface {
-	MarkNonTerminalNativeStateLost(ctx context.Context, at time.Time) (int64, error)
-}
-
 // SigningLeftBehind is the transactions table as a restart sees it:
 // FailSigningLeftBehind fails, in the caller's unit and under the code, every
 // signing transaction bound to a key epoch its account left whose signing
@@ -157,7 +148,6 @@ type Ceremonies struct {
 	certificates Certificates
 	auditor      AuditAppender
 	identity     CertificateIdentity
-	selfTests    SelfTestLoss
 	leftBehind   SigningLeftBehind
 	now          func() time.Time
 }
@@ -180,10 +170,6 @@ type CeremoniesParams struct {
 	Certificates Certificates
 	Auditor      AuditAppender
 	Identity     CertificateIdentity
-	// SelfTests are the self-tests of transfer tries, whose live ones the
-	// restart marks lost beside the ceremony attempts. Required by
-	// ReconcileNativeState.
-	SelfTests SelfTestLoss
 	// LeftBehind are the signing transactions of a key epoch their account
 	// left, which the restart closes before it ends the attempts they sign
 	// under. Required by ReconcileNativeState.
@@ -204,7 +190,6 @@ func NewCeremonies(params CeremoniesParams) *Ceremonies {
 		certificates: params.Certificates,
 		auditor:      params.Auditor,
 		identity:     params.Identity,
-		selfTests:    params.SelfTests,
 		leftBehind:   params.LeftBehind,
 		now:          params.Now,
 	}

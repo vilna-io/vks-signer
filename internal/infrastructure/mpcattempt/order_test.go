@@ -1,6 +1,7 @@
 package mpcattempt_test
 
 import (
+	"bytes"
 	"context"
 	"sync"
 	"testing"
@@ -109,8 +110,9 @@ func (b recordingBackend) CreateShare(
 	}
 
 	return mpc.CreateShareResult{
-		Material:  secret.WrapBuf([]byte("a share")),
-		PublicKey: b.key,
+		Material:         secret.WrapBuf([]byte("a share")),
+		PublicKey:        b.key,
+		LibrarySessionID: bytes.Repeat([]byte{0x5a}, 32),
 	}, nil
 }
 

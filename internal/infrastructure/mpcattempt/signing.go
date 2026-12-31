@@ -40,7 +40,7 @@ func (e *Execution) RunSigning(ctx context.Context, request mpc.SigningRequest) 
 		return none, nil, err
 	}
 
-	_, err = e.runnable(committed.account.Protocol)
+	_, err = e.runnable(committed.account.Suite)
 	if err != nil {
 		return none, nil, err
 	}

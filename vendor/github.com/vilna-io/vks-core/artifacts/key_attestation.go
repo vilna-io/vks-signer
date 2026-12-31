@@ -10,60 +10,38 @@ import (
 	"github.com/vilna-io/vks-core/canonical"
 	"github.com/vilna-io/vks-core/identity"
 	"github.com/vilna-io/vks-core/keyprofile"
-	"github.com/vilna-io/vks-core/protocol"
-	"github.com/vilna-io/vks-core/secp256k1"
 )
 
 // KeyAttestationVersion is the only KeyAttestation.Version this package
 // produces and accepts.
 const KeyAttestationVersion uint64 = 1
 
-// ownPublicShareBytes is the length of a SEC1 compressed secp256k1 point.
-const ownPublicShareBytes = 33
-
-// KeyOrigin says how the attesting signer came to hold its share of the
-// account key.
-type KeyOrigin string
-
-// The known key origins.
-const (
-	// KeyOriginDKG: the share came out of the distributed key generation
-	// that created the key. Such an attestation names no base certificate.
-	KeyOriginDKG KeyOrigin = "dkg"
-	// KeyOriginCarried: the signer already held this share under the base
-	// certificate and keeps it unchanged.
-	KeyOriginCarried KeyOrigin = "carried"
-	// KeyOriginRestored: the signer obtained the share of its seat anew,
-	// for the key the base certificate certifies.
-	KeyOriginRestored KeyOrigin = "restored"
-)
+// librarySessionIDBytes is the length of the session id the signing library
+// returns for a run of every suite this package declares: a SHA-256 value.
+const librarySessionIDBytes = 32
 
 // KeyAttestation is a seat holder's signed statement about the account key
 // it holds a share of: which account, account manifest, key epoch and
-// attempt, the account's public key and address, the seat its share is
-// bound to, the public part of that share, and how the share was obtained.
+// session, the account's public key and address, the seat its share is
+// bound to, the public part of that share encoded by the key profile of the
+// account's suite, the session id the signing library returned for the run
+// that produced the share and, above key epoch 0, the certificate whose
+// state the run started from.
 //
 // It names no suite: the suite belongs to the account manifest the
 // attestation names by hash, and a verifier passes the profile that manifest
-// selects into Verify -- an attestation that carried its own suite could name
+// selects into Verify -- an attestation that named its own suite could name
 // one the manifest does not.
 //
-// The own public share is a SEC1 compressed secp256k1 point, so this layout
-// exists only for accounts whose suite is on secp256k1; Verify refuses any
-// other curve with ErrUnsupported. A suite on another curve needs a layout
-// that defines its own share encoding.
-//
 // The own public share is the attesting holder's signed claim; nothing here
-// checks it against the share the holder holds. Before accepting a
-// certificate, a participant compares its own seat's attested own public
-// share with the share it holds and, when the certificate continues an
-// earlier certificate, each other seat's with the share that certificate
-// records for the seat (VerifySuccessor makes that comparison). Where no
-// earlier certificate records a share for a seat, as in an account's first
-// certificate, there is nothing to compare with: that own public share stays
-// its holder's signed claim.
+// checks it against the share the holder holds. Each holder, before signing
+// its acceptance of a certificate, compares the own public share the
+// certificate records for its seat with the share it holds. No check relies
+// on another seat's recorded share: the holders' equal library session ids
+// and a self-test by every minimal quorum establish that the shares are of
+// one sharing of the key.
 type KeyAttestation struct {
-	Version             uint64
+	Version             uint64 // KeyAttestationVersion = 1
 	AccountID           uuid.UUID
 	AccountManifestHash string
 	KeyEpoch            uint64
@@ -75,13 +53,16 @@ type KeyAttestation struct {
 	SignerID  uuid.UUID
 	// Seat is the seat the attesting signer's share is bound to.
 	Seat string
-	// OwnPublicShare is the public part of the attesting signer's share: a
-	// 33-byte SEC1 compressed secp256k1 point.
+	// OwnPublicShare is the public part of the attesting signer's share, in
+	// the share encoding of the account suite's key profile
+	// (keyprofile.Profile.ValidatePublicShare).
 	OwnPublicShare []byte
-	Origin         KeyOrigin
-	// BaseCertificateHash is the hash of the certificate whose key a carried
-	// or restored share continues. It is empty exactly when Origin is
-	// KeyOriginDKG.
+	// LibrarySessionID is the session id the signing library returned for
+	// the run that produced the share: 32 bytes. Every holder of one run
+	// reports the same value.
+	LibrarySessionID []byte
+	// BaseCertificateHash is the hash of the certificate whose state the
+	// run started from. It is empty exactly when KeyEpoch is 0.
 	BaseCertificateHash string
 	// IdentityPublicKey travels with the attestation so a certificate can be
 	// verified offline. It is covered by the signature; Verify checks only
@@ -98,8 +79,9 @@ type KeyAttestation struct {
 // diverge from the key that produced the signature.
 //
 // It refuses with ErrInvalid, before signing, every field value Verify
-// refuses without a key profile. The account public key is checked only by
-// Verify, which is given the profile of the account's suite.
+// refuses without a key profile. The account public key and the own public
+// share are checked only by Verify, which is given the profile of the
+// account's suite.
 func NewKeyAttestation(priv identity.PrivateKey, a KeyAttestation) (*KeyAttestation, error) {
 	err := a.validateFields()
 	if err != nil {
@@ -140,26 +122,25 @@ func (a *KeyAttestation) Canonical() []byte {
 		Bytes(a.SignerID[:]).
 		String(a.Seat).
 		Bytes(a.OwnPublicShare).
-		String(string(a.Origin)).
+		Bytes(a.LibrarySessionID).
 		String(a.BaseCertificateHash).
 		Bytes(a.IdentityPublicKey).
 		Int64(a.CreatedAtUnixMs).
 		Finish()
 }
 
-// Verify checks, in this order: the layout (ErrUnsupported); a non-nil
+// Verify checks, in this order: the version (ErrUnsupported); a non-nil
 // signer id, account id and attempt id and a well-formed account manifest
-// hash; that a profile is given and is on secp256k1 (ErrUnsupported); that
-// the account public key is well-formed under that profile; that the seat is
-// a valid seat name; that the own public share is a compressed point on
-// secp256k1; that the origin is known and a base certificate hash is present
-// and well-formed exactly when the origin is not KeyOriginDKG; and that
+// hash; that a profile is given (ErrUnsupported) and accepts the account
+// public key and the own public share; that the seat is a valid seat name;
+// that the library session id is 32 bytes; that the base certificate hash is
+// empty exactly at key epoch 0 and well-formed otherwise; and that
 // a.IdentitySignature stands over a.Canonical() under pub
 // (ErrSignatureInvalid). Shape and content failures, and a nil a, wrap
 // ErrInvalid.
 //
 // The profile is the one the account manifest's suite selects
-// (keyprofile.For(manifest.Protocol.Suite)): an attestation that chose its
+// (keyprofile.For(manifest.Suite)): an attestation that chose its
 // own profile could choose one its key happens to be well-formed under.
 func (a *KeyAttestation) Verify(pub identity.PublicKey, profile keyprofile.Profile) error {
 	if a == nil {
@@ -176,7 +157,7 @@ func (a *KeyAttestation) Verify(pub identity.PublicKey, profile keyprofile.Profi
 		return err
 	}
 
-	err = validateSharedKey(a.PublicKey, profile)
+	err = validateSharedKey(a.PublicKey, a.OwnPublicShare, profile)
 	if err != nil {
 		return err
 	}
@@ -215,16 +196,11 @@ func (a *KeyAttestation) validateBinding() error {
 	return validateAccountAttemptBinding(a.AccountID, a.AttemptID, a.AccountManifestHash)
 }
 
-// validateSharedKey checks that profile exists, is on the one curve whose
-// share encoding this layout defines, and accepts the account public key.
-func validateSharedKey(publicKey []byte, profile keyprofile.Profile) error {
+// validateSharedKey checks that profile exists and accepts the account
+// public key and the own public share.
+func validateSharedKey(publicKey, ownPublicShare []byte, profile keyprofile.Profile) error {
 	if profile == nil {
 		return fmt.Errorf("%w: no key profile was supplied for the account's suite", ErrUnsupported)
-	}
-
-	if profile.Curve() != protocol.CurveSecp256k1 {
-		return fmt.Errorf("%w: key attestation layout %d defines public shares on %s only, not %s",
-			ErrUnsupported, KeyAttestationVersion, protocol.CurveSecp256k1, profile.Curve())
 	}
 
 	err := profile.ValidatePublicKey(publicKey)
@@ -232,33 +208,38 @@ func validateSharedKey(publicKey []byte, profile keyprofile.Profile) error {
 		return fmt.Errorf("%w: attested public key: %w", ErrInvalid, err)
 	}
 
+	err = profile.ValidatePublicShare(ownPublicShare)
+	if err != nil {
+		return fmt.Errorf("%w: own public share: %w", ErrInvalid, err)
+	}
+
 	return nil
 }
 
-// validateHolding checks the seat, the own public share, the origin and the
-// base certificate hash the origin requires.
+// validateHolding checks the seat, the library session id and the base
+// certificate hash the key epoch requires.
 func (a *KeyAttestation) validateHolding() error {
 	err := ValidateSeat(a.Seat)
 	if err != nil {
 		return err
 	}
 
-	err = secp256k1.ValidateCompressedPoint(a.OwnPublicShare)
-	if err != nil {
-		return fmt.Errorf("%w: own public share: %w", ErrInvalid, err)
+	if len(a.LibrarySessionID) != librarySessionIDBytes {
+		return fmt.Errorf("%w: library_session_id has %d bytes, want %d",
+			ErrInvalid, len(a.LibrarySessionID), librarySessionIDBytes)
 	}
 
-	switch a.Origin {
-	case KeyOriginDKG:
+	if a.KeyEpoch == 0 {
 		if a.BaseCertificateHash != "" {
-			return fmt.Errorf("%w: a key from %q names no base certificate", ErrInvalid, KeyOriginDKG)
+			return fmt.Errorf("%w: a key attestation at key epoch 0 names no base certificate", ErrInvalid)
 		}
-	case KeyOriginCarried, KeyOriginRestored:
-		if !validCanonicalHash(a.BaseCertificateHash) {
-			return fmt.Errorf("%w: a %q key needs a well-formed base_certificate_hash", ErrInvalid, a.Origin)
-		}
-	default:
-		return fmt.Errorf("%w: unknown key origin %q", ErrInvalid, a.Origin)
+
+		return nil
+	}
+
+	if !validCanonicalHash(a.BaseCertificateHash) {
+		return fmt.Errorf("%w: a key attestation at key epoch %d needs a well-formed base_certificate_hash",
+			ErrInvalid, a.KeyEpoch)
 	}
 
 	return nil
@@ -270,13 +251,14 @@ const nilKeyAttestation = "nil attestation"
 
 // AgreeOnKeyAttestations reports the first field on which the attestations
 // disagree, among account_id, account_manifest_hash, key_epoch, attempt_id,
-// public_key, address and base_certificate_hash, or "" and true when they
-// agree on all of them.
+// public_key, address, library_session_id and base_certificate_hash, in that
+// order, or "" and true when they agree on all of them.
 //
-// The signer, seat, own public share and origin are deliberately not
-// compared: they differ from holder to holder of one key. Version, time,
-// identity key and signature describe how one attestation was produced, not
-// the key it attests.
+// The signer, seat and own public share are deliberately not compared: they
+// differ from holder to holder of one key. Version, time, identity key and
+// signature describe how one attestation was produced, not the key it
+// attests. An equal library session id is what ties the holders' shares to
+// one run of the library.
 //
 // A list of length 0 or 1 is agreement; a caller that needs every holder's
 // attestation checks the count itself. A nil element is reported as the
@@ -320,6 +302,8 @@ func firstKeyDisagreement(a, b *KeyAttestation) string {
 		return "public_key"
 	case a.Address != b.Address:
 		return "address"
+	case !bytes.Equal(a.LibrarySessionID, b.LibrarySessionID):
+		return "library_session_id"
 	case a.BaseCertificateHash != b.BaseCertificateHash:
 		return "base_certificate_hash"
 	default:

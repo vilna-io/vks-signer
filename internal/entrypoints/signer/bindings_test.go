@@ -166,11 +166,8 @@ func newGuardVault(t *testing.T, removed ...int) *guardVault {
 	descriptor := cbmpc.New().Descriptors()[0]
 	accountManifest := artifacts.AccountManifest{
 		Version: artifacts.AccountManifestVersion, AccountID: uuid.Must(uuid.NewV7()), VaultHash: manifest.Hash(),
-		AddressFormat: protocol.AddressFormatEVM,
-		Protocol: artifacts.ProtocolBlock{
-			Suite: descriptor.Suite, Scheme: descriptor.Scheme, Curve: descriptor.Curve,
-			Backend: descriptor.Backend, BackendVersion: descriptor.Version,
-		},
+		AddressFormat:   protocol.AddressFormatEVM,
+		Suite:           descriptor.Suite,
 		CreatedAtUnixMs: now.Add(-time.Hour).UnixMilli(), ExpiresAtUnixMs: now.Add(time.Hour).UnixMilli(),
 	}
 	require.NoError(t, accountManifest.Validate())

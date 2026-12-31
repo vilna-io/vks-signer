@@ -25,33 +25,14 @@ func (q *Queries) AccountCount(ctx context.Context, db DBTX) (int64, error) {
 }
 
 const accountCountNonterminal = `-- name: AccountCountNonterminal :one
-SELECT ((
-    SELECT count(*)
-    FROM accounts
-    WHERE state IN ('provisioning', 'active')
-) + (
-    SELECT count(*)
-    FROM (
-        SELECT t.account_id FROM transfer_tries AS t
-        UNION
-        SELECT r.account_id FROM account_acceptances AS r WHERE r.key_epoch >= 1
-    ) AS pending
-    WHERE NOT EXISTS (
-        SELECT 1
-        FROM accounts AS a
-        WHERE a.account_id = pending.account_id
-          AND a.state IN ('provisioning', 'active')
-    )
-))::bigint AS count
+SELECT count(*)
+FROM accounts
+WHERE state IN ('provisioning', 'active')
 `
 
 // Counts the accounts which consume one of the manager's admission slots:
-// those in provisioning or active, and, once each, every account without a
-// provisioning or active row that has a transfer try or an acceptance above
-// key epoch zero. Failed accounts remain retained and visible in listing
-// totals; an acceptance at key epoch zero is of an account the node created,
-// which counts through its own row. The acceptances are read through
-// account_acceptances_successor_idx.
+// those in provisioning or active. Failed accounts remain retained and
+// visible in listing totals.
 func (q *Queries) AccountCountNonterminal(ctx context.Context, db DBTX) (int64, error) {
 	row := db.QueryRow(ctx, accountCountNonterminal)
 	var count int64
@@ -186,28 +167,6 @@ func (q *Queries) AccountGetShareLockByAccountID(ctx context.Context, db DBTX, a
 		&i.UpdatedAt,
 	)
 	return i, err
-}
-
-const accountHasTransferState = `-- name: AccountHasTransferState :one
-SELECT (EXISTS (
-    SELECT 1
-    FROM account_history AS h
-    WHERE h.account_id = $1
-) OR EXISTS (
-    SELECT 1
-    FROM transfer_tries AS t
-    WHERE t.account_id = $1
-))::boolean AS found
-`
-
-// Reports whether the node holds a history row or a transfer try of the
-// account: the account exists elsewhere, so a manifest of it at epoch 0 is
-// not a key generation.
-func (q *Queries) AccountHasTransferState(ctx context.Context, db DBTX, accountID uuid.UUID) (bool, error) {
-	row := db.QueryRow(ctx, accountHasTransferState, accountID)
-	var found bool
-	err := row.Scan(&found)
-	return found, err
 }
 
 const accountInsert = `-- name: AccountInsert :one

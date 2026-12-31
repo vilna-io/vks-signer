@@ -15,19 +15,15 @@ the patch number; `Line.String` renders it as `MAJOR.MINOR`.
 
 `ParseCapability` accepts names matching
 `^[a-z][a-z0-9]*(\.[a-z0-9]+)+\.v[1-9][0-9]*$` of at most 64 bytes, such as
-`transaction.sign.v1`. A well-formed name this build has never seen is valid;
+`family.evm.v1`. A well-formed name this build has never seen is valid;
 only malformed names fail. `NormalizeCapabilities` parses a list, sorts it in
 byte order and refuses duplicates and more than 64 entries, the form a signed
 body needs. `CapabilitySet` gives a `Set` with `Has` and `Missing`.
 `FamilyV1` builds `family.<id>.v1` without checking that the family is known.
 
-Names this package defines:
-
-- `vault.accept.v1`: vault acceptance.
-- `account.dkg.v1`: account key generation.
-- `account.activate.v1`: account activation.
-- `transaction.sign.v1`: transaction signing.
-- `vault.revise.v1`: vault version revisions.
+The capabilities this module defines are the network families, `FamilyV1`.
+Every operation of protocol 1 is implied by the protocol number. A peer may
+announce others; a well-formed name this build has never seen is still valid.
 
 ## Support policy
 

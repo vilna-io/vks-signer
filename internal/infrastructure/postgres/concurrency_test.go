@@ -213,7 +213,7 @@ func prepareAccountRace(t *testing.T, database postgres.Handle) immutableRaceFix
 	require.NoError(t, err)
 	rightManifest := repositoryTestAccountManifest(second)
 	rightManifest.AccountID = differentID
-	rightManifest.Protocol.BackendVersion = "cb-mpc/2"
+	rightManifest.ExpiresAtUnixMs++
 	differentRight, err := account.NewAccount(second.VaultID, rightManifest, repositoryTestTime())
 	require.NoError(t, err)
 	// Each Create carries the epoch born with ITS account: the mismatched-epoch

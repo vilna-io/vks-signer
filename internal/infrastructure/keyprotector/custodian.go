@@ -49,12 +49,11 @@ type APICustodian struct {
 }
 
 // SignerCustodian owns the signer process's identity/envelope capabilities
-// and its separately exposed account-material and restore capabilities.
+// and its separately exposed account-material capability.
 type SignerCustodian struct {
 	metadata domainsigner.Identity
 	keys     *identityKeys
 	material *MaterialCustodian
-	restore  *RestoreCustodian
 }
 
 type identityKeys struct {
@@ -236,7 +235,6 @@ func openSignerWithProtector(protector *Protector, bundle *domainsigner.Bundle) 
 		metadata: metadata,
 		keys:     keys,
 		material: material,
-		restore:  newRestoreCustodian(bundle.SignerID, keys, material),
 	}, nil
 }
 
@@ -563,9 +561,8 @@ func (c *SignerCustodian) SignAuditEvent(
 // SignKeyAttestation signs this signer's statement about the account key it
 // holds a share of. The signer id in value is replaced with this signer's,
 // and the identity key it carries is the one that signs it. It is on the
-// signer custodian and its restore capability alone: an attestation is
-// derived from the share this process holds and from nothing a manager
-// said, and no HTTP route reaches it.
+// signer custodian alone: an attestation is derived from the share this
+// process holds and from nothing a manager said, and no HTTP route reaches it.
 func (c *SignerCustodian) SignKeyAttestation(
 	ctx context.Context,
 	value artifacts.KeyAttestation,
@@ -771,13 +768,7 @@ func (m *MaterialCustodian) Open(
 }
 
 func materialAAD(signerID ids.SignerID, binding domainsigner.MaterialBinding) secret.AAD {
-	return secret.MaterialAAD(
-		signerID,
-		binding.AccountID,
-		binding.KeyEpoch,
-		binding.Suite,
-		binding.BackendVersion,
-	)
+	return secret.MaterialAAD(signerID, binding.AccountID, binding.KeyEpoch, binding.Suite)
 }
 
 func (m *MaterialCustodian) withProtector(ctx context.Context, fn func(*Protector) error) error {

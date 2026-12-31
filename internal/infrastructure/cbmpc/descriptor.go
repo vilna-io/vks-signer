@@ -8,8 +8,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
 )
 
-// backendName comes from vks-core because it is encoded in canonical account
-// manifests and their hashes.
+// backendName names the implementation in the hello's backend descriptor.
 const backendName = "cb-mpc-go"
 
 // ecdsaMessageLen is the message length cb-mpc's ECDSA protocol signs: a
@@ -39,8 +38,8 @@ const ecdsaMessageLen = 32
 // Version is the build description from version.go: the native library and
 // wrapper this build links, as build/versions.env pins them.
 //
-// Scheme names the signature scheme each Suite actually runs -- the same value
-// an account manifest's own ProtocolBlock.Scheme carries.
+// Scheme names the signature scheme each Suite actually runs, the one
+// protocol.SchemeOf answers for the suite an account manifest names.
 func (*Backend) Descriptors() []mpc.Descriptor { return builtDescriptors() }
 
 // builtDescriptors is the list Descriptors reports. It needs no backend: which

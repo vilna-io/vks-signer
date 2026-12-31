@@ -10,7 +10,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
-	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 )
 
@@ -129,80 +128,6 @@ func refuse(code pairing.ErrorCode, message string, about announcement) *pairing
 		Kind:  pairing.SignerFrameError,
 		Error: pairing.NewControlRefusal(code, message, about.about),
 	}
-}
-
-// unnamedTransferRefusal is the text of a refusal whose reason has no words
-// of its own in transferRefusals.
-const unnamedTransferRefusal = "this transfer cannot be admitted"
-
-// transferRefusals are the signer's own words for each reason it refuses a
-// transfer for, or leaves a transfer frame unanswered for; a reason that is never answered keeps its words here too,
-// so every reason has them. They name no value the frame carried.
-func transferRefusals() map[transfer.Reason]string {
-	return map[transfer.Reason]string{
-		transfer.ReasonBaseNotYet:        "this signer holds no base of this transfer yet",
-		transfer.ReasonVersionNotYet:     "this signer does not hold the version this transfer names as final yet",
-		transfer.ReasonNotMatched:        "this signer holds no try this frame belongs to",
-		transfer.ReasonExpired:           "this transfer's window has elapsed",
-		transfer.ReasonManifestInvalid:   "this transfer's account manifest cannot be admitted",
-		transfer.ReasonVersionNotCurrent: "this transfer names a vault version that is not this signer's current one",
-		transfer.ReasonNoSeat:            "this signer holds no seat in the version this transfer names",
-		transfer.ReasonVersionNotLater:   "this transfer names a vault version that is not later than its base",
-		transfer.ReasonEpochRefused:      "this transfer names a key epoch this signer does not admit",
-		transfer.ReasonBaseEpochMismatch: "this transfer starts from another base than the one this signer holds",
-		transfer.ReasonOverLimit:         "this signer holds as many accounts as it may",
-		transfer.ReasonNoSettings:        "this signer has no settings to count accounts against",
-		transfer.ReasonAttemptReused:     "this attempt names another transfer on this signer",
-		transfer.ReasonVersionMoved:      "the vault version moved while this transfer was admitted",
-		transfer.ReasonTryGone:           "this signer no longer holds this transfer's try",
-		transfer.ReasonAccountChanged:    "this transfer changes the account it starts from",
-		transfer.ReasonTryNotYet:         "this signer holds no try this self-test belongs to yet",
-		transfer.ReasonShareNotYet:       "this signer holds no share this self-test needs yet",
-		transfer.ReasonSelfTestBusy:      "this signer is running a self-test of this try or as many as it may",
-		transfer.ReasonSelfTestTooSoon:   "this signer was sent more self-test requests than it admits",
-		transfer.ReasonAttemptMismatch:   "this self-test's challenge names another attempt than its request",
-		transfer.ReasonDeadlineMissing:   "this self-test request carries no deadline",
-		transfer.ReasonHolderMismatch:    "this signer is not the holder this transfer's base version names for its seat",
-		transfer.ReasonBaseMoved:         "this signer's account is no longer the base of this try",
-		transfer.ReasonChallengeInvalid:  "this self-test's challenge cannot be admitted",
-		transfer.ReasonQuorumInvalid:     "this self-test's quorum is not one this signer may run",
-		transfer.ReasonQuorumUsed:        "this try already holds a self-test for this quorum",
-		transfer.ReasonSelfTestLimit:     "this signer ran as many self-tests of this account as it may",
-		transfer.ReasonProofInvalid:      "this transfer carries a proof of a spent key epoch this signer cannot admit",
-		transfer.ReasonPredecessorNotYet: "this signer holds no certificate this draft starts from yet",
-		transfer.ReasonCertificateConflict: "this signer holds or accepted another certificate of this account at " +
-			"this key epoch, or holds this account in another vault, address format or suite",
-		transfer.ReasonCertificateInvalid: "this certificate cannot be admitted",
-		transfer.ReasonShareMismatch:      "this signer's share is not the one this certificate names for its seat",
-		transfer.ReasonShareAttested:      "this signer attested another share of this account",
-		transfer.ReasonNoKeyAttestation:   "this signer has no key attestation of this try",
-		transfer.ReasonAcceptanceLimit:    "this signer accepted as many certificates of this account as it may for now",
-	}
-}
-
-// transferRefusal is the error frame of a refused transfer manifest, scoped
-// to everything the announcement names (transferRefusalAbout).
-func transferRefusal(r transfer.Refusal, control announcement) *pairing.SignerFrame {
-	return transferRefusalAbout(r, control.about)
-}
-
-// transferRefusalAbout is the error frame of a refused transfer frame, the
-// one both doors of a transfer answer with: an expired attempt for an
-// elapsed window or deadline, a stale one otherwise, in the signer's own
-// words for the reason, naming what about says and nothing else.
-func transferRefusalAbout(r transfer.Refusal, about pairing.ControlCorrelation) *pairing.SignerFrame {
-	code := pairing.ErrorStaleAttempt
-	if r.Expired {
-		code = pairing.ErrorAttemptExpired
-	}
-
-	message, named := transferRefusals()[r.Reason]
-	if !named {
-		message = unnamedTransferRefusal
-	}
-
-	//nolint:exhaustruct_v5 // a tagged union: the kind names the one arm that is set.
-	return &pairing.SignerFrame{Kind: pairing.SignerFrameError, Error: pairing.NewControlRefusal(code, message, about)}
 }
 
 // protocolCode maps a proven failure classification to a relay code.

@@ -2,6 +2,7 @@ package keyprotector_test
 
 import (
 	"bytes"
+	"encoding/binary"
 	"os"
 	"path/filepath"
 	"testing"
@@ -15,10 +16,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/secret"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
 )
-
-// backendVersion is an opaque compatibility identity for these fixtures.
-// Protection binds its exact bytes independently of the current build pins.
-const backendVersion = "cb-mpc/v0.2.1+cb-mpc-go/v0.1.0-beta"
 
 // secureDir returns a directory the permission check accepts.
 //
@@ -94,12 +91,6 @@ func withSuite(a secret.AAD, v protocol.Suite) secret.AAD {
 	return a
 }
 
-func withBackendVersion(a secret.AAD, v string) secret.AAD {
-	a.BackendVersion = v
-
-	return a
-}
-
 func withMaterialFormat(a secret.AAD, v uint64) secret.AAD {
 	a.MaterialFormatVersion = v
 
@@ -113,8 +104,7 @@ func TestUnsealRejectsAChangedAAD(t *testing.T) {
 	accountID := ids.AccountID(uuid.New())
 
 	p := newProtector(t)
-	aad := secret.MaterialAAD(signerID, accountID, 1,
-		protocol.SuiteCBMPCEcdsaMPACv1, backendVersion)
+	aad := secret.MaterialAAD(signerID, accountID, 1, protocol.SuiteCBMPCEcdsaMPACv1)
 
 	sealed, err := p.Seal(secret.WrapBuf([]byte("key material")), aad)
 	if err != nil {
@@ -130,7 +120,6 @@ func TestUnsealRejectsAChangedAAD(t *testing.T) {
 		"account_id":      withAccountID(aad, ids.AccountID(uuid.New())),
 		"key_epoch":       withEpoch(aad, 2),
 		"protocol_suite":  withSuite(aad, protocol.SuiteCBMPCEddsaMPACv1),
-		"backend_version": withBackendVersion(aad, "cb-mpc/v0.2.2+cb-mpc-go/v0.1.0-beta"),
 		"material_format": withMaterialFormat(aad, 2),
 	}
 
@@ -169,17 +158,23 @@ func TestSealAndUnsealRefuseANilBinding(t *testing.T) {
 func TestCanonicalAADDistinguishesAFieldBoundaryShift(t *testing.T) {
 	t.Parallel()
 
-	signerID := ids.SignerID(uuid.New())
-
 	// The reason the AAD goes through vks-core/canonical: with plain
-	// concatenation these two produce identical bytes.
-	a := secret.KeyAAD(secret.KindMaterial, signerID)
-	a.ProtocolSuite = "ab"
-	a.BackendVersion = "c"
+	// concatenation these two produce identical bytes. The kind of b is one
+	// byte shorter, and every later field of b takes the bytes a's
+	// concatenation has at its place, so the shift reaches the suite.
+	a := secret.MaterialAAD(ids.SignerID(uuid.New()), ids.AccountID(uuid.New()), 7, "")
+	a.Kind = "ab"
 
-	b := secret.KeyAAD(secret.KindMaterial, signerID)
-	b.ProtocolSuite = "a"
-	b.BackendVersion = "bc"
+	raw := concatenated(a)
+	b := secret.AAD{
+		Kind:                  "a",
+		SignerID:              ids.SignerID(uuid.UUID(raw[1:17])),
+		AccountID:             ids.AccountID(uuid.UUID(raw[17:33])),
+		KeyEpoch:              binary.BigEndian.Uint64(raw[33:41]),
+		ProtocolSuite:         protocol.Suite(raw[41:42]),
+		MaterialFormatVersion: binary.BigEndian.Uint64(raw[42:50]),
+	}
+	require.Equal(t, raw, concatenated(b), "the two AADs do not collide under plain concatenation")
 
 	if bytes.Equal(a.Canonical(), b.Canonical()) {
 		require.FailNow(
@@ -188,6 +183,18 @@ func TestCanonicalAADDistinguishesAFieldBoundaryShift(t *testing.T) {
 			"two different AADs encode to the same bytes; the encoding is not canonical",
 		)
 	}
+}
+
+// concatenated is the AAD's fields joined without lengths, the encoding the
+// canonical one exists to avoid.
+func concatenated(a secret.AAD) []byte {
+	out := []byte(a.Kind)
+	out = append(out, a.SignerID[:]...)
+	out = append(out, a.AccountID[:]...)
+	out = binary.BigEndian.AppendUint64(out, a.KeyEpoch)
+	out = append(out, a.ProtocolSuite...)
+
+	return binary.BigEndian.AppendUint64(out, a.MaterialFormatVersion)
 }
 
 func TestOpenRefusesAWorldReadableMasterKey(t *testing.T) {
@@ -284,13 +291,12 @@ func TestEachSealGetsAFreshNonce(t *testing.T) {
 func TestSealUnsealRoundTrip(t *testing.T) {
 	t.Parallel()
 
-	// The eight AAD subcases above assert only that Unseal FAILS. A Seal that
+	// The AAD subcases above assert only that Unseal FAILS. A Seal that
 	// produced garbage, or an Unseal that always errored, would pass every
 	// one of them -- verified by mutation. This test is what makes them mean
 	// "the changed field is what broke it" rather than "something broke".
 	p := newProtector(t)
-	aad := secret.MaterialAAD(ids.SignerID(uuid.New()), ids.AccountID(uuid.New()), 7,
-		protocol.SuiteCBMPCEcdsaMPACv1, backendVersion)
+	aad := secret.MaterialAAD(ids.SignerID(uuid.New()), ids.AccountID(uuid.New()), 7, protocol.SuiteCBMPCEcdsaMPACv1)
 
 	want := []byte("key material that must survive the round trip")
 

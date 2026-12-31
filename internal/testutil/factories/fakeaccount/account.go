@@ -53,17 +53,11 @@ func Manifest() *artifacts.AccountManifest {
 	createdAt := time.Now()
 
 	manifest := &artifacts.AccountManifest{
-		Version:       artifacts.AccountManifestVersion,
-		AccountID:     accountID,
-		VaultHash:     shapeHash(accountID),
-		AddressFormat: protocol.AddressFormatEVM,
-		Protocol: artifacts.ProtocolBlock{
-			Suite:          protocol.SuiteCBMPCEcdsaMPACv1,
-			Scheme:         protocol.SchemeECDSAMPC,
-			Curve:          protocol.CurveSecp256k1,
-			Backend:        "cb-mpc-go",
-			BackendVersion: "cb-mpc/v0.2.1+cb-mpc-go/v0.1.0-beta",
-		},
+		Version:         artifacts.AccountManifestVersion,
+		AccountID:       accountID,
+		VaultHash:       shapeHash(accountID),
+		AddressFormat:   protocol.AddressFormatEVM,
+		Suite:           protocol.SuiteCBMPCEcdsaMPACv1,
 		KeyEpoch:        0,
 		CreatedAtUnixMs: createdAt.UnixMilli(),
 		ExpiresAtUnixMs: createdAt.Add(manifestTTL).UnixMilli(),

@@ -51,9 +51,7 @@ func ProvideAccounts(ceremonies *accountservice.Ceremonies) Accounts { return ce
 func ProvideEvidence(records *auditservice.Records) Evidence { return records }
 
 // The relay plane's envelope seam, narrowed here as every other adapter is:
-// the identity custodian may seal and open envelopes and nothing else. Its
-// adopted attempts are the ceremony attempts and the self-tests of transfer
-// tries together, which the composition root joins.
+// the identity custodian may seal and open envelopes and nothing else.
 
 func ProvideEnvelopes(custodian *keyprotector.SignerCustodian) Envelopes { return custodian }
 

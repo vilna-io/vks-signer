@@ -472,7 +472,7 @@ func TestAccountRepo_CreateBornsAccountAndFirstEpochTogether(t *testing.T) {
 
 	changedManifest := repositoryTestAccountManifest(parent)
 	changedManifest.AccountID = value.AccountID.UUID()
-	changedManifest.Protocol.BackendVersion = "cb-mpc/2"
+	changedManifest.ExpiresAtUnixMs++
 	changed, err := account.NewAccount(parent.VaultID, changedManifest, repositoryTestTime())
 	require.NoError(t, err)
 	created = false
@@ -1427,17 +1427,11 @@ func repositoryTestFingerprint(id uuid.UUID) identity.Fingerprint {
 // minted, never passed in, so two calls never collide on the axis.
 func repositoryTestAccountManifest(parent *vault.Vault) artifacts.AccountManifest {
 	return artifacts.AccountManifest{
-		Version:       artifacts.AccountManifestVersion,
-		AccountID:     uuid.Must(uuid.NewV7()),
-		VaultHash:     parent.VaultHash,
-		AddressFormat: protocol.AddressFormatEVM,
-		Protocol: artifacts.ProtocolBlock{
-			Suite:          protocol.SuiteCBMPCEcdsaMPACv1,
-			Scheme:         protocol.SchemeECDSAMPC,
-			Curve:          protocol.CurveSecp256k1,
-			Backend:        "cb-mpc",
-			BackendVersion: "cb-mpc/1",
-		},
+		Version:         artifacts.AccountManifestVersion,
+		AccountID:       uuid.Must(uuid.NewV7()),
+		VaultHash:       parent.VaultHash,
+		AddressFormat:   protocol.AddressFormatEVM,
+		Suite:           protocol.SuiteCBMPCEcdsaMPACv1,
 		KeyEpoch:        0,
 		CreatedAtUnixMs: 1,
 		ExpiresAtUnixMs: 2,

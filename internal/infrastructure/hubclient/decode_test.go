@@ -104,8 +104,8 @@ func TestAnOversizedAccountManifestIsUndecodable(t *testing.T) {
 }
 
 // largestAccountManifest is the longest account manifest the core
-// validates: the longest address format with its suite, every number at its
-// widest, and backend strings far longer than any backend names itself.
+// validates: the longest address format with its suite and every number at
+// its widest.
 func largestAccountManifest(t *testing.T) artifacts.AccountManifest {
 	t.Helper()
 
@@ -118,18 +118,13 @@ func largestAccountManifest(t *testing.T) artifacts.AccountManifest {
 	}
 
 	suite, _ := protocol.SuiteOf(format)
-	curve, _ := protocol.CurveOf(suite)
-	scheme, _ := protocol.SchemeOf(suite)
 
 	manifest := artifacts.AccountManifest{
-		Version:       artifacts.AccountManifestVersion,
-		AccountID:     uuid.New(),
-		VaultHash:     "sha256:" + strings.Repeat("f", 64),
-		AddressFormat: format,
-		Protocol: artifacts.ProtocolBlock{
-			Suite: suite, Scheme: scheme, Curve: curve,
-			Backend: strings.Repeat("b", 256), BackendVersion: strings.Repeat("v", 256),
-		},
+		Version:         artifacts.AccountManifestVersion,
+		AccountID:       uuid.New(),
+		VaultHash:       "sha256:" + strings.Repeat("f", 64),
+		AddressFormat:   format,
+		Suite:           suite,
 		KeyEpoch:        math.MaxUint64,
 		CreatedAtUnixMs: math.MinInt64,
 		ExpiresAtUnixMs: math.MaxInt64,

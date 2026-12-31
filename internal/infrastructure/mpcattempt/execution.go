@@ -8,6 +8,8 @@ import (
 	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/chain"
+	"github.com/vilna-io/vks-core/identity"
+	"github.com/vilna-io/vks-core/keyprofile"
 	"github.com/vilna-io/vks-core/protocol"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
@@ -18,6 +20,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/secret"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
+	"github.com/vilna-io/vks-signer/internal/errorz"
 )
 
 // Execution is the native half of an adopted attempt: the cb-mpc job and the
@@ -31,7 +34,6 @@ type Execution struct {
 	backend  MPC
 	attempts Attempts
 	bindings Bindings
-	tries    TryBindings
 	custody  MaterialCustody
 	identity Attestor
 	chains   chain.Set
@@ -199,7 +201,6 @@ type ExecutionDependencies struct {
 	Backend  MPC
 	Attempts Attempts
 	Bindings Bindings
-	Tries    TryBindings
 	Custody  MaterialCustody
 	Identity Attestor
 	Chains   chain.Set
@@ -212,7 +213,6 @@ func NewExecution(deps ExecutionDependencies) *Execution {
 		backend:  deps.Backend,
 		attempts: deps.Attempts,
 		bindings: deps.Bindings,
-		tries:    deps.Tries,
 		custody:  deps.Custody,
 		identity: deps.Identity,
 		chains:   deps.Chains,
@@ -265,7 +265,7 @@ func (e *Execution) RunDKG(ctx context.Context, request mpc.DKGRequest) (mpc.DKG
 		return none, nil, err
 	}
 
-	descriptor, err := e.runnable(committed.account.Protocol)
+	descriptor, err := e.runnable(committed.account.Suite)
 	if err != nil {
 		return none, nil, err
 	}
@@ -310,7 +310,7 @@ func (e *Execution) RunDKG(ctx context.Context, request mpc.DKGRequest) (mpc.DKG
 	// whichever way this returns. Nothing above ever holds a plaintext.
 	defer result.Material.Zero()
 
-	kept, err := e.keep(opened.Context, self, request.Attempt, committed, seat, result)
+	kept, err := e.keep(opened.Context, self, request.Attempt, committed, descriptor, seat, result)
 	if err != nil {
 		return none, release, err
 	}
@@ -329,6 +329,7 @@ func (e *Execution) keep(
 	self domainsigner.Identity,
 	adopted *account.Attempt,
 	committed commitment,
+	descriptor mpc.Descriptor,
 	seat string,
 	result mpc.CreateShareResult,
 ) (mpc.DKGResult, error) {
@@ -339,13 +340,13 @@ func (e *Execution) keep(
 		return none, werr.Wrapf(err, "reading the public part of this signer's share")
 	}
 
-	material, err := e.seal(ctx, adopted, committed.account.Protocol, result)
+	material, err := e.seal(ctx, adopted, descriptor, result)
 	if err != nil {
 		return none, err
 	}
 
 	attestation, err := e.attest(ctx, self, adopted, committed, holding{
-		seat: seat, ownPublicShare: ownPublicShare, material: material,
+		seat: seat, ownPublicShare: ownPublicShare, librarySessionID: result.LibrarySessionID, material: material,
 	})
 	if err != nil {
 		return none, err
@@ -426,70 +427,49 @@ func (e *Execution) currentVersion(ctx context.Context, committed commitment) er
 	return nil
 }
 
-// runnable refuses an account whose protocol block this build does not
-// implement, and reports the descriptor it matched.
+// runnable refuses an account whose suite this build does not implement, and
+// reports the descriptor it matched.
 //
-// It is not defensiveness: the values below are hashed into the account
-// manifest every attestation this attempt produces names, so a signer that
-// generated a share under a suite the account did not declare would produce an
-// artifact nobody can verify — and would have written the share to disk before
-// anyone found out.
+// It is not defensiveness: the suite is hashed into the account manifest
+// every attestation this attempt produces names, so a signer that generated a
+// share under a suite the account did not declare would produce an artifact
+// nobody can verify — and would have written the share to disk before anyone
+// found out.
 //
 // The suite is looked up in the build's LIST rather than compared against a
 // single descriptor, because a build may link several; an unmatched suite is
 // mpc.ErrSuiteUnsupported, the one classification every caller reads the same
-// way.
-func (e *Execution) runnable(block artifacts.ProtocolBlock) (mpc.Descriptor, error) {
+// way. The suite is the only field matched: the descriptor's build
+// description is information and decides nothing.
+func (e *Execution) runnable(suite protocol.Suite) (mpc.Descriptor, error) {
 	for _, descriptor := range e.backend.Descriptors() {
-		if descriptor.Suite != block.Suite {
-			continue
-		}
-
-		if descriptor.Curve == block.Curve && descriptor.Scheme == block.Scheme &&
-			descriptor.Backend == block.Backend && descriptor.Version == block.BackendVersion {
+		if descriptor.Suite == suite {
 			return descriptor, nil
 		}
-
-		// The suite matches and the rest of the block does not. That is not an
-		// unsupported suite -- this build runs it -- but material produced here
-		// would carry a backend version the manifest does not name, and every
-		// verifier compares the two.
-		return mpc.Descriptor{}, werr.Wrapf(
-			mpc.ErrManifestMismatch,
-			"this account names backend %q suite %q scheme %q version %q, and this build runs %q %q %q %q",
-			block.Backend,
-			block.Suite,
-			block.Scheme,
-			block.BackendVersion,
-			descriptor.Backend,
-			descriptor.Suite,
-			descriptor.Scheme,
-			descriptor.Version,
-		)
 	}
 
 	return mpc.Descriptor{}, werr.Wrapf(
 		mpc.ErrSuiteUnsupported,
 		"this account names suite %q, and this build links none of it",
-		block.Suite,
+		suite,
 	)
 }
 
 // seal turns the backend's plaintext share into the row the Worker persists.
 // The sealed bytes are authenticated with every axis they are stored under,
-// so a row whose epoch or suite was rewritten no
-// longer opens at all.
+// so a row whose epoch or suite was rewritten does not open at all. The row
+// records the descriptor's build description beside the share as information;
+// the binding does not include it.
 func (e *Execution) seal(
 	ctx context.Context,
 	adopted *account.Attempt,
-	block artifacts.ProtocolBlock,
+	descriptor mpc.Descriptor,
 	result mpc.CreateShareResult,
 ) (*account.Material, error) {
 	binding := domainsigner.MaterialBinding{
-		AccountID:      adopted.AccountID,
-		KeyEpoch:       uint64(adopted.KeyEpoch),
-		Suite:          block.Suite,
-		BackendVersion: block.BackendVersion,
+		AccountID: adopted.AccountID,
+		KeyEpoch:  uint64(adopted.KeyEpoch),
+		Suite:     descriptor.Suite,
 	}
 
 	sealed, err := e.custody.Seal(ctx, binding, result.Material)
@@ -507,8 +487,8 @@ func (e *Execution) seal(
 		AccountID:      adopted.AccountID,
 		KeyEpoch:       adopted.KeyEpoch,
 		PublicKey:      result.PublicKey,
-		Suite:          block.Suite,
-		BackendVersion: block.BackendVersion,
+		Suite:          descriptor.Suite,
+		BackendVersion: descriptor.Version,
 		SealedBytes:    sealedBytes,
 		SealedHash:     artifact.Hash(sealedBytes),
 	}, e.now())
@@ -520,12 +500,13 @@ func (e *Execution) seal(
 }
 
 // holding is what this signer holds of the key a generation produced: the
-// seat its share is bound to, the public part of that share and the sealed
-// share itself.
+// seat its share is bound to, the public part of that share, the session id
+// the library returned for the run and the sealed share itself.
 type holding struct {
-	seat           string
-	ownPublicShare []byte
-	material       *account.Material
+	seat             string
+	ownPublicShare   []byte
+	librarySessionID []byte
+	material         *account.Material
 }
 
 // seatOf is the seat this signer holds in the version the account names.
@@ -574,7 +555,7 @@ func (e *Execution) attest(
 		SignerID:            self.SignerID.UUID(),
 		Seat:                held.seat,
 		OwnPublicShare:      held.ownPublicShare,
-		Origin:              artifacts.KeyOriginDKG,
+		LibrarySessionID:    held.librarySessionID,
 		BaseCertificateHash: "",
 		CreatedAtUnixMs:     e.now().UnixMilli(),
 	}
@@ -584,7 +565,38 @@ func (e *Execution) attest(
 		return none, werr.Wrapf(err, "signing the key attestation")
 	}
 
+	err = verifiedAttestation(signed, self.IdentityPublicKey, committed.account.Suite)
+	if err != nil {
+		return none, err
+	}
+
 	return signed, nil
+}
+
+// verifiedAttestation checks the signed key attestation as every verifier of
+// the account certificate will: under this signer's identity key and the key
+// profile of the account manifest's suite. An attestation that would not
+// verify is never stored, so a key generation never commits a statement its
+// peers refuse.
+func verifiedAttestation(signed artifact.Signed, pub identity.PublicKey, suite protocol.Suite) error {
+	profile, ok := keyprofile.For(suite)
+	if !ok {
+		return keyProfileError(suite)
+	}
+
+	decoded, err := artifacts.DecodeKeyAttestation(signed.Canonical)
+	if err != nil {
+		return werr.Wrapf(errors.Join(errorz.BackendFailure, err), "decoding this signer's key attestation")
+	}
+
+	decoded.IdentitySignature = signed.IdentitySignature
+
+	err = decoded.Verify(pub, profile)
+	if err != nil {
+		return werr.Wrapf(errors.Join(errorz.BackendFailure, err), "verifying this signer's key attestation")
+	}
+
+	return nil
 }
 
 // deriveAddress derives the account's address from its locally produced key
@@ -620,10 +632,9 @@ func (e *Execution) deriveAddress(
 // else opens nothing, and says only that decryption failed.
 func materialBinding(material *account.Material) domainsigner.MaterialBinding {
 	return domainsigner.MaterialBinding{
-		AccountID:      material.AccountID,
-		KeyEpoch:       uint64(material.KeyEpoch),
-		Suite:          material.Suite,
-		BackendVersion: material.BackendVersion,
+		AccountID: material.AccountID,
+		KeyEpoch:  uint64(material.KeyEpoch),
+		Suite:     material.Suite,
 	}
 }
 
@@ -655,7 +666,7 @@ func signRequest(
 		Self:          self,
 		Quorum:        quorum,
 		Version:       committed.vault,
-		Suite:         committed.account.Protocol.Suite,
+		Suite:         committed.account.Suite,
 		MaterialSuite: materialSuite,
 		Requests:      requests,
 	}

@@ -232,13 +232,11 @@ func (r *Relay) Stop() {
 }
 
 // AbortedAttempt names a live attempt this process ended: what the caller
-// needs to move its row to a terminal state -- its id, its kind and whether it
-// is the self-test of a transfer try, whose row is the try's. The row itself
-// is the persisting service's, not the registry's.
+// needs to move its row to a terminal state -- its id and its kind. The row
+// itself is the persisting service's, not the registry's.
 type AbortedAttempt struct {
 	AttemptID ids.AttemptID
 	Kind      account.AttemptKind
-	OfTry     bool
 }
 
 // AbortNativeAttempts ends every live computation and reports which attempts
@@ -334,7 +332,7 @@ func (r *Relay) Abort(attemptID ids.AttemptID) *AbortedAttempt {
 
 // abortedOf names the attempt of binding as ended.
 func abortedOf(binding mpc.AttemptBinding) *AbortedAttempt {
-	return &AbortedAttempt{AttemptID: binding.AttemptID, Kind: binding.Kind, OfTry: binding.OfTry}
+	return &AbortedAttempt{AttemptID: binding.AttemptID, Kind: binding.Kind}
 }
 
 // Registered reports whether this process runs the attempt: a live run is

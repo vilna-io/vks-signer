@@ -196,7 +196,7 @@ func (w *Worker) runSigning(
 	defer releaseAttempt(release)
 
 	if err != nil {
-		return w.refuseExecution(ctx, attempt, control, err, false)
+		return w.refuseExecution(ctx, attempt, control, err)
 	}
 
 	// Keep the registration through result persistence and use an independent

@@ -14,13 +14,17 @@ import (
 const digestSize = 32
 
 // ecdsaSecp256k1 is the profile of cb-mpc/ecdsa-mp-ac/v1: SEC1 uncompressed
-// keys, DER signatures, low-S enforced.
+// keys, SEC1 compressed public shares, DER signatures, low-S enforced.
 type ecdsaSecp256k1 struct{}
 
 func (ecdsaSecp256k1) Curve() protocol.Curve { return protocol.CurveSecp256k1 }
 
 func (ecdsaSecp256k1) ValidatePublicKey(pub []byte) error {
 	return validateSECP256K1PublicKey(pub)
+}
+
+func (ecdsaSecp256k1) ValidatePublicShare(share []byte) error {
+	return validateSECP256K1PublicShare(share)
 }
 
 // Verify rejects a high-S signature, because secp256k1.Verify does: every
@@ -64,6 +68,10 @@ func (schnorrSecp256k1) ValidatePublicKey(pub []byte) error {
 	return validateSECP256K1PublicKey(pub)
 }
 
+func (schnorrSecp256k1) ValidatePublicShare(share []byte) error {
+	return validateSECP256K1PublicShare(share)
+}
+
 func (schnorrSecp256k1) Verify(pub, _, _ []byte) error {
 	err := validateSECP256K1PublicKey(pub)
 	if err != nil {
@@ -77,6 +85,18 @@ func validateSECP256K1PublicKey(pub []byte) error {
 	err := secp256k1.ValidatePublicKey(pub)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrKeyMalformed, err)
+	}
+
+	return nil
+}
+
+// validateSECP256K1PublicShare accepts a share in SEC1 compressed form only:
+// 33 bytes, prefix 0x02 or 0x03, a point on the curve. The share keeps one
+// encoding, distinct from the account key's uncompressed one.
+func validateSECP256K1PublicShare(share []byte) error {
+	err := secp256k1.ValidateCompressedPoint(share)
+	if err != nil {
+		return fmt.Errorf("%w: public share: %w", ErrKeyMalformed, err)
 	}
 
 	return nil

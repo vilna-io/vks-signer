@@ -16,7 +16,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
-	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 )
@@ -118,54 +117,6 @@ type Certification interface {
 	Activate(ctx context.Context, activation Activation) error
 }
 
-// Histories keeps the final certificate of an account this signer holds no
-// state of as the account's history, the base a later transfer of the
-// account to this signer starts from, and answers what that came to.
-type Histories interface {
-	Record(ctx context.Context, accountID ids.AccountID, frame pairing.CertificateFrame) (transfer.Recorded, error)
-}
-
-// TransferManifest is an account manifest above key epoch zero as the
-// worker hands it to the transfer admission: the account and attempt the
-// frame names, the manifest's exact bytes, and the base key epoch and the
-// proofs of a spent key epoch the frame names beside it.
-type TransferManifest struct {
-	AccountID    ids.AccountID
-	AttemptID    ids.AttemptID
-	Manifest     []byte
-	BaseKeyEpoch uint64
-	Proofs       []pairing.SignedArtifact
-}
-
-// Transfers is the signer's side of transfers of accounts to it.
-// AdmitManifest admits the try a transfer's account manifest asks for,
-// without key generation, and answers what that came to: nothing set for an
-// admitted try or a manifest the signer cannot judge yet, and a refusal
-// otherwise. RecordHeld keeps the complete certificate of an account the
-// signer holds active at key epoch zero as the account's history when it is
-// the account's own stored certificate, with or without a try, and does
-// nothing for any other certificate.
-// AcceptDraft answers the draft of a certificate above key epoch zero, of an
-// account the signer holds or not, with the signer's stored acceptance of
-// it, a refusal, or nothing while it cannot judge the draft yet. An error is
-// the signer's own failure.
-type Transfers interface {
-	AdmitManifest(ctx context.Context, manifest TransferManifest) (transfer.Outcome, error)
-	RecordHeld(ctx context.Context, accountID ids.AccountID, frame pairing.CertificateFrame) error
-	AcceptDraft(ctx context.Context, accountID ids.AccountID, frame pairing.CertificateFrame) (transfer.Outcome, error)
-}
-
-// Switches takes a complete certificate of an account above key epoch zero,
-// or of an account the signer holds above it, whether or not the signer
-// holds a row of the account: it switches the account to the certificate,
-// answers from the certificate row it holds, keeps the certificate as
-// history, leaves it for a later delivery or refuses it, and says which
-// (transfer.Switched). Whatever it decides is stored before it returns. An
-// error is the signer's own failure.
-type Switches interface {
-	Take(ctx context.Context, accountID ids.AccountID, frame pairing.CertificateFrame) (transfer.Switched, error)
-}
-
 // Closer applies the Hub's own terminal statement about one account.
 //
 // It is a port beside Ceremonies rather than a method of it because a closure
@@ -239,10 +190,6 @@ type Worker struct {
 	evidence       Evidence
 	execution      AttemptExecution
 	closer         Closer
-	histories      Histories
-	transfers      Transfers
-	switches       Switches
-	trySelfTests   TrySelfTests
 	relay          *Relay
 	chains         chain.Set
 	now            func() time.Time
@@ -251,17 +198,9 @@ type Worker struct {
 	// work, for the budget of their log lines.
 	vaultFrames atomic.Int64
 
-	// transferFaults counts the faults reported beside a transfer refusal or
-	// a certificate's answer, for the budget of their log lines.
-	transferFaults atomic.Int64
-
-	// selfTestGate, selfTestWindow and selfTestDrops are the process's
-	// bounds on the self-tests of transfer tries: how many run at once, how
-	// many requests reach their admission within an interval, and the log
-	// lines of the requests left unanswered.
-	selfTestGate   selfTestGate
-	selfTestWindow *frameWindow
-	selfTestDrops  selfTestDrops
+	// selfTestDrops counts the activation requests left unanswered, for the
+	// budget of their log lines.
+	selfTestDrops selfTestDrops
 }
 
 // Dependencies is Worker's constructor argument. It is a struct because ten
@@ -278,10 +217,6 @@ type Dependencies struct {
 	Evidence       Evidence
 	Execution      AttemptExecution
 	Closer         Closer
-	Histories      Histories
-	Transfers      Transfers
-	Switches       Switches
-	TrySelfTests   TrySelfTests
 	Relay          *Relay
 	Chains         chain.Set
 	Now            func() time.Time
@@ -299,19 +234,12 @@ func New(deps Dependencies) *Worker {
 		evidence:       deps.Evidence,
 		execution:      deps.Execution,
 		closer:         deps.Closer,
-		histories:      deps.Histories,
-		transfers:      deps.Transfers,
-		switches:       deps.Switches,
-		trySelfTests:   deps.TrySelfTests,
 		relay:          deps.Relay,
 		chains:         deps.Chains,
 		now:            deps.Now,
 
-		vaultFrames:    atomic.Int64{},
-		transferFaults: atomic.Int64{},
-		selfTestGate:   newSelfTestGate(),
-		selfTestWindow: newFrameWindow(trySelfTestBudget, trySelfTestInterval),
-		selfTestDrops:  selfTestDrops{seen: atomic.Int64{}, undecodable: atomic.Int64{}},
+		vaultFrames:   atomic.Int64{},
+		selfTestDrops: selfTestDrops{undecodable: atomic.Int64{}},
 	}
 }
 
@@ -430,37 +358,25 @@ func (w *Worker) extendOnFreshAdmission(ctx context.Context, control pairing.Con
 	}
 }
 
-// attemptRow names the row of one attempt: its id, its kind, and whether it
-// is the self-test of a transfer try, whose row the self-tests keep.
+// attemptRow names the row of one attempt: its id and its kind.
 type attemptRow struct {
 	attemptID ids.AttemptID
 	kind      account.AttemptKind
-	ofTry     bool
 }
 
 // rowOf is the row of an attempt the registry ended.
 func rowOf(aborted *AbortedAttempt) attemptRow {
-	return attemptRow{attemptID: aborted.AttemptID, kind: aborted.Kind, ofTry: aborted.OfTry}
+	return attemptRow{attemptID: aborted.AttemptID, kind: aborted.Kind}
 }
 
 // failNative records one attempt's terminal state through the service that
-// owns its row -- the self-tests of transfer tries for one of a try, and
-// otherwise the service of its kind -- and reports whether THIS call is the
+// owns its row, the service of its kind, and reports whether THIS call is the
 // one that recorded it. Each service commits the transition in one
 // transaction of its own.
 func (w *Worker) failNative(
 	ctx context.Context, row attemptRow, state account.AttemptState, reason string,
 ) (bool, error) {
 	attemptID := row.attemptID
-
-	if row.ofTry {
-		recorded, err := w.trySelfTests.Fail(ctx, attemptID, state, reason)
-		if err != nil {
-			return false, werr.Wrapf(err, "ending the self-test of a transfer try")
-		}
-
-		return recorded, nil
-	}
 
 	if row.kind == account.AttemptKindSigning {
 		recorded, err := w.transactions.FailSigning(ctx, attemptID, state, reason)

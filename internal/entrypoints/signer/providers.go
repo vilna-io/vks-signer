@@ -14,9 +14,7 @@ import (
 	"google.golang.org/grpc/credentials"
 
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
-	"github.com/vilna-io/vks-signer/internal/app/auditservice"
 	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
-	"github.com/vilna-io/vks-signer/internal/app/transferservice"
 	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
 	"github.com/vilna-io/vks-signer/internal/bootstrap"
 	"github.com/vilna-io/vks-signer/internal/config"
@@ -145,14 +143,6 @@ func ProvideAttemptBindings(
 	return attemptBindings{accounts: accounts, versions: versions, materials: materials}
 }
 
-// ProvideTryBindings hands the native executor the reads the self-test of a
-// transfer try runs under: the try a self-test belongs to and the share the
-// node holds for it. The adapter carrying them is tryBindings in
-// bindings.go.
-func ProvideTryBindings(selfTests *postgres.SelfTestRepo, tries *postgres.TransferRepo) mpcattempt.TryBindings {
-	return tryBindings{selfTests: selfTests, tries: tries}
-}
-
 // ProvideMaterialCustody and ProvideAttestor split the signer custodian into
 // the two capabilities an attempt needs: the account-share surface, and the
 // two attestation signatures. Neither can reach the other's keys.
@@ -183,7 +173,6 @@ func ProvideAttemptExecution(
 	backend mpcattempt.MPC,
 	attempts mpcattempt.Attempts,
 	bindings mpcattempt.Bindings,
-	tries mpcattempt.TryBindings,
 	custody mpcattempt.MaterialCustody,
 	attestor mpcattempt.Attestor,
 	chains chain.Set,
@@ -193,7 +182,6 @@ func ProvideAttemptExecution(
 		Backend:  backend,
 		Attempts: attempts,
 		Bindings: bindings,
-		Tries:    tries,
 		Custody:  custody,
 		Identity: attestor,
 		Chains:   chains,
@@ -240,29 +228,17 @@ func ProvideExpiryVersions(rejections *vaultservice.OwnRejections) workersexpiry
 	return rejections
 }
 
-// ProvideExpiryTries binds the transfer tries to the sweep's port for the
-// tries whose manifest window ended.
-func ProvideExpiryTries(repo *postgres.TransferRepo) workersexpirysweep.TryStore { return repo }
-
-// ProvideExpiryCounts binds the self-test counts to the sweep's port for the
-// counts whose window ended.
-func ProvideExpiryCounts(repo *postgres.SelfTestRepo) workersexpirysweep.CountStore { return repo }
-
-// ProvideExpirySweeper hands the worker its five stores and the bounds an
+// ProvideExpirySweeper hands the worker its three stores and the bounds an
 // operator set.
 func ProvideExpirySweeper(
 	transactions workersexpirysweep.TransactionStore,
 	vaults workersexpirysweep.VaultStore,
 	versions workersexpirysweep.VersionStore,
-	tries workersexpirysweep.TryStore,
-	counts workersexpirysweep.CountStore,
 	cfg config.ExpirySweepConfig,
 	now func() time.Time,
 	track *watchdog.Track,
 ) *workersexpirysweep.Sweeper {
-	return workersexpirysweep.New(
-		transactions, vaults, versions, tries, counts, now, cfg.BatchSize, cfg.Timeout, track,
-	)
+	return workersexpirysweep.New(transactions, vaults, versions, now, cfg.BatchSize, cfg.Timeout, track)
 }
 
 // ProvideExpirySweepLoop drives the sweeper at the configured cadence.
@@ -272,177 +248,8 @@ func ProvideExpirySweepLoop(
 	return transportexpirysweep.NewLoop(sweeper, cfg.Interval)
 }
 
-// Transfers of accounts to this node. The history of an account the node
-// holds no state of is kept from the control plane's certificates, under the
-// chain set this process serves.
-
-// ProvideHistoriesParams composes the history's dependencies.
-func ProvideHistoriesParams(
-	manager *postgres.Manager,
-	vaults *postgres.VaultRepo,
-	versions *postgres.VaultVersionRepo,
-	histories *postgres.HistoryRepo,
-	custodian *keyprotector.SignerCustodian,
-	chains chain.Set,
-	now func() time.Time,
-) transferservice.HistoriesParams {
-	return transferservice.HistoriesParams{
-		Manager: manager, Vaults: vaults, Versions: versions, Histories: histories,
-		Signer: custodian, Chains: chains, Now: now,
-	}
-}
-
-// ProvideHistories binds the history to the announcement responder's port.
-func ProvideHistories(histories *transferservice.Histories) workersannouncementresponder.Histories {
-	return histories
-}
-
-// ProvideTransferLibrary hands the transfers the graph's one cb-mpc backend,
-// so their library calls take the same process-wide gate as every other.
-func ProvideTransferLibrary(backend *cbmpc.Backend) transferservice.Library { return backend }
-
-// ProvideTransferCustody hands the transfers the signer custodian's transfer
-// capability itself: it carries every method the port names, so nothing is
-// wrapped or forwarded.
-func ProvideTransferCustody(custodian *keyprotector.SignerCustodian) transferservice.Custody {
-	return custodian.Restore()
-}
-
-// ProvideTransfersParams composes the transfer admission's dependencies: the
-// history it starts a transfer of an account without state from, the
-// acceptances it reads each account's mark from, the tries it stores, the
-// shares a kept holder reads its own public share from and the cache it
-// keeps it in, the library and the custodian a key attestation is read and
-// signed with, the settings it counts accounts against, the audit chain a try
-// refused at the account limit is recorded on, and the identity and chain
-// families a successor's draft is accepted with.
-func ProvideTransfersParams(
-	manager *postgres.Manager,
-	vaults *postgres.VaultRepo,
-	versions *postgres.VaultVersionRepo,
-	accounts *postgres.AccountRepo,
-	materials *postgres.MaterialRepo,
-	certificates *postgres.CertificateRepo,
-	acceptances *postgres.AcceptanceRepo,
-	histories *postgres.HistoryRepo,
-	recorder *transferservice.Histories,
-	tries *postgres.TransferRepo,
-	shares *postgres.OwnShareRepo,
-	library transferservice.Library,
-	custody transferservice.Custody,
-	settings *postgres.SettingsRepo,
-	auditChain *auditservice.Chain,
-	audits *postgres.AuditEventRepo,
-	custodian *keyprotector.SignerCustodian,
-	chains chain.Set,
-	now func() time.Time,
-) transferservice.TransfersParams {
-	return transferservice.TransfersParams{
-		Manager: manager, Vaults: vaults, Versions: versions, Accounts: accounts, Materials: materials,
-		Certificates: certificates, Acceptances: acceptances, Histories: histories, Recorder: recorder,
-		Tries: tries, OwnShares: shares, Restores: tries,
-		Library: library, Custody: custody, Settings: settings, Auditor: auditChain, Audits: audits,
-		Signer: custodian, Chains: chains, Now: now,
-	}
-}
-
-// ProvideTransfers binds the transfer admission to the announcement
-// responder's port.
-func ProvideTransfers(transfers *transferservice.Transfers) workersannouncementresponder.Transfers {
-	return transfersAdapter{transfers: transfers}
-}
-
-// ProvideSwitchesParams composes the switch of an account to a final
-// certificate that continues it: the vault and the history it judges the
-// certificate under, the rows of the account's state it retires and writes,
-// the acceptances whose mark it judges, the try, the attested share and the
-// own public share cache it reads and clears, the transactions of the
-// previous state it closes, the settings it locks before it inserts an
-// account row, the library and the custodian that read, open and seal the
-// share it carries, the audit chain the switch is recorded on, and the
-// identity and chain families the certificate is verified with.
-func ProvideSwitchesParams(
-	manager *postgres.Manager,
-	vaults *postgres.VaultRepo,
-	versions *postgres.VaultVersionRepo,
-	accounts *postgres.AccountRepo,
-	epochs *postgres.EpochRepo,
-	materials *postgres.MaterialRepo,
-	certificates *postgres.CertificateRepo,
-	acceptances *postgres.AcceptanceRepo,
-	histories *postgres.HistoryRepo,
-	recorder *transferservice.Histories,
-	tries *postgres.TransferRepo,
-	shares *postgres.OwnShareRepo,
-	transactions *postgres.TransactionRepo,
-	settings *postgres.SettingsRepo,
-	library transferservice.Library,
-	custody transferservice.Custody,
-	auditChain *auditservice.Chain,
-	custodian *keyprotector.SignerCustodian,
-	chains chain.Set,
-	now func() time.Time,
-) transferservice.SwitchesParams {
-	return transferservice.SwitchesParams{
-		Manager: manager, Vaults: vaults, Versions: versions, Accounts: accounts, Epochs: epochs,
-		Materials: materials, Certificates: certificates, Acceptances: acceptances, Histories: histories,
-		Recorder: recorder, Tries: tries, Restores: tries, OwnShares: shares, Transactions: transactions,
-		Settings: settings, Library: library, Custody: custody, Auditor: auditChain, Signer: custodian,
-		Chains: chains, Now: now,
-	}
-}
-
-// ProvideSwitches binds the switch to the announcement responder's port.
-func ProvideSwitches(switches *transferservice.Switches) workersannouncementresponder.Switches {
-	return switches
-}
-
-// ProvideSelfTestsParams composes the self-tests of transfer tries: the try
-// and the vault they run under, the kept holder's base and the new holder's
-// held share they sign with, the self-tests and their count, the ceremony
-// attempts whose ids a self-test never takes, and the attempts this process
-// runs, which a live self-test is never expired under.
-func ProvideSelfTestsParams(
-	manager *postgres.Manager,
-	vaults *postgres.VaultRepo,
-	versions *postgres.VaultVersionRepo,
-	accounts *postgres.AccountRepo,
-	materials *postgres.MaterialRepo,
-	certificates *postgres.CertificateRepo,
-	histories *postgres.HistoryRepo,
-	tries *postgres.TransferRepo,
-	selfTests *postgres.SelfTestRepo,
-	ceremonies *postgres.CeremonyAttemptRepo,
-	live transferservice.LiveAttempts,
-	custodian *keyprotector.SignerCustodian,
-	now func() time.Time,
-) transferservice.SelfTestsParams {
-	return transferservice.SelfTestsParams{
-		Manager: manager, Vaults: vaults, Versions: versions, Accounts: accounts, Materials: materials,
-		Certificates: certificates, Histories: histories, Tries: tries, Restores: tries,
-		SelfTests: selfTests, Lifecycle: selfTests, Ceremonies: ceremonies, Live: live,
-		Signer: custodian, Now: now,
-	}
-}
-
-// ProvideSelfTestLive hands the self-tests the process's registry of live
-// attempts: whether a self-test runs here, and the deadline its lease is
-// held to.
-func ProvideSelfTestLive(relay *workersannouncementresponder.Relay) transferservice.LiveAttempts {
-	return relay
-}
-
-// ProvideTrySelfTests binds the self-tests of transfer tries to the
-// announcement responder's port.
-func ProvideTrySelfTests(selfTests *transferservice.SelfTests) workersannouncementresponder.TrySelfTests {
-	return trySelfTests{selfTests: selfTests}
-}
-
-// ProvideAdoptedAttempts joins the two kinds of attempt row the relay answers
-// for when this process does not run the attempt: the ceremony attempts
-// and the self-tests of transfer tries, the ceremony first.
-func ProvideAdoptedAttempts(
-	ceremonies *accountservice.Ceremonies, selfTests *postgres.SelfTestRepo,
-) workersannouncementresponder.AdoptedAttempts {
-	return adoptedAttempts{ceremonies: ceremonies, selfTests: selfTests}
+// ProvideAdoptedAttempts binds the ceremony attempts to the relay's port:
+// the attempt rows it answers for when this process does not run the attempt.
+func ProvideAdoptedAttempts(ceremonies *accountservice.Ceremonies) workersannouncementresponder.AdoptedAttempts {
+	return ceremonies
 }

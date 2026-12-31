@@ -35,11 +35,10 @@ import (
 // and a signer that could only report one suite could never tell a manifest
 // it cannot serve apart from one it can.
 //
-// Suite and Version are what an account manifest's protocol block carries.
-// Version identifies compatibility with persisted accounts, independently of
-// build provenance; compatible implementation updates preserve it. Execution
-// requires exact descriptor equality. Scheme matches the signature scheme this
-// suite runs, while Backend names its implementation.
+// Suite is what an account manifest names, and the only field a manifest is
+// matched against. Scheme and Curve are the ones the suite selects, Backend
+// names the implementation and Version describes the build; the hello reports
+// all of them, and none of them decides whether an account runs.
 type Descriptor struct {
 	Suite   protocol.Suite
 	Scheme  protocol.Scheme
@@ -77,14 +76,20 @@ type CreateShareRequest struct {
 }
 
 // CreateShareResult is what a completed key generation leaves this signer
-// holding: the sealed-to-be share and the account's public key.
+// holding: the sealed-to-be share, the account's public key and the session
+// id the library returned for the run.
 //
 // PublicKey carries the encoding the suite's own key profile defines —
 // uncompressed SEC1 for the secp256k1 suites, 32 raw bytes for the ed25519
 // one — so the field cannot name one encoding for every suite.
+//
+// LibrarySessionID is 32 bytes, equal at every party of one run; the key
+// attestation carries it so a verifier can tell that the holders' shares
+// came out of one run.
 type CreateShareResult struct {
-	Material  Material
-	PublicKey []byte
+	Material         Material
+	PublicKey        []byte
+	LibrarySessionID []byte
 }
 
 // SignDigestsRequest is one signer's side of a signing ceremony.
@@ -127,9 +132,6 @@ type AttemptBinding struct {
 	Suite               protocol.Suite
 	Kind                account.AttemptKind
 	ExpiresAtUnixMs     int64
-	// OfTry marks the attempt as the self-test of a transfer try: its
-	// lifecycle rows are the try's, not the account's.
-	OfTry bool
 }
 
 // DKGRequest is one adopted key-generation attempt and the account manifest

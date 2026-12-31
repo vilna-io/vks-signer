@@ -2,6 +2,7 @@ package mpcattempt_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -28,6 +29,8 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
 	"github.com/vilna-io/vks-signer/internal/errorz"
+	"github.com/vilna-io/vks-signer/internal/infrastructure/cbmpc"
+	"github.com/vilna-io/vks-signer/internal/infrastructure/mpcattempt"
 )
 
 // Three signer nodes and real cb-mpc. This is the file that proves the pieces
@@ -65,6 +68,69 @@ func runDKG(t *testing.T, live *mpcVault) []mpc.DKGResult {
 	return results
 }
 
+// sessionRecorder is the real backend, keeping the library session id its
+// key generation returned.
+type sessionRecorder struct {
+	nativeBackend
+
+	sessionID []byte
+}
+
+func (r *sessionRecorder) CreateShare(
+	ctx context.Context, req mpc.CreateShareRequest, transport mpcattempt.Transport,
+) (mpc.CreateShareResult, error) {
+	result, err := r.nativeBackend.CreateShare(ctx, req, transport)
+	r.sessionID = result.LibrarySessionID
+
+	return result, err
+}
+
+// Every party's stored key attestation of a key generation decodes, verifies
+// under the key profile of the manifest's suite and names the session id the
+// library returned for the party's run: 32 bytes, the same at every party.
+func TestTheKeyAttestationOfAKeyGenerationCarriesTheLibrarySessionID(t *testing.T) {
+	t.Parallel()
+
+	live := newMPCVault(t)
+	manifest := live.account
+	attempt := live.attempt(account.AttemptKindDKG)
+
+	live.wire(0, 1, 2)
+
+	recorders := make([]*sessionRecorder, len(live.parties))
+	results := make([]mpc.DKGResult, len(live.parties))
+	failures := make([]error, len(live.parties))
+
+	for index := range live.parties {
+		recorders[index] = &sessionRecorder{nativeBackend: nativeBackend{backend: cbmpc.New()}, sessionID: nil}
+	}
+
+	run(t, len(live.parties), func(index int) {
+		results[index], _, failures[index] = live.executionOver(live.parties[index], recorders[index]).RunDKG(
+			t.Context(), mpc.DKGRequest{Attempt: attempt, Manifest: &manifest})
+	})
+
+	profile, known := keyprofile.For(manifest.Suite)
+	require.True(t, known)
+
+	for index, result := range results {
+		require.NoErrorf(t, failures[index], "party %d failed its key generation", index)
+
+		decoded, err := artifacts.DecodeKeyAttestation(result.Attestation.Canonical)
+		require.NoError(t, err)
+
+		decoded.IdentitySignature = result.Attestation.IdentitySignature
+		require.NoErrorf(t, decoded.Verify(live.parties[index].public, profile),
+			"party %d's attestation does not verify", index)
+
+		require.Lenf(t, recorders[index].sessionID, 32, "party %d's library returned no session id", index)
+		require.Equalf(t, recorders[index].sessionID, decoded.LibrarySessionID,
+			"party %d attested another session id than its library returned", index)
+		require.Equalf(t, recorders[0].sessionID, recorders[index].sessionID,
+			"party %d's run has another session id than party 0's", index)
+	}
+}
+
 // activateMaterial marks every party's share active, which on the real path is
 // the account certificate's own doing. Signing requires it: a transaction
 // under a share no certificate verified is a signature nobody can account for.
@@ -95,7 +161,7 @@ func TestThreeSignersGenerateOneAccountKey(t *testing.T) {
 		// cannot be inside them. It travels beside them, in the stored pair.
 		decoded.IdentitySignature = result.Attestation.IdentitySignature
 
-		profile, known := keyprofile.For(live.account.Protocol.Suite)
+		profile, known := keyprofile.For(live.account.Suite)
 		require.True(t, known)
 
 		require.NoErrorf(t, decoded.Verify(party.public, profile),
@@ -104,7 +170,6 @@ func TestThreeSignersGenerateOneAccountKey(t *testing.T) {
 		seat, seated := live.vault.SeatOf(party.signerID.UUID())
 		require.True(t, seated)
 		require.Equalf(t, seat, decoded.Seat, "party %d attested another seat than its own", index)
-		require.Equal(t, artifacts.KeyOriginDKG, decoded.Origin)
 		require.Empty(t, decoded.BaseCertificateHash)
 
 		// The own public share is the one the share this party sealed holds.
@@ -298,7 +363,7 @@ func TestTheAttemptIsBoundToTheAccountAxis(t *testing.T) {
 	require.Equal(t, live.accountID, bindings[0].AccountID)
 	require.Equal(t, live.accountManifestHash(), bindings[0].AccountManifestHash)
 	require.Equal(t, uint64(0), bindings[0].KeyEpoch)
-	require.Equal(t, live.account.Protocol.Suite, bindings[0].Suite)
+	require.Equal(t, live.account.Suite, bindings[0].Suite)
 	require.Equal(t, account.AttemptKindDKG, bindings[0].Kind)
 
 	// The share is sealed on the account axis: rebuilt with another account
@@ -336,7 +401,7 @@ func TestAMinimalQuorumSelfTestsTheKeyItGenerated(t *testing.T) {
 
 	challenge := live.challenge(attempt, results[0].Material.PublicKey)
 
-	profile, known := keyprofile.For(live.account.Protocol.Suite)
+	profile, known := keyprofile.For(live.account.Suite)
 	require.True(t, known)
 	require.NoError(t, challenge.Validate(profile))
 
@@ -744,13 +809,13 @@ func TestResolveWithAFailingDirectoryLeavesTheAttemptUnopened(t *testing.T) {
 		"an attempt was registered despite a Directory refusal -- resolve must fail before Open")
 }
 
-// An account whose protocol block this build does not run is refused before a
-// single message, and before anything is written.
+// An account whose suite this build does not run is refused before a single
+// message, and before anything is written.
 //
-// The suite and the backend version are what an account manifest carries, and
-// every attestation this attempt would produce names that manifest by hash --
-// so a signer that generated a share under values the account did not declare
-// would have written it to disk before anyone found out.
+// The suite is what an account manifest names, and every attestation this
+// attempt would produce names that manifest by hash -- so a signer that
+// generated a share under a suite the account did not declare would have
+// written it to disk before anyone found out.
 func TestAnAccountThisBuildDoesNotRunIsRefusedBeforeAnyFrame(t *testing.T) {
 	t.Parallel()
 
@@ -760,19 +825,9 @@ func TestAnAccountThisBuildDoesNotRunIsRefusedBeforeAnyFrame(t *testing.T) {
 	}{
 		"a suite this build does not link": {
 			bend: func(m *artifacts.AccountManifest) {
-				m.Protocol.Suite = protocol.SuiteCBMPCEddsaMPACv1
+				m.Suite = protocol.SuiteCBMPCEddsaMPACv1
 			},
 			want: mpc.ErrSuiteUnsupported,
-		},
-		"a backend version this build is not": {
-			bend: func(m *artifacts.AccountManifest) {
-				m.Protocol.BackendVersion = "cb-mpc/v0.0.1+cb-mpc-go/v0.0.1"
-			},
-			want: mpc.ErrManifestMismatch,
-		},
-		"a backend this build is not": {
-			bend: func(m *artifacts.AccountManifest) { m.Protocol.Backend = "somebody-else" },
-			want: mpc.ErrManifestMismatch,
 		},
 	}
 
@@ -973,13 +1028,12 @@ func senderOf(t *testing.T, raw []byte) string {
 	return sender.Hex()
 }
 
-// TestTheAccountSelfTestIsUnchanged checks that the self-test of a new
+// TestTheAccountSelfTestAttestsItsAccount checks that the self-test of a new
 // account attests the values its account row and the challenge give: the
 // account, its manifest hash and key epoch, the attempt, the challenge hash
-// and the sorted quorum, under a binding of the account and not of a try;
-// and that a challenge of another account, manifest, epoch or key is refused
-// with the class it always was.
-func TestTheAccountSelfTestIsUnchanged(t *testing.T) {
+// and the sorted quorum, under a binding of the account; and that a challenge
+// of another account, manifest, epoch or key is refused with its class.
+func TestTheAccountSelfTestAttestsItsAccount(t *testing.T) {
 	t.Parallel()
 
 	live := newMPCVault(t)
@@ -1024,7 +1078,6 @@ func TestTheAccountSelfTestIsUnchanged(t *testing.T) {
 		taken := party.attempts.taken()
 		require.NotEmpty(t, taken)
 		binding := taken[len(taken)-1]
-		require.False(t, binding.OfTry, "the account's own self-test was bound as a try's")
 		require.Equal(t, uint64(stored.KeyEpoch), binding.KeyEpoch)
 		require.Equal(t, live.accountManifestHash(), binding.AccountManifestHash)
 	}

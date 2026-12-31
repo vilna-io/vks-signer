@@ -656,7 +656,7 @@ func switchedAccount(
 ) *account.Account {
 	value := &account.Account{
 		AccountID: ids.AccountID(manifest.AccountID), VaultID: vaultID,
-		AddressFormat: manifest.AddressFormat, Family: protocol.FamilyEVM, Suite: manifest.Protocol.Suite,
+		AddressFormat: manifest.AddressFormat, Family: protocol.FamilyEVM, Suite: manifest.Suite,
 		KeyEpoch: keyEpoch, State: state, Manifest: manifest, AccountManifestHash: account.ManifestHash(manifest),
 	}
 
@@ -696,7 +696,7 @@ func TestTheSwitchMovesAnAccountForwardOnly(t *testing.T) {
 	otherAccount := manifest
 	otherAccount.AccountID = uuid.Must(uuid.NewV7())
 	otherSuite := manifest
-	otherSuite.Protocol.Suite = protocol.SuiteCBMPCEddsaMPACv1
+	otherSuite.Suite = protocol.SuiteCBMPCEddsaMPACv1
 
 	cases := []struct {
 		name     string

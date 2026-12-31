@@ -270,17 +270,11 @@ func (l *liveTransactions) seedAccountAxis(t *testing.T) {
 	now := testNow()
 
 	manifest := artifacts.AccountManifest{
-		Version:       artifacts.AccountManifestVersion,
-		AccountID:     value.AccountID.UUID(),
-		VaultHash:     artifact.Hash([]byte("the vault this account lives in")),
-		AddressFormat: protocol.AddressFormatEVM,
-		Protocol: artifacts.ProtocolBlock{
-			Suite:          protocol.SuiteCBMPCEcdsaMPACv1,
-			Scheme:         protocol.SchemeECDSAMPC,
-			Curve:          protocol.CurveSecp256k1,
-			Backend:        "cb-mpc-go",
-			BackendVersion: "cb-mpc/v0.2.1+cb-mpc-go/v0.1.0-beta",
-		},
+		Version:         artifacts.AccountManifestVersion,
+		AccountID:       value.AccountID.UUID(),
+		VaultHash:       artifact.Hash([]byte("the vault this account lives in")),
+		AddressFormat:   protocol.AddressFormatEVM,
+		Suite:           protocol.SuiteCBMPCEcdsaMPACv1,
 		KeyEpoch:        uint64(value.KeyEpoch),
 		CreatedAtUnixMs: now.Add(-time.Hour).UnixMilli(),
 		ExpiresAtUnixMs: now.Add(time.Hour).UnixMilli(),

@@ -61,8 +61,7 @@ type AuditEventCanonical []byte
 // share. A caller cannot ask the material custodian to decrypt with arbitrary
 // AAD.
 type MaterialBinding struct {
-	AccountID      ids.AccountID
-	KeyEpoch       uint64
-	Suite          protocol.Suite
-	BackendVersion string
+	AccountID ids.AccountID
+	KeyEpoch  uint64
+	Suite     protocol.Suite
 }

@@ -274,11 +274,10 @@ func TestALateCeremonyAbortDoesNotOverwriteAnAlreadyRecordedReason(t *testing.T)
 	require.False(t, live, "the registry still held an attempt Abort had already told to close")
 }
 
-// TestAnUnknownAbortCostsTheMPCStrandNoDatabaseWork pins an abort in a build
-// that takes part in transfers: an attempt the live registry does not hold
-// -- a transfer try's attempt among them -- is answered from the registry
-// alone. No store behind the worker is reached, the transfers included,
-// however many such aborts arrive.
+// TestAnUnknownAbortCostsTheMPCStrandNoDatabaseWork pins an abort of an
+// attempt the live registry does not hold: it is answered from the registry
+// alone, and no store behind the worker is reached, however many such aborts
+// arrive.
 func TestAnUnknownAbortCostsTheMPCStrandNoDatabaseWork(t *testing.T) {
 	t.Parallel()
 
@@ -293,6 +292,5 @@ func TestAnUnknownAbortCostsTheMPCStrandNoDatabaseWork(t *testing.T) {
 	}
 
 	require.Empty(t, h.evidence.recorded, "an abort of an attempt the registry does not hold recorded evidence")
-	require.Empty(t, h.transfers.calls(), "the MPC strand reached the transfer admission")
 	h.ceremonies.AssertExpectations(t)
 }

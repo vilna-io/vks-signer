@@ -125,9 +125,10 @@ func (a *CertificateAcceptance) Verify(pub identity.PublicKey) error {
 // version from the first to that one, each with the acceptances that made it
 // final, so a verifier sees every step by which the roster changed. In
 // KeyAttestations each holder attests the key, its seat, the public part of
-// its share and how it came to hold it. DKGAttemptID is the attempt all key
-// attestations share: the key generation for a new key, the attempt that
-// moved the key to this version otherwise.
+// its share, the library session of the run that produced the share and,
+// above key epoch 0, the certificate that run started from. DKGAttemptID is
+// the attempt all key attestations share: the key generation for a new key,
+// the change of access that moved the key to this version otherwise.
 type AccountCertificate struct {
 	Version             uint64
 	AccountID           uuid.UUID
@@ -349,9 +350,10 @@ func (c *AccountCertificate) VerifyDraft(set chain.Set) VerifyResult {
 //  8. exactly one key attestation per participant;
 //  9. each key attestation presents the identity key whose fingerprint the
 //     vault version records for its signer and verifies under it and the
-//     account's key profile;
-//  10. the key attestations agree, and with the certificate's key, address
-//     and bindings;
+//     key profile of the account manifest's suite, which also validates its
+//     own public share;
+//  10. the key attestations agree, including on the library session id, and
+//     with the certificate's key, address and bindings;
 //  11. every activation quorum is authorized, with unique attempts and
 //     challenges, and its activation attestations verify under the key
 //     attestations' identity keys;
@@ -367,8 +369,9 @@ func (c *AccountCertificate) VerifyDraft(set chain.Set) VerifyResult {
 //  19. no version of the lineage brings back a former participant or one of
 //     its keys;
 //  20. each key attestation names its holder's seat, every seat is covered
-//     once, and the origins agree with the previous certificate and the key
-//     epoch.
+//     once, the previous certificate hash is empty exactly at key epoch 0
+//     and well-formed otherwise, and every key attestation's base
+//     certificate hash is the previous certificate hash.
 //
 // Checks 17 to 19 judge the lineage only when it is continuous; otherwise
 // they fail and say so. Together with checks 2 and 3 they bind the lineage
@@ -378,18 +381,16 @@ func (c *AccountCertificate) VerifyDraft(set chain.Set) VerifyResult {
 //
 // What the lineage cannot prove stays with the caller, as VerifyLineage
 // states: that its first version is the vault's genuine first version. A
-// certificate whose key is carried or restored names the certificate it
-// continues by hash only; VerifySuccessor checks the two together.
+// certificate above key epoch 0 names the certificate it continues by hash
+// only; VerifySuccessor checks the two together.
 //
 // A certificate's own public shares are each holder's signed claim, which
-// Verify does not check. Before accepting a certificate, a participant
-// compares its own seat's attested own public share with the share it holds
-// and, when the certificate continues an earlier certificate, each other
-// seat's with the share that certificate records for the seat
-// (VerifySuccessor makes that comparison). Where no
-// earlier certificate records a share for a seat, as in an account's first
-// certificate, there is nothing to compare with: that own public share stays
-// its holder's signed claim.
+// Verify does not check. Before signing its acceptance of a certificate, each
+// holder compares the own public share the certificate records for its seat
+// with the share it holds, matched to its pending run by the certificate's
+// DKGAttemptID. No check compares the other seats' shares with anything: the
+// holders' equal library session ids (check 10) and the activation test of
+// every minimal quorum (check 12) tie the shares to one sharing of the key.
 //
 // set is the chain families the verifying process serves: check 7 derives
 // the account's address through the family that serves the manifest's
@@ -421,10 +422,10 @@ func (c *AccountCertificate) Verify(set chain.Set) VerifyResult {
 // so each check that needs a profile can report the same reason in its own
 // name rather than all of them sharing one.
 func (c *AccountCertificate) profile() (keyprofile.Profile, string) {
-	profile, ok := keyprofile.For(c.AccountManifest.Protocol.Suite)
+	profile, ok := keyprofile.For(c.AccountManifest.Suite)
 	if !ok {
 		return nil, fmt.Sprintf(
-			"suite %q has no key profile in this build", c.AccountManifest.Protocol.Suite)
+			"suite %q has no key profile in this build", c.AccountManifest.Suite)
 	}
 
 	return profile, ""
@@ -462,7 +463,7 @@ func (c *AccountCertificate) lineageChecks() []Check {
 		c.checkLineageAccepted(continuity),
 		c.checkLineageInvariants(continuity),
 		c.checkLineageFresh(continuity),
-		c.checkKeyAttestationSeatsAndOrigins(),
+		c.checkKeyAttestationSeatsAndBase(),
 	}
 }
 

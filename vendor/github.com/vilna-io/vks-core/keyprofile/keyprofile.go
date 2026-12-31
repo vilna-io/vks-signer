@@ -17,9 +17,9 @@ import (
 // its own cause behind them, so the specific reason survives in the chain
 // while the class stays comparable.
 var (
-	// ErrKeyMalformed means the bytes are not a public key of this profile:
-	// the wrong length, the wrong encoding, or a point that is not on the
-	// curve.
+	// ErrKeyMalformed means the bytes are not a public key, or a public
+	// share, of this profile: the wrong length, the wrong encoding, or a
+	// point that is not on the curve.
 	ErrKeyMalformed = errors.New("public key is malformed for this profile")
 
 	// ErrSignatureInvalid means the signature did not check out against the
@@ -50,6 +50,12 @@ type Profile interface {
 	// ValidatePublicKey reports whether pub is a well-formed public key of
 	// this profile: the right encoding, and a point on the curve.
 	ValidatePublicKey(pub []byte) error
+
+	// ValidatePublicShare reports whether share is a well-formed public share
+	// of one holder of a key of this profile: the profile's own share
+	// encoding, and a point on the curve. A share is the public part of a
+	// holder's share of the key, not the key itself, and has its own encoding.
+	ValidatePublicShare(share []byte) error
 
 	// Verify checks sig over message under pub. What message means is the
 	// profile's own: a 32-byte digest for the ECDSA profile, whose scheme

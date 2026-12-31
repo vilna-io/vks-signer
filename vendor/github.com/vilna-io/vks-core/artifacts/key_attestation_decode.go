@@ -8,12 +8,20 @@ import (
 	"github.com/vilna-io/vks-core/identity"
 )
 
-// DecodeKeyAttestation reverses KeyAttestation.Canonical. It reads the
-// layout first and refuses any other with ErrUnsupported; a malformed
-// encoding, including trailing bytes and an own public share or identity
-// public key longer than its one valid length, wraps ErrInvalid; those two
-// lengths are checked before the bytes are copied. Retained byte slices are
-// owned copies.
+// maxPublicShareBytes bounds a decoded own public share: the largest share
+// of any key profile, with room. The profile checks the exact encoding.
+const maxPublicShareBytes = 64
+
+// maxLibrarySessionIDBytes bounds a decoded library session id; Verify
+// requires exactly 32 bytes.
+const maxLibrarySessionIDBytes = 64
+
+// DecodeKeyAttestation reverses KeyAttestation.Canonical: 14 fields. It
+// reads the version first and refuses any other with ErrUnsupported; a
+// malformed encoding, including trailing bytes, an own public share or a
+// library session id longer than 64 bytes and an identity public key other
+// than 32 bytes, wraps ErrInvalid; those lengths are checked before the bytes
+// are copied. Retained byte slices are owned copies.
 //
 // IdentitySignature is nil because it signs, and is not part of, the
 // canonical bytes. Decoding does not establish validity or authenticity:
@@ -50,7 +58,7 @@ func DecodeKeyAttestation(canonicalBytes []byte) (*KeyAttestation, error) {
 	return &att, nil
 }
 
-// decodeKeyAttestationHeader reads the layout, the account id, the account
+// decodeKeyAttestationHeader reads the version, the account id, the account
 // manifest hash, the key epoch and the attempt id.
 func decodeKeyAttestationHeader(dec *canonical.Decoder, att *KeyAttestation) error {
 	version, err := dec.Uint64()
@@ -106,7 +114,8 @@ func decodeKeyAttestationKey(dec *canonical.Decoder, att *KeyAttestation) error 
 }
 
 // decodeKeyAttestationHolding reads the seat, the own public share, the
-// origin, the base certificate hash, the identity public key and the time.
+// library session id, the base certificate hash, the identity public key and
+// the time.
 func decodeKeyAttestationHolding(dec *canonical.Decoder, att *KeyAttestation) error {
 	var err error
 
@@ -115,27 +124,33 @@ func decodeKeyAttestationHolding(dec *canonical.Decoder, att *KeyAttestation) er
 		return fmt.Errorf("%w: reading the key attestation seat: %w", ErrInvalid, err)
 	}
 
-	att.OwnPublicShare, err = decodeBoundedBytes(dec, "key attestation own_public_share", ownPublicShareBytes)
+	att.OwnPublicShare, err = decodeBoundedBytes(dec, "key attestation own_public_share", maxPublicShareBytes)
 	if err != nil {
 		return err
 	}
 
-	origin, err := dec.String()
+	att.LibrarySessionID, err = decodeBoundedBytes(
+		dec, "key attestation library_session_id", maxLibrarySessionIDBytes)
 	if err != nil {
-		return fmt.Errorf("%w: reading the key attestation origin: %w", ErrInvalid, err)
+		return err
 	}
-
-	att.Origin = KeyOrigin(origin)
 
 	att.BaseCertificateHash, err = dec.String()
 	if err != nil {
 		return fmt.Errorf("%w: reading base_certificate_hash: %w", ErrInvalid, err)
 	}
 
-	raw, err := decodeBoundedBytes(dec, "key attestation identity public key", ed25519.PublicKeySize)
+	raw, err := dec.Bytes()
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: reading the key attestation identity public key: %w", ErrInvalid, err)
 	}
+
+	if len(raw) != ed25519.PublicKeySize {
+		return fmt.Errorf("%w: key attestation identity public key has %d bytes, want %d",
+			ErrInvalid, len(raw), ed25519.PublicKeySize)
+	}
+
+	raw = cloneBytes(raw)
 
 	att.IdentityPublicKey = identity.PublicKey(raw)
 

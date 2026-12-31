@@ -66,17 +66,11 @@ func TestAccountClosedWireFrameRetiresTheStoredAccount(t *testing.T) {
 	vaultID := ids.VaultID(uuid.Must(uuid.NewV7()))
 	now := accountClosedTestNow()
 	manifest := artifacts.AccountManifest{
-		Version:       artifacts.AccountManifestVersion,
-		AccountID:     accountID.UUID(),
-		VaultHash:     artifact.Hash([]byte("the account-closed wire seam vault")),
-		AddressFormat: protocol.AddressFormatEVM,
-		Protocol: artifacts.ProtocolBlock{
-			Suite:          protocol.SuiteCBMPCEcdsaMPACv1,
-			Scheme:         protocol.SchemeECDSAMPC,
-			Curve:          protocol.CurveSecp256k1,
-			Backend:        "cb-mpc-go",
-			BackendVersion: "cb-mpc/v0.2.1+cb-mpc-go/v0.1.0-beta",
-		},
+		Version:         artifacts.AccountManifestVersion,
+		AccountID:       accountID.UUID(),
+		VaultHash:       artifact.Hash([]byte("the account-closed wire seam vault")),
+		AddressFormat:   protocol.AddressFormatEVM,
+		Suite:           protocol.SuiteCBMPCEcdsaMPACv1,
 		KeyEpoch:        0,
 		CreatedAtUnixMs: now.UnixMilli(),
 		ExpiresAtUnixMs: now.Add(time.Hour).UnixMilli(),

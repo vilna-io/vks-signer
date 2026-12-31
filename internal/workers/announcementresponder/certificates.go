@@ -5,7 +5,6 @@ import (
 	"errors"
 
 	"github.com/gokern/werr/v2"
-	"github.com/rs/zerolog/log"
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/chain"
 
@@ -14,7 +13,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
-	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 )
 
@@ -28,10 +26,9 @@ import (
 // is the only thing the Hub is still missing. Round two is the complete
 // certificate: the full verification runs with every participant's
 // acceptance in place, and only then does this signer make the epoch active.
-// Nothing is signed or stored for a certificate that failed any check. The
-// draft of a certificate above key epoch 0 is a transfer's (successorDraft),
-// and so is a complete certificate above key epoch 0 or of an account the
-// signer holds above it (takeFinal). The rounds exist because a
+// Nothing is signed or stored for a certificate that failed any check, and a
+// certificate above key epoch 0 fails the local check of every account this
+// signer holds, all of which are at key epoch 0. The rounds exist because a
 // CertificateAcceptance binds the certificate's own hash, which
 // AccountCertificate.Canonical is built to make computable before any
 // acceptance exists (the fixpoint, kept).
@@ -54,35 +51,25 @@ func (w *Worker) certificate(ctx context.Context, frame announcement) (*pairing.
 		forAccount(certificate.AccountID, certificate.AccountManifestHash, certificate.KeyEpoch).
 		forAttempt(ids.AttemptID(certificate.DKGAttemptID))
 
-	if w.successorDraftOf(certificate, control) {
-		return w.successorDraft(ctx, accountID, control)
-	}
-
-	if w.finalOf(certificate, control) {
-		return w.takeFinal(ctx, accountID, control)
-	}
-
 	existing, admitted, err := w.accounts.Account(ctx, accountID)
 	if err != nil {
 		return nil, werr.Wrapf(err, "reading the account this certificate names")
 	}
 
 	if !admitted {
-		existing = nil
-	}
-
-	if existing != nil && existing.KeyEpoch > 0 && complete(control) {
-		return w.takeFinal(ctx, accountID, control)
+		return refuse(pairing.ErrorStaleAttempt, unknownAccountRefusal, control), nil
 	}
 
 	return w.ceremonyCertificate(ctx, accountID, existing, certificate, control)
 }
 
-// ceremonyCertificate is the reaction to a certificate the account's key
-// generation made, or one of an account the signer holds no state of: every
-// round but the successor's draft successorDraft answers and the final
-// certificate takeFinal answers. existing is the signer's account row the
-// announcement was routed on, nil when it holds none.
+// unknownAccountRefusal is the answer to a certificate of an account this
+// signer never admitted.
+const unknownAccountRefusal = "this signer never admitted the account this certificate names"
+
+// ceremonyCertificate is the reaction to a certificate of an account this
+// signer admitted, in either round. existing is the signer's account row the
+// announcement was routed on.
 func (w *Worker) ceremonyCertificate(
 	ctx context.Context,
 	accountID ids.AccountID,
@@ -90,10 +77,6 @@ func (w *Worker) ceremonyCertificate(
 	certificate *artifacts.AccountCertificate,
 	control announcement,
 ) (*pairing.SignerFrame, error) {
-	if existing == nil {
-		return w.certificateWithoutState(ctx, accountID, control)
-	}
-
 	local, refusal, err := w.resolveCertificateLocal(ctx, existing, certificate, control)
 	if err != nil || refusal != nil {
 		return refusal, err
@@ -124,173 +107,7 @@ func (w *Worker) ceremonyCertificate(
 		}
 	}
 
-	return w.answerAccepted(ctx, certificate, control, stored)
-}
-
-// answerAccepted answers a certificate the signer accepted with its stored
-// acceptance. A complete certificate -- told apart by the acceptances the
-// frame carries, as verifyCertificate tells the rounds apart -- at key epoch
-// 0 is handed to the record of a held account's certificate as transfer
-// history only once its answer is decided.
-func (w *Worker) answerAccepted(
-	ctx context.Context, certificate *artifacts.AccountCertificate, control announcement, stored *account.Certificate,
-) (*pairing.SignerFrame, error) {
-	reply, err := answer(pairing.ResponseCertificateAcceptance, stored.AcceptanceBytes)
-	if err != nil {
-		return nil, err
-	}
-
-	if len(control.Acceptances) > 0 && certificate.KeyEpoch == 0 {
-		w.recordHeld(ctx, ids.AccountID(certificate.AccountID), control)
-	}
-
-	return reply, nil
-}
-
-// recordHeld hands the complete certificate of a held account at key epoch
-// 0 to the transfer service, which keeps the account's own as the history a
-// later try starts from, after its answer is decided, whether or not a try
-// is stored. A failure to record is logged within the budget of transfer
-// faults and leaves the answer as it is: the hub sends the certificate
-// again, and the record judges each delivery afresh.
-func (w *Worker) recordHeld(ctx context.Context, accountID ids.AccountID, control announcement) {
-	err := w.transfers.RecordHeld(ctx, accountID, pairing.CertificateFrame{
-		Canonical: control.Canonical, Acceptances: control.Acceptances,
-	})
-	if err == nil {
-		return
-	}
-
-	count, logged := w.transferFaultLogged()
-	if !logged {
-		return
-	}
-
-	log.Error().Err(err).Int64("seen_so_far", count).
-		Msg("a certificate was answered but not recorded as a transfer base")
-}
-
-// complete reports whether the announced certificate is complete, told
-// apart by the acceptances the frame carries.
-func complete(control announcement) bool {
-	return len(control.Acceptances) > 0
-}
-
-// finalOf reports whether the announced certificate is a complete
-// certificate above key epoch 0: a final certificate of a transfer, which
-// takeFinal answers whether or not the signer holds the account. A complete
-// certificate at key epoch 0 goes there too when the signer's account row is
-// above key epoch 0 (certificate), since the account moved on from it.
-func (*Worker) finalOf(certificate *artifacts.AccountCertificate, control announcement) bool {
-	return certificate.KeyEpoch > 0 && complete(control)
-}
-
-// takeFinal hands a final certificate to the switch and answers what the
-// switch decided, which it stored before it returned: the signer's own
-// acceptance when it switched the account or holds the certificate's row
-// already, no frame when it kept the certificate as history or cannot judge
-// it yet (the hub sends it again), and the error frame of the reason when it
-// refused it. Nothing is recorded as a try's base afterwards: the switch
-// records the certificate it takes itself. An outcome this worker does not
-// know, or a refusal without its reason, is the signer's own failure and is
-// answered with nothing.
-func (w *Worker) takeFinal(
-	ctx context.Context, accountID ids.AccountID, control announcement,
-) (*pairing.SignerFrame, error) {
-	switched, err := w.switches.Take(ctx, accountID, pairing.CertificateFrame{
-		Canonical: control.Canonical, Acceptances: control.Acceptances,
-	})
-	if err != nil {
-		return nil, werr.Wrapf(err, "taking a final certificate")
-	}
-
-	switch switched.Outcome {
-	case transfer.SwitchOutcomeSwitched, transfer.SwitchOutcomeStored:
-		return answer(pairing.ResponseCertificateAcceptance, switched.Acceptance)
-	case transfer.SwitchOutcomeHistory, transfer.SwitchOutcomeNotYet:
-		return nil, nil //nolint:nilnil // a final kept as history or not judged yet is not answered.
-	case transfer.SwitchOutcomeRefused:
-		if switched.Refusal == nil {
-			return nil, werr.Wrapf(errorz.BackendFailure, "the switch refused a final certificate without a reason")
-		}
-
-		return transferRefusal(*switched.Refusal, control), nil
-	}
-
-	return nil, werr.Wrapf(errorz.BackendFailure, "the switch answered a final certificate with %q", switched.Outcome)
-}
-
-// successorDraftOf reports whether the announced certificate is a draft of a
-// certificate above key epoch 0: a draft the acceptance of a successor
-// answers (successorDraft).
-func (*Worker) successorDraftOf(certificate *artifacts.AccountCertificate, control announcement) bool {
-	return len(control.Acceptances) == 0 && certificate.KeyEpoch > 0
-}
-
-// successorDraft hands the draft of a certificate above key epoch 0 to the
-// transfer service's acceptance, whether or not the signer holds the
-// account: such a draft continues a transfer try, never a key generation of
-// this signer's, so it reaches neither the local half of a certificate check
-// nor the ceremonies' acceptance. The stored acceptance is answered as a
-// certificate_acceptance response, a refusal with the error frame naming
-// the account, the key epoch and the attempt the draft names (a successor's
-// is the transfer's), and a draft the service cannot judge yet with no
-// frame: the hub sends it again.
-func (w *Worker) successorDraft(
-	ctx context.Context, accountID ids.AccountID, control announcement,
-) (*pairing.SignerFrame, error) {
-	outcome, err := w.transfers.AcceptDraft(ctx, accountID, pairing.CertificateFrame{
-		Canonical: control.Canonical, Acceptances: control.Acceptances,
-	})
-	if err != nil {
-		return nil, werr.Wrapf(err, "accepting a successor's draft")
-	}
-
-	switch {
-	case outcome.Refusal != nil:
-		return transferRefusal(*outcome.Refusal, control), nil
-	case outcome.Acceptance != nil:
-		return answer(pairing.ResponseCertificateAcceptance, outcome.Acceptance)
-	default:
-		return nil, nil //nolint:nilnil // a draft the signer cannot judge yet is not answered.
-	}
-}
-
-// unknownAccountRefusal is the answer to a certificate of an account this
-// signer never admitted and keeps no history of.
-const unknownAccountRefusal = "this signer never admitted the account this certificate names"
-
-// certificateWithoutState answers the certificate of an account this signer
-// never admitted.
-//
-// The complete certificate at key epoch 0 of such an account is kept as its
-// history (Histories.Record) and answered with no frame: there is nothing to
-// accept for an account this signer holds no share of, and a certificate it
-// cannot judge yet stays due and is sent again. A certificate above key
-// epoch 0 never reaches here: its draft goes to successorDraft and its
-// complete form to takeFinal. One the history refuses and a draft at key
-// epoch 0 are refused as an account this signer never admitted. An account row that
-// appeared meanwhile leaves the control due, so the next announcement takes
-// the path of an account this signer holds.
-func (w *Worker) certificateWithoutState(
-	ctx context.Context, accountID ids.AccountID, control announcement,
-) (*pairing.SignerFrame, error) {
-	if !complete(control) {
-		return refuse(pairing.ErrorStaleAttempt, unknownAccountRefusal, control), nil
-	}
-
-	recorded, err := w.histories.Record(ctx, accountID, pairing.CertificateFrame{
-		Canonical: control.Canonical, Acceptances: control.Acceptances,
-	})
-	if err != nil {
-		return nil, werr.Wrapf(err, "keeping the certificate of an account without state")
-	}
-
-	if recorded == transfer.RecordedRefused {
-		return refuse(pairing.ErrorStaleAttempt, unknownAccountRefusal, control), nil
-	}
-
-	return nil, nil //nolint:nilnil // a certificate kept as history is not answered; one not judged yet stays due.
+	return answer(pairing.ResponseCertificateAcceptance, stored.AcceptanceBytes)
 }
 
 // resolveCertificateLocal builds the local half every certificate check

@@ -195,7 +195,7 @@ func (forgingBackend) Descriptors() []mpc.Descriptor { return recordingBackend{}
 func (forgingBackend) CreateShare(
 	context.Context, mpc.CreateShareRequest, mpcattempt.Transport,
 ) (mpc.CreateShareResult, error) {
-	return mpc.CreateShareResult{Material: nil, PublicKey: nil}, nil
+	return mpc.CreateShareResult{Material: nil, PublicKey: nil, LibrarySessionID: nil}, nil
 }
 
 func (forgingBackend) OwnPublicShare(context.Context, mpc.Material) ([]byte, error) { return nil, nil }
@@ -232,8 +232,8 @@ func TestTheActivationSelfTestVerifiesWhatTheBackendHandedIt(t *testing.T) {
 	self.bindings.material = &account.Material{
 		AccountID: live.accountID, KeyEpoch: 0, State: account.MaterialStateActive,
 		PublicKey:      publicKey,
-		Suite:          live.account.Protocol.Suite,
-		BackendVersion: live.account.Protocol.BackendVersion,
+		Suite:          live.account.Suite,
+		BackendVersion: "cb-mpc/test",
 		SealedBytes: secret.Sealed{
 			KDFVersion: 1, WrappedDEK: []byte{0x01}, DEKNonce: []byte{0x02},
 			Nonce: []byte{0x03}, Ciphertext: []byte{0x04},

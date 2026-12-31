@@ -2,6 +2,7 @@
 package signer
 
 import (
+	"regexp"
 	"slices"
 	"testing"
 
@@ -55,9 +56,9 @@ func TestTheBuildVersionMapsToTheAnnouncedRelease(t *testing.T) {
 	}
 }
 
-// The capability list is the five actions, plus one family capability for
-// each family this build serves. The Solana stub is in
-// the chain set and serves nothing, so it announces nothing.
+// The capability list is one family capability for each family this build
+// serves. The Solana stub is in the chain set and serves nothing, so it
+// announces nothing.
 func TestTheAnnouncedCapabilitiesFollowTheServedFamilies(t *testing.T) {
 	t.Parallel()
 
@@ -65,14 +66,9 @@ func TestTheAnnouncedCapabilitiesFollowTheServedFamilies(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Equal(t, []support.Capability{
-		"account.activate.v1",
-		"account.dkg.v1",
 		"family.bitcoin.v1",
 		"family.evm.v1",
 		"family.tron.v1",
-		"transaction.sign.v1",
-		"vault.accept.v1",
-		"vault.revise.v1",
 	}, capabilities)
 }
 
@@ -110,44 +106,21 @@ func TestTheAnnouncementFollowsTheChainSetItIsGiven(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Equal(t, support.Release{Major: 0, Minor: 10, Patch: 0}, announcement.Release)
-	require.Equal(t, []support.Capability{
-		"account.activate.v1",
-		"account.dkg.v1",
-		"family.evm.v1",
-		"transaction.sign.v1",
-		"vault.accept.v1",
-		"vault.revise.v1",
-	}, announcement.Capabilities)
+	require.Equal(t, []support.Capability{"family.evm.v1"}, announcement.Capabilities)
 }
 
-// The hello promises later vault versions once, beside the capabilities it
-// already announced.
-func TestTheHelloAnnouncesVaultRevision(t *testing.T) {
+// The hello announces the network families it serves and nothing else:
+// every operation of the protocol is implied by its number.
+func TestTheHelloAnnouncesOnlyNetworkFamilies(t *testing.T) {
 	t.Parallel()
 
 	announcement, err := ProvideAnnouncement("v1.2.3", ProvideChainSet())
 	require.NoError(t, err)
+	require.NotEmpty(t, announcement.Capabilities)
 
-	revisions := 0
+	family := regexp.MustCompile(`^family\.[a-z0-9]+\.v1$`)
 
 	for _, capability := range announcement.Capabilities {
-		if capability == support.VaultReviseV1 {
-			revisions++
-		}
+		require.Regexp(t, family, string(capability), "the hello announces a capability that is no network family")
 	}
-
-	require.Equal(t, 1, revisions, "the hello must announce later vault versions exactly once")
-
-	others := slices.DeleteFunc(slices.Clone(announcement.Capabilities), func(capability support.Capability) bool {
-		return capability == support.VaultReviseV1
-	})
-	require.Equal(t, []support.Capability{
-		support.AccountActivateV1,
-		support.AccountDKGV1,
-		"family.bitcoin.v1",
-		"family.evm.v1",
-		"family.tron.v1",
-		support.TransactionSignV1,
-		support.VaultAcceptV1,
-	}, others)
 }

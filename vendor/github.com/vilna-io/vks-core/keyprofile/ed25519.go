@@ -50,7 +50,8 @@ func isSquare(value, prime *big.Int) bool {
 }
 
 // ed25519Profile is the profile of cb-mpc/eddsa-mp-ac/v1: 32 raw bytes, a
-// canonical point, a 64-byte signature over the message itself.
+// canonical point, for a key and for a public share alike, and a 64-byte
+// signature over the message itself.
 type ed25519Profile struct{}
 
 func (ed25519Profile) Curve() protocol.Curve { return protocol.CurveEd25519 }
@@ -70,22 +71,35 @@ func (ed25519Profile) Curve() protocol.Curve { return protocol.CurveEd25519 }
 // encoded y, x^2 = (y^2 - 1) / (d*y^2 + 1), and a point is on the curve
 // exactly when that right-hand side is a square mod p.
 func (ed25519Profile) ValidatePublicKey(pub []byte) error {
-	if len(pub) != ed25519.PublicKeySize {
-		return fmt.Errorf("%w: public key has length %d, want %d",
-			ErrKeyMalformed, len(pub), ed25519.PublicKeySize)
+	return validateEd25519Point(pub, "public key")
+}
+
+// ValidatePublicShare applies the rules of ValidatePublicKey to a share. Like
+// the key check it does not refuse every small-order point: a share from a
+// key generation is one only with negligible probability.
+func (ed25519Profile) ValidatePublicShare(share []byte) error {
+	return validateEd25519Point(share, "public share")
+}
+
+// validateEd25519Point is the encoding and curve check of ValidatePublicKey;
+// what names the value in a refusal.
+func validateEd25519Point(point []byte, what string) error {
+	if len(point) != ed25519.PublicKeySize {
+		return fmt.Errorf("%w: %s has length %d, want %d",
+			ErrKeyMalformed, what, len(point), ed25519.PublicKeySize)
 	}
 
-	if isAllZero(pub) {
+	if isAllZero(point) {
 		// A valid order-4 point, and also the value a zeroed struct
 		// carries. Refused for the same reason identity.PublicKey.Valid
-		// refuses it: no account's key is ever legitimately this.
-		return fmt.Errorf("%w: public key is all-zero", ErrKeyMalformed)
+		// refuses it: no account's key or share is ever legitimately this.
+		return fmt.Errorf("%w: %s is all-zero", ErrKeyMalformed, what)
 	}
 
 	// Ed25519 encodes y little-endian in 255 bits, with the top bit of the
 	// last byte carrying the sign of x.
 	encoded := make([]byte, ed25519.PublicKeySize)
-	for i, b := range pub {
+	for i, b := range point {
 		encoded[ed25519.PublicKeySize-1-i] = b
 	}
 

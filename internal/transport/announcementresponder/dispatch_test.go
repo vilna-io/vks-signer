@@ -790,9 +790,9 @@ func TestAnUndecodableRelayReceiptLeavesTheSessionAlive(t *testing.T) {
 	})
 }
 
-// A hub's ceremony_abort goes to the relay and nowhere else: the MPC lane
-// hands it to the relay once, as the hub sent it, no other strand of the
-// session is handed it, and nothing is answered on the wire.
+// A hub's ceremony_abort goes to the relay: the MPC lane hands it to the
+// relay once, as the hub sent it, the control lane is not handed it, and
+// nothing is answered on the wire.
 func TestACeremonyAbortGoesOnlyToTheRelay(t *testing.T) {
 	t.Parallel()
 

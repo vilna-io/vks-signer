@@ -241,8 +241,7 @@ func testAnnouncement() pairing.Announcement {
 	return pairing.Announcement{
 		Release: support.Release{Major: 0, Minor: 10, Patch: 2},
 		Capabilities: []support.Capability{
-			support.AccountActivateV1, support.AccountDKGV1, support.FamilyV1(protocol.FamilyEVM),
-			support.TransactionSignV1, support.VaultAcceptV1,
+			support.FamilyV1(protocol.FamilyEVM), support.FamilyV1(protocol.FamilyTron),
 		},
 	}
 }

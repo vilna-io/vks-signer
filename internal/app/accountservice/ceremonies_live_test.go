@@ -111,7 +111,6 @@ func liveCeremoniesParams(
 		Certificates: postgres.NewCertificateRepo(handle),
 		Auditor:      auditservice.NewChain(postgres.NewAuditEventRepo(handle), identity),
 		Identity:     identity,
-		SelfTests:    postgres.NewSelfTestRepo(handle),
 		LeftBehind:   postgres.NewTransactionRepo(handle),
 		Now:          liveNow,
 	}
@@ -130,17 +129,11 @@ func (l *liveCeremonies) ceremoniesWith(change func(*accountservice.CeremoniesPa
 // admission that would have is the manager's act, already committed.
 func liveManifest(accountID ids.AccountID) artifacts.AccountManifest {
 	return artifacts.AccountManifest{
-		Version:       artifacts.AccountManifestVersion,
-		AccountID:     accountID.UUID(),
-		VaultHash:     artifact.Hash([]byte("the vault this account lives in")),
-		AddressFormat: protocol.AddressFormatEVM,
-		Protocol: artifacts.ProtocolBlock{
-			Suite:          protocol.SuiteCBMPCEcdsaMPACv1,
-			Scheme:         protocol.SchemeECDSAMPC,
-			Curve:          protocol.CurveSecp256k1,
-			Backend:        "cb-mpc-go",
-			BackendVersion: "cb-mpc/v0.2.1+cb-mpc-go/v0.1.0-beta",
-		},
+		Version:         artifacts.AccountManifestVersion,
+		AccountID:       accountID.UUID(),
+		VaultHash:       artifact.Hash([]byte("the vault this account lives in")),
+		AddressFormat:   protocol.AddressFormatEVM,
+		Suite:           protocol.SuiteCBMPCEcdsaMPACv1,
 		KeyEpoch:        0,
 		CreatedAtUnixMs: liveNow().UnixMilli(),
 		ExpiresAtUnixMs: liveNow().Add(time.Hour).UnixMilli(),

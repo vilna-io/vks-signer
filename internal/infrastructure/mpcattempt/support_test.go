@@ -360,8 +360,7 @@ func (c *fileCustody) Open(
 }
 
 func (c *fileCustody) aad(binding domainsigner.MaterialBinding) secret.AAD {
-	return secret.MaterialAAD(c.signerID, binding.AccountID, binding.KeyEpoch,
-		binding.Suite, binding.BackendVersion)
+	return secret.MaterialAAD(c.signerID, binding.AccountID, binding.KeyEpoch, binding.Suite)
 }
 
 // mpcVault is three parties, the vault manifest they all accepted, and the one
@@ -430,17 +429,11 @@ func newMPCVault(t *testing.T) *mpcVault {
 	descriptor := descriptors[0]
 
 	accountManifest := artifacts.AccountManifest{
-		Version:       artifacts.AccountManifestVersion,
-		AccountID:     accountID.UUID(),
-		VaultHash:     vaultManifest.Hash(),
-		AddressFormat: protocol.AddressFormatEVM,
-		Protocol: artifacts.ProtocolBlock{
-			Suite:          descriptor.Suite,
-			Scheme:         descriptor.Scheme,
-			Curve:          descriptor.Curve,
-			Backend:        descriptor.Backend,
-			BackendVersion: descriptor.Version,
-		},
+		Version:         artifacts.AccountManifestVersion,
+		AccountID:       accountID.UUID(),
+		VaultHash:       vaultManifest.Hash(),
+		AddressFormat:   protocol.AddressFormatEVM,
+		Suite:           descriptor.Suite,
 		KeyEpoch:        0,
 		CreatedAtUnixMs: now.Add(-time.Hour).UnixMilli(),
 		ExpiresAtUnixMs: now.Add(time.Hour).UnixMilli(),
@@ -603,8 +596,13 @@ func (b nativeBackend) PublicKey(ctx context.Context, suite protocol.Suite, mate
 // execution builds the adapter under test for one party, over the real cb-mpc
 // backend and this party's real custodian.
 func (v *mpcVault) execution(party *mpcParty) *mpcattempt.Execution {
+	return v.executionOver(party, nativeBackend{backend: cbmpc.New()})
+}
+
+// executionOver is execution over backend.
+func (v *mpcVault) executionOver(party *mpcParty, backend mpcattempt.MPC) *mpcattempt.Execution {
 	return mpcattempt.NewExecution(mpcattempt.ExecutionDependencies{
-		Backend:  nativeBackend{backend: cbmpc.New()},
+		Backend:  backend,
 		Attempts: party.attempts,
 		Bindings: party.bindings,
 		Custody:  party.custody,
@@ -739,10 +737,9 @@ const driftedHash = "sha256:1111111111111111111111111111111111111111111111111111
 // agree with whatever the adapter did.
 func materialBindingOf(material *account.Material) domainsigner.MaterialBinding {
 	return domainsigner.MaterialBinding{
-		AccountID:      material.AccountID,
-		KeyEpoch:       uint64(material.KeyEpoch),
-		Suite:          material.Suite,
-		BackendVersion: material.BackendVersion,
+		AccountID: material.AccountID,
+		KeyEpoch:  uint64(material.KeyEpoch),
+		Suite:     material.Suite,
 	}
 }
 

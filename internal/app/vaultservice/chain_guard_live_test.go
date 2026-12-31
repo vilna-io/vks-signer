@@ -78,11 +78,8 @@ func (l *chainLive) guardedVaultOn(
 
 	manifest := artifacts.AccountManifest{
 		Version: artifacts.AccountManifestVersion, AccountID: uuid.Must(uuid.NewV7()), VaultHash: version.Hash(),
-		AddressFormat: protocol.AddressFormatEVM,
-		Protocol: artifacts.ProtocolBlock{
-			Suite: descriptor.Suite, Scheme: descriptor.Scheme, Curve: descriptor.Curve,
-			Backend: descriptor.Backend, BackendVersion: descriptor.Version,
-		},
+		AddressFormat:   protocol.AddressFormatEVM,
+		Suite:           descriptor.Suite,
 		CreatedAtUnixMs: l.now.Add(-time.Hour).UnixMilli(), ExpiresAtUnixMs: l.now.Add(time.Hour).UnixMilli(),
 	}
 	require.NoError(t, manifest.Validate())
@@ -249,11 +246,8 @@ func (l *chainLive) accountOf(t *testing.T, version artifacts.VaultManifest) art
 	descriptor := guardDescriptor()
 	manifest := artifacts.AccountManifest{
 		Version: artifacts.AccountManifestVersion, AccountID: uuid.Must(uuid.NewV7()), VaultHash: version.Hash(),
-		AddressFormat: protocol.AddressFormatEVM,
-		Protocol: artifacts.ProtocolBlock{
-			Suite: descriptor.Suite, Scheme: descriptor.Scheme, Curve: descriptor.Curve,
-			Backend: descriptor.Backend, BackendVersion: descriptor.Version,
-		},
+		AddressFormat:   protocol.AddressFormatEVM,
+		Suite:           descriptor.Suite,
 		CreatedAtUnixMs: l.now.Add(-time.Hour).UnixMilli(), ExpiresAtUnixMs: l.now.Add(time.Hour).UnixMilli(),
 	}
 	require.NoError(t, manifest.Validate())

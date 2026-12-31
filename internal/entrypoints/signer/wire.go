@@ -12,7 +12,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
 	"github.com/vilna-io/vks-signer/internal/app/auditservice"
 	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
-	"github.com/vilna-io/vks-signer/internal/app/transferservice"
 	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
 	"github.com/vilna-io/vks-signer/internal/config"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
@@ -77,28 +76,12 @@ func Wire(
 
 		ProvideAttemptExecution,
 		ProvideAttemptBindings,
-		ProvideTryBindings,
 		ProvideMaterialCustody,
 		ProvideAttestor,
 		ProvideMPCBackend,
 		ProvideNativeAttempts,
 		ProvideClock,
 
-		ProvideHistoriesParams,
-		transferservice.NewHistories,
-		ProvideHistories,
-		ProvideTransferLibrary,
-		ProvideTransferCustody,
-		ProvideTransfersParams,
-		transferservice.NewTransfers,
-		ProvideTransfers,
-		ProvideSwitchesParams,
-		transferservice.NewSwitches,
-		ProvideSwitches,
-		ProvideSelfTestsParams,
-		ProvideSelfTestLive,
-		transferservice.NewSelfTests,
-		ProvideTrySelfTests,
 		ProvideAdoptedAttempts,
 	))
 }
@@ -125,8 +108,7 @@ func WireReconciler(
 }
 
 // WireExpirySweep builds the loop that retires undecided transactions and
-// invitations, transfer tries and the counts of their self-tests, whose
-// window closed. It needs the
+// invitations whose window closed. It needs the
 // repositories, the clock and, for the node's own rejection of a later
 // version at its deadline, the custodian and the audit chain it signs, so it
 // is its own injector and shares nothing with the supervisor's graph. The
@@ -151,8 +133,6 @@ func WireExpirySweep(
 		ProvideExpiryTransactions,
 		ProvideExpiryVaults,
 		ProvideExpiryVersions,
-		ProvideExpiryTries,
-		ProvideExpiryCounts,
 		ProvideExpirySweeper,
 		ProvideExpirySweepLoop,
 	))

@@ -7,7 +7,6 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
-	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 )
@@ -91,32 +90,4 @@ func (b attemptBindings) Material(
 	}
 
 	return stored, found, nil
-}
-
-// tryBindings is the adapter behind ProvideTryBindings: it hands the native
-// executor the reads the self-test of a transfer try runs under, the try a
-// self-test belongs to and the share the node holds as a seat's new
-// holder. The two are rows of two repositories, joined here because no
-// application service owns them under these shapes.
-type tryBindings struct {
-	selfTests *postgres.SelfTestRepo
-	tries     *postgres.TransferRepo
-}
-
-func (b tryBindings) TryOf(ctx context.Context, attemptID ids.AttemptID) (*transfer.Try, bool, error) {
-	try, found, err := b.selfTests.TryOf(ctx, attemptID)
-	if err != nil {
-		return nil, false, werr.Wrapf(err, "reading the transfer try a self-test belongs to")
-	}
-
-	return try, found, nil
-}
-
-func (b tryBindings) Restored(ctx context.Context, accountID ids.AccountID) (*transfer.RestoredShare, bool, error) {
-	share, found, err := b.tries.Restored(ctx, accountID)
-	if err != nil {
-		return nil, false, werr.Wrapf(err, "reading the share a transfer try holds")
-	}
-
-	return share, found, nil
 }

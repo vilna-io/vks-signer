@@ -9,7 +9,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
-	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 )
 
 // DedupeCapacity is dedupeCapacity, for the external test suite in this
@@ -22,15 +21,6 @@ import (
 // be reminted, so a ceiling quietly lowered under a real ceremony's own
 // envelope count is an account that dies mid-DKG.
 const DedupeCapacity = dedupeCapacity
-
-// TransferFaultLogBudget is transferFaultLogBudget, for the external tests
-// that bound the log lines of transfer faults: aliased so the bound a test
-// checks moves with the production constant.
-const TransferFaultLogBudget = transferFaultLogBudget
-
-// TransferRefusalWords are the signer's own words for reason, for the
-// external tests of the frames a refused transfer frame is answered with.
-func TransferRefusalWords(reason transfer.Reason) string { return transferRefusals()[reason] }
 
 // ProtocolCodeForTest exposes the production resolver to external tests
 // without duplicating its classification table.

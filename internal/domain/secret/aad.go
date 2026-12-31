@@ -20,14 +20,14 @@ type Binding interface {
 
 // AAD binds sealed bytes to their secret kind and identity fields through
 // canonical encoding, avoiding ambiguous concatenation. Account material is
-// bound to one account/key epoch rather than a separate configuration axis.
+// bound to one account, key epoch and suite; the suite with
+// MaterialFormatVersion is what a share's compatibility rests on.
 type AAD struct {
 	Kind                  Kind
 	SignerID              ids.SignerID
 	AccountID             ids.AccountID
 	KeyEpoch              uint64
 	ProtocolSuite         protocol.Suite
-	BackendVersion        string
 	MaterialFormatVersion uint64
 }
 
@@ -41,7 +41,6 @@ func (a AAD) Canonical() []byte {
 		Bytes(a.AccountID[:]).
 		Uint64(a.KeyEpoch).
 		String(string(a.ProtocolSuite)).
-		String(a.BackendVersion).
 		Uint64(a.MaterialFormatVersion).
 		Finish()
 }
@@ -56,22 +55,18 @@ func KeyAAD(k Kind, signerID ids.SignerID) AAD {
 		AccountID:             ids.AccountID{},
 		KeyEpoch:              0,
 		ProtocolSuite:         "",
-		BackendVersion:        "",
 		MaterialFormatVersion: 0,
 	}
 }
 
 // MaterialAAD builds the AAD for one key-material object.
-func MaterialAAD(signerID ids.SignerID, accountID ids.AccountID, keyEpoch uint64,
-	suite protocol.Suite, backendVersion string,
-) AAD {
+func MaterialAAD(signerID ids.SignerID, accountID ids.AccountID, keyEpoch uint64, suite protocol.Suite) AAD {
 	return AAD{
 		Kind:                  KindMaterial,
 		SignerID:              signerID,
 		AccountID:             accountID,
 		KeyEpoch:              keyEpoch,
 		ProtocolSuite:         suite,
-		BackendVersion:        backendVersion,
 		MaterialFormatVersion: MaterialFormatVersion,
 	}
 }

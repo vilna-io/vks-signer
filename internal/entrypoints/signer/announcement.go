@@ -59,26 +59,16 @@ func announcedRelease(version string) support.Release {
 // commit hash.
 var pastATag = regexp.MustCompile(`-[0-9]+-g[0-9a-f]+$`)
 
-// announcedCapabilities is the capabilities every build implements -- the
-// four ceremonies and later vault versions -- and one family capability for
-// each family of chains that actually serves something.
-//
-// Announcing later vault versions makes a hub send this node proposals of
-// later versions, notices of where they stand and lineages, and include it in
-// replacements; every one of those frames has a handler.
+// announcedCapabilities is one family capability for each family of chains
+// that actually serves something. Every operation of the protocol is implied
+// by its number, so the hello names nothing else.
 //
 // "Serves" is read from the family itself rather than from a second list of
 // names: a family with no actions accepts no intent, so it can sign nothing
 // and announces nothing. That is how the Solana stub in ProvideChainSet stays
 // out of the list while still being in the set.
 func announcedCapabilities(chains chain.Set) ([]support.Capability, error) {
-	names := []string{
-		string(support.VaultAcceptV1),
-		string(support.AccountDKGV1),
-		string(support.AccountActivateV1),
-		string(support.TransactionSignV1),
-		string(support.VaultReviseV1),
-	}
+	names := make([]string, 0, len(chains))
 
 	for id, family := range chains {
 		if len(family.Actions()) > 0 {

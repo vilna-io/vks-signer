@@ -132,8 +132,8 @@ func (c *AccountCertificate) checkPublicKeyWellFormed() Check {
 //
 // The account is built with chain.NewAccount, so the suite is derived from
 // the format's own row in the protocol table and the key is validated
-// against it before any family is consulted; the manifest's protocol block
-// is never taken at its word here.
+// against it before any family is consulted; the manifest's suite is never
+// taken at its word here.
 func (c *AccountCertificate) checkAddressDerivesFromPublicKey(set chain.Set) Check {
 	const name = "address derives from public key"
 
@@ -784,24 +784,24 @@ func (c *AccountCertificate) lineagePartCheck(name string, continuity error, par
 	return Check{name, true, ""}
 }
 
-// checkKeyAttestationSeatsAndOrigins is check 20: each key attestation
-// names the seat its signer holds in the certificate's vault version, every
-// seat of the version is named exactly once, and the origins agree with the
-// certificate.
+// checkKeyAttestationSeatsAndBase is check 20: each key attestation names
+// the seat its signer holds in the certificate's vault version, every seat
+// of the version is named exactly once, and every attestation names the
+// previous certificate.
 //
 // The account's first certificate (no PreviousCertificateHash) is at key
-// epoch 0 and every share in it came out of the key generation. A later
-// certificate is at a later key epoch, names a well-formed previous
-// certificate hash, and every share in it is carried or restored for the key
-// of exactly that certificate.
-func (c *AccountCertificate) checkKeyAttestationSeatsAndOrigins() Check {
-	const name = "key attestations cover every seat with consistent origins"
+// epoch 0. A later certificate is at a later key epoch and names a
+// well-formed previous certificate hash, and every key attestation's
+// BaseCertificateHash is exactly that hash: the run started from the state
+// of the previous certificate.
+func (c *AccountCertificate) checkKeyAttestationSeatsAndBase() Check {
+	const name = "key attestations cover every seat and name the previous certificate"
 
 	if detail := c.keySeatsDetail(); detail != "" {
 		return Check{name, false, detail}
 	}
 
-	if detail := c.keyOriginsDetail(); detail != "" {
+	if detail := c.keyBaseDetail(); detail != "" {
 		return Check{name, false, detail}
 	}
 
@@ -853,9 +853,9 @@ func (c *AccountCertificate) keySeatDetail(i int, a *KeyAttestation, covered map
 	return ""
 }
 
-// keyOriginsDetail is check 20's origin half. The attestations are non-nil:
+// keyBaseDetail is check 20's base half. The attestations are non-nil:
 // keySeatsDetail ran first.
-func (c *AccountCertificate) keyOriginsDetail() string {
+func (c *AccountCertificate) keyBaseDetail() string {
 	first := c.PreviousCertificateHash == ""
 	if first != (c.KeyEpoch == 0) {
 		return fmt.Sprintf(
@@ -868,41 +868,10 @@ func (c *AccountCertificate) keyOriginsDetail() string {
 	}
 
 	for _, a := range c.KeyAttestations {
-		detail := c.laterKeyOriginDetail(a)
-		if first {
-			detail = firstKeyOriginDetail(a)
+		if a.BaseCertificateHash != c.PreviousCertificateHash {
+			return fmt.Sprintf("signer %s names base certificate %q, the certificate's previous is %q",
+				a.SignerID, a.BaseCertificateHash, c.PreviousCertificateHash)
 		}
-
-		if detail != "" {
-			return detail
-		}
-	}
-
-	return ""
-}
-
-// firstKeyOriginDetail checks that a share in the account's first
-// certificate came out of the key generation.
-func firstKeyOriginDetail(a *KeyAttestation) string {
-	if a.Origin != KeyOriginDKG {
-		return fmt.Sprintf("signer %s attests a %q key in the account's first certificate, want %q",
-			a.SignerID, a.Origin, KeyOriginDKG)
-	}
-
-	return ""
-}
-
-// laterKeyOriginDetail checks that a share in a later certificate is carried
-// or restored for the key of exactly the previous certificate.
-func (c *AccountCertificate) laterKeyOriginDetail(a *KeyAttestation) string {
-	if a.Origin != KeyOriginCarried && a.Origin != KeyOriginRestored {
-		return fmt.Sprintf("signer %s attests a %q key in a later certificate, want %q or %q",
-			a.SignerID, a.Origin, KeyOriginCarried, KeyOriginRestored)
-	}
-
-	if a.BaseCertificateHash != c.PreviousCertificateHash {
-		return fmt.Sprintf("signer %s continues the key of certificate %s, the certificate names %s",
-			a.SignerID, a.BaseCertificateHash, c.PreviousCertificateHash)
 	}
 
 	return ""

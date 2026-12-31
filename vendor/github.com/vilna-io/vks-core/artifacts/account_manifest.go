@@ -13,18 +13,18 @@ import (
 // accepts.
 const AccountManifestVersion uint64 = 1
 
-// AccountManifest starts DKG for one account in an already-accepted vault.
-// It requires no additional vault acceptance and is uniquely identified by
-// AccountID, so it needs no separate nonce.
-//
-// AddressFormat fixes the family, suite and network set, not one chain ID.
-// Validate checks that the explicit protocol block agrees with that format.
+// AccountManifest starts a session of one account in an accepted vault: the
+// key generation at key epoch 0, or a change of access at a later key epoch.
+// It requires no further vault acceptance and is identified by its hash; at
+// most one manifest becomes final per account and key epoch. AddressFormat
+// fixes the family and the network set; Suite is the suite that format
+// requires. The manifest names no library build.
 type AccountManifest struct {
 	Version         uint64
 	AccountID       uuid.UUID
 	VaultHash       string
 	AddressFormat   protocol.AddressFormat
-	Protocol        ProtocolBlock
+	Suite           protocol.Suite
 	KeyEpoch        uint64
 	CreatedAtUnixMs int64
 	ExpiresAtUnixMs int64
@@ -39,7 +39,7 @@ func (m AccountManifest) Canonical() []byte {
 		Bytes(m.AccountID[:]).
 		String(m.VaultHash).
 		String(string(m.AddressFormat)).
-		Nested(encodeProtocolBlock(m.Protocol)).
+		String(string(m.Suite)).
 		Uint64(m.KeyEpoch).
 		Int64(m.CreatedAtUnixMs).
 		Int64(m.ExpiresAtUnixMs).
@@ -58,14 +58,15 @@ func (m AccountManifest) Family() (protocol.Family, bool) {
 	return protocol.FamilyOf(m.AddressFormat)
 }
 
-// Validate checks the manifest layout, the vault it points at, and the exact
-// agreement between the address format and the protocol block.
+// Validate checks the manifest version, the vault it points at, and the exact
+// agreement between the address format and the suite.
 //
 // The suite is checked against the format rather than merely read, because
 // the format is the authority: it decides the family, and with it which
-// scheme the account's signatures are made under. A manifest whose block
-// named a suite the format does not use would produce a key nothing could
-// derive that format's address from.
+// scheme the account's signatures are made under. A manifest that named a
+// suite the format does not use would produce a key nothing could derive
+// that format's address from. The scheme and the curve are not stored:
+// protocol.SchemeOf and protocol.CurveOf answer them from the suite.
 func (m AccountManifest) Validate() error {
 	if m.Version != AccountManifestVersion {
 		return fmt.Errorf(
@@ -80,12 +81,7 @@ func (m AccountManifest) Validate() error {
 		return fmt.Errorf("%w: vault_hash is malformed", ErrInvalid)
 	}
 
-	err := validateManifestAddressFormat(m.AddressFormat, m.Protocol.Suite)
-	if err != nil {
-		return err
-	}
-
-	err = validateProtocolBlock(m.Protocol)
+	err := validateManifestAddressFormat(m.AddressFormat, m.Suite)
 	if err != nil {
 		return err
 	}
@@ -125,7 +121,7 @@ func validateManifestAddressFormat(format protocol.AddressFormat, suite protocol
 }
 
 // DecodeAccountManifest reverses AccountManifest.Canonical and explicitly
-// rejects every unsupported layout version.
+// rejects every unsupported version.
 //
 // It validates nothing beyond the shape of the encoding: a decoded manifest
 // is untrusted input that has been parsed, not one anyone has accepted.
@@ -188,14 +184,11 @@ func decodeAccountManifestBody(dec *canonical.Decoder, manifest *AccountManifest
 	}
 	manifest.AddressFormat = protocol.AddressFormat(format)
 
-	raw, err := dec.Nested()
+	suite, err := dec.String()
 	if err != nil {
-		return fmt.Errorf("%w: reading the protocol block: %w", ErrInvalid, err)
+		return fmt.Errorf("%w: reading suite: %w", ErrInvalid, err)
 	}
-	manifest.Protocol, err = decodeProtocolBlock(raw)
-	if err != nil {
-		return err
-	}
+	manifest.Suite = protocol.Suite(suite)
 
 	manifest.KeyEpoch, err = dec.Uint64()
 	if err != nil {
@@ -211,35 +204,4 @@ func decodeAccountManifestBody(dec *canonical.Decoder, manifest *AccountManifest
 	}
 
 	return nil
-}
-
-func decodeProtocolBlock(raw []byte) (ProtocolBlock, error) {
-	dec, err := canonical.NewDecoder(raw)
-	if err != nil {
-		return ProtocolBlock{}, fmt.Errorf("%w: decoding the protocol block: %w", ErrInvalid, err)
-	}
-
-	const protocolBlockFieldCount = 5
-
-	values := make([]string, protocolBlockFieldCount)
-	for i := range values {
-		values[i], err = dec.String()
-		if err != nil {
-			return ProtocolBlock{}, fmt.Errorf(
-				"%w: reading protocol block field %d: %w", ErrInvalid, i, err)
-		}
-	}
-	err = dec.Finish()
-	if err != nil {
-		return ProtocolBlock{}, fmt.Errorf(
-			"%w: finishing the protocol block decode: %w", ErrInvalid, err)
-	}
-
-	return ProtocolBlock{
-		Suite:          protocol.Suite(values[0]),
-		Scheme:         protocol.Scheme(values[1]),
-		Curve:          protocol.Curve(values[2]),
-		Backend:        values[3],
-		BackendVersion: values[4],
-	}, nil
 }

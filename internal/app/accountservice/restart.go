@@ -31,14 +31,10 @@ import (
 // transactions through their live attempts, and after the mark there is
 // none. A transaction whose attempt ended before the restart was closed by
 // the switch of its account or by the unit that ended the attempt.
-//
-// The self-tests of transfer tries are native attempts too, and are marked
-// lost in the same unit, after the ceremony attempts; what the tries hold is
-// left as it is.
 func (c *Ceremonies) ReconcileNativeState(ctx context.Context) error {
-	if c.selfTests == nil || c.leftBehind == nil {
+	if c.leftBehind == nil {
 		return werr.Wrapf(errorz.BackendFailure,
-			"reconciling native attempt state needs the transfer self-tests and the signing transactions")
+			"reconciling native attempt state needs the signing transactions")
 	}
 
 	now := c.now()
@@ -66,8 +62,8 @@ func (c *Ceremonies) ReconcileNativeState(ctx context.Context) error {
 }
 
 // endLiveAttempts closes the signing transactions left behind by a key
-// epoch change and then marks every live ceremony attempt and transfer
-// self-test lost, in the caller's unit, in ReconcileNativeState's order.
+// epoch change and then marks every live ceremony attempt lost, in the
+// caller's unit, in ReconcileNativeState's order.
 func (c *Ceremonies) endLiveAttempts(ctx context.Context, now time.Time) (lost, error) {
 	closed, err := c.leftBehind.FailSigningLeftBehind(ctx, transaction.ReasonKeyEpochChanged, now)
 	if err != nil {
@@ -79,25 +75,20 @@ func (c *Ceremonies) endLiveAttempts(ctx context.Context, now time.Time) (lost, 
 		return lost{}, werr.Wrapf(err, "marking live attempts lost")
 	}
 
-	selfTests, err := c.selfTests.MarkNonTerminalNativeStateLost(ctx, now)
-	if err != nil {
-		return lost{}, werr.Wrapf(err, "marking live transfer self-tests lost")
-	}
-
 	// The material is quarantined after these, by the caller.
-	return lost{attempts: attempts, selfTests: selfTests, material: 0, closed: closed}, nil
+	return lost{attempts: attempts, material: 0, closed: closed}, nil
 }
 
 // lost is what a restart found of native state that did not survive it.
 type lost struct {
-	attempts, selfTests, material, closed int64
+	attempts, material, closed int64
 }
 
 // logLost logs what a restart found of native state that did not survive it,
 // when it found any.
 func logLost(found lost) {
-	if found.attempts > 0 || found.selfTests > 0 || found.material > 0 || found.closed > 0 {
-		log.Warn().Int64("attempts_lost", found.attempts).Int64("self_tests_lost", found.selfTests).
+	if found.attempts > 0 || found.material > 0 || found.closed > 0 {
+		log.Warn().Int64("attempts_lost", found.attempts).
 			Int64("material_quarantined", found.material).Int64("transactions_closed", found.closed).
 			Msg("native MPC state did not survive the process restart")
 	}

@@ -23,7 +23,7 @@ func TestAccount(t *testing.T) {
 		require.Equal(t, account.StateProvisioning, row.State, "account.New adopts a manifest as provisioning")
 		require.Equal(t, protocol.FamilyEVM, row.Family)
 		require.Equal(t, protocol.AddressFormatEVM, row.AddressFormat)
-		require.Equal(t, row.Manifest.Protocol.Suite, row.Suite)
+		require.Equal(t, row.Manifest.Suite, row.Suite)
 		require.Equal(t, int64(0), row.KeyEpoch)
 		// The stored hash is the BARE digest half; the artifact's own Hash
 		// carries the sha256: prefix (the ManifestHash seam).

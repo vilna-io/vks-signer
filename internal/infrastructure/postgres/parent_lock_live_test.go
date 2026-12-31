@@ -99,39 +99,3 @@ func TestATransactionInsertDoesNotWaitOnTheEpochRowLock(t *testing.T) {
 	release()
 	require.NoError(t, <-held)
 }
-
-// The key material row lock leaves free the key share an insert referencing
-// the material takes. A kept holder caches its own public share in a unit of
-// its own that holds no other row, and key activation holds the material row
-// until it commits.
-func TestAnOwnShareInsertDoesNotWaitOnTheKeyMaterialRowLock(t *testing.T) {
-	t.Parallel()
-
-	testDB := newTestDatabaseOnShared(t)
-	worker := postgres.NewHandle(connectAsRole(t, testDB, signerRole))
-	_, value := repositoryTestSeededAccount(t, worker)
-
-	material := repositoryTestMaterial(value, value.KeyEpoch, []byte("sealed"), 'a')
-	stored, err := postgres.NewMaterialRepo(worker).Insert(t.Context(), material)
-	require.NoError(t, err)
-	require.True(t, stored)
-
-	holder := postgres.NewHandle(connectAsRole(t, testDB, signerRole))
-	release, held := heldUnit(t, holder, func(ctx context.Context) error {
-		_, _, lockErr := postgres.NewMaterialRepo(holder).GetLockByAccountIDAndKeyEpoch(
-			ctx, value.AccountID, value.KeyEpoch)
-
-		return lockErr
-	})
-
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-
-	require.NoError(t, postgres.NewManager(worker).Do(ctx, func(ctx context.Context) error {
-		return postgres.NewOwnShareRepo(worker).Put(
-			ctx, value.AccountID, value.KeyEpoch, fixedBytes(0x02, 33), repositoryTestTime())
-	}), "the own share insert does not wait for the unit holding the key material row")
-
-	release()
-	require.NoError(t, <-held)
-}

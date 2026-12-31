@@ -216,17 +216,11 @@ func TestCertificateCloneAndImmutableInput(t *testing.T) {
 
 func validManifest() artifacts.AccountManifest {
 	manifest := artifacts.AccountManifest{
-		Version:       artifacts.AccountManifestVersion,
-		AccountID:     uuid.Must(uuid.NewV7()),
-		VaultHash:     "sha256:" + hex64(0x0a),
-		AddressFormat: protocol.AddressFormatEVM,
-		Protocol: artifacts.ProtocolBlock{
-			Suite:          protocol.SuiteCBMPCEcdsaMPACv1,
-			Scheme:         protocol.SchemeECDSAMPC,
-			Curve:          protocol.CurveSecp256k1,
-			Backend:        "cb-mpc",
-			BackendVersion: "cb-mpc/1",
-		},
+		Version:         artifacts.AccountManifestVersion,
+		AccountID:       uuid.Must(uuid.NewV7()),
+		VaultHash:       "sha256:" + hex64(0x0a),
+		AddressFormat:   protocol.AddressFormatEVM,
+		Suite:           protocol.SuiteCBMPCEcdsaMPACv1,
 		KeyEpoch:        0,
 		CreatedAtUnixMs: 1,
 		ExpiresAtUnixMs: 2,

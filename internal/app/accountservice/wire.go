@@ -26,7 +26,6 @@ var ceremonySeams = wire.NewSet(
 	ProvideAccounts,
 	ProvideEpochs,
 	ProvideAttempts,
-	ProvideSelfTestLoss,
 	ProvideSigningLeftBehind,
 	ProvideMaterials,
 	ProvideCertificates,

@@ -16,21 +16,16 @@ const (
 	MaxCapabilityBytes = 64
 )
 
-// Capabilities both sides of the relay know by name. A peer may announce
-// others; a well-formed name this build has never seen is still valid.
-const (
-	VaultAcceptV1     Capability = "vault.accept.v1"
-	AccountDKGV1      Capability = "account.dkg.v1"
-	AccountActivateV1 Capability = "account.activate.v1"
-	TransactionSignV1 Capability = "transaction.sign.v1"
-	VaultReviseV1     Capability = "vault.revise.v1"
-)
-
 var capabilityPattern = regexp.MustCompile(`^[a-z][a-z0-9]*(\.[a-z0-9]+)+\.v[1-9][0-9]*$`)
 
 // Capability names one versioned thing a signer can do, for example
-// "transaction.sign.v1". Knowing a name is a compatibility signal only; it
-// never grants permission.
+// "family.evm.v1". Knowing a name is a compatibility signal only; it never
+// grants permission.
+//
+// The capabilities this module defines are the network families, FamilyV1.
+// Every operation of protocol 1 is implied by the protocol number. A peer may
+// announce others; a well-formed name this build has never seen is still
+// valid.
 type Capability string
 
 // Set is a set of capabilities.

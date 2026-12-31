@@ -194,8 +194,8 @@ func (a *Account) Switch(to Projection, now time.Time) error {
 	case to.Manifest.AddressFormat != a.AddressFormat:
 		return werr.Wrapf(ErrSwitchRefused, "the state is of address format %s, not %s",
 			to.Manifest.AddressFormat, a.AddressFormat)
-	case to.Manifest.Protocol.Suite != a.Suite:
-		return werr.Wrapf(ErrSwitchRefused, "the state is of suite %s, not %s", to.Manifest.Protocol.Suite, a.Suite)
+	case to.Manifest.Suite != a.Suite:
+		return werr.Wrapf(ErrSwitchRefused, "the state is of suite %s, not %s", to.Manifest.Suite, a.Suite)
 	}
 
 	if to.Manifest.KeyEpoch == 0 || to.Manifest.KeyEpoch > math.MaxInt64 {

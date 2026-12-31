@@ -34,14 +34,9 @@ import (
 // pass for the wrong reason -- the first failing check would be a signature
 // rather than the property the test names.
 
-const (
-	// activationNonceLen is the one-time nonce length an activation challenge
-	// carries.
-	activationNonceLen = 32
-	// backendVersion is an opaque compatibility identity. Its exact text is
-	// not the subject here; the manifest and the fixture must agree on it.
-	backendVersion = "cb-mpc/v0.2.1+cb-mpc-go/v0.1.0-beta"
-)
+// activationNonceLen is the one-time nonce length an activation challenge
+// carries.
+const activationNonceLen = 32
 
 // certParty is one vault participant with its real identity key.
 type certParty struct {
@@ -61,7 +56,10 @@ type certFixture struct {
 	address      string
 	chains       chain.Set
 	dkgAttemptID uuid.UUID
-	now          time.Time
+	// sessionID is the library session id of the run that produced the
+	// key: every holder's key attestation names it.
+	sessionID []byte
+	now       time.Time
 }
 
 // families is the chain set the fixture verifies through: the EVM family the
@@ -118,17 +116,11 @@ func newCertFixture(t *testing.T) *certFixture {
 	publicKey := accountKey.PubKey().SerializeUncompressed()
 
 	accountManifest := artifacts.AccountManifest{
-		Version:       artifacts.AccountManifestVersion,
-		AccountID:     uuid.New(),
-		VaultHash:     vaultManifest.Hash(),
-		AddressFormat: protocol.AddressFormatEVM,
-		Protocol: artifacts.ProtocolBlock{
-			Suite:          protocol.SuiteCBMPCEcdsaMPACv1,
-			Scheme:         protocol.SchemeECDSAMPC,
-			Curve:          protocol.CurveSecp256k1,
-			Backend:        "cb-mpc-go",
-			BackendVersion: backendVersion,
-		},
+		Version:         artifacts.AccountManifestVersion,
+		AccountID:       uuid.New(),
+		VaultHash:       vaultManifest.Hash(),
+		AddressFormat:   protocol.AddressFormatEVM,
+		Suite:           protocol.SuiteCBMPCEcdsaMPACv1,
 		KeyEpoch:        0,
 		CreatedAtUnixMs: now.Add(-time.Hour).UnixMilli(),
 		ExpiresAtUnixMs: now.Add(time.Hour).UnixMilli(),
@@ -150,8 +142,20 @@ func newCertFixture(t *testing.T) *certFixture {
 	return &certFixture{
 		parties: parties, vault: vaultManifest, account: accountManifest,
 		accountKey: accountKey, publicKey: publicKey, address: address,
-		chains: families, dkgAttemptID: uuid.New(), now: now,
+		chains: families, dkgAttemptID: uuid.New(), sessionID: librarySessionID(t), now: now,
 	}
+}
+
+// librarySessionID is a session id of a run of the signing library: 32
+// random bytes.
+func librarySessionID(t *testing.T) []byte {
+	t.Helper()
+
+	id := make([]byte, 32)
+	_, err := rand.Read(id)
+	require.NoError(t, err)
+
+	return id
 }
 
 func newCertParty(t *testing.T) certParty {
@@ -413,7 +417,7 @@ func (f *certFixture) keyAttestation(
 		SignerID:            party.signerID,
 		Seat:                seat,
 		OwnPublicShare:      own,
-		Origin:              artifacts.KeyOriginDKG,
+		LibrarySessionID:    f.sessionID,
 		BaseCertificateHash: "",
 		CreatedAtUnixMs:     f.now.UnixMilli(),
 	})

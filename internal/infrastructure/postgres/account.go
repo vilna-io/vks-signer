@@ -253,8 +253,7 @@ func (r *AccountRepo) Count(ctx context.Context) (int64, error) {
 }
 
 // CountNonterminal counts what the account limit is compared with: the
-// accounts in provisioning or active, and every account the node holds no row
-// of but a transfer try, once however many epochs its tries name.
+// accounts in provisioning or active.
 func (r *AccountRepo) CountNonterminal(ctx context.Context) (int64, error) {
 	count, err := r.sql.AccountCountNonterminal(ctx, r.Client(ctx))
 	if err != nil {
@@ -262,15 +261,4 @@ func (r *AccountRepo) CountNonterminal(ctx context.Context) (int64, error) {
 	}
 
 	return count, nil
-}
-
-// HasTransferState reports whether the node holds a history row or a
-// transfer try of the account. Only the signer process can read either.
-func (r *AccountRepo) HasTransferState(ctx context.Context, accountID ids.AccountID) (bool, error) {
-	found, err := r.sql.AccountHasTransferState(ctx, r.Client(ctx), accountID.UUID())
-	if err != nil {
-		return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading the account's transfer state")
-	}
-
-	return found, nil
 }

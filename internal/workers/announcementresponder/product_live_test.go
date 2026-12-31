@@ -161,18 +161,6 @@ func (s *liveSigner) OpenEnvelope(
 	return envelope.Open(value, sender, s.encPrivate)
 }
 
-// transferWorker is the signer's worker admitting transfers through
-// transfers and taking their final certificates through switches.
-func (s *liveSigner) transferWorker(
-	transfers workersannouncementresponder.Transfers, switches workersannouncementresponder.Switches,
-) *workersannouncementresponder.Worker {
-	dependencies := s.dependencies
-	dependencies.Transfers = transfers
-	dependencies.Switches = switches
-
-	return workersannouncementresponder.New(dependencies)
-}
-
 // participant is how the vault manifest pins this signer: by its id and two
 // real fingerprints, which is what the roster check verifies a Hub's answer
 // against. The party name is derived from the id, not stored, so there is
@@ -223,8 +211,7 @@ func (c *liveCustody) Open(
 }
 
 func (c *liveCustody) aad(binding domainsigner.MaterialBinding) secret.AAD {
-	return secret.MaterialAAD(c.signerID, binding.AccountID, binding.KeyEpoch,
-		binding.Suite, binding.BackendVersion)
+	return secret.MaterialAAD(c.signerID, binding.AccountID, binding.KeyEpoch, binding.Suite)
 }
 
 // liveBindings is the three reads a native attempt runs under, as this signer
@@ -532,17 +519,11 @@ func newLiveVaultWithRule(t *testing.T, rule func([]*liveSigner) accessrule.Rule
 	descriptor := cbmpc.New().Descriptors()[0]
 
 	accountManifest := artifacts.AccountManifest{
-		Version:       artifacts.AccountManifestVersion,
-		AccountID:     uuid.Must(uuid.NewV7()),
-		VaultHash:     vaultManifest.Hash(),
-		AddressFormat: protocol.AddressFormatEVM,
-		Protocol: artifacts.ProtocolBlock{
-			Suite:          descriptor.Suite,
-			Scheme:         descriptor.Scheme,
-			Curve:          descriptor.Curve,
-			Backend:        descriptor.Backend,
-			BackendVersion: descriptor.Version,
-		},
+		Version:         artifacts.AccountManifestVersion,
+		AccountID:       uuid.Must(uuid.NewV7()),
+		VaultHash:       vaultManifest.Hash(),
+		AddressFormat:   protocol.AddressFormatEVM,
+		Suite:           descriptor.Suite,
 		KeyEpoch:        0,
 		CreatedAtUnixMs: productNow().Add(-time.Hour).UnixMilli(),
 		ExpiresAtUnixMs: productNow().Add(time.Hour).UnixMilli(),

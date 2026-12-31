@@ -8,15 +8,26 @@ transport DTO defines signed bytes.
 ## Bindings
 
 A vault binds participants and their identity/encryption fingerprints to an
-access rule and invitation window. Labels, roles, protocol and address format
+access rule and invitation window. Labels, roles, suite and address format
 are not vault identity. Participant encoding sorts a copy by SignerID;
 validation also requires the input roster to be sorted.
 
-A seat is the name a share of the vault's key is bound to. It outlives the
-signer holding it, so a seat can change holder while every account's shares
-stay bound to the same names. A seat is `urn:vks:seat:` followed by the
-canonical lowercase form of a non-nil UUID; `ValidateSeat` refuses every other
-spelling, including a signer's name (`PartyName`, `urn:vks:signer:<id>`).
+A seat is the stable name of a position in the vault's access rule, and the
+name a share of the vault's key is bound to. It outlives the signer holding
+it, so a seat can change holder while every account's shares stay bound to the
+same names. A seat is `urn:vks:seat:` followed by the canonical lowercase form
+of a non-nil UUID; `ValidateSeat` refuses every other spelling, including a
+signer's name (`PartyName`, `urn:vks:signer:<id>`).
+
+The signing library names a participant by its holder: `PartyName(SignerID)`.
+The leaves of an account's access structure are the party names of the
+holders of the version the account's state stands on; the tree's shape is that
+version's rule by seats. A holder that keeps its seat keeps its party name
+across versions; a new holder of a seat has a party name of its own. The
+library returns only the caller's own public share, so another seat's recorded
+public share is that holder's signed claim, and no check relies on it except
+that a successor's share is new at every seat, which a hostile holder can only
+fail.
 
 A vault manifest is one version of the vault. It stores the seat of each
 participant and the version's place in the vault's history: `Sequence`,
@@ -94,10 +105,14 @@ are not judged. The successor conditions, including `MinSigningSetSize` and
 without a new vault manifest version and a new version of every artifact that
 carries a lineage.
 
-An account binds AccountID, VaultHash, address format, protocol, key epoch and
-window. AccountID provides uniqueness; there is no invitation nonce.
-Format/suite/curve/scheme must agree. An account is one key and one address
-format, not one network.
+An account manifest binds AccountID, VaultHash, address format, suite, key
+epoch and window, and starts one session of the account: the key generation at
+key epoch 0, or a change of access at a later key epoch. It is identified by
+its hash; at most one manifest becomes final per account and key epoch. The
+address format fixes the family and the network set; the suite must be the one
+that format requires. The manifest names no library build: the scheme and the
+curve follow from the suite, and an incompatible library protocol is a new
+suite. An account is one key and one address format, not one network.
 
 Key attestations and activation records bind account, exact account-manifest
 hash, key epoch and their own attempt. Activation challenges require a valid
@@ -119,32 +134,32 @@ which has its own version number, `CertificateFileVersion`.
 A certificate also carries the previous certificate's hash, the vault lineage,
 whose last entry is the embedded vault manifest, and one key attestation per
 participant. `DKGAttemptID` names the attempt every key attestation shares:
-the key generation for a new key, the attempt that moved the key to this vault
-version otherwise. The first certificate of an account is at key epoch 0 and
+the key generation for a new key, the change of access that moved the key to
+this vault version otherwise. The first certificate of an account is at key epoch 0 and
 names no previous certificate; every later one is at a key epoch above 0 and
 names one.
 
 A `KeyAttestation` is a seat holder's signed statement about the account key:
 account, account manifest, key epoch, attempt, public key, address, the seat
-its share is bound to, its own public share and the share's origin. The own
-public share is a 33-byte SEC1 compressed secp256k1 point, so key attestations,
-and with them certificates, exist only for accounts whose suite is on
-secp256k1: `KeyAttestation.Verify` refuses another curve with `ErrUnsupported`,
-and a certificate for another curve fails check 9. The origin is `dkg` (the
-share came from the key generation and no base certificate is named),
-`carried` (the holder keeps the share it held under the base certificate) or
-`restored` (the holder obtained its seat's share anew for the base
-certificate's key). `AgreeOnKeyAttestations` compares the fields that describe
-one key and leaves out those that differ between holders.
+its share is bound to, its own public share, the library session id of the run
+that produced the share and, above key epoch 0, the base certificate the run
+started from. It names no suite: the own public share is encoded by the key
+profile of the account manifest's suite (`keyprofile.Profile.ValidatePublicShare`),
+and `KeyAttestation.Verify` takes that profile. The library session id is the
+32-byte value the signing library returns for the run; every holder of one run
+reports the same. The base certificate hash is empty exactly at key epoch 0.
+`AgreeOnKeyAttestations` compares the fields that describe one key and one
+run, the library session id included, and leaves out those that differ
+between holders.
 
 An attested own public share is that holder's signed claim, which Verify does
-not check. Before accepting a certificate, a participant compares its own
-seat's attested own public share with the share it holds and, when the
-certificate continues an earlier certificate, each other seat's with the share
-that certificate records for the seat (`VerifySuccessor` makes that
-comparison). Where no earlier certificate records a share for a seat, as in an
-account's first certificate, there is nothing to compare with: that own public
-share stays its holder's signed claim.
+not check. Before signing its acceptance of any certificate, each holder
+compares the own public share the certificate records for its seat with the
+share it holds, matched to its pending run by the certificate's
+`DKGAttemptID`. No check compares another seat's recorded share with anything,
+and no check relies on one: the signing library returns only the caller's own
+public share. Equal library session ids across the holders and the activation
+test of every minimal quorum tie the shares to one sharing of the key.
 
 VerifyDraft runs checks 1–13 and 16–20, and Verify runs all 20 in number
 order. Neither stops at the first failure. Both take the caller's chain.Set.
@@ -159,8 +174,10 @@ verification. Nil records yield named failures, not panics.
 6. suite-specific public-key shape.
 7. address derivation through the caller-provided chain.Set.
 8. one key attestation per participant.
-9. key attestation identity fingerprints and signatures.
-10. agreement between the key attestations and the certificate.
+9. key attestation identity fingerprints and signatures, under the key
+   profile of the account manifest's suite.
+10. agreement between the key attestations, including the library session id,
+    and the certificate.
 11. authorized activation quorums and unique attempts/challenges.
 12. coverage of every minimal quorum.
 13. activation signatures under the account key.
@@ -173,7 +190,7 @@ verification. Nil records yield named failures, not panics.
 19. no version of the lineage brings back a former participant or one of its
     keys.
 20. each key attestation names its holder's seat, every seat is named once,
-    and the origins agree with the key epoch and the previous certificate.
+    and every key attestation names the previous certificate.
 
 Check 9 compares each key attestation's identity key with the fingerprint the
 vault version records before verifying the signature. Checks 11 and 15 verify
@@ -190,8 +207,8 @@ attestations present. Checks 17 to 19 fail when the lineage is not continuous.
 | 6 | a public key that is not well formed for the account's suite |
 | 7 | an address the caller's chain family does not derive from the public key, or a family the set does not carry |
 | 8 | a missing, repeated or outside key attestation |
-| 9 | a key attestation whose identity key has another fingerprint than the vault records, or whose signature does not verify |
-| 10 | key attestations that disagree, or that name another public key, address or bindings than the certificate |
+| 9 | a key attestation whose identity key has another fingerprint than the vault records, whose public key or own public share the suite's key profile refuses, or whose signature does not verify |
+| 10 | key attestations that disagree, including on the library session id, or that name another public key, address or bindings than the certificate |
 | 11 | an unauthorized activation quorum; activation attestations that do not name its members exactly once, bind another account, account manifest, key epoch, challenge or quorum, or do not verify; attestations of one test on different attempts; an activation attempt or challenge used by two tests; or an activation attempt equal to the certificate's `DKGAttemptID` |
 | 12 | a minimal quorum without an activation test |
 | 13 | an activation signature that does not verify under the account key |
@@ -201,7 +218,7 @@ attestations present. Checks 17 to 19 fail when the lineage is not continuous.
 | 17 | a lineage version not accepted by every one of its participants |
 | 18 | a lineage version that is not a valid successor of the one before |
 | 19 | a lineage version that brings back a former participant or one of its keys |
-| 20 | a seat without exactly one key attestation by its holder; a previous certificate hash present at key epoch 0 or absent at a later epoch; a malformed previous certificate hash; an origin other than `dkg` in the first certificate or other than `carried` or `restored` in a later one; or a base certificate hash other than the previous certificate hash |
+| 20 | a seat without exactly one key attestation by its holder; a previous certificate hash present at key epoch 0 or absent at a later epoch; a malformed previous certificate hash; or a key attestation's base certificate hash other than the previous certificate hash |
 
 Completeness and signature/agreement checks are separate: empty sets must not
 pass vacuously. An internally consistent key/address replacement must still be
@@ -212,35 +229,54 @@ Compare the address format, address and certificate hash with trusted local
 state out of band; Core has no network, directory or custody state to do this.
 
 A certificate names its predecessor by hash only. `VerifySuccessor(prev, next,
-set)` compares the two files and reports seven checks, each evaluated on its
+set)` compares the two files and reports six checks, each evaluated on its
 own: both certificates verify; next names prev's hash; the account ID, public
-key, address, address format and protocol are unchanged; the key epoch
+key, address, address format and suite are unchanged; the key epoch
 increases; prev's lineage is a proper prefix of next's, compared by version
-hash; each seat's key attestation is by the seat's holder and is `carried`
-when that holder is prev's holder of the seat (the same signer ID and
-fingerprints) and `restored` otherwise; and each seat's own public share
-equals the one prev's key attestation of that seat records. The prefix check
+hash; and the own public share of every seat of next's vault version differs
+from the one prev's key attestation of that seat records. A seat prev does not
+have fails the last check; seats are stable across versions. The prefix check
 refuses a successor from a sibling history and a successor at the
-predecessor's own version.
+predecessor's own version. That the attestation of a seat is by the seat's
+holder is check 20 of `Verify`.
 
 A successor has no acceptances until its holders sign them, so it cannot pass
 `VerifySuccessor` while they still decide. `VerifySuccessorDraft(prev, next,
 set)` is the check for that stage: a holder runs it before signing its
-acceptance. It reports eight checks. The first two replace "both certificates
-verify": prev passes Verify, and next passes VerifyDraft. The other six are the
-relation checks of `VerifySuccessor`, under the same names and in the same
+acceptance. It reports seven checks. The first two replace "both certificates
+verify": prev passes Verify, and next passes VerifyDraft. The other five are
+the relation checks of `VerifySuccessor`, under the same names and in the same
 order. It does not read next's acceptances, so passing it does not make next
 final: check the certificate that replaces its predecessor with
 `VerifySuccessor`.
 
-Own public shares are each holder's own signed claim. VerifySuccessor checks
-only that a seat's share stays the same between the two certificates. Two
-different successors of one predecessor, on sibling vault versions, can each
-pass; choosing between them is the caller's decision. One certificate, or one
-pair, does not prove that the key is the one generated when the account was
-created, that it is the latest state of the account, that no other final vault
-version of the same depth exists, or that removed participants have lost their
-shares.
+A successor carries a new sharing of the same key, so no seat keeps its own
+public share. Own public shares are each holder's own signed claim: each
+holder, before signing its acceptance of any certificate, compares the own
+public share the certificate records for its seat with the share it holds,
+matched to its pending run by the certificate's `DKGAttemptID`. No check
+compares the other seats' shares with a run's public-share map. Two different
+successors of one predecessor, on sibling vault versions, can each pass;
+choosing between them is the caller's decision. One certificate, or one pair,
+does not prove that the key is the one generated when the account was created,
+that it is the latest state of the account, that no other final vault version
+of the same depth exists, or that removed participants have lost their shares.
+
+A `CertificateStored` is a node's signed statement that it verified the final
+certificate `CertificateHash` of `AccountID` at `KeyEpoch`, the certificate
+with every holder's acceptance, and stored it. Its six fields are the version,
+the signer ID, the account ID, the key epoch, the certificate hash and the
+time; the identity signature stands over them under
+`VKS_CERTIFICATE_STORED_V1`. The node signs it only after `VerifySuccessor`,
+or `Verify` for a first certificate or a base certificate it receives as a new
+holder, passed on the final certificate and the certificate file is durably
+stored. It claims nothing about a share: its only use is to tell the hub not
+to send that certificate to the node again, and it is never evidence of a key
+or of a version. A reader checks that the signer is the one it expects,
+verifies the statement under that signer's identity key and compares the
+account, key epoch and certificate hash with a certificate it holds as final;
+a draft and its final certificate share one hash, so only a final one counts.
+A replay repeats a true fact and changes nothing.
 
 ## Enrollment, decoding and errors
 
@@ -263,7 +299,8 @@ receiver may call it before `Verify`, which checks only the version, the
 protocol and the signature.
 
 These formats carry their version number as their first field: vault and account
-manifests, vault and certificate acceptances, activation challenges and
+manifests, vault and certificate acceptances, certificate stored statements,
+activation challenges and
 attestations, key attestations, account certificates and their container,
 transaction intents, approvals and results, enrollment challenges, audit events
 and both hello bodies. This build supports one version of each. Decoders refuse

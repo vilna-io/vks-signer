@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/gokern/werr/v2"
-	"github.com/rs/zerolog/log"
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/keyprofile"
 
@@ -15,7 +14,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
-	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 )
@@ -25,9 +23,8 @@ import (
 // Admission owns suite, capacity and vault-exclusivity checks inside its
 // transaction; native computation remains behind the execution interface.
 //
-// A manifest above key epoch zero is a transfer of an existing account and
-// goes to the transfer admission instead (transferManifest); nothing of it
-// reaches key generation.
+// A manifest above key epoch zero names no key generation and is refused by
+// checkAccountManifest before anything is stored.
 func (w *Worker) accountManifest(
 	ctx context.Context,
 	frame announcement,
@@ -48,10 +45,6 @@ func (w *Worker) accountManifest(
 	// hash the frame has no field for.
 	control := frame.forAccount(manifest.AccountID, manifest.Hash(), manifest.KeyEpoch)
 
-	if manifest.KeyEpoch > 0 {
-		return w.transferManifest(ctx, control)
-	}
-
 	accepted, err := w.vaultManifestOf(ctx, manifest.VaultHash)
 	if err != nil {
 		return nil, err
@@ -63,86 +56,6 @@ func (w *Worker) accountManifest(
 	}
 
 	return w.runDKG(ctx, accepted, manifest, control, live)
-}
-
-// transferManifest hands a transfer's account manifest to the transfer
-// admission. An admitted try with a key attestation is answered with it, as
-// stored. An admitted try without one, and a manifest the signer cannot
-// judge yet, are answered with no frame: the new holder waits for its
-// bundle, and the Hub sends the manifest again. A refusal is the error frame
-// its reason names; a fault the admission reports beside a refusal (the
-// refusal could not be recorded) does not change it, and is logged within
-// the worker's budget. A refusal told with the node's mark is two frames:
-// the stored acceptance as a certificate_acceptance response first, and the
-// error frame after it on the same session, because the Hub reads the mark
-// before it judges the refusal.
-func (w *Worker) transferManifest(ctx context.Context, control announcement) (*pairing.SignerFrame, error) {
-	outcome, err := w.transfers.AdmitManifest(ctx, TransferManifest{
-		AccountID: control.AccountID, AttemptID: control.AttemptID,
-		Manifest: control.Canonical, BaseKeyEpoch: control.BaseKeyEpoch, Proofs: control.SpentEpochProofs,
-	})
-
-	if outcome.Refusal != nil {
-		if err != nil {
-			w.logTransferFault(err, outcome.Refusal.Reason)
-		}
-
-		refusal := transferRefusal(*outcome.Refusal, control)
-		if outcome.Mark == nil {
-			return refusal, nil
-		}
-
-		told, answerErr := answer(pairing.ResponseCertificateAcceptance, outcome.Mark)
-		if answerErr != nil {
-			return nil, werr.Wrapf(answerErr, "telling the account's mark")
-		}
-
-		told.Follow = refusal
-
-		return told, nil
-	}
-
-	if err != nil {
-		return nil, werr.Wrapf(err, "admitting the transfer")
-	}
-
-	if attestation := outcome.KeyAttestation; attestation != nil {
-		return signedAnswer(pairing.ResponseKeyAttestation, pairing.SignedArtifact{
-			Canonical: attestation.Canonical, IdentitySignature: attestation.IdentitySignature,
-		}, nil), nil
-	}
-
-	return nil, nil //nolint:nilnil // a try without a key attestation, or an unjudged one, is not answered.
-}
-
-// transferFaultLogBudget is how many faults beside a transfer refusal one
-// process describes in full; past it they are counted, and reported every
-// transferFaultLogInterval. A hub can send the refused frame as often as it
-// likes, so the line is bounded however often the fault repeats.
-const (
-	transferFaultLogBudget   = 8
-	transferFaultLogInterval = 1024
-)
-
-// logTransferFault logs a fault reported beside a transfer refusal, with
-// the refusal's reason code and nothing the frame carried.
-func (w *Worker) logTransferFault(cause error, reason transfer.Reason) {
-	count, logged := w.transferFaultLogged()
-	if !logged {
-		return
-	}
-
-	log.Error().Err(cause).Str("reason", string(reason)).Int64("seen_so_far", count).
-		Msg("a transfer refusal was answered but not recorded")
-}
-
-// transferFaultLogged counts one more transfer fault and reports whether
-// its line is within the budget: one rule for every fault reported beside
-// an answer, whichever frame it came with.
-func (w *Worker) transferFaultLogged() (int64, bool) {
-	count := w.transferFaults.Add(1)
-
-	return count, count <= transferFaultLogBudget || count%transferFaultLogInterval == 0
 }
 
 // checkAnnouncedBinding refuses an announcement whose own correlation fields
@@ -380,7 +293,7 @@ func (w *Worker) runDKGAttempt(
 	live pairing.Deadline,
 	parent time.Time,
 ) (*pairing.SignerFrame, error) {
-	settled, run, err := w.settleLive(ctx, attempt, pairing.ResponseKeyAttestation, control, live, parent, false)
+	settled, run, err := w.settleLive(ctx, attempt, pairing.ResponseKeyAttestation, control, live, parent)
 	if err != nil || !run {
 		return settled, err
 	}
@@ -396,7 +309,7 @@ func (w *Worker) runDKGAttempt(
 	defer releaseAttempt(release)
 
 	if err != nil {
-		return w.refuseExecution(ctx, attempt, control, err, false)
+		return w.refuseExecution(ctx, attempt, control, err)
 	}
 
 	// Native work is quiesced, but release still protects the commit window.
@@ -432,15 +345,14 @@ func (w *Worker) runDKGAttempt(
 // invalidate every self-test signature already produced under it, because the
 // challenge's own nonce is what makes it usable once.
 //
-// A challenge above key epoch zero names the state of a transfer try, never
-// an account's own generated key (key generation runs at epoch zero only),
-// and goes to the self-test of the try instead (trySelfTest); nothing of it
-// reads or writes the account's own rows.
+// A challenge above key epoch zero names no key this signer generated (key
+// generation runs at epoch zero only) and is refused by
+// checkActivationChallenge before anything is stored.
 //
 // A challenge that does not decode names no account and no epoch to judge
-// or answer it under, on either path: it is left unanswered, like every
-// request the node cannot judge, and logged as a warning within a budget of
-// its own, since a hub can send it as often as it likes.
+// or answer it under: it is left unanswered, like every request the node
+// cannot judge, and logged as a warning within a budget of its own, since a
+// hub can send it as often as it likes.
 func (w *Worker) activationRequest(
 	ctx context.Context,
 	frame announcement,
@@ -457,10 +369,6 @@ func (w *Worker) activationRequest(
 	// The frame names the attempt and nothing else; the challenge names the
 	// account, the manifest it binds and the epoch it runs under.
 	control := frame.forAccount(challenge.AccountID, challenge.AccountManifestHash, challenge.KeyEpoch)
-
-	if challenge.KeyEpoch > 0 {
-		return w.trySelfTest(ctx, challenge, control, live)
-	}
 
 	return w.accountSelfTest(ctx, challenge, control, live)
 }
@@ -569,7 +477,7 @@ func (w *Worker) runActivation(
 	live pairing.Deadline,
 	parent time.Time,
 ) (*pairing.SignerFrame, error) {
-	settled, run, err := w.settleLive(ctx, attempt, pairing.ResponseActivationAttestation, control, live, parent, false)
+	settled, run, err := w.settleLive(ctx, attempt, pairing.ResponseActivationAttestation, control, live, parent)
 	if err != nil || !run {
 		return settled, err
 	}
@@ -590,7 +498,7 @@ func (w *Worker) runActivation(
 	defer releaseAttempt(release)
 
 	if err != nil {
-		return w.refuseExecution(ctx, attempt, control, err, false)
+		return w.refuseExecution(ctx, attempt, control, err)
 	}
 
 	// The quorum signature is persisted WITH the attestation, so the replay of
@@ -619,180 +527,6 @@ func (w *Worker) runActivation(
 	})
 	if err != nil {
 		return nil, werr.Wrapf(err, "recording the activation outcome")
-	}
-
-	answered, _, err := settle(committed, pairing.ResponseActivationAttestation, control)
-
-	return answered, err
-}
-
-// trySelfTest answers the hub's request for the self-test of a transfer try
-// for one quorum, in one order:
-//
-//   - a request without a deadline is refused before anything is read;
-//   - the self-test stored under the attempt for the same challenge answers
-//     from its row when it has ended, and nothing while this process runs it;
-//   - the request then takes a place in the gate, which runs one self-test of
-//     a try at a time, and a unit of the process's budget, whatever the
-//     admission answers; a busy gate or a spent budget answers nothing;
-//   - the admission judges it against the node's own rows, refusing it,
-//     leaving it unanswered, or adopting it or naming the self-test it
-//     stored before, which then runs (runTrySelfTest).
-//
-// The gate is left only after the run's registry place is released. Every
-// request left unanswered is logged within the drop log's budget. A failure
-// of the admission is the node's own: the request is left due for the hub's
-// repeat, as a failed admission of an account is, and nothing is answered.
-func (w *Worker) trySelfTest(
-	ctx context.Context,
-	challenge *artifacts.ActivationChallenge,
-	control announcement,
-	live pairing.Deadline,
-) (*pairing.SignerFrame, error) {
-	if control.DeadlineUnixMs <= 0 {
-		return transferRefusal(transfer.Refusal{Expired: false, Reason: transfer.ReasonDeadlineMissing}, control), nil
-	}
-
-	answered, done, err := w.storedTrySelfTest(ctx, challenge, control)
-	if err != nil || done {
-		return answered, err
-	}
-
-	if !w.selfTestGate.enter() {
-		w.selfTestDrops.drop(transfer.ReasonSelfTestBusy)
-
-		return nil, nil //nolint:nilnil // the hub repeats the request.
-	}
-
-	defer w.selfTestGate.leave()
-
-	if !w.selfTestWindow.take(w.now()) {
-		w.selfTestDrops.drop(transfer.ReasonSelfTestTooSoon)
-
-		return nil, nil //nolint:nilnil // the hub repeats the request.
-	}
-
-	admitted, err := w.trySelfTests.Admit(ctx, TrySelfTestRequest{
-		AttemptID: control.AttemptID, Challenge: control.Canonical,
-		Quorum: control.QuorumSignerIDs, DeadlineUnixMs: control.DeadlineUnixMs,
-	})
-	if err != nil {
-		return nil, werr.Wrapf(err, "admitting the self-test of a transfer try")
-	}
-
-	if admitted.Attempt == nil {
-		return w.unadmitted(admitted, control), nil
-	}
-
-	return w.runTrySelfTest(ctx, admitted, control, live)
-}
-
-// storedTrySelfTest answers a request whose self-test is stored under its
-// attempt for the same challenge, and reports whether it did: from the row
-// when the self-test ended, and with nothing while this process runs it.
-// The row is found by the challenge alone: a frame with the same attempt
-// and challenge but another quorum is answered from an ended row as well,
-// since the stored answer is the one the attempt already produced. Any
-// other request is left to the admission, which answers one with other
-// bytes as a reused attempt.
-func (w *Worker) storedTrySelfTest(
-	ctx context.Context, challenge *artifacts.ActivationChallenge, control announcement,
-) (*pairing.SignerFrame, bool, error) {
-	stored, _, found, err := w.trySelfTests.Attempt(ctx, control.AttemptID)
-	if err != nil {
-		return nil, false, werr.Wrapf(err, "reading the self-test under the attempt")
-	}
-
-	if !found || stored.RequestHash != challenge.Hash() {
-		return nil, false, nil
-	}
-
-	if stored.State.Terminal() {
-		answered, _, settleErr := settle(stored, pairing.ResponseActivationAttestation, control)
-
-		return answered, true, settleErr
-	}
-
-	// A run live in this process answers when it ends.
-	return nil, w.relay.Registered(stored.AttemptID), nil
-}
-
-// unadmitted answers a request the admission adopted nothing for: the error
-// frame of its refusal, or nothing, logged within the drop log's budget.
-func (w *Worker) unadmitted(admitted TrySelfTestAdmission, control announcement) *pairing.SignerFrame {
-	if admitted.Refusal != nil {
-		return transferRefusal(*admitted.Refusal, control)
-	}
-
-	w.selfTestDrops.drop(admitted.Silent)
-
-	return nil
-}
-
-// runTrySelfTest runs one admitted self-test of a transfer try and stores
-// what it produced. The run's request is the stored row's: its challenge,
-// its quorum sorted by id -- whose first member receives the signature, so
-// every member agrees on it whatever order a frame named them in -- and its
-// deadlines. A self-test whose try went before it began, or before its
-// result was stored, answers nothing: its result is dropped, and the drop
-// is logged within the drop log's budget.
-func (w *Worker) runTrySelfTest(
-	ctx context.Context,
-	admitted TrySelfTestAdmission,
-	control announcement,
-	live pairing.Deadline,
-) (*pairing.SignerFrame, error) {
-	attempt := admitted.Attempt
-
-	settled, run, err := w.settleLive(ctx, attempt, pairing.ResponseActivationAttestation, control, live,
-		admitted.ParentExpiresAt, true)
-	if err != nil || !run {
-		return settled, err
-	}
-
-	challenge, err := artifacts.DecodeActivationChallenge(attempt.RequestBytes)
-	if err != nil {
-		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding the self-test's stored challenge")
-	}
-
-	err = w.trySelfTests.Begin(ctx, attempt.AttemptID)
-	if errors.Is(err, transfer.ErrTryGone) {
-		w.selfTestDrops.drop(transfer.ReasonTryGone)
-
-		return nil, nil //nolint:nilnil // the try went, and its self-test with it.
-	}
-
-	if err != nil {
-		return nil, werr.Wrapf(err, "starting the self-test of a transfer try")
-	}
-
-	result, release, err := w.execution.RunTrySelfTest(ctx, ActivationRequest{
-		Attempt: attempt, Challenge: challenge, Quorum: admitted.Quorum,
-	})
-
-	// runActivation's reasoning: released after whichever write below runs.
-	defer releaseAttempt(release)
-
-	if err != nil {
-		return w.refuseExecution(ctx, attempt, control, err, true)
-	}
-
-	writeCtx, cancel := terminalContext(ctx)
-	defer cancel()
-
-	committed, err := w.trySelfTests.Succeed(writeCtx, attempt.AttemptID, artifact.Response{
-		Canonical:         result.Attestation.Canonical,
-		IdentitySignature: result.Attestation.IdentitySignature,
-		QuorumSignature:   result.QuorumSignature,
-	})
-	if errors.Is(err, transfer.ErrTryGone) {
-		w.selfTestDrops.drop(transfer.ReasonTryGone)
-
-		return nil, nil //nolint:nilnil // the try went, and its self-test with it.
-	}
-
-	if err != nil {
-		return nil, werr.Wrapf(err, "recording the self-test outcome of a transfer try")
 	}
 
 	answered, _, err := settle(committed, pairing.ResponseActivationAttestation, control)
@@ -864,9 +598,6 @@ func (w *Worker) adoptionRefusal(
 //
 // A run decision uses the loaded snapshot and may become stale during resolution.
 // Relay.Open performs the final fresh-row check before registering native work.
-//
-// An expired self-test of a transfer try (ofTry) is ended through the
-// self-tests of tries; every other attempt through the ceremony attempts.
 func (w *Worker) settleLive(
 	ctx context.Context,
 	attempt *account.Attempt,
@@ -874,7 +605,6 @@ func (w *Worker) settleLive(
 	control announcement,
 	live pairing.Deadline,
 	parent time.Time,
-	ofTry bool,
 ) (*pairing.SignerFrame, bool, error) {
 	settled, run, err := settle(attempt, class, control)
 	if err != nil || !run {
@@ -898,7 +628,7 @@ func (w *Worker) settleLive(
 		return nil, true, nil
 	}
 
-	recorded, err := w.failNative(ctx, attemptRow{attemptID: attempt.AttemptID, kind: attempt.Kind, ofTry: ofTry},
+	recorded, err := w.failNative(ctx, attemptRow{attemptID: attempt.AttemptID, kind: attempt.Kind},
 		account.AttemptStateExpired, account.ReasonAttemptExpired)
 	if err != nil {
 		return nil, false, werr.Wrapf(err, "expiring the attempt whose deadline passed")

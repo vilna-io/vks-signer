@@ -147,10 +147,9 @@ func relayOwnPublicShare(t *testing.T, party *relayParty, stored *account.Materi
 	require.NoError(t, err)
 
 	opened, err := party.custody.Open(t.Context(), domainsigner.MaterialBinding{
-		AccountID:      stored.AccountID,
-		KeyEpoch:       uint64(stored.KeyEpoch),
-		Suite:          stored.Suite,
-		BackendVersion: stored.BackendVersion,
+		AccountID: stored.AccountID,
+		KeyEpoch:  uint64(stored.KeyEpoch),
+		Suite:     stored.Suite,
 	}, sealed)
 	require.NoError(t, err)
 
@@ -362,17 +361,11 @@ func newRelayVault(t *testing.T, how relayWiring) *relayVault {
 	descriptor := cbmpc.New().Descriptors()[0]
 
 	accountManifest := artifacts.AccountManifest{
-		Version:       artifacts.AccountManifestVersion,
-		AccountID:     uuid.Must(uuid.NewV7()),
-		VaultHash:     vaultManifest.Hash(),
-		AddressFormat: protocol.AddressFormatEVM,
-		Protocol: artifacts.ProtocolBlock{
-			Suite:          descriptor.Suite,
-			Scheme:         descriptor.Scheme,
-			Curve:          descriptor.Curve,
-			Backend:        descriptor.Backend,
-			BackendVersion: descriptor.Version,
-		},
+		Version:         artifacts.AccountManifestVersion,
+		AccountID:       uuid.Must(uuid.NewV7()),
+		VaultHash:       vaultManifest.Hash(),
+		AddressFormat:   protocol.AddressFormatEVM,
+		Suite:           descriptor.Suite,
 		KeyEpoch:        0,
 		CreatedAtUnixMs: productNow().Add(-time.Hour).UnixMilli(),
 		ExpiresAtUnixMs: productNow().Add(time.Hour).UnixMilli(),
@@ -955,7 +948,7 @@ func TestARealRefusalAtOpenSurvivesTheMpcattemptWrapper(t *testing.T) {
 			AccountID:           ids.AccountID(live.accountID),
 			AccountManifestHash: manifest.Hash(),
 			KeyEpoch:            0,
-			Suite:               manifest.Protocol.Suite,
+			Suite:               manifest.Suite,
 			Kind:                account.AttemptKindDKG,
 			ExpiresAtUnixMs:     attempt.ExpiresAt.UnixMilli(),
 		}
@@ -1134,7 +1127,7 @@ func TestThreeRuntimesGenerateOneKeyThroughTheirSessions(t *testing.T) {
 		// cannot be inside them. It travels beside them, in the stored pair.
 		decoded.IdentitySignature = result.Attestation.IdentitySignature
 
-		profile, known := keyprofile.For(live.accountM.Protocol.Suite)
+		profile, known := keyprofile.For(live.accountM.Suite)
 		require.True(t, known)
 
 		require.NoErrorf(t, decoded.Verify(party.public, profile),
@@ -1146,8 +1139,6 @@ func TestThreeRuntimesGenerateOneKeyThroughTheirSessions(t *testing.T) {
 
 		require.Equalf(t, relayOwnPublicShare(t, party, result.Material), decoded.OwnPublicShare,
 			"party %d attested another own public share than its stored share holds", index)
-		require.Equalf(t, artifacts.KeyOriginDKG, decoded.Origin,
-			"party %d attested a key of another origin than its key generation", index)
 		require.Emptyf(t, decoded.BaseCertificateHash,
 			"party %d's generated key names a base certificate", index)
 
