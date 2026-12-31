@@ -37,6 +37,8 @@ const (
 	DropReasonUnproven DropReason = "unproven"
 	// DropReasonUnplaced is a DropReason of type unplaced.
 	DropReasonUnplaced DropReason = "unplaced"
+	// DropReasonOfferAhead is a DropReason of type offer_ahead.
+	DropReasonOfferAhead DropReason = "offer_ahead"
 	// DropReasonNotOffered is a DropReason of type not_offered.
 	DropReasonNotOffered DropReason = "not_offered"
 )
@@ -59,6 +61,7 @@ func DropReasonValues() []DropReason {
 		DropReasonLineageNotHeld,
 		DropReasonUnproven,
 		DropReasonUnplaced,
+		DropReasonOfferAhead,
 		DropReasonNotOffered,
 	}
 }
@@ -89,6 +92,7 @@ var _DropReasonValue = map[string]DropReason{
 	"lineage_not_held":  DropReasonLineageNotHeld,
 	"unproven":          DropReasonUnproven,
 	"unplaced":          DropReasonUnplaced,
+	"offer_ahead":       DropReasonOfferAhead,
 	"not_offered":       DropReasonNotOffered,
 }
 

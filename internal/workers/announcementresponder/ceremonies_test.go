@@ -1148,10 +1148,11 @@ func TestAnAccountNamingAVersionOffTheChainAuthorisesNothing(t *testing.T) {
 		},
 	}
 
-	// A withdrawn version never becomes final, and is refused instead
-	// (TestAKeyGenerationUnderAWithdrawnVersionIsCheckFailed).
+	// A withdrawn or expired version never becomes final, and is refused
+	// instead (TestAKeyGenerationUnderAVersionThatNeverBecomesFinalIsCheckFailed).
 	for _, status := range vault.VersionStatusValues() {
-		if status == vault.VersionStatusFinal || status == vault.VersionStatusWithdrawn {
+		if status == vault.VersionStatusFinal || status == vault.VersionStatusWithdrawn ||
+			status == vault.VersionStatusExpiredOnly {
 			continue
 		}
 
@@ -1336,24 +1337,27 @@ func TestASelfTestWithoutTheShareYetIsNotYetBehind(t *testing.T) {
 	}
 }
 
-// A key generation under a later vault version this signer holds as
-// withdrawn -- rejected, revoked or replaced -- is refused check_failed: the
-// version never becomes final. Nothing is admitted.
-func TestAKeyGenerationUnderAWithdrawnVersionIsCheckFailed(t *testing.T) {
+// A key generation under a later vault version this signer holds as one that
+// never becomes final -- withdrawn (rejected, revoked or replaced) or expired
+// before every participant accepted it -- is refused check_failed. Nothing is
+// admitted.
+func TestAKeyGenerationUnderAVersionThatNeverBecomesFinalIsCheckFailed(t *testing.T) {
 	t.Parallel()
 
-	self := newHarness(t)
-	sample := newFixture(t)
-	withAcceptedVault(self, sample)
+	for _, status := range []vault.VersionStatus{vault.VersionStatusWithdrawn, vault.VersionStatusExpiredOnly} {
+		self := newHarness(t)
+		sample := newFixture(t)
+		withAcceptedVault(self, sample)
 
-	later := sample.laterVersion(t, vault.VersionStatusWithdrawn)
-	self.acceptedVaults.later = map[string]vault.Version{later.VaultHash: later}
-	sample.accountM.VaultHash = later.VaultHash
-	require.NoError(t, sample.accountM.Validate())
+		later := sample.laterVersion(t, status)
+		self.acceptedVaults.later = map[string]vault.Version{later.VaultHash: later}
+		sample.accountM.VaultHash = later.VaultHash
+		require.NoError(t, sample.accountM.Validate())
 
-	attempt := attemptID(t)
-	refusal := requireRefused(t, self.announce(t, sample.accountManifestControl(attempt)),
-		pairing.RefusalReasonCheckFailed)
-	requireSubject(t, refusal, attemptSubjectOf(t, sample.accountID, attempt))
-	require.Empty(t, self.admissions.started, "a manifest under a withdrawn version reached admission")
+		attempt := attemptID(t)
+		refusal := requireRefused(t, self.announce(t, sample.accountManifestControl(attempt)),
+			pairing.RefusalReasonCheckFailed)
+		requireSubject(t, refusal, attemptSubjectOf(t, sample.accountID, attempt))
+		require.Empty(t, self.admissions.started, "%s: the manifest reached admission", status)
+	}
 }

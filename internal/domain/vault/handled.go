@@ -83,6 +83,9 @@ type Handling string
 //   - unplaced: the version the notice is about stands nowhere the outcome
 //     changes anything for the node: not stored, not one the node's chain
 //     can take, or not a proposal the node may join through;
+//   - offer_ahead: a proposed version deeper than the next version after
+//     the node's current one: the node does not hold the version it follows
+//     as final yet;
 //   - not_offered: a proposed version that is not the next version after
 //     the node's current one, does not follow it validly, or does not
 //     remove this node from it.
@@ -101,6 +104,7 @@ type Handling string
 // lineage_not_held,
 // unproven,
 // unplaced,
+// offer_ahead,
 // not_offered
 // )
 type DropReason string

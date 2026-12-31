@@ -484,17 +484,21 @@ func vaultVerdict(verdict pairing.Verdict) vaultReply {
 }
 
 // vaultHandlingReplies is what each outcome of the later-version path earns
-// before the frame kind is applied. Refused and deferred outcomes are refined
-// by their rule (vaultReasonReplies) and dropped ones by their drop reason
-// (vaultDropReplies); they have no row here. A lineage the node keeps until
-// the version it leads to arrives is a new participant's ordinary first step,
-// and earns nothing.
+// before the frame kind is applied. Refused outcomes are refined by their rule
+// (vaultReasonReplies) and dropped ones by their drop reason
+// (vaultDropReplies); they have no row here. A version deferred waits while
+// another live acceptance of the node binds it: for its managers. A lineage
+// the node keeps until the version it leads to arrives is a new
+// participant's ordinary first step, and earns nothing; so does a frame the
+// node's own bound on stored versions left no room for, which it takes on a
+// later delivery.
 //
-//nolint:gochecknoglobals,exhaustive // an immutable table; refused, deferred and dropped are refined below.
+//nolint:gochecknoglobals,exhaustive // an immutable table; refused and dropped are refined below.
 var vaultHandlingReplies = map[vault.Handling]vaultReply{
 	vault.HandlingStoredPending:      vaultUndecided,
 	vault.HandlingAnsweredStored:     vaultDecision,
-	vault.HandlingNoRoom:             vaultCheckFailed,
+	vault.HandlingNoRoom:             vaultSilent,
+	vault.HandlingDeferred:           vaultUndecided,
 	vault.HandlingLineageRequested:   vaultBehind,
 	vault.HandlingLineageHeld:        vaultSilent,
 	vault.HandlingLineageApplied:     vaultSilent,
@@ -506,13 +510,16 @@ var vaultHandlingReplies = map[vault.Handling]vaultReply{
 	vault.HandlingIgnored:            vaultSilent,
 }
 
-// vaultReasonReplies is what a version refused or deferred for each rule
-// earns. A version that leaves the node's seat to another holder does not
-// seat the node; one on an earlier version of the node's chain, or in a vault
-// the node gave up its seat in, continues a version the node left; one that
-// waits for another live acceptance of the node waits for its managers. The
-// three rules of the node's own rejection that only say it did not reject
-// leave nothing to say. Every other rule is a check the version failed.
+// vaultReasonReplies is what a version refused for each rule earns. A
+// version that leaves the node's seat to another holder does not seat the
+// node; one on an earlier version of the node's chain, or in a vault the node
+// gave up its seat in, continues a version the node left. A removal offer
+// refused while another live acceptance of the node binds the version it
+// follows waits for that version to become final, and the rules of the
+// node's own rejection that only say it did not reject -- the deadline
+// passed, the invitation is not pending, its deadline has not come, or its
+// state changed -- leave nothing to say. Every other rule is a check the
+// version failed.
 //
 //nolint:gochecknoglobals // an immutable table from one closed set to another.
 var vaultReasonReplies = map[vault.Reason]vaultReply{
@@ -530,8 +537,8 @@ var vaultReasonReplies = map[vault.Reason]vaultReply{
 	vault.ReasonOwnKeysChanged:     vaultCheckFailed,
 	vault.ReasonNewcomerMisnamed:   vaultCheckFailed,
 	vault.ReasonConflictRecorded:   vaultCheckFailed,
-	vault.ReasonSiblingLive:        vaultUndecided,
-	vault.ReasonDeadlinePassed:     vaultCheckFailed,
+	vault.ReasonSiblingLive:        vaultSilent,
+	vault.ReasonDeadlinePassed:     vaultSilent,
 	vault.ReasonLineageMismatch:    vaultCheckFailed,
 	vault.ReasonRootMismatch:       vaultCheckFailed,
 	vault.ReasonMembershipReplaced: vaultLeft,
@@ -544,7 +551,8 @@ var vaultReasonReplies = map[vault.Reason]vaultReply{
 // vaultDropReplies is what a frame the node acted on in no way earns, for
 // each drop reason. A frame about a vault the node holds no row of names a
 // vault it takes no part in; an expired version of a vault it is joining
-// whose predecessor it does not hold waits for versions it does not hold
+// whose predecessor it does not hold, and a removal offer deeper than the
+// version after the node's current one, wait for versions it does not hold
 // yet; a lineage another unit holds is taken on its next delivery. A frame
 // whose version is stored already, or stands nowhere the frame could move
 // it, and a lineage that meets a live acceptance of the node joining the
@@ -566,6 +574,7 @@ var vaultDropReplies = map[vault.DropReason]vaultReply{
 	vault.DropReasonLineageNotHeld:  vaultBehind,
 	vault.DropReasonUnproven:        vaultCheckFailed,
 	vault.DropReasonUnplaced:        vaultSilent,
+	vault.DropReasonOfferAhead:      vaultBehind,
 	vault.DropReasonNotOffered:      vaultCheckFailed,
 }
 
@@ -599,13 +608,13 @@ var vaultFrameReasons = map[vaultFrame][]pairing.Verdict{
 }
 
 // handledReply is what one outcome of the later-version path earns, before
-// the frame kind is applied. A refused or deferred outcome of a rule this
-// build does not name is a check the version failed; a drop it does not name
-// leaves nothing to say.
+// the frame kind is applied. A refused outcome of a rule this build does not
+// name is a check the version failed; a drop it does not name leaves nothing
+// to say.
 func handledReply(handled vault.Handled) vaultReply {
 	//nolint:exhaustive // the default arm is every handling with a row of its own.
 	switch handled.Handling {
-	case vault.HandlingRefused, vault.HandlingDeferred:
+	case vault.HandlingRefused:
 		reply, known := vaultReasonReplies[handled.Reason]
 		if !known {
 			return vaultCheckFailed

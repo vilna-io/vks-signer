@@ -646,15 +646,17 @@ func permute(prefix []int, each func([]int)) {
 // is final for the node -- once the lineage that carries it accepted by all,
 // or the notice that it was, has been delivered: nobody decided anything, so
 // no frame is answered with a decision or a stream error. The lineage and
-// that notice are applied, and earn nothing. An invitation the node stored
-// before p1 was final waits for the managers on every delivery. Once p1 is
-// final, a first invitation to p1 is a version the node holds already
-// without an invitation, which it will not take as one, and a first
-// invitation to its sibling continues a version the node left. The two notices about the sibling prove
+// that notice are applied, and earn nothing. An invitation to p1 the node
+// stored before p1 was final waits for the managers on every delivery; one
+// first delivered after it is a version the node holds already without an
+// invitation, which it will not take as one. The sibling waits for the
+// managers until p1 is final, and from then on, stored or not, continues an
+// earlier version of the node's chain. The two notices about the sibling prove
 // nothing and fail their checks.
 func framesAnswer(frame int, finalSeen, storedBeforeFinal bool) string {
 	switch {
-	case (frame == frameInvitation || frame == frameSiblingInvitation) && (!finalSeen || storedBeforeFinal):
+	case frame == frameInvitation && (!finalSeen || storedBeforeFinal),
+		frame == frameSiblingInvitation && !finalSeen:
 		return "not_yet:version_undecided"
 	case frame == frameInvitation:
 		return "refused:check_failed"

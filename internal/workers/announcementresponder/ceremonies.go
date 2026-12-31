@@ -50,7 +50,7 @@ func (w *Worker) accountManifest(
 	}
 
 	if accepted == nil {
-		refusal, err = w.refuseWithdrawnVersion(ctx, manifest.VaultHash, control)
+		refusal, err = w.refuseVersionNeverFinal(ctx, manifest.VaultHash, control)
 		if err != nil || refusal != nil {
 			return refusal, err
 		}
@@ -64,10 +64,11 @@ func (w *Worker) accountManifest(
 	return w.runDKG(ctx, accepted, manifest, control, live)
 }
 
-// refuseWithdrawnVersion refuses a manifest naming a vault version this
-// signer holds as withdrawn -- rejected, revoked or replaced by a sibling --
-// which never becomes final: check_failed, not a version it is behind on.
-func (w *Worker) refuseWithdrawnVersion(
+// refuseVersionNeverFinal refuses a manifest naming a vault version this
+// signer holds as one that never becomes final -- withdrawn (rejected,
+// revoked or replaced by a sibling) or expired before every participant
+// accepted it: check_failed, not a version it is behind on.
+func (w *Worker) refuseVersionNeverFinal(
 	ctx context.Context, vaultHash string, control announcement,
 ) (*pairing.SignerFrame, error) {
 	version, found, err := w.acceptedVaults.VersionByHash(ctx, vaultHash)
@@ -75,12 +76,12 @@ func (w *Worker) refuseWithdrawnVersion(
 		return nil, werr.Wrapf(err, "reading the vault version an announcement names")
 	}
 
-	if found && version.Status == vault.VersionStatusWithdrawn {
+	if found && (version.Status == vault.VersionStatusWithdrawn || version.Status == vault.VersionStatusExpiredOnly) {
 		return refuse(pairing.RefusalReasonCheckFailed,
-			"this account manifest names a vault version this signer holds as withdrawn", control), nil
+			"this account manifest names a vault version that never becomes final", control), nil
 	}
 
-	return nil, nil //nolint:nilnil // not withdrawn; the manifest is judged on.
+	return nil, nil //nolint:nilnil // a version that may still become final; the manifest is judged on.
 }
 
 // checkAnnouncedBinding refuses an announcement whose own correlation fields

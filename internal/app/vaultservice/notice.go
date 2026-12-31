@@ -321,7 +321,7 @@ func (u vaultUnit) proposed(
 ) (vault.Handled, error) {
 	current, follows := followedValidly(memory, version)
 	if !follows {
-		return vault.DroppedFor(vault.DropReasonNotOffered), nil
+		return vault.DroppedFor(notOffered(memory, version)), nil
 	}
 
 	removesSelf, err := u.removesSelf(ctx, current.Manifest, version)
@@ -362,6 +362,18 @@ func (u vaultUnit) proposed(
 
 // followedValidly is the node's current final version when version is the
 // next version after it and a valid successor of it.
+// notOffered names why a proposed version does not follow the node's current
+// one: it is deeper than the next version, which the node does not hold yet
+// (offer_ahead), or it can never follow it (not_offered).
+func notOffered(memory vault.Memory, version artifacts.VaultManifest) vault.DropReason {
+	current, onChain := memory.CurrentFinal()
+	if onChain && version.Sequence > current.Sequence+1 {
+		return vault.DropReasonOfferAhead
+	}
+
+	return vault.DropReasonNotOffered
+}
+
 func followedValidly(memory vault.Memory, version artifacts.VaultManifest) (vault.Version, bool) {
 	current, onChain := memory.CurrentFinal()
 

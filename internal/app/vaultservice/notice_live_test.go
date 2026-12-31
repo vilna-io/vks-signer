@@ -529,6 +529,11 @@ func TestAVersionWithdrawnByARejectionIsNeverMadeFinalLater(t *testing.T) {
 	live.notify(t, next, pairing.NoticeOutcomeRejected, live.decided(t, taker, next, artifacts.DecisionRejected))
 	require.Equal(t, vault.VersionStatusWithdrawn, live.status(t, next.Hash()))
 
+	// Invited again, the undecided version is one no decision can take.
+	again := live.invite(t, next)
+	require.Equal(t, vault.HandlingRefused, again.Handling)
+	require.Equal(t, vault.ReasonWithdrawn, again.Reason)
+
 	for _, outcome := range []pairing.NoticeOutcome{
 		pairing.NoticeOutcomeAcceptedByAll, pairing.NoticeOutcomeExpiredIncomplete,
 	} {
@@ -687,6 +692,10 @@ func decisionSigners(entry artifacts.LineageEntry) []ids.SignerID {
 
 func notOffered() vault.Handled { return vault.DroppedFor(vault.DropReasonNotOffered) }
 
+// offerAhead is the outcome of a proposed version deeper than the next
+// version after the node's current one.
+func offerAhead() vault.Handled { return vault.DroppedFor(vault.DropReasonOfferAhead) }
+
 // replacedFor is the outcome of a frame about a vault this node gave up its
 // seat in.
 func replacedFor() vault.Handled {
@@ -708,8 +717,9 @@ func TestAProposedNoticeThatDoesNotRemoveThisNodeIsDropped(t *testing.T) {
 }
 
 // A proposed version that removes this node but is not the next version
-// after its current one, or does not follow it validly, is not kept. Each
-// subtest builds its own vault.
+// after its current one, or does not follow it validly, is not kept: one
+// deeper is ahead of the node, the others are not offered. Each subtest
+// builds its own vault.
 func TestAProposedNoticeOfTheWrongDepthOrAnInvalidSuccessorIsDropped(t *testing.T) {
 	t.Parallel()
 
@@ -761,7 +771,14 @@ func TestAProposedNoticeOfTheWrongDepthOrAnInvalidSuccessorIsDropped(t *testing.
 			vlt := live.memberVault(t)
 			next, _ := live.nextOf(t, vlt)
 
-			live.requireNothingChanged(t, notOffered(), proposed(t, proposedIn{live: live, vlt: vlt, next: next}),
+			// A version one deeper waits for the version it follows; the
+			// others can never follow the node's current one.
+			want := notOffered()
+			if name == "one deeper" {
+				want = offerAhead()
+			}
+
+			live.requireNothingChanged(t, want, proposed(t, proposedIn{live: live, vlt: vlt, next: next}),
 				pairing.NoticeOutcomeProposed)
 		})
 	}
@@ -1294,7 +1311,7 @@ func TestADeeperOutcomeIsNotStoredOutOfOrder(t *testing.T) {
 		live.decided(t, deeperTaker, deeper, artifacts.DecisionRejected))
 	live.requireNothingChanged(t, unplaced(), deeper, pairing.NoticeOutcomeExpiredIncomplete,
 		live.acceptedBy(t, deeper, vlt.a)...)
-	live.requireNothingChanged(t, notOffered(), deeper, pairing.NoticeOutcomeProposed)
+	live.requireNothingChanged(t, offerAhead(), deeper, pairing.NoticeOutcomeProposed)
 
 	live.notify(t, next, pairing.NoticeOutcomeAcceptedByAll, live.acceptedByAll(t, next)...)
 	handled := live.notify(t, deeper, pairing.NoticeOutcomeAcceptedByAll, live.acceptedByAll(t, deeper)...)

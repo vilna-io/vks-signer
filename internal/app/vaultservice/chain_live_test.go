@@ -444,7 +444,8 @@ func TestANewcomerLineageIsReverifiedAtFinality(t *testing.T) {
 
 // When a version becomes final, every other version on the same previous
 // version is withdrawn for that reason; a withdrawal leaves an audit link
-// only for a version this node decided.
+// only for a version this node decided, and an undecided sibling invited
+// again is refused as a fork below the chain.
 func TestASiblingIsWithdrawnWhenAVersionBecomesFinal(t *testing.T) {
 	t.Parallel()
 
@@ -473,6 +474,14 @@ func TestASiblingIsWithdrawnWhenAVersionBecomesFinal(t *testing.T) {
 		event(audit.EventTypeVaultVersionWithdrawn, decided.Hash(), vlt.vaultID),
 		event(audit.EventTypeVaultVersionFinal, final.Hash(), vlt.vaultID),
 	}, live.events(t))
+
+	// The undecided sibling's invitation, delivered again, continues an
+	// earlier version of the chain; the decided one is still answered with
+	// its decision.
+	again := live.invite(t, undecided)
+	require.Equal(t, vault.HandlingRefused, again.Handling)
+	require.Equal(t, vault.ReasonForkBelow, again.Reason)
+	require.Equal(t, vault.HandlingAnsweredStored, live.invite(t, decided).Handling)
 }
 
 // removingVault is a member vault with a stored version removing this node

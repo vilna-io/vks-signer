@@ -232,8 +232,8 @@ func TestACheckFailedControlIsRefusedAboutTheSubjectItNames(t *testing.T) {
 }
 
 // allVaultOutcomes is every outcome the later-version path can name: each
-// handling, a refused and a deferred one under every rule, and a dropped one
-// for every drop reason, with and without a stored decision.
+// handling, a refused one under every rule, and a dropped one for every drop
+// reason, with and without a stored decision.
 func allVaultOutcomes() []vault.Handled {
 	var outcomes []vault.Handled
 
@@ -242,7 +242,7 @@ func allVaultOutcomes() []vault.Handled {
 	for _, handling := range vault.HandlingValues() {
 		//nolint:exhaustive // the default arm is every handling with no refinement.
 		switch handling {
-		case vault.HandlingRefused, vault.HandlingDeferred:
+		case vault.HandlingRefused:
 			for _, reason := range vault.ReasonValues() {
 				outcomes = append(outcomes, vault.Handled{Handling: handling, Reason: reason})
 			}
@@ -269,12 +269,11 @@ func TestEveryHandlingHasOneAnswer(t *testing.T) {
 
 	for _, handling := range vault.HandlingValues() {
 		_, own := vaultHandlingReplies[handling]
-		refined := handling == vault.HandlingRefused || handling == vault.HandlingDeferred ||
-			handling == vault.HandlingDropped
+		refined := handling == vault.HandlingRefused || handling == vault.HandlingDropped
 		require.NotEqual(t, refined, own, "handling %s: a row and a refinement, or neither", handling)
 	}
 
-	require.Len(t, vaultHandlingReplies, len(vault.HandlingValues())-3,
+	require.Len(t, vaultHandlingReplies, len(vault.HandlingValues())-2,
 		"a row names a handling the set does not declare")
 	require.Len(t, vaultReasonReplies, len(vault.ReasonValues()))
 	require.Len(t, vaultDropReplies, len(vault.DropReasonValues()))
@@ -355,7 +354,12 @@ func TestAVaultOutcomeEarnsItsVerdict(t *testing.T) {
 		{vault.HandledAs(vault.HandlingLineageHeld), frameRevision, vaultSilent},
 		{vault.HandledAs(vault.HandlingStoredPending), frameRevision, undecided},
 		{vault.HandledAs(vault.HandlingRemovalOfferStored), frameRevision, undecided},
-		{refused(vault.ReasonSiblingLive), frameClientStop, undecided},
+		{refused(vault.ReasonSiblingLive), frameRevision, vaultSilent},
+		{refused(vault.ReasonDeadlinePassed), frameClientStop, vaultSilent},
+		{vault.HandledAs(vault.HandlingNoRoom), frameRevision, vaultSilent},
+		{vault.HandledAs(vault.HandlingNoRoom), frameClientStop, vaultSilent},
+		{vault.DroppedFor(vault.DropReasonOfferAhead), frameRevision, vaultBehind},
+		{vault.DroppedFor(vault.DropReasonNotOffered), frameRevision, vaultCheckFailed},
 		{refused(vault.ReasonOwnSeatLost), frameRevision, vaultNotMember},
 		{refused(vault.ReasonForkBelow), frameRevision, vaultLeft},
 		{vault.DroppedFor(vault.DropReasonLineageNotHeld), frameInvitation, vaultBehind},

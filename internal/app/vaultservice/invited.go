@@ -97,6 +97,12 @@ func (u vaultUnit) invited(
 		answered := vault.HandledAs(vault.HandlingAnsweredStored)
 		answered.Answer = invitation.Latest()
 
+		if answered.Answer == nil {
+			if refused, withdrawn := undecidedWithdrawn(memory, hash); withdrawn {
+				return refused, nil
+			}
+		}
+
 		return answered, nil
 	}
 
@@ -111,6 +117,23 @@ func (u vaultUnit) invited(
 	}
 
 	return u.consider(ctx, memory, manifest)
+}
+
+// undecidedWithdrawn is the outcome of an invitation nobody decided whose
+// version is withdrawn, which no decision can take any more: one withdrawn
+// because a sibling became final continues an earlier version of the node's
+// chain (fork_below); one withdrawn for any other cause is withdrawn.
+func undecidedWithdrawn(memory vault.Memory, hash string) (vault.Handled, bool) {
+	version, stored := storedVersion(memory, hash)
+	if !stored || version.Status != vault.VersionStatusWithdrawn {
+		return vault.HandledAs(vault.HandlingAnsweredStored), false
+	}
+
+	if cause, ok := version.WithdrawalCause.Get(); ok && cause == vault.WithdrawalCauseSiblingFinal {
+		return refusedFor(vault.ReasonForkBelow), true
+	}
+
+	return refusedFor(vault.ReasonWithdrawn), true
 }
 
 // consider judges a version the node holds nothing of yet, and stores it
