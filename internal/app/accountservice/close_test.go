@@ -194,3 +194,28 @@ func TestCloseRecordsTheNodesOwnReason(t *testing.T) {
 	require.Equal(t, account.ReasonAccountClosed, harness.accounts.stored.FailureCode.Val)
 	require.Equal(t, account.ReasonAccountClosed, harness.epochs.reason)
 }
+
+// A closure retires only an account of a key generation. Any row above key
+// epoch zero -- provisioning while the node becomes a holder of it, or failed
+// -- is refused, and nothing is written but the refusal's evidence.
+func TestClosingAnAccountAboveKeyEpochZeroIsCheckFailed(t *testing.T) {
+	t.Parallel()
+
+	for _, state := range []account.State{account.StateProvisioning, account.StateFailed} {
+		stored := closeableAccount(t)
+		stored.KeyEpoch = 2
+		stored.State = state
+		harness := newCloseHarness(stored)
+
+		_, err := harness.service.Close(
+			t.Context(), stored.AccountID, account.PrefixedHash(stored.AccountManifestHash))
+		require.ErrorIs(t, err, errorz.AccountStateInvalid, "%s", state)
+		require.ErrorContains(t, err, "above key epoch zero", "%s", state)
+		require.Equal(t, state, harness.accounts.stored.State)
+		require.Zero(t, harness.accounts.updates, "%s", state)
+		require.Zero(t, harness.materials.calls, "%s", state)
+		require.Zero(t, harness.epochs.calls, "%s", state)
+		require.Len(t, harness.auditor.events, 1, "%s", state)
+		require.Equal(t, audit.EventTypeAccountCloseRefused, harness.auditor.events[0].eventType)
+	}
+}

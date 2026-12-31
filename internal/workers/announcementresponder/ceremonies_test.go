@@ -667,7 +667,7 @@ func TestControlActivationRequestRunsSelfTestAndAnswers(t *testing.T) {
 
 	attempt := attemptID(t)
 	self.accounts.value = sample.accountRow(account.StateProvisioning)
-	self.epochOf(t, sample.epochRow())
+	self.epochOf(t, sample.attestedEpochRow())
 	self.adopt(t, sample.attemptRow(attempt, account.AttemptKindActivation, account.AttemptStatePending), nil)
 
 	activationResult := workersannouncementresponder.ActivationResult{
@@ -714,7 +714,7 @@ func TestControlActivationRequestAdoptsUnderTheAnnouncedDeadlineOrTheParentWindo
 	announcedControl := sample.activationControl(attemptID(t))
 	require.NotZero(t, announcedControl.DeadlineUnixMs, "the fixture must announce a deadline for this branch")
 
-	self.epochOf(t, sample.epochRow())
+	self.epochOf(t, sample.attestedEpochRow())
 	announced := adoptCapturing(t, self)
 	frame, err := self.worker.Announce(t.Context(), announcedControl, nil)
 	require.Error(t, err, "the stub Adopt error is what stops Announce right after the capture")
@@ -729,7 +729,7 @@ func TestControlActivationRequestAdoptsUnderTheAnnouncedDeadlineOrTheParentWindo
 	noDeadlineControl := announcedControl
 	noDeadlineControl.DeadlineUnixMs = 0
 
-	self.epochOf(t, sample.epochRow())
+	self.epochOf(t, sample.attestedEpochRow())
 	fallbackChan := adoptCapturing(t, self)
 	frame, err = self.worker.Announce(t.Context(), noDeadlineControl, nil)
 	require.Error(t, err)
@@ -756,8 +756,9 @@ func adoptCapturing(t *testing.T, h *harness) <-chan workersannouncementresponde
 	return captured
 }
 
-// An activation naming an account this signer never admitted is refused: it
-// is somebody else's workflow, not one this signer can hold a share of.
+// An activation naming an account this signer never admitted is refused
+// not_participant: it is somebody else's workflow, not one this signer can
+// hold a share of.
 func TestControlActivationRequestRefusesAnUnknownAccount(t *testing.T) {
 	t.Parallel()
 
@@ -768,7 +769,7 @@ func TestControlActivationRequestRefusesAnUnknownAccount(t *testing.T) {
 
 	frame := self.announce(t, sample.activationControl(attemptID(t)))
 
-	requireRefused(t, frame, pairing.RefusalReasonCheckFailed)
+	requireRefused(t, frame, pairing.RefusalReasonNotParticipant)
 	// No Adopt or RunActivationSelfTest expectation is armed: an unexpected
 	// call fails the test by name.
 }
@@ -808,8 +809,8 @@ func TestActivationRefusesTerminatedAccount(t *testing.T) {
 	self.accounts.value = sample.accountRow(account.StateFailed)
 	// Every announcement re-reads the epoch before it reaches the adoption
 	// door, so both deliveries arm their own Epoch call.
-	self.epochOf(t, sample.epochRow())
-	self.epochOf(t, sample.epochRow())
+	self.epochOf(t, sample.attestedEpochRow())
+	self.epochOf(t, sample.attestedEpochRow())
 	self.adopt(t, nil, errWrap(errorz.AccountStateInvalid))
 	self.adopt(t, nil, errWrap(errorz.AccountStateInvalid))
 
@@ -1063,8 +1064,11 @@ func TestAnAccountSignsUnderItsOwnVersionAfterALaterVersionIsFinal(t *testing.T)
 		"the later final version of a joined vault": {vault.StateJoined, true},
 	}
 
+	// The first version of an invited vault is not yet decided, and is
+	// answered so before admission
+	// (TestAKeyGenerationUnderAnUndecidedVersionIsNotYetUndecided).
 	for _, state := range []vault.State{
-		vault.StateInvited, vault.StateAccepted, vault.StateRejected, vault.StateExpired, vault.StateJoined,
+		vault.StateAccepted, vault.StateRejected, vault.StateExpired, vault.StateJoined,
 	} {
 		cases["the first version of a vault that is "+string(state)] = struct {
 			state      vault.State
@@ -1104,8 +1108,9 @@ func TestAnAccountSignsUnderItsOwnVersionAfterALaterVersionIsFinal(t *testing.T)
 
 // TestAnAccountNamingAVersionOffTheChainAuthorisesNothing checks that an
 // account manifest naming a later vault version in any status but final, or
-// the first version of a vault the node is still joining, is refused before
-// admission with exactly the refusal a vault hash the node never stored gets.
+// the first version of a vault the node is still joining, is answered before
+// admission with exactly the answer a vault hash the node never stored gets:
+// a version the node does not hold as final.
 func TestAnAccountNamingAVersionOffTheChainAuthorisesNothing(t *testing.T) {
 	t.Parallel()
 
@@ -1125,7 +1130,7 @@ func TestAnAccountNamingAVersionOffTheChainAuthorisesNothing(t *testing.T) {
 
 		frame, err := self.worker.Announce(t.Context(), sample.accountManifestControl(attempt), nil)
 		require.NoError(t, err)
-		refusal := *requireRefused(t, frame, pairing.RefusalReasonCheckFailed)
+		refusal := *requireNotYet(t, frame, pairing.NotYetReasonVaultVersionBehind)
 		require.Empty(t, self.admissions.started, "an account manifest off the chain reached admission")
 
 		return refusal
@@ -1207,5 +1212,122 @@ func TestASchemaBrokenControlIsRefusedAboutTheSubjectItsArtifactNames(t *testing
 		refusal := requireRefused(t, frame, pairing.RefusalReasonCheckFailed)
 		requireSubject(t, refusal, tc.subject)
 		require.False(t, refusal.FromBytesAlone, name)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// What a key generation and a self-test are answered when this node lacks the
+// state they need.
+// ---------------------------------------------------------------------------
+
+// A key generation that would exceed this signer's limit of accounts is
+// refused account_limit about the session the frame names, and records no
+// evidence.
+func TestAKeyGenerationAtTheLimitIsAccountLimit(t *testing.T) {
+	t.Parallel()
+
+	self := newHarness(t)
+	sample := newFixture(t)
+	withAcceptedVault(self, sample)
+	self.admissions.startErr = errWrap(errorz.SignerMaxAccountsReached)
+
+	attempt := attemptID(t)
+	refusal := requireRefused(t, self.announce(t, sample.accountManifestControl(attempt)),
+		pairing.RefusalReasonAccountLimit)
+	requireSubject(t, refusal, attemptSubjectOf(t, sample.accountID, attempt))
+	require.Empty(t, self.evidence.recorded)
+}
+
+// A key generation under a first version this signer's managers have not
+// decided is not yet taken: the version is undecided. Nothing is admitted.
+func TestAKeyGenerationUnderAnUndecidedVersionIsNotYetUndecided(t *testing.T) {
+	t.Parallel()
+
+	self := newHarness(t)
+	sample := newFixture(t)
+	self.acceptedVaults.byHash = map[string]*vault.Vault{
+		sample.vaultManifest.Hash(): sample.vaultRow(vault.StateInvited),
+	}
+
+	attempt := attemptID(t)
+	answer := requireNotYet(t, self.announce(t, sample.accountManifestControl(attempt)),
+		pairing.NotYetReasonVersionUndecided)
+	requireSubject(t, answer, attemptSubjectOf(t, sample.accountID, attempt))
+	require.Empty(t, self.admissions.started, "a manifest under an undecided version reached admission")
+}
+
+// A key generation in a vault this signer holds no seat in is refused
+// not_participant: admission says so beside its refusal of the version.
+func TestAKeyGenerationWithoutASeatIsNotParticipant(t *testing.T) {
+	t.Parallel()
+
+	self := newHarness(t)
+	sample := newFixture(t)
+	withAcceptedVault(self, sample)
+	self.admissions.startErr = errors.Join(errorz.VaultNotParticipant, errorz.VaultStateInvalid)
+
+	attempt := attemptID(t)
+	refusal := requireRefused(t, self.announce(t, sample.accountManifestControl(attempt)),
+		pairing.RefusalReasonNotParticipant)
+	requireSubject(t, refusal, attemptSubjectOf(t, sample.accountID, attempt))
+	require.Empty(t, self.evidence.recorded)
+}
+
+// A self-test quorum that is not strictly ascending by signer id bytes is
+// refused check_failed before anything is read or adopted: the node never
+// sorts the hub's list itself.
+func TestASelfTestQuorumNotAscendingIsCheckFailed(t *testing.T) {
+	t.Parallel()
+
+	for name, order := range map[string][]int{"descending": {1, 0}, "one signer twice": {0, 0}} {
+		self := newHarness(t)
+		sample := newFixture(t)
+		self.accounts.value = sample.accountRow(account.StateProvisioning)
+
+		attempt := attemptID(t)
+		control := sample.activationControl(attempt)
+		control.QuorumSignerIDs = []ids.SignerID{sample.roster[order[0]], sample.roster[order[1]]}
+
+		refusal := requireRefused(t, self.announce(t, control), pairing.RefusalReasonCheckFailed)
+		requireSubject(t, refusal, attemptSubjectOf(t, sample.accountID, attempt))
+		// No Epoch, Adopt or RunActivationSelfTest expectation is armed: an
+		// unexpected call fails the test by name.
+		require.Empty(t, self.evidence.recorded, name)
+	}
+}
+
+// A self-test of a key epoch whose share this node's key generation has not
+// produced yet is not yet taken: the account state is behind. One whose key
+// generation failed here, or whose share is gone, has no share to test.
+func TestASelfTestWithoutTheShareYetIsNotYetBehind(t *testing.T) {
+	t.Parallel()
+
+	for _, state := range []account.EpochState{account.EpochStatePreparing, account.EpochStateMaterialPending} {
+		self := newHarness(t)
+		sample := newFixture(t)
+		self.accounts.value = sample.accountRow(account.StateProvisioning)
+
+		epoch := sample.epochRow()
+		epoch.State = state
+		self.epochOf(t, epoch)
+
+		attempt := attemptID(t)
+		answer := requireNotYet(t, self.announce(t, sample.activationControl(attempt)),
+			pairing.NotYetReasonAccountStateBehind)
+		requireSubject(t, answer, attemptSubjectOf(t, sample.accountID, attempt))
+	}
+
+	for _, state := range []account.EpochState{
+		account.EpochStateFailed, account.EpochStateQuarantined, account.EpochStateRetired,
+	} {
+		self := newHarness(t)
+		sample := newFixture(t)
+		self.accounts.value = sample.accountRow(account.StateProvisioning)
+
+		epoch := sample.epochRow()
+		epoch.State = state
+		self.epochOf(t, epoch)
+
+		requireRefused(t, self.announce(t, sample.activationControl(attemptID(t))), pairing.RefusalReasonNoShare)
 	}
 }

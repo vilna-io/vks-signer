@@ -88,26 +88,16 @@ func (w *Worker) signingAttempt(
 	// The frame names the attempt; the intent names the account it is for.
 	control := frame.forAttempt(intent.AccountID)
 
-	value, present, err := w.transactions.Get(ctx, ids.IntentID(intent.IntentID))
-	if err != nil {
-		return nil, werr.Wrapf(err, "reading the transaction this attempt signs")
+	// The quorum's order is the hub's word, and its first member is the
+	// result party: a list in any order but strictly ascending is refused,
+	// never sorted here.
+	if !ids.StrictlyAscending(control.QuorumSignerIDs) {
+		return refuseIntent(intentQuorumOrder, "this attempt's signing quorum is not strictly ascending", control), nil
 	}
 
-	if !present {
-		// The decision request is due on the Hub too and will arrive; nothing
-		// local has been approved yet, so there is nothing to sign or say.
-		return nil, nil //nolint:nilnil // no local intent yet; the control stays due.
-	}
-
-	refusal, err := w.settleIntent(ctx, value, intent, control.Canonical, control)
-	if err != nil || refusal != nil {
-		return refusal, err
-	}
-
-	if value.Result != nil {
-		// The immutable stored payload, byte for byte. It is not a signed
-		// decision artifact and is never rebuilt.
-		return payload(pairing.ResponseTransactionResult, value.Result.PayloadBytes), nil
+	value, answered, err := w.signable(ctx, intent, control)
+	if err != nil || answered != nil {
+		return answered, err
 	}
 
 	if !w.now().Before(value.ExpiresAt) {
@@ -129,6 +119,94 @@ func (w *Worker) signingAttempt(
 	}
 
 	return w.runSigning(ctx, value, attempt, intent, control, live)
+}
+
+// signable reads the transaction a signing attempt signs, and answers the
+// attempt when it is not one to run: the transaction this signer stored
+// answers it first (settleStored), then the state it holds of the account
+// (heldForSigning). An intent this signer holds no transaction of, at a
+// state it holds, is one it was never asked to decide on: its managers
+// approved nothing.
+func (w *Worker) signable(
+	ctx context.Context, intent *artifacts.TransactionIntent, control announcement,
+) (*transactiondomain.Transaction, *pairing.SignerFrame, error) {
+	value, present, err := w.transactions.Get(ctx, ids.IntentID(intent.IntentID))
+	if err != nil {
+		return nil, nil, werr.Wrapf(err, "reading the transaction this attempt signs")
+	}
+
+	if present {
+		settled, settleErr := w.settleStored(ctx, value, intent, control)
+		if settleErr != nil || settled != nil {
+			return nil, settled, settleErr
+		}
+	}
+
+	refusal, err := w.heldForSigning(ctx, intent, control)
+	if err != nil || refusal != nil {
+		return nil, refusal, err
+	}
+
+	if !present {
+		return nil, refuseIntent(intentNotApproved, "this signer holds no decision on the intent this attempt signs",
+			control), nil
+	}
+
+	return value, nil, nil
+}
+
+// settleStored answers a signing attempt from the transaction this signer
+// stored for its intent: a refusal when the intent is not the stored one, the
+// stored result once there is one, and nothing otherwise.
+func (w *Worker) settleStored(
+	ctx context.Context,
+	value *transactiondomain.Transaction,
+	intent *artifacts.TransactionIntent,
+	control announcement,
+) (*pairing.SignerFrame, error) {
+	refusal, err := w.settleIntent(ctx, value, intent, control.Canonical, control)
+	if err != nil || refusal != nil {
+		return refusal, err
+	}
+
+	if value.Result != nil {
+		// The immutable stored payload, byte for byte. It is not a signed
+		// decision artifact and is never rebuilt.
+		return payload(pairing.ResponseTransactionResult, value.Result.PayloadBytes), nil
+	}
+
+	return nil, nil //nolint:nilnil // nothing stored answers the attempt yet.
+}
+
+// heldForSigning refuses a signing attempt the state this node holds of the
+// account does not take: an account it never admitted, or holds at another
+// key epoch than the intent's, or does not hold active yet, or holds under
+// another manifest. The key epoch decides between a state the node does not
+// hold yet and the share of an earlier state, which it does not hold.
+func (w *Worker) heldForSigning(
+	ctx context.Context, intent *artifacts.TransactionIntent, control announcement,
+) (*pairing.SignerFrame, error) {
+	existing, admitted, err := w.accounts.Account(ctx, ids.AccountID(intent.AccountID))
+	if err != nil {
+		return nil, werr.Wrapf(err, "reading the account this attempt signs for")
+	}
+
+	switch {
+	case !admitted:
+		return lacking(heldNoSeat, "this signer never admitted the account this attempt signs for", control), nil
+	case existing.Terminated():
+		return lacking(heldNoShare, "this signer holds the account this attempt signs for as failed", control), nil
+	case intent.KeyEpoch > uint64(existing.KeyEpoch):
+		return lacking(heldStateBehind, "this attempt signs at a key epoch above this signer's", control), nil
+	case intent.KeyEpoch < uint64(existing.KeyEpoch):
+		return lacking(heldNoShare, "this attempt signs at a key epoch below this signer's", control), nil
+	case !existing.State.Active():
+		return lacking(heldStateBehind, "this signer does not hold the account active yet", control), nil
+	case intent.AccountManifestHash != account.PrefixedHash(existing.AccountManifestHash):
+		return refuseIntent(intentInvalid, "this attempt names a manifest this signer did not activate", control), nil
+	default:
+		return nil, nil //nolint:nilnil // the node holds the state the attempt signs under.
+	}
 }
 
 // settleIntent refuses a signing attempt whose intent is not the one this

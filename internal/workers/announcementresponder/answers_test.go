@@ -116,6 +116,7 @@ func TestEveryIntentRefusalHasOneVerdict(t *testing.T) {
 		intentNotApproved:   checkFailed,
 		intentAttemptReused: checkFailed,
 		intentSignerExpired: pairing.Refused(pairing.RefusalReasonAttemptFailed),
+		intentQuorumOrder:   checkFailed,
 	}
 
 	require.Equal(t, want, intentVerdicts)
@@ -381,4 +382,45 @@ func TestEveryFirstVersionRefusalHasOneVerdict(t *testing.T) {
 
 	_, refused := firstVersionVerdict(errors.New("the database is away"))
 	require.False(t, refused, "a storage failure was answered as a refusal")
+}
+
+// Every lack of state earns exactly one verdict, and each is a reason the
+// contract's table lists for a frame it is given about.
+func TestEveryLackOfStateHasOneVerdict(t *testing.T) {
+	t.Parallel()
+
+	want := map[heldState]pairing.Verdict{
+		heldUnknownVault:     pairing.Refused(pairing.RefusalReasonNotParticipant),
+		heldVersionBehind:    pairing.NotYet(pairing.NotYetReasonVaultVersionBehind),
+		heldVersionUndecided: pairing.NotYet(pairing.NotYetReasonVersionUndecided),
+		heldNoSeat:           pairing.Refused(pairing.RefusalReasonNotParticipant),
+		heldStateBehind:      pairing.NotYet(pairing.NotYetReasonAccountStateBehind),
+		heldNoShare:          pairing.Refused(pairing.RefusalReasonNoShare),
+	}
+
+	require.Equal(t, want, heldStateVerdicts)
+}
+
+// An epoch holds the share a self-test runs with once its key generation
+// attested it, until it is retired; before that the state is behind, and an
+// epoch that failed or lost its share has none.
+func TestEveryEpochStateSaysWhetherASelfTestHasItsShare(t *testing.T) {
+	t.Parallel()
+
+	for _, state := range account.EpochStateValues() {
+		lack, held := selfTestShare(state)
+
+		switch state {
+		case account.EpochStateAttested, account.EpochStateSelfTested, account.EpochStateActive:
+			require.True(t, held, "%s", state)
+		case account.EpochStatePreparing, account.EpochStateMaterialPending:
+			require.False(t, held, "%s", state)
+			require.Equal(t, heldStateBehind, lack, "%s", state)
+		case account.EpochStateRetired, account.EpochStateFailed, account.EpochStateQuarantined:
+			require.False(t, held, "%s", state)
+			require.Equal(t, heldNoShare, lack, "%s", state)
+		default:
+			t.Fatalf("epoch state %s has no case here", state)
+		}
+	}
 }

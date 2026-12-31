@@ -239,8 +239,9 @@ func (s *Lifecycle) admittedVault(
 //
 // Every such version is on the chain, so all of them are refused with one
 // answer, naming the version rather than passing for a hash this signer does
-// not hold, and saying nothing about which of the reasons it was. The reads
-// run in the admission's own unit.
+// not hold, and saying nothing about which of the reasons it was -- but for a
+// vault this signer holds no seat in, which also carries
+// errorz.VaultNotParticipant. The reads run in the admission's own unit.
 func (s *Lifecycle) currentVersion(ctx context.Context, owner vault.Version) (*vault.Version, error) {
 	refused := werr.Wrapf(
 		errorz.VaultStateInvalid,
@@ -262,7 +263,10 @@ func (s *Lifecycle) currentVersion(ctx context.Context, owner vault.Version) (*v
 	}
 
 	if !held || membership != vault.MembershipMember {
-		return nil, refused
+		// The same refusal, and the one reason it says apart: this signer
+		// holds no seat in the vault, which the node answers as such.
+		return nil, werr.Wrapf(errors.Join(errorz.VaultNotParticipant, refused),
+			"this signer holds no seat in the vault behind the account manifest")
 	}
 
 	removed, err := s.vaults.RemovedParticipants(ctx, owner.VaultID)

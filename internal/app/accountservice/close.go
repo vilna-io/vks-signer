@@ -36,7 +36,10 @@ type Closure struct {
 }
 
 // Close applies the Hub's explicit terminal statement under the account row
-// lock. A live ceremony may finish native work, but every persistence door
+// lock. It retires only a provisioning account of a key generation, the
+// account row at key epoch zero; it refuses an active account and any row
+// above key epoch zero, changing nothing, and leaves an account it already
+// retired, or does not hold, as it is. A live ceremony may finish native work, but every persistence door
 // rechecks this state before committing its outcome. The statement carries no
 // reason: the account and its key epoch are closed under the node's own,
 // account.ReasonAccountClosed.
@@ -94,6 +97,14 @@ func (s *Lifecycle) closeLocked(
 
 	if locked.State.Active() {
 		return Closure{}, s.refuseClose(ctx, locked, "the account is in state active")
+	}
+
+	// A closure retires only an account of a key generation. A row above key
+	// epoch zero is one this signer holds or is becoming a holder of through
+	// a change of access, whatever its state: its shares and certificates are
+	// not the closure's to end.
+	if locked.KeyEpoch > 0 {
+		return Closure{}, s.refuseClose(ctx, locked, "the account is held above key epoch zero")
 	}
 
 	if account.PrefixedHash(locked.AccountManifestHash) != manifestHash {

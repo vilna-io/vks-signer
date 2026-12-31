@@ -652,6 +652,13 @@ func TestAReplacedNodeRefusesKeyGeneration(t *testing.T) {
 		require.ErrorContains(t, err, "not this signer's current one")
 	}
 
+	// Under the current version of each vault the refusal also says the one
+	// reason it is: this signer holds no seat there.
+	for _, named := range []string{later.VaultHash, stillFirst} {
+		_, err := live.service.Admit(t.Context(), live.manifestFor(t, named))
+		require.ErrorIs(t, err, errorz.VaultNotParticipant)
+	}
+
 	require.Zero(t, live.count(t), "a refused admission created an account")
 }
 

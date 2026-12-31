@@ -212,6 +212,7 @@ var intentVerdicts = map[intentRefusal]pairing.Verdict{
 	intentNotApproved:   pairing.Refused(pairing.RefusalReasonCheckFailed),
 	intentAttemptReused: pairing.Refused(pairing.RefusalReasonCheckFailed),
 	intentSignerExpired: pairing.Refused(pairing.RefusalReasonAttemptFailed),
+	intentQuorumOrder:   pairing.Refused(pairing.RefusalReasonCheckFailed),
 }
 
 // intentFromBytesAlone is the one intent refusal a repeat of the same bytes
@@ -246,7 +247,66 @@ const (
 	// intentSignerExpired: the window of the transaction a signing attempt
 	// signs has closed.
 	intentSignerExpired
+	// intentQuorumOrder: the signing quorum is not strictly ascending by
+	// signer id bytes.
+	intentQuorumOrder
 )
+
+// heldState names what this node lacks of the state a key generation, a
+// self-test, a signing attempt or a certificate of an account needs.
+type heldState int
+
+const (
+	// heldUnknownVault: the node holds no version of the vault the subject
+	// names.
+	heldUnknownVault heldState = iota
+	// heldVersionBehind: the node does not hold the vault version the subject
+	// names as final.
+	heldVersionBehind
+	// heldVersionUndecided: the node's managers have not decided on the vault
+	// version the subject names.
+	heldVersionUndecided
+	// heldNoSeat: the node holds no seat the subject needs: it never admitted
+	// the account, or holds no seat in the vault version.
+	heldNoSeat
+	// heldStateBehind: the node does not hold the account state the subject
+	// needs yet: its key generation has not produced its share, or the
+	// subject is at a key epoch above the node's active one.
+	heldStateBehind
+	// heldNoShare: the node holds no share of the account state the subject
+	// needs, and will not: its key generation failed, or the subject is at a
+	// key epoch below the node's active one.
+	heldNoShare
+)
+
+// heldStateVerdicts is the verdict each lack of state earns. Each is given
+// only about a frame whose row of the contract's table lists it: a version
+// the node does not hold as final about a key generation or a certificate, a
+// version its managers have not decided about a key generation, a state the
+// node does not hold yet about a self-test or a signing attempt, a share it
+// does not hold about a self-test, a signing attempt or a certificate.
+//
+//nolint:gochecknoglobals // an immutable table from the node's own state to the contract's reasons.
+var heldStateVerdicts = map[heldState]pairing.Verdict{
+	heldUnknownVault:     pairing.Refused(pairing.RefusalReasonNotParticipant),
+	heldVersionBehind:    pairing.NotYet(pairing.NotYetReasonVaultVersionBehind),
+	heldVersionUndecided: pairing.NotYet(pairing.NotYetReasonVersionUndecided),
+	heldNoSeat:           pairing.Refused(pairing.RefusalReasonNotParticipant),
+	heldStateBehind:      pairing.NotYet(pairing.NotYetReasonAccountStateBehind),
+	heldNoShare:          pairing.Refused(pairing.RefusalReasonNoShare),
+}
+
+// lacking answers a subject with the verdict what the node lacks of its state
+// earns. why is this node's own words for the operator: it is logged, never
+// sent.
+func lacking(state heldState, why string, about announcement) *pairing.SignerFrame {
+	verdict := heldStateVerdicts[state]
+
+	log.Debug().Str("subject", string(about.subject.Kind)).Str("verdict", verdict.String()).
+		Str("why", why).Msg("answering the subject of a hub frame")
+
+	return answerFrame(about.subject, verdict)
+}
 
 // refuseIntent answers an intent's subject with the verdict its refusal earns.
 func refuseIntent(refusal intentRefusal, why string, about announcement) *pairing.SignerFrame {

@@ -348,6 +348,15 @@ func (f *fixture) activeAccountRow(certificateHash string) *account.Account {
 	return row
 }
 
+// attestedEpochRow is the epoch once this signer's key generation produced
+// its share: the state a self-test runs in.
+func (f *fixture) attestedEpochRow() *account.Epoch {
+	epoch := f.epochRow()
+	epoch.State = account.EpochStateAttested
+
+	return epoch
+}
+
 func (f *fixture) epochRow() *account.Epoch {
 	return &account.Epoch{
 		AccountID: ids.AccountID(f.accountID),

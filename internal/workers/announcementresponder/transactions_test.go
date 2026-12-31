@@ -8,6 +8,7 @@ import (
 	"github.com/gokern/null"
 	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/chain"
 
@@ -726,4 +727,92 @@ func TestControlSigningAttemptReplaysCompletedParticipationWithoutRunningMPC(t *
 	self.adoptSigning(t, attempt, nil)
 	frame := self.announce(t, sample.signingControl(attemptID))
 	require.Nil(t, frame)
+}
+
+// ---------------------------------------------------------------------------
+// The signer list and the account state a signing attempt needs.
+// ---------------------------------------------------------------------------
+
+// A signing quorum that is not strictly ascending by signer id bytes is
+// refused check_failed before the transaction is read: its first member is
+// the result party, and the node never sorts the hub's list itself.
+func TestASigningQuorumNotAscendingIsCheckFailed(t *testing.T) {
+	t.Parallel()
+
+	self := newHarness(t)
+	sample := newFixture(t)
+	withActiveAccount(self, sample)
+
+	attempt := attemptID(t)
+	control := sample.signingControl(attempt)
+	control.QuorumSignerIDs = []ids.SignerID{sample.roster[1], sample.roster[0]}
+
+	refusal := requireRefused(t, self.announce(t, control), pairing.RefusalReasonCheckFailed)
+	requireSubject(t, refusal, attemptSubjectOf(t, sample.accountID, attempt))
+	require.False(t, refusal.FromBytesAlone, "a refusal of the quorum's order is remembered")
+	// No Get, AdoptSigning or RunSigning expectation is armed: an unexpected
+	// call fails the test by name.
+}
+
+// willFindNoTransaction arms one Transactions.Get call that finds nothing.
+func (h *harness) willFindNoTransaction(t *testing.T) {
+	t.Helper()
+
+	h.transactions.EXPECT().Get(mock.Anything, mock.Anything).Return(nil, false, nil).Once()
+}
+
+// A signing attempt whose intent is at a key epoch above the node's active
+// one needs an account state the node does not hold yet.
+func TestASigningIntentAboveTheActiveEpochIsNotYetBehind(t *testing.T) {
+	t.Parallel()
+
+	self := newHarness(t)
+	sample := newFixture(t)
+	withActiveAccount(self, sample)
+	self.willFindNoTransaction(t)
+
+	intent := sample.intent()
+	intent.KeyEpoch = 1
+
+	attempt := attemptID(t)
+	control := sample.signingControl(attempt)
+	control.Canonical = intent.Canonical()
+
+	answer := requireNotYet(t, self.announce(t, control), pairing.NotYetReasonAccountStateBehind)
+	requireSubject(t, answer, attemptSubjectOf(t, sample.accountID, attempt))
+}
+
+// A signing attempt whose intent is at a key epoch below the node's active
+// one needs the share of an earlier state, which the node does not hold.
+func TestASigningIntentBelowTheActiveEpochIsNoShare(t *testing.T) {
+	t.Parallel()
+
+	self := newHarness(t)
+	sample := newFixture(t)
+	withActiveAccount(self, sample)
+	self.accounts.value.KeyEpoch = 2
+	self.willFindNoTransaction(t)
+
+	attempt := attemptID(t)
+	refusal := requireRefused(t, self.announce(t, sample.signingControl(attempt)), pairing.RefusalReasonNoShare)
+	requireSubject(t, refusal, attemptSubjectOf(t, sample.accountID, attempt))
+}
+
+// A signing attempt for an account this signer never admitted is refused
+// not_participant; one for an intent this signer holds no decision on, at
+// the state it holds, is a signature its managers never approved.
+func TestASigningAttemptWithoutTheAccountOrTheIntentIsRefused(t *testing.T) {
+	t.Parallel()
+
+	self := newHarness(t)
+	sample := newFixture(t)
+	self.willFindNoTransaction(t)
+
+	requireRefused(t, self.announce(t, sample.signingControl(attemptID(t))), pairing.RefusalReasonNotParticipant)
+
+	self = newHarness(t)
+	withActiveAccount(self, sample)
+	self.willFindNoTransaction(t)
+
+	requireRefused(t, self.announce(t, sample.signingControl(attemptID(t))), pairing.RefusalReasonCheckFailed)
 }

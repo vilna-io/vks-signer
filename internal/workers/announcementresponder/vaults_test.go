@@ -320,7 +320,7 @@ func TestAccountManifestForForeignVaultIsRefusedBeforeDKG(t *testing.T) {
 	frame, err := self.worker.Announce(t.Context(), sample.accountManifestControl(attempt), nil)
 
 	require.NoError(t, err)
-	refusal := requireRefused(t, frame, pairing.RefusalReasonCheckFailed)
+	refusal := requireNotYet(t, frame, pairing.NotYetReasonVaultVersionBehind)
 	requireSubject(t, refusal, attemptSubjectOf(t, sample.accountID, attempt))
 
 	require.Empty(t, self.admissions.started, "an account manifest for a foreign vault reached admission")
@@ -382,7 +382,7 @@ func TestAnAccountManifestNamingTheZeroVaultIsRefusedBeforeAdmission(t *testing.
 	// foothold rather than the code beside it.
 	requireNothingRecorded(t, self)
 
-	refusal := requireRefused(t, frame, pairing.RefusalReasonCheckFailed)
+	refusal := requireNotYet(t, frame, pairing.NotYetReasonVaultVersionBehind)
 	requireSubject(t, refusal, attemptSubjectOf(t, sample.accountID, attempt))
 }
 
@@ -417,7 +417,7 @@ func TestAReusedAttemptUnderAnUnknownVaultIsRefusedRatherThanKillingTheProcess(t
 
 	requireNothingRecorded(t, self)
 
-	refusal := requireRefused(t, frame, pairing.RefusalReasonCheckFailed)
+	refusal := requireNotYet(t, frame, pairing.NotYetReasonVaultVersionBehind)
 	requireSubject(t, refusal, attemptSubjectOf(t, sample.accountID, attempt))
 }
 

@@ -14,9 +14,10 @@ import (
 // accountClosed reacts to the Hub's terminal statement about one account.
 //
 // The service under the port owns what the statement means locally: it takes
-// the account row's lock, refuses a closure that names another manifest hash
-// or an active account, and retires the account, abandons its pending share
-// and closes its key epoch when the statement holds. What is left to THIS
+// the account row's lock, refuses a closure that names another manifest hash,
+// an active account or an account row above key epoch zero, and retires the
+// account, abandons its pending share and closes its key epoch when the
+// statement holds: for a provisioning account of a key generation only. What is left to THIS
 // layer is only what the wire hears about it, and the answer set is
 // deliberately tiny.
 //
@@ -36,7 +37,8 @@ import (
 // Hub's reconciliation is not an event an operator must see.
 //
 // The one answer is the refusal. A closure naming a manifest hash the row
-// does not hold -- or naming an ACTIVE account closed -- is the Hub
+// does not hold -- or naming an ACTIVE account closed, or an account this
+// signer holds or is becoming a holder of above key epoch zero -- is the Hub
 // describing an account this signer does not have, and the description has to
 // travel back rather than read as consent. It is refused check_failed about
 // the account the frame names, and nothing else: the frame's own manifest

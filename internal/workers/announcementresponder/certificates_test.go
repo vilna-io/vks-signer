@@ -168,34 +168,6 @@ func TestControlAccountCertificateActivatesOnTheCompleteRound(t *testing.T) {
 	require.Equal(t, certificate.Hash(), activation.CertificateHash)
 }
 
-// A certificate naming an account this signer never admitted is refused
-// before anything is checked -- there is no local half to check it against --
-// in either round.
-func TestControlAccountCertificateRefusesAnUnknownAccount(t *testing.T) {
-	t.Parallel()
-
-	for _, complete := range []bool{false, true} {
-		self := newHarness(t)
-		sample := newFixture(t)
-		self.accounts.value = nil
-
-		certificate := sample.certificate(t)
-
-		var acceptances []pairing.SignedArtifact
-		if complete {
-			acceptances = sample.acceptancesFor(t, certificate, sample.roster)
-		}
-
-		frame := self.announce(t, sample.certificateControl(certificate, acceptances))
-
-		refusal := requireRefused(t, frame, pairing.RefusalReasonCheckFailed)
-		requireSubject(t, refusal, certificateSubjectOf(t, certificate))
-		require.Empty(t, self.evidence.recorded, "complete %v: evidence was recorded", complete)
-		// No Accept expectation is armed: an unexpected call fails the test by
-		// name.
-	}
-}
-
 // A certificate of another format version does not decode, so the door
 // cannot name an account or an attempt to refuse it under: the announcement
 // ends with an error, no frame is sent and nothing is written or handed on,
@@ -496,4 +468,67 @@ func TestACertificateAboveKeyEpochZeroIsRefusedAndStoresNothing(t *testing.T) {
 			require.Empty(t, self.evidence.recorded, "held %v, complete %v: evidence was recorded", held, complete)
 		}
 	}
+}
+
+// ---------------------------------------------------------------------------
+// A certificate at key epoch zero this node lacks the state of.
+// ---------------------------------------------------------------------------
+
+// A certificate of an account this signer holds no row of, under a vault it
+// holds no version of, is refused not_participant; under a vault version it
+// does not hold as final it is not yet taken; under a version it holds as
+// final it names a key generation the node holds no share of. Nothing is
+// stored in any case.
+func TestACertificateOfAnUnknownVaultIsNotParticipant(t *testing.T) {
+	t.Parallel()
+
+	for _, complete := range []bool{false, true} {
+		self := newHarness(t)
+		sample := newFixture(t)
+		self.accounts.value = nil
+		self.acceptedVaults.byHash = map[string]*vault.Vault{}
+
+		certificate := sample.certificate(t)
+
+		var acceptances []pairing.SignedArtifact
+		if complete {
+			acceptances = sample.acceptancesFor(t, certificate, sample.roster)
+		}
+
+		frame := self.announce(t, sample.certificateControl(certificate, acceptances))
+
+		refusal := requireRefused(t, frame, pairing.RefusalReasonNotParticipant)
+		requireSubject(t, refusal, certificateSubjectOf(t, certificate))
+		require.Empty(t, self.evidence.recorded, "complete %v: evidence was recorded", complete)
+		// No Accept expectation is armed: an unexpected call fails the test
+		// by name.
+	}
+}
+
+// A certificate of an account this signer holds no row of, under a vault
+// version it holds as final, names a key generation this node holds no
+// share of; under a version of the vault it holds but not as final, the
+// version is behind.
+func TestACertificateOfAnUnheldAccountSaysWhatTheNodeLacks(t *testing.T) {
+	t.Parallel()
+
+	self := newHarness(t)
+	sample := newFixture(t)
+	self.accounts.value = nil
+	withAcceptedVault(self, sample)
+
+	certificate := sample.certificate(t)
+	refusal := requireRefused(t, self.announce(t, sample.certificateControl(certificate, nil)),
+		pairing.RefusalReasonNoShare)
+	requireSubject(t, refusal, certificateSubjectOf(t, certificate))
+
+	self = newHarness(t)
+	self.accounts.value = nil
+	self.acceptedVaults.byHash = map[string]*vault.Vault{
+		sample.vaultManifest.Hash(): sample.vaultRow(vault.StateInvited),
+	}
+
+	answer := requireNotYet(t, self.announce(t, sample.certificateControl(certificate, nil)),
+		pairing.NotYetReasonVaultVersionBehind)
+	requireSubject(t, answer, certificateSubjectOf(t, certificate))
 }

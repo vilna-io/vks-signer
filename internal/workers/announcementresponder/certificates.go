@@ -50,15 +50,88 @@ func (w *Worker) certificate(ctx context.Context, frame announcement) (*pairing.
 	}
 
 	if !admitted {
-		return refuse(pairing.RefusalReasonCheckFailed, unknownAccountRefusal, control), nil
+		return w.unheldCertificate(ctx, certificate, control)
+	}
+
+	if certificate.KeyEpoch == 0 {
+		lack, held, vaultErr := w.certificateVault(ctx, certificate)
+		if vaultErr != nil || !held {
+			return lackingCertificateVault(lack, control, vaultErr)
+		}
 	}
 
 	return w.ceremonyCertificate(ctx, accountID, existing, certificate, control)
 }
 
-// unknownAccountRefusal is the answer to a certificate of an account this
-// signer never admitted.
+// unknownAccountRefusal is the answer to a certificate above key epoch zero
+// of an account this signer never admitted.
 const unknownAccountRefusal = "this signer never admitted the account this certificate names"
+
+// unheldCertificate answers a certificate of an account this signer holds no
+// row of, and stores nothing. At key epoch zero every holder of the version
+// took part in the key generation, so a node without the account holds no
+// share of it: the answer says what it lacks, from its own record of the
+// vault version the certificate names. A certificate above key epoch zero
+// continues a state this signer never took part in and is refused as one it
+// cannot check.
+func (w *Worker) unheldCertificate(
+	ctx context.Context, certificate *artifacts.AccountCertificate, control announcement,
+) (*pairing.SignerFrame, error) {
+	if certificate.KeyEpoch > 0 {
+		return refuse(pairing.RefusalReasonCheckFailed, unknownAccountRefusal, control), nil
+	}
+
+	lack, held, err := w.certificateVault(ctx, certificate)
+	if err != nil || !held {
+		return lackingCertificateVault(lack, control, err)
+	}
+
+	return lacking(heldNoShare, "this signer holds no share of the account this certificate names", control), nil
+}
+
+// certificateVault reports whether this signer holds the vault version a
+// certificate names as final, and what it lacks when it does not: a vault it
+// holds no version of, or a version it does not hold as final.
+func (w *Worker) certificateVault(
+	ctx context.Context, certificate *artifacts.AccountCertificate,
+) (heldState, bool, error) {
+	version, found, err := w.acceptedVaults.VersionByHash(ctx, certificate.VaultHash)
+	if err != nil {
+		return heldUnknownVault, false, werr.Wrapf(err, "reading the vault version this certificate names")
+	}
+
+	if found && version.OnChain() {
+		return heldUnknownVault, true, nil
+	}
+
+	if found {
+		return heldVersionBehind, false, nil
+	}
+
+	versions, err := w.acceptedVaults.Chain(ctx, ids.VaultID(certificate.VaultManifest.VaultID))
+	if err != nil {
+		return heldUnknownVault, false, werr.Wrapf(err, "reading this signer's chain of the certificate's vault")
+	}
+
+	if len(versions) == 0 {
+		return heldUnknownVault, false, nil
+	}
+
+	return heldVersionBehind, false, nil
+}
+
+// lackingCertificateVault answers a certificate whose vault version this
+// signer does not hold as final, or returns the error that kept it from
+// reading it.
+func lackingCertificateVault(
+	lack heldState, control announcement, err error,
+) (*pairing.SignerFrame, error) {
+	if err != nil {
+		return nil, err
+	}
+
+	return lacking(lack, "this signer does not hold the vault version this certificate names as final", control), nil
+}
 
 // ceremonyCertificate is the reaction to a certificate of an account this
 // signer admitted, in either round. existing is the signer's account row the
@@ -120,8 +193,8 @@ func (w *Worker) resolveCertificateLocal(
 	local, err := w.localCertificate(ctx, existing, certificate)
 	if err != nil {
 		if errors.Is(err, artifact.ErrLocalIncomplete) {
-			return none, refuse(pairing.RefusalReasonCheckFailed,
-				"this signer cannot build a local view of the account this certificate names", control), nil
+			return none, lacking(heldNoShare,
+				"this signer holds no key generation result for the state this certificate names", control), nil
 		}
 
 		return none, nil, werr.Wrapf(err, "building the local view of the account this certificate names")

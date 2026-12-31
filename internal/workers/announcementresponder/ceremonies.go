@@ -99,12 +99,22 @@ func checkAnnouncedBinding(
 // A missing vault must remain a missing-row error, not a zero-value manifest:
 // the zero manifest's publicly computable hash would otherwise let an account
 // claim a vault this signer never accepted. Success guarantees a non-nil vault.
+//
+// A manifest names its vault version by hash alone, so a hash this signer
+// does not hold as a vault cannot be told from a version it has not received
+// yet: both are a version it does not hold as final. A first version its
+// managers have not decided is a version they have not decided.
 func checkAccountManifest(
 	manifest artifacts.AccountManifest, accepted *vault.Version, control announcement, now time.Time,
 ) *pairing.SignerFrame {
 	if accepted == nil {
-		return refuse(pairing.RefusalReasonCheckFailed,
-			"this account manifest does not name a vault this signer has accepted", control)
+		return lacking(heldVersionBehind,
+			"this account manifest names no vault version this signer holds as final", control)
+	}
+
+	if accepted.Sequence == 0 && accepted.Status == vault.VersionStatusPending {
+		return lacking(heldVersionUndecided,
+			"this account manifest names a vault this signer's managers have not decided", control)
 	}
 
 	err := artifact.CheckAccountManifest(manifest, accepted.Manifest, now)
@@ -183,6 +193,8 @@ func (w *Worker) answerAdmissionFailure(
 	case errors.Is(cause, errorz.AccountStateInvalid):
 		return refuse(pairing.RefusalReasonCheckFailed,
 			"this account is terminal and accepts no further ceremony work", control), nil
+	case errors.Is(cause, errorz.VaultNotParticipant):
+		return lacking(heldNoSeat, "this signer holds no seat in the vault version of this account", control), nil
 	case errors.Is(cause, errorz.SignerMaxAccountsReached):
 		return refuse(pairing.RefusalReasonAccountLimit,
 			"admitting this account would exceed this signer's limit of accounts", control), nil
@@ -380,14 +392,21 @@ func (w *Worker) accountSelfTest(
 ) (*pairing.SignerFrame, error) {
 	accountID := ids.AccountID(challenge.AccountID)
 
+	// The quorum's order is the hub's word, and its first member is the
+	// result party: a list in any order but strictly ascending is refused,
+	// never sorted here.
+	if !ids.StrictlyAscending(control.QuorumSignerIDs) {
+		return refuse(pairing.RefusalReasonCheckFailed,
+			"this self-test's quorum is not strictly ascending", control), nil
+	}
+
 	existing, admitted, err := w.accounts.Account(ctx, accountID)
 	if err != nil {
 		return nil, werr.Wrapf(err, "reading the account this activation names")
 	}
 
 	if !admitted {
-		return refuse(pairing.RefusalReasonCheckFailed,
-			"this signer never admitted the account this activation names", control), nil
+		return lacking(heldNoSeat, "this signer never admitted the account this activation names", control), nil
 	}
 
 	refusal := checkActivationChallenge(challenge, existing, control)
@@ -395,14 +414,9 @@ func (w *Worker) accountSelfTest(
 		return refusal, nil
 	}
 
-	_, hasEpoch, err := w.ceremonies.Epoch(ctx, accountID, existing.KeyEpoch)
-	if err != nil {
-		return nil, werr.Wrapf(err, "reading the account epoch this activation runs under")
-	}
-
-	if !hasEpoch {
-		return refuse(pairing.RefusalReasonCheckFailed,
-			"this signer holds no epoch to activate for this account", control), nil
+	refusal, err = w.heldSelfTestShare(ctx, existing, control)
+	if err != nil || refusal != nil {
+		return refusal, err
 	}
 
 	parentExpiry := time.UnixMilli(existing.Manifest.ExpiresAtUnixMs).UTC()
@@ -428,6 +442,44 @@ func (w *Worker) accountSelfTest(
 	}
 
 	return w.runActivation(ctx, attempt, challenge, control, live, parentExpiry)
+}
+
+// heldSelfTestShare answers a self-test of a key epoch whose share this
+// signer does not hold, from the epoch row it holds.
+func (w *Worker) heldSelfTestShare(
+	ctx context.Context, existing *account.Account, control announcement,
+) (*pairing.SignerFrame, error) {
+	epoch, hasEpoch, err := w.ceremonies.Epoch(ctx, existing.AccountID, existing.KeyEpoch)
+	if err != nil {
+		return nil, werr.Wrapf(err, "reading the account epoch this activation runs under")
+	}
+
+	if !hasEpoch {
+		return lacking(heldStateBehind, "this signer holds no epoch to activate for this account yet", control), nil
+	}
+
+	lack, held := selfTestShare(epoch.State)
+	if !held {
+		return lacking(lack, "this signer holds no share of the key epoch this activation tests", control), nil
+	}
+
+	return nil, nil //nolint:nilnil // the share is held; the self-test goes on.
+}
+
+// selfTestShare reports whether an epoch in state holds the share a self-test
+// of its key epoch runs with, and what it lacks when it does not: a share the
+// key generation has not produced yet, or one the node will not hold -- a
+// key generation that failed here, or a share quarantined or retired.
+func selfTestShare(state account.EpochState) (heldState, bool) {
+	//nolint:exhaustive // the default arm is every state without a share, and any this build does not declare.
+	switch state {
+	case account.EpochStateAttested, account.EpochStateSelfTested, account.EpochStateActive:
+		return heldNoShare, true
+	case account.EpochStatePreparing, account.EpochStateMaterialPending:
+		return heldStateBehind, false
+	default:
+		return heldNoShare, false
+	}
 }
 
 // checkActivationChallenge validates the announced challenge against this

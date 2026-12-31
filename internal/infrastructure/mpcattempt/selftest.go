@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"slices"
 
 	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
@@ -240,7 +239,7 @@ func (e *Execution) attestSelfTest(
 		KeyEpoch:            subject.keyEpoch,
 		AttemptID:           request.Attempt.AttemptID.UUID(),
 		ChallengeHash:       request.Challenge.Hash(),
-		QuorumSignerIDs:     sortedQuorum(request.Quorum),
+		QuorumSignerIDs:     quorumOf(request.Quorum),
 		CreatedAtUnixMs:     e.now().UnixMilli(),
 	}
 
@@ -255,19 +254,15 @@ func (e *Execution) attestSelfTest(
 	return artifact.Signed{Canonical: canonicalBytes, IdentitySignature: signature}, nil
 }
 
-// sortedQuorum is the quorum as the attestation records it: sorted, because
-// the artifact is a statement about WHICH signers took part rather than about
-// the order they were addressed in. The order the backend is given is the
-// Hub's own and is not touched.
-func sortedQuorum(quorum []ids.SignerID) []uuid.UUID {
-	sorted := make([]uuid.UUID, len(quorum))
+// quorumOf is the quorum as the attestation records it: the hub's list, in
+// the hub's order. The order is strictly ascending by signer id bytes, which
+// the node required of the request before it adopted the attempt; nothing
+// here sorts it into that order.
+func quorumOf(quorum []ids.SignerID) []uuid.UUID {
+	members := make([]uuid.UUID, len(quorum))
 	for index, id := range quorum {
-		sorted[index] = id.UUID()
+		members[index] = id.UUID()
 	}
 
-	slices.SortFunc(sorted, func(left, right uuid.UUID) int {
-		return bytes.Compare(left[:], right[:])
-	})
-
-	return sorted
+	return members
 }

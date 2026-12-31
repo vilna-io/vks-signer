@@ -2,8 +2,10 @@ package accountservice_test
 
 import (
 	"bytes"
+	"context"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
@@ -11,6 +13,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 )
@@ -199,4 +202,147 @@ func TestRepeatedEquivalentCloseRefusalsAppendOneAuditEvent(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, before+1, after,
 		"hub-controlled hash variations amplified one unchanged refusal")
+}
+
+// movedInAccount is the stored state of an account a closure must not touch:
+// the account row, and each of its epochs with the share stored under it.
+type movedInAccount struct {
+	account *account.Account
+	epochs  []*account.Epoch
+	shares  []*account.Material
+}
+
+// A closure of an account this signer is becoming a holder of through a
+// change of access -- a provisioning row above key epoch zero, with a pending
+// share at its key epoch and an accepted one below it -- is refused
+// check_failed, and leaves the account row, its shares and its epochs as
+// they were.
+func TestClosingAnAccountBeingMovedInIsCheckFailed(t *testing.T) {
+	t.Parallel()
+
+	live := newLiveCeremonies(t)
+	vaultID := ids.VaultID(uuid.Must(uuid.NewV7()))
+	live.seedVault(t, vaultID)
+
+	accountID := ids.AccountID(uuid.Must(uuid.NewV7()))
+	manifest := liveManifest(accountID)
+	before := live.seedMovedIn(t, vaultID, accountID)
+
+	_, err := closeLiveService(live).Close(t.Context(), accountID, manifest.Hash())
+	require.ErrorIs(t, err, errorz.AccountStateInvalid)
+
+	after := live.readMovedIn(t, accountID)
+	require.Equal(t, before.account, after.account, "the refused closure changed the account row")
+	require.Equal(t, before.epochs, after.epochs, "the refused closure changed an epoch row")
+	require.Len(t, after.shares, len(before.shares), "the refused closure changed the number of shares")
+
+	for index, share := range after.shares {
+		was := before.shares[index]
+		require.Equal(t, was.State, share.State, "the refused closure moved the share at key epoch %d", share.KeyEpoch)
+		require.True(t, bytes.Equal(was.SealedBytes, share.SealedBytes),
+			"the refused closure changed the sealed bytes at key epoch %d", share.KeyEpoch)
+	}
+}
+
+// seedMovedIn stores an account of the vault at key epoch 2 in state
+// provisioning: an accepted state at key epoch 1, its epoch self-tested, its
+// share stored and its certificate accepted; and the pending state at key
+// epoch 2, its share stored. It returns what it stored, as read back.
+func (l *liveCeremonies) seedMovedIn(t *testing.T, vaultID ids.VaultID, accountID ids.AccountID) movedInAccount {
+	t.Helper()
+
+	now := liveNow()
+
+	record, err := account.NewAccount(vaultID, liveManifest(accountID), now)
+	require.NoError(t, err)
+
+	record.KeyEpoch = 2
+
+	pending, err := account.NewEpoch(accountID, 2, now)
+	require.NoError(t, err)
+
+	pending.State = account.EpochStateMaterialPending
+
+	accepted, err := account.NewEpoch(accountID, 1, now)
+	require.NoError(t, err)
+
+	accepted.State = account.EpochStateSelfTested
+
+	certificateBytes := []byte("the accepted certificate at key epoch 1")
+	acceptanceBytes := []byte("this signer's acceptance of it")
+
+	err = l.manager.Do(t.Context(), func(ctx context.Context) error {
+		created, _, createErr := postgres.NewAccountRepo(l.handle).Create(ctx, record, pending)
+		require.NoError(t, createErr)
+		require.True(t, created)
+
+		inserted, insertErr := postgres.NewEpochRepo(l.handle).Insert(ctx, accepted)
+		require.NoError(t, insertErr)
+		require.True(t, inserted)
+
+		for _, keyEpoch := range []int64{1, 2} {
+			sealed := bytes.Repeat([]byte{byte(keyEpoch)}, 48)
+
+			share, shareErr := account.NewMaterial(account.MaterialParams{
+				AccountID: accountID, KeyEpoch: keyEpoch, PublicKey: []byte{0x02, byte(keyEpoch)},
+				Suite: record.Suite, BackendVersion: "a build", SealedBytes: sealed,
+				SealedHash: artifact.Hash(sealed),
+			}, now)
+			require.NoError(t, shareErr)
+
+			inserted, insertErr = postgres.NewMaterialRepo(l.handle).Insert(ctx, share)
+			require.NoError(t, insertErr)
+			require.True(t, inserted)
+		}
+
+		inserted, insertErr = postgres.NewCertificateRepo(l.handle).Insert(ctx, &account.Certificate{
+			AccountID: accountID, KeyEpoch: 1,
+			CertificateBytes: certificateBytes, CertificateHash: artifact.Hash(certificateBytes),
+			AcceptanceBytes: acceptanceBytes, AcceptanceHash: artifact.Hash(acceptanceBytes),
+			CreatedAt: now, UpdatedAt: now,
+		})
+		require.NoError(t, insertErr)
+		require.True(t, inserted)
+
+		return nil
+	})
+	require.NoError(t, err)
+
+	return l.readMovedIn(t, accountID)
+}
+
+// readMovedIn reads the account row, its epochs and its shares at key epochs
+// 1 and 2.
+func (l *liveCeremonies) readMovedIn(t *testing.T, accountID ids.AccountID) movedInAccount {
+	t.Helper()
+
+	var read movedInAccount
+
+	shares := postgres.NewMaterialRepo(l.handle)
+
+	err := l.manager.Do(t.Context(), func(ctx context.Context) error {
+		stored, found, getErr := postgres.NewAccountRepo(l.handle).GetByAccountID(ctx, accountID)
+		require.NoError(t, getErr)
+		require.True(t, found)
+
+		read.account = stored
+
+		epochs, listErr := postgres.NewEpochRepo(l.handle).ListByAccountID(ctx, accountID)
+		require.NoError(t, listErr)
+
+		read.epochs = epochs
+
+		for _, keyEpoch := range []int64{1, 2} {
+			share, held, shareErr := shares.GetByAccountIDAndKeyEpoch(ctx, accountID, keyEpoch)
+			require.NoError(t, shareErr)
+			require.True(t, held, "no share at key epoch %d", keyEpoch)
+
+			read.shares = append(read.shares, share)
+		}
+
+		return nil
+	})
+	require.NoError(t, err)
+
+	return read
 }
