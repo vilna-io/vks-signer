@@ -165,9 +165,7 @@ func (s *session) route(ctx context.Context, frame pairing.HubFrame) error {
 	return nil
 }
 
-// admitRelayFrame hands one relay-plane frame to the MPC lane. An abort also
-// goes to the backup lane, beside the MPC lane and never instead of it
-// (offerTryAbort).
+// admitRelayFrame hands one relay-plane frame to the MPC lane.
 //
 //nolint:exhaustive // route hands this the three relay-plane kinds and nothing else.
 func (s *session) admitRelayFrame(frame pairing.HubFrame) {
@@ -181,55 +179,8 @@ func (s *session) admitRelayFrame(frame pairing.HubFrame) {
 		s.admitMPC(
 			mpcItem{envelope: nil, receipt: nil, terminal: nil, extend: nil, abort: frame.CeremonyAbort},
 			"ceremony_abort")
-		s.offerTryAbort(frame.CeremonyAbort)
 	default:
 	}
-}
-
-// offerTryAbort offers the hub's abort of an attempt to the backup lane as
-// the abort of a transfer try it may name. The MPC strand ends only the live
-// ceremonies it holds and does no database work for any other attempt, so a
-// try's abort is judged on the backup strand. The offer never blocks: a
-// full lane drops it, and an abort of an attempt already waiting replaces
-// the waiting one, so what waits at once is bounded by the lane's capacity.
-// Aborts have no budget of their own: a sustained flood costs one indexed
-// read per abort frame the session delivers to the strand, for as long as
-// the hub sends them -- reads only, nothing stored or signed, since only an
-// abort that names a stored try exactly opens a unit, the one that drops
-// that try. No rule of the node waits for an abort, so a dropped one costs
-// nothing but the shortcut. The line a drop logs is throttled with the
-// lane's budget (backupDrops) and names nothing the hub sent.
-func (s *session) offerTryAbort(abort *pairing.CeremonyAbort) {
-	if abort == nil || !s.takesBackups() || !s.admits() {
-		return
-	}
-
-	held := *abort
-
-	frame := pairing.BackupFrame{Class: pairing.BackupClassTryAbort, AccountID: held.AccountID, Abort: &held}
-	if s.backup.offer(frame) {
-		return
-	}
-
-	s.budgeted(&s.backupDrops, func() {
-		log.Warn().Str("class", pairing.BackupClassTryAbort.String()).
-			Msg("the backup lane is full or already handling the attempt, dropping the abort")
-	})
-}
-
-// takesBackups reports whether this session takes try aborts into its
-// backup lane at all: a backup plane is composed. A session without one
-// drops each abort's offer without a word.
-func (s *session) takesBackups() bool { return s.backupSessions != nil }
-
-// budgeted counts one try abort that came to nothing on counter's plane
-// and logs it with spoken while the budget lasts, then only a tally on every
-// reporting tick.
-func (*session) budgeted(counter *atomic.Int64, spoken func()) {
-	throttled(counter, spoken, func(count int64) {
-		log.Warn().Int64("refused_so_far", count).
-			Msg("the Hub keeps sending aborts this signer drops or fails to handle")
-	})
 }
 
 // throttled counts one frame on counter's plane and logs it with spoken

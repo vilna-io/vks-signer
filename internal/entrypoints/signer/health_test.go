@@ -24,9 +24,9 @@ const (
 	processPatience = 30 * time.Second
 
 	// signerConnections is the width of the signer process's pool: its
-	// declared control, MPC and backup strands, one connection each.
+	// declared control and MPC strands, one connection each.
 	signerConnections = announcementresponder.NormativeControlConcurrency +
-		announcementresponder.NormativeMPCConcurrency + announcementresponder.NormativeBackupConcurrency
+		announcementresponder.NormativeMPCConcurrency
 )
 
 // The signer is the sole first-boot initializer. On

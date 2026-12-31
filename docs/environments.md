@@ -131,11 +131,6 @@ signed support policy. The worker fetches it after each
 handshake, accepted or refused, and skips a fetch that would start
 sooner than this after the last one.
    - `SIGNER_MPC_QUEUE_CAPACITY` (default: `64`) - MPCQueueCapacity bounds the ordered relay ingress.
-   - `SIGNER_BACKUP_QUEUE_CAPACITY` (default: `16`) - BackupQueueCapacity bounds the aborts of transfer tries a session holds
-for its backup strand, the one being handled included, at most 256. An
-abort the queue cannot take is dropped: it is not repeated and costs
-nothing, since the try still ends when it is replaced or its window
-ends.
    - `SIGNER_SESSION_DRAIN_TIMEOUT` (default: `10s`) - DrainTimeout bounds each step of the bounded shutdown sequence.
  - 
    - `SIGNER_EXPIRY_SWEEP_INTERVAL` (default: `10s`) - Interval is the pause between two sweeps. It is also how late a lapsed

@@ -412,6 +412,13 @@ type SignedArtifact struct {
 	IdentitySignature []byte
 }
 
+// CertificateFrame is an account certificate as a frame carries it: its
+// canonical bytes and its participants' signed acceptances beside them.
+type CertificateFrame struct {
+	Canonical   []byte
+	Acceptances []SignedArtifact
+}
+
 // RelayReceipt is a message-scoped acknowledgement: RelayStored from the Hub
 // to the sender, RelayAccepted from the recipient to the Hub.
 type RelayReceipt struct {

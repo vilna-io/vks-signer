@@ -93,7 +93,6 @@ func testConfig() announcementresponder.Config {
 	// itself sleep it out on the bubble's clock.
 	config.HubRefusedRetry = time.Hour
 	config.MPCQueueCapacity = 8
-	config.BackupQueueCapacity = 16
 	config.DrainTimeout = drainStep
 
 	return config

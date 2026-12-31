@@ -9,7 +9,6 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
-	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/report"
 	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
 )
@@ -275,95 +274,4 @@ func (s *session) offerPaced(ctx, waitCtx context.Context, frame pairing.SignerF
 	case <-waitCtx.Done():
 		return false
 	}
-}
-
-// errBackupStrandPanicked ends a session whose backup strand panicked. It
-// carries the panic's description, not the panic: everything that reaches
-// the backup strand is a hub's frame, and a defect there must cost the
-// session, never the process and the ceremonies running in it.
-var errBackupStrandPanicked = errors.New("the backup strand panicked")
-
-// backupStrand is the session's one backup strand. It attaches the session
-// to the backup plane and hands the try aborts of the lane to the plane one
-// at a time: the next abort is taken only once the last one is handled, and
-// its place in the lane is given back then.
-//
-// Nothing an abort does ends the session but a panic: a failure is the
-// node's own, and it is logged within the session's budget while the strand
-// goes on. A panic in an abort's handling is contained and ends the session
-// alone; the supervisor connects again.
-func (s *session) backupStrand(ctx context.Context) error {
-	caught := panics.CatchError(func() error {
-		s.runBackups(ctx)
-
-		return nil
-	})
-	if caught == nil {
-		return nil
-	}
-
-	failure, ok := panics.As(caught)
-	if !ok {
-		return werr.Wrapf(caught, "running the backup strand")
-	}
-
-	described := panics.Describe(failure)
-	log.Error().Err(described).Msg("the backup strand panicked, ending the session")
-
-	return werr.Wrapf(errBackupStrandPanicked, "%s", described.Error())
-}
-
-// runBackups is the strand's loop, until the session ends.
-func (s *session) runBackups(ctx context.Context) {
-	backups := s.backupSessions.Attach()
-
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-s.backup.ready:
-			frame, ok := s.backup.pop()
-			if ok {
-				s.handleBackup(ctx, backups, frame)
-			}
-		}
-	}
-}
-
-// handleBackup hands one frame to the plane and logs its failure within the
-// budget. The frame's place in the lane is given back when it returns, panic
-// or not, and nothing of the frame is kept.
-func (s *session) handleBackup(
-	ctx context.Context, backups workersannouncementresponder.BackupSession, frame pairing.BackupFrame,
-) {
-	defer s.backup.done(frame.Key())
-
-	err := backups.Handle(ctx, frame)
-	if err != nil && ctx.Err() == nil {
-		s.logBackupFailure(frame, err)
-	}
-}
-
-// logBackupFailure logs a frame that failed at its stage, apart from the
-// lane's drops, within the try aborts' own budget (abortRefusals). It names
-// the class and the class of the node's own failure, and no byte the hub
-// sent. Nothing is owed for a try abort: no hub repeats it, and the try still
-// ends when it is replaced or its window ends.
-func (s *session) logBackupFailure(frame pairing.BackupFrame, err error) {
-	failure := "backend.failure"
-	if resolved := errorz.Resolve(err); resolved != nil {
-		failure = resolved.Code
-	}
-
-	s.budgeted(&s.abortRefusals, func() {
-		switch frame.Class {
-		case pairing.BackupClassTryAbort:
-			log.Warn().Str("class", frame.Class.String()).Str("failure", failure).
-				Msg("handling a try abort failed, the try ends when it is replaced or its window ends")
-		default:
-			log.Warn().
-				Str("failure", failure).
-				Msg("handling a backup frame of a class this build does not declare failed")
-		}
-	})
 }

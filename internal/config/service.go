@@ -221,12 +221,6 @@ type HubSessionConfig struct {
 	PolicyMinInterval time.Duration `env:"SIGNER_HUB_POLICY_MIN_INTERVAL" envDefault:"10m" validate:"gt=0"`
 	// MPCQueueCapacity bounds the ordered relay ingress.
 	MPCQueueCapacity int `env:"SIGNER_MPC_QUEUE_CAPACITY" envDefault:"64" validate:"gt=0"`
-	// BackupQueueCapacity bounds the aborts of transfer tries a session holds
-	// for its backup strand, the one being handled included, at most 256. An
-	// abort the queue cannot take is dropped: it is not repeated and costs
-	// nothing, since the try still ends when it is replaced or its window
-	// ends.
-	BackupQueueCapacity int `env:"SIGNER_BACKUP_QUEUE_CAPACITY" envDefault:"16" validate:"gt=0,lte=256"`
 	// DrainTimeout bounds each step of the bounded shutdown sequence.
 	DrainTimeout time.Duration `env:"SIGNER_SESSION_DRAIN_TIMEOUT" envDefault:"10s" validate:"gt=0"`
 }

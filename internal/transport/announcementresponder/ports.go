@@ -181,16 +181,6 @@ type VaultSessions interface {
 	Attach(ctx context.Context, link workersannouncementresponder.Link) workersannouncementresponder.VaultAttachment
 }
 
-// BackupSessions is the backup plane's seam. Attach starts the backup
-// session of one Hub session: what the session's backup strand hands each
-// try abort to. The backup session belongs to that strand alone and is
-// called one call at a time; it is dropped when the session ends.
-//
-// Implemented in internal/workers/announcementresponder.
-type BackupSessions interface {
-	Attach() workersannouncementresponder.BackupSession
-}
-
 // SessionDrain is the bounded shutdown work that belongs to the worker layer:
 // a live native MPC computation is aborted, its attempt is moved to a terminal
 // state with bounded database work, and any uncommitted material is

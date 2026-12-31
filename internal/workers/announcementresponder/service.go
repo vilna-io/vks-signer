@@ -141,18 +141,16 @@ type TransferManifest struct {
 // AdmitManifest admits the try a transfer's account manifest asks for,
 // without key generation, and answers what that came to: nothing set for an
 // admitted try or a manifest the signer cannot judge yet, and a refusal
-// otherwise. Abort drops the try the hub's abort names exactly, and does
-// nothing for any other abort. RecordHeld keeps the complete certificate of
-// an account the signer holds active at key epoch zero as the account's
-// history when it is the account's own stored certificate, with or without
-// a try, and does nothing for any other certificate.
+// otherwise. RecordHeld keeps the complete certificate of an account the
+// signer holds active at key epoch zero as the account's history when it is
+// the account's own stored certificate, with or without a try, and does
+// nothing for any other certificate.
 // AcceptDraft answers the draft of a certificate above key epoch zero, of an
 // account the signer holds or not, with the signer's stored acceptance of
 // it, a refusal, or nothing while it cannot judge the draft yet. An error is
 // the signer's own failure.
 type Transfers interface {
 	AdmitManifest(ctx context.Context, manifest TransferManifest) (transfer.Outcome, error)
-	Abort(ctx context.Context, abort pairing.CeremonyAbort) error
 	RecordHeld(ctx context.Context, accountID ids.AccountID, frame pairing.CertificateFrame) error
 	AcceptDraft(ctx context.Context, accountID ids.AccountID, frame pairing.CertificateFrame) (transfer.Outcome, error)
 }

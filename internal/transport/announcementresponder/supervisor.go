@@ -59,9 +59,6 @@ type Config struct {
 	ControlConcurrency   int
 	// MPCQueueCapacity bounds ordered relay ingress drained by the MPC strand.
 	MPCQueueCapacity int
-	// BackupQueueCapacity bounds the try aborts a session holds for its
-	// backup strand, the one being handled included (backupQueue).
-	BackupQueueCapacity int
 	// DrainTimeout bounds every step of the shutdown sequence.
 	DrainTimeout time.Duration
 }
@@ -77,10 +74,6 @@ const (
 	// envelopes and stored receipts share it, so a receipt cannot overtake the
 	// envelope it acknowledges.
 	NormativeMPCConcurrency = 1
-	// NormativeBackupConcurrency fixes the work of try aborts to one strand
-	// per session: a hub cannot make the node spend more than one strand's CPU
-	// and database connection on them.
-	NormativeBackupConcurrency = 1
 )
 
 // NormativeConfig returns a Config whose fixed fields already hold the values
@@ -128,12 +121,7 @@ type Dependencies struct {
 	// Vault is the vault plane each session publishes itself to. Nil means
 	// no session attaches one; every production composition wires it, and a
 	// test that is not about the vault plane may leave it out.
-	Vault VaultSessions
-	// Backup is the backup plane each session attaches its backup strand to.
-	// Nil means no session runs one and every try abort is dropped; every
-	// production composition wires it, and a test that is not about try
-	// aborts may leave it out.
-	Backup BackupSessions
+	Vault  VaultSessions
 	Config Config
 	// Announcement is what every hello says about this build: the release it
 	// runs (0.0.0 for a build that is not a release) and the capabilities it

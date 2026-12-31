@@ -2,6 +2,7 @@ package announcementresponder_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -786,5 +787,48 @@ func TestAnUndecodableRelayReceiptLeavesTheSessionAlive(t *testing.T) {
 			20*tick, tick, "one malformed receipt ended the session")
 
 		require.NoError(t, self.stop(t))
+	})
+}
+
+// A hub's ceremony_abort goes to the relay and nowhere else: the MPC lane
+// hands it to the relay once, as the hub sent it, no other strand of the
+// session is handed it, and nothing is answered on the wire.
+func TestACeremonyAbortGoesOnlyToTheRelay(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
+
+		relayed := make(chan pairing.CeremonyAbort, 2)
+		self.mpc.EXPECT().Abort(mock.Anything, mock.Anything).
+			Run(func(_ context.Context, abort pairing.CeremonyAbort) { relayed <- abort }).Return(nil).Once()
+
+		self.pairings.appear()
+		self.expectMaybeSessions(t)
+		self.start(t)
+
+		stream := dialer.stream(t, 0)
+		self.handshake(t, stream)
+		self.awaitStatus(t, announcementresponder.StatusConnected)
+
+		before := len(stream.written())
+		abort := pairing.CeremonyAbort{
+			AttemptID:           ids.AttemptID(uuid.Must(uuid.NewV7())),
+			AccountID:           ids.AccountID(uuid.New()),
+			AccountManifestHash: "sha256:" + strings.Repeat("ab", 32),
+		}
+		stream.push(t, pairing.HubFrame{Kind: pairing.HubFrameCeremonyAbort, CeremonyAbort: &abort})
+
+		require.Equal(t, abort, takeSettled(t, relayed, "the abort never reached the relay"))
+		require.Empty(t, relayed, "the relay was handed the abort twice")
+		require.Empty(t, self.controls.announced(), "the abort reached the control lane")
+
+		for _, frame := range stream.written()[before:] {
+			require.Equal(t, pairing.SignerFrameHeartbeat, frame.Kind,
+				"a ceremony_abort earned an answer frame of kind %s", frame.Kind)
+		}
+
+		requireStillRunning(t, self)
 	})
 }

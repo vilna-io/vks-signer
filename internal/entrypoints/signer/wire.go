@@ -84,9 +84,6 @@ func Wire(
 		ProvideNativeAttempts,
 		ProvideClock,
 
-		ProvideBackupPlaneParams,
-		workersannouncementresponder.NewBackupPlane,
-
 		ProvideHistoriesParams,
 		transferservice.NewHistories,
 		ProvideHistories,

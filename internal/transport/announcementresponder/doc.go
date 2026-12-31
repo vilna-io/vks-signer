@@ -10,12 +10,9 @@
 // entrypoint; G, a broker consumer.) The supervisor is the one process-lifetime
 // task; each connected session runs a task group of its own because its lifetime
 // is a reconnect, not the process: the reader, the writer, the control strands,
-// the MPC strand, the relay retry strand and the backup strand. A strand that
-// returns ends its session; a panic in any of them but the backup strand
-// travels in that group's result, and the supervisor ends the process on it
-// through its shutdown sequence. The backup strand contains its own panic and
-// ends the session alone: everything it handles is a hub's abort of an
-// attempt, and none of it may end the process. The retry
+// the MPC strand and the relay retry strand. A strand that returns ends its
+// session; a panic in any of them travels in that group's result, and the
+// supervisor ends the process on it through its shutdown sequence. The retry
 // strand is kind D and a local loop: the worker says when the next pass is due
 // (its cadence survives a reconnect) and this package owns the timer.
 //
@@ -27,10 +24,9 @@
 // and each number is a decision: one reader, one writer, ControlConcurrency
 // control strands (reactions are independent, bounded by the control queue),
 // exactly one MPC strand (envelopes and stored receipts share it so a receipt
-// cannot overtake the envelope it acknowledges), one retry strand and one
-// backup strand (try aborts one at a time, from a bounded queue that serves
-// accounts in turn). Each of these strands may hold a connection of the
-// SIGNER_DATABASE_URL pool for a whole unit of work. The pool is sized in that
-// URL. A pool with fewer connections than strands makes them wait for one,
-// and the pool metrics show whether they do.
+// cannot overtake the envelope it acknowledges) and one retry strand. Each of
+// these strands may hold a connection of the SIGNER_DATABASE_URL pool for a
+// whole unit of work. The pool is sized in that URL. A pool with fewer
+// connections than strands makes them wait for one, and the pool metrics show
+// whether they do.
 package announcementresponder

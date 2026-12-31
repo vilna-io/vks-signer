@@ -109,8 +109,7 @@ func (a nativeAttempts) Open(
 
 // transfersAdapter is the transfers as the announcement responder's ports: a
 // transfer's account manifest reaches the admission through the manifest
-// door, naming the base key epoch the frame carried; the hub's abort of an
-// attempt reaches the tries as it arrived; a held account's complete
+// door, naming the base key epoch the frame carried; a held account's complete
 // certificate reaches the record of a try's base as it arrived; and a
 // successor's draft reaches the acceptance. Each outcome comes back as the
 // service answered it.
@@ -126,10 +125,6 @@ func (a transfersAdapter) AdmitManifest(
 		AccountID: manifest.AccountID, AttemptID: manifest.AttemptID, Manifest: manifest.Manifest,
 		BaseKeyEpoch: null.From(manifest.BaseKeyEpoch), Proofs: manifest.Proofs,
 	})
-}
-
-func (a transfersAdapter) Abort(ctx context.Context, abort pairing.CeremonyAbort) error {
-	return a.transfers.Abort(ctx, abort) //nolint:wrapcheck // the service's own wrapped error.
 }
 
 func (a transfersAdapter) RecordHeld(

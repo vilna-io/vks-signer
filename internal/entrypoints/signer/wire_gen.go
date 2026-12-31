@@ -263,9 +263,6 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	supportRepository := announcementresponder.ProvideSupportRepository(hubSupportRepo)
 	policySource := ProvidePolicySource(hubTransport)
 	vaultSessions := announcementresponder.ProvideVaultSessions(vaultPlane)
-	backupPlaneParams := ProvideBackupPlaneParams(announcementresponderTransfers)
-	backupPlane := announcementresponder2.NewBackupPlane(backupPlaneParams)
-	backupSessions := announcementresponder.ProvideBackupSessions(backupPlane)
 	announcementresponderConfig := ProvideSupervisorConfig(session)
 	announcementresponderDependencies := announcementresponder.Dependencies{
 		Dialer:       dialer,
@@ -279,7 +276,6 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 		Support:      supportRepository,
 		Policy:       policySource,
 		Vault:        vaultSessions,
-		Backup:       backupSessions,
 		Config:       announcementresponderConfig,
 		Announcement: announcement,
 	}

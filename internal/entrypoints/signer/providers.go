@@ -126,7 +126,6 @@ func ProvideSupervisorConfig(cfg config.HubSessionConfig) announcementresponder.
 	runtime.HubRefusedRetry = cfg.RefusedRetry
 	runtime.HubPolicyMinInterval = cfg.PolicyMinInterval
 	runtime.MPCQueueCapacity = cfg.MPCQueueCapacity
-	runtime.BackupQueueCapacity = cfg.BackupQueueCapacity
 	runtime.DrainTimeout = cfg.DrainTimeout
 
 	return runtime
@@ -271,14 +270,6 @@ func ProvideExpirySweepLoop(
 	sweeper *workersexpirysweep.Sweeper, cfg config.ExpirySweepConfig,
 ) *transportexpirysweep.Loop {
 	return transportexpirysweep.NewLoop(sweeper, cfg.Interval)
-}
-
-// ProvideBackupPlaneParams composes the backup plane over the transfers the
-// hub's aborts of tries reach.
-func ProvideBackupPlaneParams(
-	transfers workersannouncementresponder.Transfers,
-) workersannouncementresponder.BackupPlaneParams {
-	return workersannouncementresponder.BackupPlaneParams{Transfers: transfers}
 }
 
 // Transfers of accounts to this node. The history of an account the node
