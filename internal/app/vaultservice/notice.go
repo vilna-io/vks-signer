@@ -35,10 +35,7 @@ import (
 //
 // Then, in one unit after the vault lock and on the memory read under it: a
 // vault this node gave up its seat in takes nothing more, whatever the
-// outcome, and asks for nothing. Otherwise a version the node knows only by
-// the hash of its own acceptance gets its depth, and the acceptance goes when
-// that depth is final already; that write is kept with the unit, so it is
-// undone when a later step of the unit refuses. Then:
+// outcome, and asks for nothing. Then:
 //
 //   - accepted by all, or expired with an acceptance by every participant
 //     (the same proof): believed only when the decisions cover every

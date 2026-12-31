@@ -147,14 +147,13 @@ type rejection struct {
 //  2. sign the rejection outside any transaction;
 //  3. in one unit that locks the vault row first, read the memory again and
 //     check again that the invitation is stored, undecided and pending, that
-//     an undecided version of sequence 1 or above stands behind it, that no
-//     acceptance of this node binds that version, that the vault is not one
-//     this node left, and for the deadline that the
-//     deadline has come; then take
-//     the slot (MakeRoomForOwnRejection, then for a joining vault whose
-//     managers decided nothing MakeRoomForNewcomerRejection), store the
-//     rejection on the invitation, withdraw the version for it and append
-//     one vault_version_rejected audit event, last.
+//     an undecided version of sequence 1 or above stands behind it, that the
+//     vault is not one this node left, and for the deadline that the deadline
+//     has come; then take the slot (MakeRoomForOwnRejection, then for a
+//     joining vault whose managers decided nothing
+//     MakeRoomForNewcomerRejection), store the rejection on the invitation,
+//     withdraw the version for it and append one vault_version_rejected audit
+//     event, last.
 //
 // A signature made for a state that changed in between is discarded: it is
 // neither stored nor returned. At the deadline an invitation the node does
@@ -535,7 +534,7 @@ func (o *OwnRejections) record(
 // the invitation is marked expired all the same -- nothing was signed, and an
 // invitation left pending would be due again -- and the outcome says why:
 // no slot when the budget had none, or state_changed when what refused (the
-// version's status, an acceptance of this node) changed between the first read
+// version's status) changed between the first read
 // and the lock. Nothing is signed.
 func (o *OwnRejections) expire(
 	ctx context.Context, vaultID ids.VaultID, vaultHash string, decidedAt time.Time, why rejectionVerdict,
@@ -634,8 +633,7 @@ func noSlot() rejectionVerdict {
 // deadline, an invitation whose deadline has not come; a vault this node gave
 // up its seat in; a version not stored exactly once as pending at sequence 1
 // or above (a first version, a removal offer, an expired, withdrawn or final
-// version); a version an acceptance of this node binds (the managers'
-// removal record).
+// version).
 func judgeRejection(
 	memory vault.Memory, vaultHash string, cause vault.RejectionCause, decidedAt time.Time,
 ) rejectionVerdict {
@@ -646,11 +644,8 @@ func judgeRejection(
 
 	version, stored := storedVersion(memory, vaultHash)
 
-	switch {
-	case !stored || version.Sequence < 1 || version.Status != vault.VersionStatusPending:
+	if !stored || version.Sequence < 1 || version.Status != vault.VersionStatusPending {
 		return refusedRejection(refusedFor(vault.ReasonNotPending), true)
-	case boundByOwnAcceptance(memory, vaultHash):
-		return refusedRejection(refusedFor(vault.ReasonOwnAcceptance), true)
 	}
 
 	return rejectionVerdict{
@@ -720,18 +715,6 @@ func onlyInvitation(memory vault.Memory, vaultHash string) (vault.Invitation, bo
 	}
 
 	return found, matches == 1
-}
-
-// boundByOwnAcceptance reports whether an acceptance of this node binds the
-// version outside its invitation: the managers' removal record naming it.
-func boundByOwnAcceptance(memory vault.Memory, vaultHash string) bool {
-	for _, removal := range memory.Removals {
-		if removal.RemovingVaultHash == vaultHash {
-			return true
-		}
-	}
-
-	return false
 }
 
 // undecidedJoining reports whether the vault is one this node is joining and

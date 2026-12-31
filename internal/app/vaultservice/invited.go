@@ -32,8 +32,6 @@ var errJoinRaced = errors.New("another unit created the vault's row first")
 //     as they were stored, and judged no further;
 //   - in a vault this node gave up its seat in, anything else is refused and
 //     nothing is recorded;
-//   - a version the node knows only by the hash of its own acceptance gets
-//     its depth recorded, and the acceptance goes when that depth is final;
 //   - a version stored without an invitation (a lineage entry, a version
 //     made final from a lineage) is not offered again;
 //   - anything else is judged by vault.Consider on the memory, for a node not

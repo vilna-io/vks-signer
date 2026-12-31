@@ -431,9 +431,7 @@ func (s *Service) decidedLater(ctx context.Context, invitationID ids.InvitationI
 //     recorded there (invitation.withdrawn);
 //   - a decision of the managers is stored: the same one is answered as it
 //     stands (settled), another one, or the node's own rejection, is
-//     invitation.not_pending; so is a rejection of a version the node holds
-//     its own acceptance of outside the invitation (a removal record), which
-//     only a revocation can take back;
+//     invitation.not_pending;
 //   - the version is not in force already (invitation.not_pending), not
 //     withdrawn for the node and in a vault with no recorded conflict
 //     (invitation.withdrawn), not expired;
@@ -504,7 +502,7 @@ func judgeLaterState(memory vault.Memory, request laterRequest, now time.Time) (
 		return none, err
 	}
 
-	settled, err := judgeDecided(memory, invitation, request.decision)
+	settled, err := judgeStoredDecision(invitation, request.decision)
 	if err != nil || settled {
 		return laterJudgement{settled: settled, invitation: invitation, version: none.version, marks: none.marks}, err
 	}
@@ -527,23 +525,6 @@ func judgeVaultDecides(memory vault.Memory) error {
 	return nil
 }
 
-// judgeDecided answers a version this node decided already: the decision
-// stored on the invitation, and for a rejection also the node's own
-// acceptance of the version held outside the invitation.
-func judgeDecided(memory vault.Memory, invitation vault.Invitation, decision vault.Decision) (bool, error) {
-	settled, err := judgeStoredDecision(invitation, decision)
-	if err != nil || settled {
-		return settled, err
-	}
-
-	if decision == vault.DecisionRejected && acceptedByNode(memory, invitation.VaultHash) {
-		return false, werr.Wrapf(errorz.InvitationNotPending,
-			"this signer accepted the version already; an acceptance can only be revoked")
-	}
-
-	return false, nil
-}
-
 // judgeOpenVersion is the invitation's version when it can still be
 // decided: stored, pending, and before its deadline.
 func judgeOpenVersion(memory vault.Memory, invitation vault.Invitation, now time.Time) (vault.Version, error) {
@@ -564,20 +545,6 @@ func judgeOpenVersion(memory vault.Memory, invitation vault.Invitation, now time
 	}
 
 	return version, nil
-}
-
-// acceptedByNode reports whether an acceptance of this node binds the version
-// outside its invitation: the managers' removal record naming it. Such a
-// version is decided; a rejection of it would put two opposite signatures of
-// this node on one version.
-func acceptedByNode(memory vault.Memory, vaultHash string) bool {
-	for _, live := range memory.LiveAcceptances() {
-		if live.VaultHash == vaultHash {
-			return true
-		}
-	}
-
-	return false
 }
 
 // judgeStoredDecision answers an invitation that carries a decision already:

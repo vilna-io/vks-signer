@@ -14,14 +14,12 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/artifacts"
 
-	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
-	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 	"github.com/vilna-io/vks-signer/internal/view"
 )
 
@@ -49,21 +47,6 @@ func (l *chainLive) sweep(t *testing.T) int64 {
 	require.NoError(t, err)
 
 	return moved
-}
-
-// removalRecordOf stores the managers' removal record naming version, on
-// the version it follows, as the record of a confirmed removal is stored.
-func (l *chainLive) removalRecordOf(t *testing.T, vaultID ids.VaultID, version artifacts.VaultManifest) {
-	t.Helper()
-
-	l.seed(t, vaultID, func(ctx context.Context) error {
-		recorded, err := postgres.NewVaultVersionRepo(l.owner).InsertRemovalRecord(ctx, vaultID, vault.RemovalRecord{
-			PreviousVaultHash: version.PreviousVaultHash, RemovingVaultHash: version.Hash(), RecordedAt: l.now,
-		})
-		require.True(t, recorded)
-
-		return err
-	})
 }
 
 // sweepBatch is the most invitations one sweep of the tests moves.
@@ -633,8 +616,8 @@ func TestAVaultThisNodeLeftSignsNoOwnRejection(t *testing.T) {
 }
 
 // The node never signs a rejection of a first version, of a version it holds
-// no invitation to (an unknown one, a removal offer), or of a version an
-// acceptance of its own binds -- the managers' removal record naming it.
+// no invitation to (an unknown one, a removal offer), or of a version that is
+// no longer pending.
 func TestTheNodeRejectsOnlyAnInvitationItHolds(t *testing.T) {
 	t.Parallel()
 
@@ -658,15 +641,6 @@ func TestTheNodeRejectsOnlyAnInvitationItHolds(t *testing.T) {
 		}
 	})
 
-	accepted := successor(t, vlt.first, live.now.Add(2*time.Millisecond),
-		map[uuid.UUID]chainHolder{vlt.b.id: live.holder(t)})
-	live.invited(t, accepted)
-	live.removalRecordOf(t, vlt.vaultID, accepted)
-
-	live.requireNothingWritten(t, func() {
-		require.Equal(t, refusedAs(vault.ReasonOwnAcceptance), live.stop(t, accepted))
-	})
-
 	// A version a participant's verified rejection withdrew keeps its
 	// invitation undecided; the node does not reject it again.
 	withdrawn := successor(t, vlt.first, live.now.Add(3*time.Millisecond),
@@ -681,13 +655,11 @@ func TestTheNodeRejectsOnlyAnInvitationItHolds(t *testing.T) {
 	})
 
 	live.now = live.now.Add(2 * time.Hour)
-	require.Equal(t, int64(2), live.sweep(t))
+	require.Equal(t, int64(1), live.sweep(t))
 
-	for _, unsigned := range []artifacts.VaultManifest{accepted, withdrawn} {
-		invitation := live.invitationOf(t, unsigned.Hash())
-		require.Equal(t, vault.InvitationStateExpired, invitation.State)
-		require.Nil(t, invitation.Latest())
-	}
+	invitation := live.invitationOf(t, withdrawn.Hash())
+	require.Equal(t, vault.InvitationStateExpired, invitation.State)
+	require.Nil(t, invitation.Latest())
 
 	require.Zero(t, live.signer.calls())
 	require.Empty(t, live.rejectionEvents(t))
@@ -1209,64 +1181,6 @@ func TestANewcomerSlotTakenWhileSigningDiscardsTheRejection(t *testing.T) {
 			}
 		})
 	}
-}
-
-// lockHook runs before, once, ahead of the first vault row lock.
-type lockHook struct {
-	vaultservice.ChainVaults
-
-	once   sync.Once
-	before func()
-}
-
-func (h *lockHook) GetLockByVaultID(ctx context.Context, vaultID ids.VaultID) (*vault.Vault, bool, error) {
-	h.once.Do(func() {
-		if h.before != nil {
-			h.before()
-		}
-	})
-
-	return h.ChainVaults.GetLockByVaultID(ctx, vaultID)
-}
-
-// At the deadline, an invitation the node declined to sign for at its first
-// read -- the managers' removal record naming the version bound it -- is
-// marked expired unsigned even when that record is gone by the time the
-// vault is locked, and the outcome says the state changed rather than
-// blaming the budget.
-func TestADeadlineRefusalThatNoLongerHoldsUnderTheLockSaysSo(t *testing.T) {
-	t.Parallel()
-
-	hook := &lockHook{}
-	live := newChainLive(t, withVaults(func(vaults vaultservice.ChainVaults) vaultservice.ChainVaults {
-		hook.ChainVaults = vaults
-
-		return hook
-	}))
-	vlt := live.memberVault(t)
-	next, _ := live.nextOf(t, vlt)
-	live.invited(t, next)
-	live.removalRecordOf(t, vlt.vaultID, next)
-	live.now = live.now.Add(2 * time.Hour)
-
-	hook.before = func() {
-		require.NoError(t, live.ownerUnit.Do(t.Context(), func(ctx context.Context) error {
-			affected, err := postgres.NewVaultVersionRepo(live.owner).DeleteRemovalRecord(ctx, vlt.vaultID, next.Hash())
-			require.Equal(t, int64(1), affected)
-
-			return err
-		}))
-	}
-
-	handled, err := live.rejections.Reject(t.Context(), next.Hash(), vault.RejectionCauseDeadline)
-	require.NoError(t, err)
-	require.Equal(t, refusedAs(vault.ReasonStateChanged), handled)
-
-	invitation := live.invitationOf(t, next.Hash())
-	require.Equal(t, vault.InvitationStateExpired, invitation.State)
-	require.Nil(t, invitation.Latest())
-	require.Zero(t, live.signer.calls())
-	require.Empty(t, live.events(t))
 }
 
 // A joining vault whose managers decided nothing stays deletable, so the

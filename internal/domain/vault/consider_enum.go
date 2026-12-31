@@ -107,8 +107,6 @@ const (
 	ReasonNotPending Reason = "not_pending"
 	// ReasonNotDue is a Reason of type not_due.
 	ReasonNotDue Reason = "not_due"
-	// ReasonOwnAcceptance is a Reason of type own_acceptance.
-	ReasonOwnAcceptance Reason = "own_acceptance"
 	// ReasonStateChanged is a Reason of type state_changed.
 	ReasonStateChanged Reason = "state_changed"
 )
@@ -139,7 +137,6 @@ func ReasonValues() []Reason {
 		ReasonWithdrawn,
 		ReasonNotPending,
 		ReasonNotDue,
-		ReasonOwnAcceptance,
 		ReasonStateChanged,
 	}
 }
@@ -178,7 +175,6 @@ var _ReasonValue = map[string]Reason{
 	"withdrawn":           ReasonWithdrawn,
 	"not_pending":         ReasonNotPending,
 	"not_due":             ReasonNotDue,
-	"own_acceptance":      ReasonOwnAcceptance,
 	"state_changed":       ReasonStateChanged,
 }
 
