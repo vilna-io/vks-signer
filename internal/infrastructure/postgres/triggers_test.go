@@ -1286,11 +1286,6 @@ func TestEveryNewHashColumnHoldsTheHashFormat(t *testing.T) {
 				"recorded_at": now,
 			}
 		},
-		"vault_hash_only_acceptances": func() map[string]any {
-			return map[string]any{
-				"vault_id": vaultID, "vault_hash": randomHash(t), "acceptance_bytes": []byte("a"), "recorded_at": now,
-			}
-		},
 		"vault_pending_lineages": func() map[string]any {
 			return map[string]any{
 				"vault_id": uuid.Must(uuid.NewV7()), "last_vault_hash": randomHash(t),
@@ -1304,11 +1299,10 @@ func TestEveryNewHashColumnHoldsTheHashFormat(t *testing.T) {
 		"vault_known_participants": {
 			"identity_fingerprint", "encryption_fingerprint", "source_vault_hash", "previous_vault_hash",
 		},
-		"vault_removed_participants":  {"identity_fingerprint", "encryption_fingerprint", "removed_by_vault_hash"},
-		"vault_conflicts":             {"own_vault_hash", "conflicting_vault_hash"},
-		"vault_removal_records":       {"previous_vault_hash", "removing_vault_hash"},
-		"vault_hash_only_acceptances": {"vault_hash"},
-		"vault_pending_lineages":      {"last_vault_hash"},
+		"vault_removed_participants": {"identity_fingerprint", "encryption_fingerprint", "removed_by_vault_hash"},
+		"vault_conflicts":            {"own_vault_hash", "conflicting_vault_hash"},
+		"vault_removal_records":      {"previous_vault_hash", "removing_vault_hash"},
+		"vault_pending_lineages":     {"last_vault_hash"},
 	}
 
 	insert := func(t *testing.T, table string, row map[string]any) error {
@@ -1367,7 +1361,7 @@ func TestEveryNewHashColumnHoldsTheHashFormat(t *testing.T) {
 	})
 }
 
-// A seat given up is not taken back; the restore mark may be cleared.
+// A seat given up is not taken back.
 //
 //nolint:tparallel,paralleltest // Subtests deliberately share one rollback-only connection per role.
 func TestASeatGivenUpIsNotTakenBack(t *testing.T) {
@@ -1377,7 +1371,7 @@ func TestASeatGivenUpIsNotTakenBack(t *testing.T) {
 	member := schema.vault(t, "accepted")
 	replaced := schema.vault(t, "accepted")
 	_, err := schema.owner.Exec(t.Context(),
-		`UPDATE vaults SET membership = 'replaced', restored_from_backup = true WHERE vault_id = $1`, replaced)
+		`UPDATE vaults SET membership = 'replaced' WHERE vault_id = $1`, replaced)
 	require.NoError(t, err)
 
 	setMembership := `UPDATE vaults SET membership = $2 WHERE vault_id = $1`
@@ -1395,13 +1389,6 @@ func TestASeatGivenUpIsNotTakenBack(t *testing.T) {
 
 	t.Run("writing replaced again is admitted", func(t *testing.T) {
 		affected, err := execInRollback(t, schema.signer, setMembership, replaced, "replaced")
-		require.NoError(t, err)
-		require.Equal(t, int64(1), affected)
-	})
-
-	t.Run("the restore mark is cleared", func(t *testing.T) {
-		affected, err := execInRollback(t, schema.signer,
-			`UPDATE vaults SET restored_from_backup = false WHERE vault_id = $1`, replaced)
 		require.NoError(t, err)
 		require.Equal(t, int64(1), affected)
 	})

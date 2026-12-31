@@ -46,11 +46,10 @@ var (
 
 // migration is one .sql file of the migrations directory.
 type migration struct {
-	name     string
-	sequence int
-	verb     string
-	up       bool
-	text     string
+	name string
+	verb string
+	up   bool
+	text string
 }
 
 // checkMigrations is N7: names, named CHECKs, no domain DEFAULT, bounded locks and a
@@ -67,11 +66,6 @@ func checkMigrations(root string) ([]string, error) {
 		return nil, werr.Wrapf(errUnreadable, "read %s: %v", migrationsRoot, err)
 	}
 
-	highWater, err := readHighWater(root)
-	if err != nil {
-		return nil, err
-	}
-
 	migrations, findings, err := readMigrations(dir, entries)
 	if err != nil {
 		return nil, err
@@ -82,12 +76,10 @@ func checkMigrations(root string) ([]string, error) {
 	for _, current := range migrations {
 		findings = append(findings, checkTimeouts(current)...)
 
-		switch {
-		case !current.up:
-			findings = append(findings, checkDown(current, migrations)...)
-		case current.sequence > highWater:
+		if current.up {
 			findings = append(findings, checkUp(current)...)
-		default:
+		} else {
+			findings = append(findings, checkDown(current, migrations)...)
 		}
 	}
 
@@ -122,32 +114,10 @@ func readMigrations(dir string, entries []os.DirEntry) ([]migration, []string, e
 	return migrations, findings, nil
 }
 
-// readHighWater reads the sequence above which a migration must also meet the
-// constraint-naming and default rules: the last one that predates this check. A
-// repository with none checks them all.
-func readHighWater(root string) (int, error) {
-	// #nosec G304 -- The path is the repository's own record.
-	raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(highWaterPath)))
-	if errors.Is(err, os.ErrNotExist) {
-		return 0, nil
-	}
-
-	if err != nil {
-		return 0, werr.Wrapf(errUnreadable, "read %s: %v", highWaterPath, err)
-	}
-
-	sequence, err := strconv.Atoi(strings.TrimSpace(string(raw)))
-	if err != nil {
-		return 0, werr.Wrapf(err, "%s holds a sequence number", highWaterPath)
-	}
-
-	return sequence, nil
-}
-
 // readMigration reads one file; a name that is not NNNNNN_verb_object.{up,down}.sql with
 // a listed verb is a finding.
 func readMigration(dir, name string) (migration, string, error) {
-	empty := migration{name: "", sequence: 0, verb: "", up: false, text: ""}
+	empty := migration{name: "", verb: "", up: false, text: ""}
 
 	parts := migrationName.FindStringSubmatch(name)
 	if parts == nil {
@@ -166,12 +136,7 @@ func readMigration(dir, name string) (migration, string, error) {
 		return empty, "", werr.Wrapf(errUnreadable, "read %s: %v", name, err)
 	}
 
-	sequence, err := strconv.Atoi(parts[1])
-	if err != nil {
-		return empty, "", werr.Wrapf(err, "sequence of %s", name)
-	}
-
-	return migration{name: name, sequence: sequence, verb: parts[2], up: parts[4] == "up", text: string(text)}, "", nil
+	return migration{name: name, verb: parts[2], up: parts[4] == "up", text: string(text)}, "", nil
 }
 
 // checkPairs reports an up without its down and a down without its up.

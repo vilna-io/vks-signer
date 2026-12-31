@@ -1,6 +1,9 @@
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '60s';
 
+-- The key generation and activation ceremonies the node adopted for an
+-- account epoch: the request it adopted, and the response or the error it
+-- ended with, under the lifecycle the shape check spells out.
 CREATE TABLE public.ceremony_attempts (
     attempt_id uuid NOT NULL,
     account_id uuid NOT NULL,
@@ -42,6 +45,9 @@ ALTER TABLE ONLY public.ceremony_attempts
 ALTER TABLE ONLY public.ceremony_attempts
     ADD CONSTRAINT ceremony_attempts_pkey PRIMARY KEY (attempt_id);
 
+ALTER TABLE ONLY public.ceremony_attempts
+    ADD CONSTRAINT ceremony_attempts_epoch_identity_fkey FOREIGN KEY (account_id, key_epoch) REFERENCES public.account_epochs(account_id, key_epoch) ON DELETE RESTRICT;
+
 CREATE INDEX ceremony_attempts_due_idx ON public.ceremony_attempts USING btree (expires_at, attempt_id) WHERE (state = ANY (ARRAY['pending'::text, 'running'::text]));
 
 COMMENT ON INDEX public.ceremony_attempts_due_idx IS 'Serves deterministic selection of incomplete attempts that have become due.';
@@ -54,24 +60,13 @@ CREATE UNIQUE INDEX ceremony_attempts_one_live_per_epoch_kind ON public.ceremony
 
 COMMENT ON INDEX public.ceremony_attempts_one_live_per_epoch_kind IS 'Enforces one live key-generation or activation attempt per account epoch.';
 
-ALTER TABLE ONLY public.ceremony_attempts
-    ADD CONSTRAINT ceremony_attempts_epoch_identity_fkey FOREIGN KEY (account_id, key_epoch) REFERENCES public.account_epochs(account_id, key_epoch) ON DELETE RESTRICT;
-
 GRANT SELECT ON TABLE public.ceremony_attempts TO vks_signer_api;
 GRANT SELECT,INSERT ON TABLE public.ceremony_attempts TO vks_signer_signer;
-
 GRANT UPDATE(state) ON TABLE public.ceremony_attempts TO vks_signer_signer;
-
 GRANT UPDATE(response_bytes) ON TABLE public.ceremony_attempts TO vks_signer_signer;
-
 GRANT UPDATE(response_hash) ON TABLE public.ceremony_attempts TO vks_signer_signer;
-
 GRANT UPDATE(error_code) ON TABLE public.ceremony_attempts TO vks_signer_signer;
-
 GRANT UPDATE(error_detail) ON TABLE public.ceremony_attempts TO vks_signer_signer;
-
 GRANT UPDATE(started_at) ON TABLE public.ceremony_attempts TO vks_signer_signer;
-
 GRANT UPDATE(ended_at) ON TABLE public.ceremony_attempts TO vks_signer_signer;
-
 GRANT UPDATE(updated_at) ON TABLE public.ceremony_attempts TO vks_signer_signer;

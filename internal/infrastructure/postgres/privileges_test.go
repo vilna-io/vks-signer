@@ -255,7 +255,7 @@ func TestVaultVersionTablesHoldExactlyTheirGrants(t *testing.T) {
 					"created_at", "updated_at", "root_entry_canonical",
 				},
 				update: []string{
-					"state", "updated_at", "final_sequence", "membership", "restored_from_backup",
+					"state", "updated_at", "final_sequence", "membership",
 					"vault_hash", "manifest_canonical", "received_at", "expires_at", "root_entry_canonical",
 				},
 				delete: true,
@@ -301,12 +301,6 @@ func TestVaultVersionTablesHoldExactlyTheirGrants(t *testing.T) {
 		"vault_removal_records": {
 			apiRole:    {selects: true, insert: all("vault_removal_records")},
 			signerRole: {selects: true, delete: true},
-		},
-		"vault_hash_only_acceptances": {
-			apiRole: {selects: true},
-			signerRole: {
-				selects: true, insert: all("vault_hash_only_acceptances"), update: []string{"sequence"}, delete: true,
-			},
 		},
 		"vault_pending_lineages": {
 			apiRole: {},
@@ -426,10 +420,6 @@ func (f versionGrantFixture) participantInsert(t *testing.T, table string) (stri
 		return `INSERT INTO vault_removal_records (vault_id, previous_vault_hash, removing_vault_hash, recorded_at)
 			VALUES ($1, $2, $3, $4)`,
 			[]any{f.vaultID, randomHash(t), f.uninvited, f.now}
-	case "vault_hash_only_acceptances":
-		return `INSERT INTO vault_hash_only_acceptances (vault_id, vault_hash, sequence, acceptance_bytes, recorded_at)
-			VALUES ($1, $2, NULL, $3, $4)`,
-			[]any{f.vaultID, randomHash(t), []byte("own acceptance"), f.now}
 	case "vault_pending_lineages":
 		return `INSERT INTO vault_pending_lineages (vault_id, last_vault_hash, lineage_canonical, received_at)
 			VALUES ($1, $2, $3, $4)`,
@@ -645,9 +635,6 @@ func TestVaultVersionGrantsHoldUnderTheRuntimeRoles(t *testing.T) {
 			insert("vault_removal_records", true),
 			update("vault_removal_records", "removing_vault_hash", false),
 
-			read("vault_hash_only_acceptances", true),
-			insert("vault_hash_only_acceptances", false),
-
 			read("vault_pending_lineages", false),
 			insert("vault_pending_lineages", false),
 		})
@@ -657,7 +644,6 @@ func TestVaultVersionGrantsHoldUnderTheRuntimeRoles(t *testing.T) {
 		runStatementCases(t, fixture.signer, []statementCase{
 			update("vaults", "final_sequence", true),
 			update("vaults", "membership", true),
-			update("vaults", "restored_from_backup", true),
 			update("vaults", "vault_hash", true),
 			update("vaults", "root_entry_canonical", true),
 			remove("vaults", true),
@@ -700,12 +686,6 @@ func TestVaultVersionGrantsHoldUnderTheRuntimeRoles(t *testing.T) {
 			insert("vault_removal_records", false),
 			update("vault_removal_records", "removing_vault_hash", false),
 
-			read("vault_hash_only_acceptances", true),
-			insert("vault_hash_only_acceptances", true),
-			update("vault_hash_only_acceptances", "sequence", true),
-			update("vault_hash_only_acceptances", "acceptance_bytes", false),
-			remove("vault_hash_only_acceptances", true),
-
 			read("vault_pending_lineages", true),
 			insert("vault_pending_lineages", true),
 			update("vault_pending_lineages", "lineage_canonical", true),
@@ -715,79 +695,16 @@ func TestVaultVersionGrantsHoldUnderTheRuntimeRoles(t *testing.T) {
 	})
 }
 
-// The grants on the tables of recovery keys, backup rounds, copies and pins.
-// The signer process stores them all; the API reads what restorability is
-// computed from and never a sealed key, a signed announcement or a copy.
-//
-//nolint:tparallel // Subtests deliberately share one connection.
-func TestBackupTablesHoldExactlyTheirGrants(t *testing.T) {
-	t.Parallel()
-
-	testDB := newTestDatabaseOnShared(t)
-	owner := testDB.owner
-	all := func(table string) []string { return allColumns(t, owner, table) }
-
-	requireExactGrants(t, owner, map[string]map[string]grantsOf{
-		"recovery_keys": {
-			apiRole:    {selectColumns: []string{"vault_id", "issue", "public_key", "created_at"}},
-			signerRole: {selects: true, insert: all("recovery_keys")},
-		},
-		"recovery_keys_seen": {
-			apiRole: {selectColumns: []string{"vault_id", "signer_id", "issue", "held_issues"}},
-			signerRole: {
-				selects: true, insert: all("recovery_keys_seen"),
-				update: []string{
-					"issue", "public_key", "held_issues", "announcement_canonical", "announcement_signature",
-					"raised_at", "conflict_recorded_at", "updated_at",
-				},
-			},
-		},
-		"backup_accounts": {
-			apiRole: {selects: true},
-			signerRole: {
-				selects: true, insert: all("backup_accounts"),
-				update: []string{"greatest_round_id", "confirmed_round_id", "confirmed_target", "updated_at"},
-			},
-		},
-		"backup_rounds": {
-			apiRole: {selectColumns: []string{
-				"account_id", "round_id", "vault_id", "vault_hash", "key_set_hash", "certificate_hash",
-				"certificate_file", "state",
-			}},
-			signerRole: {
-				selects: true, insert: all("backup_rounds"), delete: true,
-				update: []string{
-					"state", "attestation_canonical", "attestation_signature", "attested_at", "result_canonical",
-					"confirmed_at",
-				},
-			},
-		},
-		"backup_round_keys": {
-			apiRole:    {selects: true},
-			signerRole: {selects: true, insert: all("backup_round_keys"), delete: true},
-		},
-		"backup_copies": {
-			apiRole:    {selectColumns: []string{"account_id", "round_id", "seat", "signer_id", "backup_hash"}},
-			signerRole: {selects: true, insert: all("backup_copies"), delete: true},
-		},
-		"backup_pins": {
-			apiRole:    {},
-			signerRole: {selects: true, insert: all("backup_pins"), update: []string{"mismatch_recorded_at"}},
-		},
-	})
-}
-
 // The tables of transfers are the signer process's alone, and the API holds
 // no grant on them. A history row is never rewritten or deleted. A try is
-// admitted, replaced, aborted and swept, and only its attestations are ever
-// written after it was stored; an answer is stored and goes only with its
-// try. A restored share is stored, deleted when a later one replaces it,
-// and otherwise only detached from its try. A cached own public share is
-// stored once and never rewritten or deleted. A self-test changes only its
-// lifecycle and goes only with its try; a count is taken, started again
-// with the key epoch of the try that takes it, and swept. An acceptance
-// row's mark is raised in place, never moved to another vault, and the row
-// is never deleted.
+// admitted, replaced, aborted and swept, and only its key attestation is ever
+// written after it was stored. A new holder's share is read, deleted when the
+// switch takes it, and otherwise only detached from its try; no runtime role
+// stores one. A cached own public share is stored once and never rewritten
+// or deleted. A self-test changes only its lifecycle and goes only with its
+// try; a count is taken, started again with the key epoch of the try that
+// takes it, and swept. An acceptance row's mark is raised in place, never
+// moved to another vault, and the row is never deleted.
 //
 //nolint:tparallel // Subtests deliberately share one connection.
 func TestTransferTablesHoldExactlyTheirGrants(t *testing.T) {
@@ -806,19 +723,14 @@ func TestTransferTablesHoldExactlyTheirGrants(t *testing.T) {
 			signerRole: {
 				selects: true, insert: allColumns(t, owner, "transfer_tries"), delete: true,
 				update: []string{
-					"attestation_canonical", "attestation_signature", "attested_at",
 					"key_attestation_canonical", "key_attestation_signature", "key_attested_at",
 				},
 			},
 		},
-		"transfer_answers": {
-			apiRole:    {},
-			signerRole: {selects: true, insert: allColumns(t, owner, "transfer_answers")},
-		},
 		"restored_shares": {
 			apiRole: {},
 			signerRole: {
-				selects: true, insert: allColumns(t, owner, "restored_shares"), delete: true,
+				selects: true, delete: true,
 				update: []string{"attempt_id"},
 			},
 		},
@@ -884,36 +796,4 @@ func TestTheSignerRewritesTheManifestOfItsAccounts(t *testing.T) {
 			},
 		},
 	})
-}
-
-// A recovery key is the node's own and is kept as it was issued: neither
-// runtime role may rewrite or delete one, and only the signer process stores
-// one.
-//
-//nolint:tparallel,paralleltest // Subtests deliberately share one rollback-only connection per role.
-func TestNoRoleUpdatesOrDeletesARecoveryKey(t *testing.T) {
-	t.Parallel()
-
-	fixture := newBackupFixture(t, newTestDatabaseOnShared(t))
-	vaultID := fixture.vault(t, "accepted")
-	statement, arguments := fixture.recoveryKeyInsert(t, vaultID, 1)
-
-	for role, conn := range map[string]*pgx.Conn{apiRole: fixture.api, signerRole: fixture.signer} {
-		t.Run(role, func(t *testing.T) {
-			columns := allColumns(t, fixture.owner, "recovery_keys")
-			cases := make([]statementCase, 0, 2+len(columns))
-			cases = append(cases,
-				statementCase{name: "delete", statement: `DELETE FROM recovery_keys WHERE false`},
-				statementCase{name: "insert", statement: statement, arguments: arguments, allowed: role == signerRole},
-			)
-			for _, column := range columns {
-				cases = append(cases, statementCase{
-					name:      "update " + column,
-					statement: `UPDATE recovery_keys SET ` + column + ` = ` + column + ` WHERE false`,
-				})
-			}
-
-			runStatementCases(t, conn, cases)
-		})
-	}
 }

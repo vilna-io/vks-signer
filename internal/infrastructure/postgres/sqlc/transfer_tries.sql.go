@@ -121,7 +121,7 @@ func (q *Queries) TransferTryDeleteExpired(ctx context.Context, db DBTX, arg Tra
 
 const transferTryFindByAccount = `-- name: TransferTryFindByAccount :one
 
-SELECT account_id, key_epoch, vault_id, attempt_id, manifest_canonical, manifest_hash, target_vault_hash, base_certificate_hash, base_key_epoch, role, own_seat, expires_at, admitted_at, attestation_canonical, attestation_signature, attested_at, key_attestation_canonical, key_attestation_signature, key_attested_at
+SELECT account_id, key_epoch, vault_id, attempt_id, manifest_canonical, manifest_hash, target_vault_hash, base_certificate_hash, base_key_epoch, role, own_seat, expires_at, admitted_at, key_attestation_canonical, key_attestation_signature, key_attested_at
 FROM transfer_tries
 WHERE account_id = $1
 `
@@ -146,9 +146,6 @@ func (q *Queries) TransferTryFindByAccount(ctx context.Context, db DBTX, account
 		&i.OwnSeat,
 		&i.ExpiresAt,
 		&i.AdmittedAt,
-		&i.AttestationCanonical,
-		&i.AttestationSignature,
-		&i.AttestedAt,
 		&i.KeyAttestationCanonical,
 		&i.KeyAttestationSignature,
 		&i.KeyAttestedAt,
@@ -157,7 +154,7 @@ func (q *Queries) TransferTryFindByAccount(ctx context.Context, db DBTX, account
 }
 
 const transferTryFindByAttempt = `-- name: TransferTryFindByAttempt :one
-SELECT account_id, key_epoch, vault_id, attempt_id, manifest_canonical, manifest_hash, target_vault_hash, base_certificate_hash, base_key_epoch, role, own_seat, expires_at, admitted_at, attestation_canonical, attestation_signature, attested_at, key_attestation_canonical, key_attestation_signature, key_attested_at
+SELECT account_id, key_epoch, vault_id, attempt_id, manifest_canonical, manifest_hash, target_vault_hash, base_certificate_hash, base_key_epoch, role, own_seat, expires_at, admitted_at, key_attestation_canonical, key_attestation_signature, key_attested_at
 FROM transfer_tries
 WHERE attempt_id = $1
 `
@@ -179,9 +176,6 @@ func (q *Queries) TransferTryFindByAttempt(ctx context.Context, db DBTX, attempt
 		&i.OwnSeat,
 		&i.ExpiresAt,
 		&i.AdmittedAt,
-		&i.AttestationCanonical,
-		&i.AttestationSignature,
-		&i.AttestedAt,
 		&i.KeyAttestationCanonical,
 		&i.KeyAttestationSignature,
 		&i.KeyAttestedAt,
@@ -190,7 +184,7 @@ func (q *Queries) TransferTryFindByAttempt(ctx context.Context, db DBTX, attempt
 }
 
 const transferTryGetLockByAccount = `-- name: TransferTryGetLockByAccount :one
-SELECT account_id, key_epoch, vault_id, attempt_id, manifest_canonical, manifest_hash, target_vault_hash, base_certificate_hash, base_key_epoch, role, own_seat, expires_at, admitted_at, attestation_canonical, attestation_signature, attested_at, key_attestation_canonical, key_attestation_signature, key_attested_at
+SELECT account_id, key_epoch, vault_id, attempt_id, manifest_canonical, manifest_hash, target_vault_hash, base_certificate_hash, base_key_epoch, role, own_seat, expires_at, admitted_at, key_attestation_canonical, key_attestation_signature, key_attested_at
 FROM transfer_tries
 WHERE account_id = $1
 FOR UPDATE
@@ -213,9 +207,6 @@ func (q *Queries) TransferTryGetLockByAccount(ctx context.Context, db DBTX, acco
 		&i.OwnSeat,
 		&i.ExpiresAt,
 		&i.AdmittedAt,
-		&i.AttestationCanonical,
-		&i.AttestationSignature,
-		&i.AttestedAt,
 		&i.KeyAttestationCanonical,
 		&i.KeyAttestationSignature,
 		&i.KeyAttestedAt,

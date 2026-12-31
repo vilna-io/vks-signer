@@ -148,8 +148,7 @@ func TestATryIsOnePerAccount(t *testing.T) {
 	require.Equal(t, first, *stored)
 }
 
-// The tables' checks refuse what no admitted try or stored answer has, each
-// by its own name.
+// The table's checks refuse what no admitted try has, each by its own name.
 func TestTheTryShapeIsEnforced(t *testing.T) {
 	t.Parallel()
 
@@ -191,33 +190,13 @@ func TestTheTryShapeIsEnforced(t *testing.T) {
 	kept := store.try(newAccountID(), 1, "kept", transfer.RoleKept)
 	require.True(t, store.putTry(t, kept))
 
-	_, err := store.owner.Exec(t.Context(), `
-		UPDATE transfer_tries
-		SET attestation_canonical = '\x01', attestation_signature = $2, attested_at = now()
-		WHERE account_id = $1`, kept.AccountID.UUID(), fixedBytes(0x5a, 64))
-	postgresError, ok := errorsAsPg(err)
-	require.True(t, ok, "%v", err)
-	require.Equal(t, "transfer_tries_attestation_shape_check", postgresError.ConstraintName,
-		"a kept try took an attestation")
-
-	_, err = store.owner.Exec(t.Context(), `
-		INSERT INTO transfer_answers (account_id, key_epoch, attempt_id, seat, backup_hash, refusal,
-		                              part_canonical, part_signature, stored_at)
-		VALUES ($1, $2, $3, 'seat-2', $4, 'not_a_core_refusal', 'part', $5, now())`,
-		kept.AccountID.UUID(), int64(kept.KeyEpoch), kept.AttemptID.UUID(), hashOf("copy seat-2"), fixedBytes(0x5a, 64))
-	postgresError, ok = errorsAsPg(err)
-	require.True(t, ok, "%v", err)
-	require.Equal(t, "transfer_answers_refusal_check", postgresError.ConstraintName,
-		"an answer took a refusal outside the core's")
-
 	accounts := uuidArray(
 		epochZero.AccountID.UUID(), baseNotBelow.AccountID.UUID(), oversized.AccountID.UUID(), kept.AccountID.UUID(),
 	)
 
 	var rows int
 	require.NoError(t, store.owner.QueryRow(t.Context(), `
-		SELECT (SELECT count(*) FROM transfer_tries WHERE account_id = ANY($1::uuid[]))
-		     + (SELECT count(*) FROM transfer_answers WHERE account_id = ANY($1::uuid[]))`, accounts).Scan(&rows))
+		SELECT count(*) FROM transfer_tries WHERE account_id = ANY($1::uuid[])`, accounts).Scan(&rows))
 	require.Equal(t, 1, rows, "a refused row was stored")
 }
 
@@ -285,6 +264,8 @@ func TestTheOncePerFactTypesAreTheIndexedOnes(t *testing.T) {
 		recorded = append(recorded, string(eventType))
 	}
 
+	require.ElementsMatch(t, recorded, indexed,
+		"the predicate of audit_events_once_fact_idx names other types than the chain records once per fact")
 	require.ElementsMatch(t, recorded, searched,
 		"the statement's type list names other types than the chain records once per fact")
 }
@@ -634,33 +615,6 @@ func TestARestoredShareGoesWithItsTry(t *testing.T) {
 	}
 }
 
-// The down refuses while a share is stored: the share exists nowhere else
-// on the node.
-func TestTheRestoredSharesDownRefusesWhileAShareExists(t *testing.T) {
-	t.Parallel()
-
-	store := newTransferStore(t, newTestDatabase(t))
-	value := store.try(newAccountID(), 1, "held", transfer.RoleNew)
-	require.True(t, store.putTry(t, value))
-	require.NoError(t, store.putRestored(t, store.restoredShare(value, 0x55)))
-
-	err := inRollback(t, store.owner, func(tx pgx.Tx) error {
-		_, err := tx.Exec(t.Context(), downSQL(t, "000035_create_restored_shares"))
-
-		return err
-	})
-	require.Equal(t, "P0001", postgresCode(t, err), "the down must refuse by its own check")
-
-	require.NoError(t, inRollback(t, store.owner, func(tx pgx.Tx) error {
-		_, err := tx.Exec(t.Context(), "DELETE FROM restored_shares")
-		require.NoError(t, err)
-
-		_, err = tx.Exec(t.Context(), downSQL(t, "000035_create_restored_shares"))
-
-		return err
-	}), "the down of an empty table must run")
-}
-
 // keyAttest stores the key attestation of the try under the attempt in one
 // signer-process unit and reports whether it did.
 func (s *transferStore) keyAttest(
@@ -735,51 +689,6 @@ func TestAKeyAttestationIsStoredOncePerTry(t *testing.T) {
 	stored, found = store.storedTry(t, fresh.AccountID, 1)
 	require.True(t, found)
 	require.Equal(t, &first, stored.KeyAttestation)
-}
-
-// The down of the key attestation columns refuses while a try holds one:
-// the hub holds the stored bytes, and a signature made again would differ.
-func TestTheKeyAttestationDownRefusesWhileOneIsStored(t *testing.T) {
-	t.Parallel()
-
-	store := newTransferStore(t, newTestDatabase(t))
-	value := store.try(newAccountID(), 1, "held", transfer.RoleKept)
-	require.True(t, store.putTry(t, value))
-
-	written, err := store.keyAttest(t, value, value.AttemptID,
-		transfer.Signed{Canonical: []byte("key attestation"), IdentitySignature: fixedBytes(0x65, 64)})
-	require.NoError(t, err)
-	require.True(t, written)
-
-	// The later migrations go down first, as a downgrade runs them.
-	downTo := func(tx pgx.Tx) error {
-		for _, name := range []string{
-			"000042_alter_accounts_account_switch",
-			"000041_alter_transfer_successor_acceptance",
-			"000040_create_account_acceptances",
-			"000039_alter_audit_events_once_payload_index",
-			"000038_create_transfer_self_tests",
-			"000037_create_own_public_shares",
-			"000036_alter_transfer_tries_key_attestation",
-		} {
-			_, execErr := tx.Exec(t.Context(), downSQL(t, name))
-			if execErr != nil {
-				return execErr
-			}
-		}
-
-		return nil
-	}
-
-	err = inRollback(t, store.owner, downTo)
-	require.Equal(t, "P0001", postgresCode(t, err), "the down must refuse by its own check")
-
-	require.NoError(t, inRollback(t, store.owner, func(tx pgx.Tx) error {
-		_, execErr := tx.Exec(t.Context(), "DELETE FROM transfer_tries")
-		require.NoError(t, execErr)
-
-		return downTo(tx)
-	}), "the down without a key attestation must run")
 }
 
 // detach detaches the account's share from the try with the attempt in one

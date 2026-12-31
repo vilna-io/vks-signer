@@ -17,7 +17,7 @@ import (
 // HubSupportRepo persists what the worker learned about the paired Hub's
 // support for this build: the last announcement and answer, and the latest
 // verified policy. The worker's role writes it and the API's role only reads
-// it (migration 000024's grants), which is how the API process sees what the
+// it (the grants on hub_support), which is how the API process sees what the
 // worker's session heard.
 type HubSupportRepo struct {
 	Handle

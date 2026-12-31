@@ -270,7 +270,8 @@ func (a *Attempt) Run(now time.Time) error {
 // Succeed records an attempt's terminal success. A non-nil response stores
 // the exact bytes and their hash; a nil one records a participation -- a
 // quorum member that finished its part without producing the result, the
-// shape migration 000003 admits for exactly this participant.
+// shape ceremony_attempts_lifecycle_shape_check admits for exactly this
+// participant.
 //
 // The start instant is backfilled when the row never got one; the schema's
 // lifecycle check requires a start for this terminal shape.

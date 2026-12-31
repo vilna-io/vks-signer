@@ -1,5 +1,5 @@
 -- The settings singleton: one row, written by both processes through their
--- own columns (migration 000002's column grants).
+-- own columns (the column grants on settings).
 
 -- name: SettingsUpsertName :exec
 -- Creates the row on the first name PUT and renames in place afterwards. The

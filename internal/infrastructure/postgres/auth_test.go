@@ -185,12 +185,6 @@ func TestAuthSchemaLifecycle(t *testing.T) {
 	var count int
 	require.NoError(t, conn.QueryRow(t.Context(), `SELECT count(*) FROM auth_totp WHERE kind='draft'`).Scan(&count))
 	require.Zero(t, count)
-	// Dropping just migration 15 preserves every preceding business table.
-	testDB.clone.Migrate(t, "goto", "14")
-	for _, table := range productTables() {
-		_, err = conn.Exec(t.Context(), "SELECT count(*) FROM "+table+" LIMIT 0")
-		require.NoError(t, err)
-	}
 }
 
 func TestAuthLocksAndDeletion(t *testing.T) {

@@ -557,7 +557,7 @@ func TestAnnounceRefusesAKindLongerThanTheColumnThatStoresIt(t *testing.T) {
 	require.NoError(t, err, "a kind at the bound was refused by the door")
 	require.Equal(t, 1, repo.insertCalls, "a kind at the bound was not stored")
 
-	// The unit is BYTES, the same unit migration 000006 counts in
+	// The unit is BYTES, the same unit transactions_kind_check counts in
 	// (octet_length). MaxKindLength two-byte runes is twice the bound, and the
 	// door refuses it exactly as the column does: a door counting characters
 	// against a column counting bytes would hand the column a string it cannot

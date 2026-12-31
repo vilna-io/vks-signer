@@ -134,7 +134,7 @@ type SettingsUpsertNameParams struct {
 }
 
 // The settings singleton: one row, written by both processes through their
-// own columns (migration 000002's column grants).
+// own columns (the column grants on settings).
 // Creates the row on the first name PUT and renames in place afterwards. The
 // statement names only the columns the api role holds INSERT privilege on;
 // the Hub-owned half of a fresh row comes from the schema's own defaults,

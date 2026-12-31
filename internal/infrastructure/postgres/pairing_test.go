@@ -16,10 +16,10 @@ import (
 // POST /v1/hub-pairing/actions/confirm runs as vks_signer_api, and its commit
 // path (internal/app/pairingservice.insert) takes the singleton's advisory
 // lock and then calls HubPairingRepo.GetLockBySingleton — a plain SELECT ... FOR UPDATE —
-// before ever inserting. Migration 000002 granted this role only SELECT and
-// INSERT on hub_pairing; FOR UPDATE additionally requires UPDATE privilege on
-// at least one column of the target table, and Postgres refuses the whole
-// statement up front for lacking it — independent of whether any row exists.
+// before ever inserting. This role holds SELECT and INSERT on hub_pairing and
+// UPDATE of its updated_at; FOR UPDATE requires UPDATE privilege on at least
+// one column of the target table, and without it Postgres refuses the whole
+// statement up front — independent of whether any row exists.
 // On the live stand this surfaced as STORAGE_FAILURE after the Hub had
 // already consumed the one-time enrollment token, leaving the two sides
 // inconsistent. Both shapes below are proved because the privilege check runs

@@ -757,18 +757,6 @@ func TestN7Migrations(t *testing.T) {
 		},
 	)
 
-	t.Run("an anonymous CHECK at or below the recorded high-water sequence is not read", func(t *testing.T) {
-		t.Parallel()
-
-		files := merge(pair("000001_create_t", "CREATE TABLE t (a int CHECK (a > 0));", "DROP TABLE t;"),
-			map[string]string{highWaterPath: "1\n"})
-		require.Empty(t, repository(t, files))
-
-		files[migDir+"000002_add_u.up.sql"] = timeouts + "CREATE TABLE u (a int CHECK (a > 0));"
-		files[migDir+"000002_add_u.down.sql"] = timeouts + "DROP TABLE u;"
-		only(t, repository(t, files), "000002_add_u.up.sql")
-	})
-
 	t.Run("a domain DEFAULT needs a declared reason, the ADD COLUMN mechanic does not", func(t *testing.T) {
 		t.Parallel()
 
@@ -888,17 +876,6 @@ func TestN7Migrations(t *testing.T) {
 		down := "REVOKE SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public FROM r;\n" +
 			"ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE SELECT, INSERT, UPDATE, DELETE ON TABLES FROM r;\n"
 		require.Empty(t, repository(t, pair("000001_grant_r", "SELECT 1;", down)))
-	})
-
-	t.Run("an unreadable high-water record is an error", func(t *testing.T) {
-		t.Parallel()
-
-		root := t.TempDir()
-		require.NoError(t, os.MkdirAll(filepath.Join(root, migDir), 0o750))
-		require.NoError(t, os.WriteFile(filepath.Join(root, highWaterPath), []byte("many"), 0o600))
-
-		_, err := checkRepository(root)
-		require.Error(t, err)
 	})
 }
 

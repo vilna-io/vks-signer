@@ -1,6 +1,9 @@
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '60s';
 
+-- The node's own identity, one row: its signer and party name, the public
+-- identity and encryption keys with their fingerprints, and both private
+-- keys sealed under the master key.
 CREATE TABLE public.signer_identity (
     singleton boolean NOT NULL,
     signer_id uuid NOT NULL,
@@ -28,5 +31,7 @@ ALTER TABLE ONLY public.signer_identity
 ALTER TABLE ONLY public.signer_identity
     ADD CONSTRAINT signer_identity_singleton_key UNIQUE (singleton);
 
+-- The signer process creates the identity once; neither role changes or
+-- deletes it.
 GRANT SELECT ON TABLE public.signer_identity TO vks_signer_api;
 GRANT SELECT,INSERT ON TABLE public.signer_identity TO vks_signer_signer;

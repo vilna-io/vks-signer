@@ -14,7 +14,7 @@ import (
 )
 
 // SettingsRepo persists the manager-owned settings singleton. The row's two
-// halves have different writers (migration 000002's column grants): this
+// halves have different writers (the column grants on settings): this
 // adapter exposes each half through its own method, so no caller can hold the
 // privileges of the other process.
 type SettingsRepo struct {

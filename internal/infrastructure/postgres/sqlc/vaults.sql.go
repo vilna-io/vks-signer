@@ -183,7 +183,7 @@ func (q *Queries) VaultExpireSweep(ctx context.Context, db DBTX, arg VaultExpire
 }
 
 const vaultFindByVaultHash = `-- name: VaultFindByVaultHash :one
-SELECT vault_id, vault_hash, state, manifest_canonical, decision, decision_source, decision_artifact_bytes, decision_artifact_hash, received_at, expires_at, decided_at, created_at, updated_at, final_sequence, membership, restored_from_backup, root_entry_canonical
+SELECT vault_id, vault_hash, state, manifest_canonical, decision, decision_source, decision_artifact_bytes, decision_artifact_hash, received_at, expires_at, decided_at, created_at, updated_at, final_sequence, membership, root_entry_canonical
 FROM vaults
 WHERE vault_hash = $1
 `
@@ -207,14 +207,13 @@ func (q *Queries) VaultFindByVaultHash(ctx context.Context, db DBTX, vaultHash s
 		&i.UpdatedAt,
 		&i.FinalSequence,
 		&i.Membership,
-		&i.RestoredFromBackup,
 		&i.RootEntryCanonical,
 	)
 	return i, err
 }
 
 const vaultFindByVaultID = `-- name: VaultFindByVaultID :one
-SELECT vault_id, vault_hash, state, manifest_canonical, decision, decision_source, decision_artifact_bytes, decision_artifact_hash, received_at, expires_at, decided_at, created_at, updated_at, final_sequence, membership, restored_from_backup, root_entry_canonical
+SELECT vault_id, vault_hash, state, manifest_canonical, decision, decision_source, decision_artifact_bytes, decision_artifact_hash, received_at, expires_at, decided_at, created_at, updated_at, final_sequence, membership, root_entry_canonical
 FROM vaults
 WHERE vault_id = $1
 `
@@ -238,14 +237,13 @@ func (q *Queries) VaultFindByVaultID(ctx context.Context, db DBTX, vaultID uuid.
 		&i.UpdatedAt,
 		&i.FinalSequence,
 		&i.Membership,
-		&i.RestoredFromBackup,
 		&i.RootEntryCanonical,
 	)
 	return i, err
 }
 
 const vaultGetLockByVaultID = `-- name: VaultGetLockByVaultID :one
-SELECT vault_id, vault_hash, state, manifest_canonical, decision, decision_source, decision_artifact_bytes, decision_artifact_hash, received_at, expires_at, decided_at, created_at, updated_at, final_sequence, membership, restored_from_backup, root_entry_canonical
+SELECT vault_id, vault_hash, state, manifest_canonical, decision, decision_source, decision_artifact_bytes, decision_artifact_hash, received_at, expires_at, decided_at, created_at, updated_at, final_sequence, membership, root_entry_canonical
 FROM vaults
 WHERE vault_id = $1
 FOR NO KEY UPDATE
@@ -276,7 +274,6 @@ func (q *Queries) VaultGetLockByVaultID(ctx context.Context, db DBTX, vaultID uu
 		&i.UpdatedAt,
 		&i.FinalSequence,
 		&i.Membership,
-		&i.RestoredFromBackup,
 		&i.RootEntryCanonical,
 	)
 	return i, err
@@ -305,7 +302,7 @@ INSERT INTO vaults (
     $9
 )
 ON CONFLICT DO NOTHING
-RETURNING vault_id, vault_hash, state, manifest_canonical, decision, decision_source, decision_artifact_bytes, decision_artifact_hash, received_at, expires_at, decided_at, created_at, updated_at, final_sequence, membership, restored_from_backup, root_entry_canonical
+RETURNING vault_id, vault_hash, state, manifest_canonical, decision, decision_source, decision_artifact_bytes, decision_artifact_hash, received_at, expires_at, decided_at, created_at, updated_at, final_sequence, membership, root_entry_canonical
 `
 
 type VaultInsertParams struct {
@@ -351,7 +348,6 @@ func (q *Queries) VaultInsert(ctx context.Context, db DBTX, arg VaultInsertParam
 		&i.UpdatedAt,
 		&i.FinalSequence,
 		&i.Membership,
-		&i.RestoredFromBackup,
 		&i.RootEntryCanonical,
 	)
 	return i, err
@@ -479,7 +475,7 @@ func (q *Queries) VaultReplaceJoiningRoot(ctx context.Context, db DBTX, arg Vaul
 }
 
 const vaultSelectAll = `-- name: VaultSelectAll :many
-SELECT vault_id, vault_hash, state, manifest_canonical, decision, decision_source, decision_artifact_bytes, decision_artifact_hash, received_at, expires_at, decided_at, created_at, updated_at, final_sequence, membership, restored_from_backup, root_entry_canonical
+SELECT vault_id, vault_hash, state, manifest_canonical, decision, decision_source, decision_artifact_bytes, decision_artifact_hash, received_at, expires_at, decided_at, created_at, updated_at, final_sequence, membership, root_entry_canonical
 FROM vaults
 WHERE state <> 'joining'
   AND (coalesce(cardinality($1::text[]), 0) = 0 OR state = ANY($1::text[]))
@@ -543,7 +539,6 @@ func (q *Queries) VaultSelectAll(ctx context.Context, db DBTX, arg VaultSelectAl
 			&i.UpdatedAt,
 			&i.FinalSequence,
 			&i.Membership,
-			&i.RestoredFromBackup,
 			&i.RootEntryCanonical,
 		); err != nil {
 			return nil, err

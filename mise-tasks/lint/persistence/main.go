@@ -16,9 +16,9 @@
 //	N6  a pgtype carrier or uuid.NullUUID literal is written only in encode/, decode/,
 //	    jsonb/ and pgconv, and a txmanager.Handle literal
 //	    is not written in production code at all
-//	N7  migrations: names, named CHECKs and no domain DEFAULT above the recorded
-//	    high-water sequence, lock and statement timeouts at the top of every file, and a
-//	    destructive down that refuses or says why it is safe
+//	N7  migrations: names, named CHECKs and no domain DEFAULT, lock and statement
+//	    timeouts at the top of every file, and a destructive down that refuses or says
+//	    why it is safe
 //	N8  a fixed statement is never a string literal in an adapter file
 //
 // The Go checks read syntax and import paths, not types: they cost no build and
@@ -45,7 +45,6 @@ const (
 	outboxRoot      = "internal/infrastructure/outbox"
 	sqlcConfigPath  = "configs/sqlc.yaml"
 	migrationsRoot  = "database/postgres/migrations"
-	highWaterPath   = "database/postgres/migrations-high-water"
 )
 
 func main() {

@@ -494,7 +494,7 @@ func (q *Queries) TransferSelfTestSucceed(ctx context.Context, db DBTX, arg Tran
 }
 
 const transferSelfTestTry = `-- name: TransferSelfTestTry :one
-SELECT transfer_tries.account_id, transfer_tries.key_epoch, transfer_tries.vault_id, transfer_tries.attempt_id, transfer_tries.manifest_canonical, transfer_tries.manifest_hash, transfer_tries.target_vault_hash, transfer_tries.base_certificate_hash, transfer_tries.base_key_epoch, transfer_tries.role, transfer_tries.own_seat, transfer_tries.expires_at, transfer_tries.admitted_at, transfer_tries.attestation_canonical, transfer_tries.attestation_signature, transfer_tries.attested_at, transfer_tries.key_attestation_canonical, transfer_tries.key_attestation_signature, transfer_tries.key_attested_at
+SELECT transfer_tries.account_id, transfer_tries.key_epoch, transfer_tries.vault_id, transfer_tries.attempt_id, transfer_tries.manifest_canonical, transfer_tries.manifest_hash, transfer_tries.target_vault_hash, transfer_tries.base_certificate_hash, transfer_tries.base_key_epoch, transfer_tries.role, transfer_tries.own_seat, transfer_tries.expires_at, transfer_tries.admitted_at, transfer_tries.key_attestation_canonical, transfer_tries.key_attestation_signature, transfer_tries.key_attested_at
 FROM transfer_tries
 JOIN transfer_self_tests
   ON transfer_self_tests.account_id = transfer_tries.account_id
@@ -521,9 +521,6 @@ func (q *Queries) TransferSelfTestTry(ctx context.Context, db DBTX, attemptID uu
 		&i.OwnSeat,
 		&i.ExpiresAt,
 		&i.AdmittedAt,
-		&i.AttestationCanonical,
-		&i.AttestationSignature,
-		&i.AttestedAt,
 		&i.KeyAttestationCanonical,
 		&i.KeyAttestationSignature,
 		&i.KeyAttestedAt,

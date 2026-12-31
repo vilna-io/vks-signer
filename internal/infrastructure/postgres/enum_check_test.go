@@ -14,6 +14,7 @@ import (
 	"github.com/vilna-io/vks-core/chain/tron"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
+	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	domainsettings "github.com/vilna-io/vks-signer/internal/domain/settings"
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
@@ -49,6 +50,8 @@ func TestEnumCheckConstraints(t *testing.T) {
 		{"transactions_decision_check", "decision", stringValues(transactiondomain.DecisionValues())},
 		{"transactions_decision_source_check", "decision_source", stringValues(transactiondomain.DecisionSources())},
 		{"settings_hub_name_status_check", "hub_name_status", stringValues(domainsettings.HubNameStatusValues())},
+		{"auth_settings_initialization_state_check", "initialization_state",
+			stringValues(auth.InitializationStateValues())},
 		// No enumerator: this column's CHECK is not the transactions' own kind
 		// vocabulary, it is a narrower business rule ("this column, when set,
 		// is always exactly signing") over ONE member of account's
@@ -65,7 +68,7 @@ func TestEnumCheckConstraints(t *testing.T) {
 		{"transactions_kind_check", "kind", familyActionUnion()},
 		// The form a stored result takes is the chain seam's own vocabulary
 		// (chain.FormValues), not this repository's: a family reports it on
-		// chain.Assembled, and migration 000006's CHECK is the column's copy
+		// chain.Assembled, and transactions_result_form_check is the column's copy
 		// of it.
 		{"transactions_result_form_check", "result_form", stringValues(chain.FormValues())},
 	}
@@ -106,7 +109,7 @@ func TestHubNameStatusSpellsTheContractsThreeValues(t *testing.T) {
 		stringValues(domainsettings.HubNameStatusValues()))
 }
 
-// familyActionUnion is the vocabulary migration 000006's CHECK admits: every
+// familyActionUnion is the vocabulary transactions_kind_check admits: every
 // action the three linked families declare, deduplicated because "transfer"
 // is the same word in all three and the column stores one string.
 //
@@ -155,8 +158,8 @@ var reCheckValues = regexp.MustCompile(`'([^']+)'::text`)
 // The column is named rather than "every literal in the expression" because a
 // CHECK is free to carry more than its column's vocabulary:
 // transactions_kind_check also names the state and the reason of a recorded
-// ingress refusal, which is the row the allowlist deliberately exempts
-// (migration 000006). Reading the whole expression would fold those two words
+// ingress refusal, which is the row the allowlist deliberately exempts.
+// Reading the whole expression would fold those two words
 // into the vocabulary and the comparison would then pass for a set no family
 // publishes -- the exact drift this file exists to catch.
 func queryCheckValues(t *testing.T, conn *pgx.Conn, constraintName, column string) []string {

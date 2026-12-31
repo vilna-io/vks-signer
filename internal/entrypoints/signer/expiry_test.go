@@ -55,9 +55,7 @@ func TestTheRunningSignerExpiresUndecidedWorkWhoseWindowClosed(t *testing.T) {
 
 	require.Eventually(t, func() bool { return !holdsTry(t, database, dueTry) },
 		processPatience, 50*time.Millisecond, "a transfer try outlived its manifest's window")
-	require.Zero(t, answersOf(t, database, dueTry), "the answers of a swept try outlived it")
 	require.True(t, holdsTry(t, database, openTry), "the sweep dropped a try still inside its window")
-	require.Equal(t, 1, answersOf(t, database, openTry))
 
 	// A window that closes while the process runs is retired by a later pass,
 	// not only by the one at boot.
@@ -105,8 +103,7 @@ func seedVault(t *testing.T, database *pgtest.Database, received, expires time.T
 }
 
 // seedTry stores a transfer try of a fresh account in the vault, its
-// manifest window ending at expires, with one answer, and returns the
-// account.
+// manifest window ending at expires, and returns the account.
 func seedTry(t *testing.T, database *pgtest.Database, vaultID string, expires time.Time) string {
 	t.Helper()
 
@@ -122,13 +119,6 @@ func seedTry(t *testing.T, database *pgtest.Database, vaultID string, expires ti
 		accountID, vaultID, attemptID, []byte("manifest canonical"), hash, expires)
 	require.NoError(t, err)
 
-	_, err = database.Owner.Exec(t.Context(), `
-		INSERT INTO transfer_answers (
-			account_id, key_epoch, attempt_id, seat, backup_hash, part_canonical, part_signature, stored_at
-		) VALUES ($1, 1, $2, 'seat-2', $3, $4, $5, $6)`,
-		accountID, attemptID, hash, []byte("part"), make([]byte, 64), expires)
-	require.NoError(t, err)
-
 	return accountID.String()
 }
 
@@ -142,18 +132,6 @@ func holdsTry(t *testing.T, database *pgtest.Database, accountID string) bool {
 		"SELECT EXISTS (SELECT 1 FROM transfer_tries WHERE account_id = $1)", accountID).Scan(&held))
 
 	return held
-}
-
-// answersOf counts the answers the node holds for tries of the account.
-func answersOf(t *testing.T, database *pgtest.Database, accountID string) int {
-	t.Helper()
-
-	var count int
-
-	require.NoError(t, database.Owner.QueryRow(context.WithoutCancel(t.Context()),
-		"SELECT count(*) FROM transfer_answers WHERE account_id = $1", accountID).Scan(&count))
-
-	return count
 }
 
 func seedAccount(t *testing.T, database *pgtest.Database, now time.Time) string {
