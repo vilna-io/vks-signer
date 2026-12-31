@@ -9,8 +9,8 @@ import (
 )
 
 // Signer-app and signer API are separate processes and may have different
-// origins, so the prototype answers exactly the browser compatibility that
-// client needs and nothing more.
+// origins, so a preflight is answered with exactly the browser compatibility
+// that client needs and nothing more.
 func TestPreflightIsAnsweredWithoutCredentials(t *testing.T) {
 	t.Parallel()
 

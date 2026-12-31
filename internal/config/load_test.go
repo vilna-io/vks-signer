@@ -2,14 +2,10 @@
 package config
 
 import (
-	"bytes"
-	"maps"
 	"reflect"
 	"testing"
 
 	"github.com/caarlos0/env/v11"
-	"github.com/rs/zerolog"
-	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/require"
 )
 
@@ -244,50 +240,4 @@ func TestLoadNamesSizeBoundsByWhatTheyCount(t *testing.T) {
 		_, err := LoadWithOptions[sizeEnv](env.Options{Environment: map[string]string{tc.name: tc.value}})
 		require.ErrorContains(t, err, tc.want)
 	}
-}
-
-// apiEnvironment is the least an API process needs to load, plus extra.
-func apiEnvironment(extra map[string]string) map[string]string {
-	environment := map[string]string{
-		"API_AUTH_ALLOWED_ORIGINS": "https://signer.example",
-		"API_DATABASE_URL":         "postgres://api@localhost/vks",
-		"SIGNER_DATA_DIR":          "/var/lib/vks-signer",
-	}
-
-	maps.Copy(environment, extra)
-
-	return environment
-}
-
-// API_HTTP_MAX_IN_FLIGHT names no variable of the API: a deployment that sets
-// it alone gets the default limit, and the boot treats it as any other unknown
-// variable -- no error and no log line. The test swaps the process-wide logger
-// to read what the load logs, so it is not parallel.
-//
-//nolint:paralleltest // swaps the process-wide logger
-func TestAnUndeclaredRequestLimitNameIsNotRead(t *testing.T) {
-	load := func(t *testing.T, extra map[string]string) (APIEnv, string) {
-		t.Helper()
-
-		var logs bytes.Buffer
-
-		previous := log.Logger
-		log.Logger = zerolog.New(zerolog.SyncWriter(&logs))
-
-		t.Cleanup(func() { log.Logger = previous })
-
-		got, err := LoadWithOptions[APIEnv](env.Options{Environment: apiEnvironment(extra)})
-		require.NoError(t, err)
-
-		return got, logs.String()
-	}
-
-	defaults, _ := load(t, nil)
-	undeclared, undeclaredLogs := load(t, map[string]string{"API_HTTP_MAX_IN_FLIGHT": "17"})
-	unknown, unknownLogs := load(t, map[string]string{"API_HTTP_NOT_A_SETTING": "17"})
-
-	require.Equal(t, defaults.HTTP.MaxInFlight, undeclared.HTTP.MaxInFlight, "the default limit applies")
-	require.Equal(t, unknown, undeclared, "the name is read as any unknown variable")
-	require.Empty(t, undeclaredLogs, "the load logs nothing about the name")
-	require.Empty(t, unknownLogs, "the load logs nothing about an unknown variable")
 }

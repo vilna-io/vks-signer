@@ -216,14 +216,13 @@ func TestDescriptorsListsExactlyTheBuiltSuites(t *testing.T) {
 
 	require.Equal(t, want, got)
 
-	// The spike's regression, named outright rather than left to the slice
-	// comparison: its descriptor's Version was the bare native tag, and this
-	// package began as a copy of it. Written as a literal on purpose -- it is
-	// the value that must NOT appear, so it may not be derived from the
+	// A descriptor's Version must not be the bare native tag, named outright
+	// rather than left to the slice comparison. Written as a literal on purpose
+	// -- it is the value that must NOT appear, so it may not be derived from the
 	// constant that produced it.
 	for _, descriptor := range got {
 		require.NotEqual(t, "v0.2.1", descriptor.Version,
-			"the descriptor emits only the native half, exactly as the spike did")
+			"the descriptor emits only the native half of the version")
 	}
 
 	// The other direction: a suite the vocabulary declares and this build does
@@ -673,7 +672,7 @@ func TestOwnPublicShareIsThePublicPartOfTheHoldersShare(t *testing.T) {
 //
 // They are not ceremony: cb-mpc requires globally unique party names and a
 // tree whose leaves are exactly the job's parties, and it reports a violation
-// far from its cause -- the spike's own notes say so. Each of these turns a
+// far from its cause. Each of these turns a
 // wiring mistake into a refusal that names the mistake, and every one of them
 // happens before a message is sent.
 func TestCreateShareRefusesAnIncoherentRequestBeforeTheWire(t *testing.T) {

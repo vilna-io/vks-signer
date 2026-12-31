@@ -17,8 +17,7 @@ import (
 // CreateShare. This type exists for the window between the two, plus the framing
 // the golden test pins.
 //
-// The Format and MarshalJSON guards below come from the spike unchanged, and
-// they cover every position fmt and encoding/json can reach: a bare Blob, a
+// The Format and MarshalJSON guards below cover every position fmt and encoding/json can reach: a bare Blob, a
 // field of an exported struct, an element of a slice or map, behind a
 // pointer, an argument to a formatted message. They cannot cover a Blob held in an
 // UNEXPORTED struct field, because fmt will not call a method on a value it

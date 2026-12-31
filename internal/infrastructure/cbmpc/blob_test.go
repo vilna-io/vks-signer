@@ -83,9 +83,8 @@ func TestEncodeBlobForTestCanonicalisesTheRule(t *testing.T) {
 func TestBlobDoesNotLeakThroughFormattingOrJSON(t *testing.T) {
 	t.Parallel()
 
-	// Inherited from the spike unchanged, and re-asserted here rather than
-	// assumed: the type is new even though the code is not, and deleting the
-	// spike deletes the only place this was ever proven.
+	// Asserted here rather than assumed: this test is the only place that
+	// proves the guards hide key material from every format verb and from JSON.
 	blob := cbmpc.Blob("SECRET-KEY-MATERIAL")
 	for _, got := range []string{
 		fmt.Sprintf("%v", blob), fmt.Sprintf("%s", blob), fmt.Sprintf("%#v", blob),

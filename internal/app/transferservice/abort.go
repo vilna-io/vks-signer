@@ -9,9 +9,9 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 )
 
-// Abort drops the try the hub's abort names, with its answers: only the try
-// stored under the abort's attempt whose account and manifest hash are the
-// abort's too. Any other abort -- of an attempt the node holds no try of, or
+// Abort drops the try the hub's abort names, with its key attestation and
+// self-tests: only the try stored under the abort's attempt whose account and
+// manifest hash are the abort's too. Any other abort -- of an attempt the node holds no try of, or
 // one that names the try's attempt with another account or manifest -- is
 // silence: it changes nothing, records nothing and opens no unit.
 //
