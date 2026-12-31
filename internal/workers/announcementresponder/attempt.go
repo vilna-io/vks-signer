@@ -431,8 +431,8 @@ func (a *liveAttempt) recordMismatchOnce() bool {
 // After authentication, binding and sequence checks remain necessary: a valid
 // signature does not prove that its header belongs to this attempt.
 //
-// The local deadline is checked first because its expiry cancels the decryption
-// context. A passed deadline is this node's own fact, judged by its own clock
+// A run whose native work has finished is checked first, then the local
+// deadline, because its expiry cancels the decryption context. A passed deadline is this node's own fact, judged by its own clock
 // and not by anything the envelope says: the attempt ends deadline_passed and
 // the envelope is answered with the verdict its row then earns, about the
 // session the registry entry's own binding names.
@@ -447,6 +447,14 @@ func (a *liveAttempt) admit(
 ) relayAnswer {
 	about := signedCorrelation(header)
 
+	// First, before the deadline: a run whose native work has finished is
+	// storing its result while Quiesce keeps its registry slot. A late
+	// envelope must never end it over its own success; it is dropped, and a
+	// redelivery later receives the stored outcome.
+	if a.isClosed() {
+		return liveAnswer(nil)
+	}
+
 	if deadline := a.deadline(); deadline > 0 && deadline <= now.UnixMilli() {
 		return liveEnding(nil, a.endedFromRow())
 	}
@@ -457,13 +465,6 @@ func (a *liveAttempt) admit(
 
 		return shapeAnswer(refuseShape(
 			"the relay envelope names a sender this attempt did not resolve", about.MessageID))
-	}
-
-	// Quiesce can cancel the run while its registry slot is retained for commit.
-	// Drop such deliveries rather than blaming valid peer bytes for local
-	// cancellation; redelivery can later receive the stored outcome.
-	if a.isClosed() {
-		return liveAnswer(nil)
 	}
 
 	plaintext, err := a.envelopes.OpenEnvelope(a.ctx, &envelope.Envelope{

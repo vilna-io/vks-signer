@@ -698,6 +698,41 @@ func TestAnEnvelopePastTheAttemptsDeadlineEndsItAndIsAnsweredFromTheRow(t *testi
 	require.False(t, live, "the attempt past its deadline is still running")
 }
 
+// A run whose native work has already finished, and is still storing its
+// result, is never ended by a late envelope: past its deadline or not, the
+// envelope is answered as any envelope for a finished run is, with silence,
+// and no deadline_passed is recorded over the run's own success.
+func TestAFinishedRunPastItsDeadlineIsNotEndedByALateEnvelope(t *testing.T) {
+	t.Parallel()
+
+	running := &account.Attempt{State: account.AttemptStateRunning}
+	fixture := newRelayFixtureWith(t, storedAttempts{row: running})
+	running.AttemptID = fixture.binding.AttemptID
+	running.AccountID = fixture.binding.AccountID
+
+	written := &terminalAttempts{ceremonies: nil, signings: nil}
+
+	worker := New(Dependencies{
+		Ceremonies:   ceremonyFailures{into: written, lost: false, failing: nil},
+		Transactions: signingFailures{into: written},
+		Relay:        fixture.relay,
+		Now:          func() time.Time { return fixture.now },
+	})
+
+	// The native work finished; the registry slot is kept for its commit.
+	fixture.quiesce()
+	fixture.live.deadlineUnixMs = fixture.now.Add(-time.Minute).UnixMilli()
+
+	answer, err := worker.Deliver(t.Context(), fixture.sealed(t, fixture.header(1), []byte("late")))
+	require.NoError(t, err)
+	require.Nil(t, answer, "a late envelope was answered about a run that finished its native work")
+	require.Empty(t, written.ceremonies, "a late envelope ended a finished run")
+	require.Equal(t, account.AttemptStateRunning, running.State)
+
+	_, live := fixture.relay.attemptFor(fixture.binding.AttemptID)
+	require.True(t, live, "a late envelope took the finished run's registry slot")
+}
+
 // rowWritingCeremonies writes the terminal transition into the one stored
 // row, as the real service does, so the relay plane reads back what it wrote.
 type rowWritingCeremonies struct {
