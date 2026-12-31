@@ -228,7 +228,7 @@ func (s *session) takesBackups() bool { return s.backupSessions != nil }
 func (*session) budgeted(counter *atomic.Int64, spoken func()) {
 	throttled(counter, spoken, func(count int64) {
 		log.Warn().Int64("refused_so_far", count).
-			Msg("the Hub keeps sending backup frames this signer drops or refuses")
+			Msg("the Hub keeps sending aborts this signer drops or fails to handle")
 	})
 }
 

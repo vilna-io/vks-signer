@@ -246,7 +246,8 @@ func TestAManifestCarriesItsProofs(t *testing.T) {
 }
 
 // A manifest listing more proofs than a version has holders, or one proof
-// past the bound of a signed acceptance, is refused at decode as a malformed
+// with no body, past the bound of a signed acceptance or with a signature of
+// another length, is refused at decode as a malformed
 // field of its class, and so is a key generation listing any: the refusal
 // keeps the account and attempt it names, and no proof travels inland.
 func TestTooManyOrTooLargeProofsRefuseTheManifest(t *testing.T) {
@@ -265,6 +266,22 @@ func TestTooManyOrTooLargeProofsRefuseTheManifest(t *testing.T) {
 			[]*relayv1.CertificateAcceptance{wireProof(overLong(account.MaxAcceptanceBytes, 0x61), 1)},
 		},
 		"a proof on a key generation": {generation, wireProofs(1)},
+		"a proof with no body": {
+			accountManifestFrame([]byte("account-manifest"), 1),
+			[]*relayv1.CertificateAcceptance{wireProof(nil, 1)},
+		},
+		"a proof with a short signature": {
+			accountManifestFrame([]byte("account-manifest"), 1),
+			[]*relayv1.CertificateAcceptance{relayv1.CertificateAcceptance_builder{
+				Canonical: []byte("a proof"), IdentitySignature: bytes.Repeat([]byte{1}, 63),
+			}.Build()},
+		},
+		"a proof with a long signature": {
+			accountManifestFrame([]byte("account-manifest"), 1),
+			[]*relayv1.CertificateAcceptance{relayv1.CertificateAcceptance_builder{
+				Canonical: []byte("a proof"), IdentitySignature: bytes.Repeat([]byte{1}, 65),
+			}.Build()},
+		},
 	} {
 		frame := tc.frame
 		frame.GetAccountManifest().SetSpentEpochProofs(tc.proofs)

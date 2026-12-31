@@ -30,16 +30,16 @@ import (
 func TestRetainedEnvelopeRetriesAfterOverloadOnSameSession(t *testing.T) {
 	t.Parallel()
 
-	runRecoverySession(t, pairing.ErrorControlOverload)
+	runRetentionSession(t, pairing.ErrorControlOverload)
 }
 
 func TestRetainedEnvelopeRetriesLostStoredOnSameSession(t *testing.T) {
 	t.Parallel()
 
-	runRecoverySession(t, pairing.ErrorUnspecified)
+	runRetentionSession(t, pairing.ErrorUnspecified)
 }
 
-func runRecoverySession(t *testing.T, refusal pairing.ErrorCode) {
+func runRetentionSession(t *testing.T, refusal pairing.ErrorCode) {
 	t.Helper()
 	overload := refusal == pairing.ErrorControlOverload
 	public, private, err := identity.Generate(rand.Reader)
@@ -48,8 +48,8 @@ func runRecoverySession(t *testing.T, refusal pairing.ErrorCode) {
 	require.NoError(t, err)
 	selfID := ids.SignerID(uuid.New())
 	peerID := ids.SignerID(uuid.New())
-	crypto := &recoverySealer{private: private}
-	relay := workersannouncementresponder.NewRelay(crypto, recoveryNoAttempts{}, time.Now)
+	crypto := &retentionSealer{private: private}
+	relay := workersannouncementresponder.NewRelay(crypto, retentionNoAttempts{}, time.Now)
 	binding := mpc.AttemptBinding{
 		AttemptID: ids.AttemptID(uuid.New()), AccountID: ids.AccountID(uuid.New()),
 		AccountManifestHash: "sha256:0000000000000000000000000000000000000000000000000000000000000000",
@@ -61,9 +61,9 @@ func runRecoverySession(t *testing.T, refusal pairing.ErrorCode) {
 	}, selfID)
 	require.NoError(t, err)
 	t.Cleanup(func() { opened.Quiesce(); opened.Release() })
-	peer := newRecoverySessionPeer(sessiontest.NewHub(t))
+	peer := newRetentionSessionPeer(sessiontest.NewHub(t))
 	peer.overload = overload
-	worker := &recoveryWorker{
+	worker := &retentionWorker{
 		Worker: workersannouncementresponder.New(
 			workersannouncementresponder.Dependencies{Relay: relay, Now: time.Now},
 		),
@@ -98,7 +98,7 @@ func runRecoverySession(t *testing.T, refusal pairing.ErrorCode) {
 		t.Fatal("the authenticated session never attached")
 	}
 	require.NoError(t, opened.Transport.Send(peerID, []byte("first native round")))
-	first := recoveryEnvelopeWithin(t, peer.offered)
+	first := retainedEnvelopeWithin(t, peer.offered)
 	require.Equal(t, uint64(1), first.Sequence)
 	if overload {
 		select {
@@ -108,20 +108,20 @@ func runRecoverySession(t *testing.T, refusal pairing.ErrorCode) {
 		}
 	}
 	require.NoError(t, opened.Transport.Send(peerID, []byte("second native round")))
-	second := recoveryEnvelopeWithin(t, peer.offered)
+	second := retainedEnvelopeWithin(t, peer.offered)
 	require.Equal(t, uint64(2), second.Sequence)
 	if !overload {
-		requireRecoveryStored(t, worker.stored, second.MessageID)
+		requireRetainedStored(t, worker.stored, second.MessageID)
 	}
-	repeated := recoveryEnvelopeWithin(t, peer.offered)
+	repeated := retainedEnvelopeWithin(t, peer.offered)
 	require.Equal(t, first, repeated, "retry changed the sealed original envelope")
 	require.Equal(t, binding.ExpiresAtUnixMs, repeated.ExpiresAtUnixMs, "retry changed the signed lease window")
 	require.Equal(t, int64(2), crypto.sealed.Load(), "retry sealed another envelope")
 	require.NoError(t, opened.Context.Err(), "retry ended the live attempt")
 	require.Equal(t, int64(1), peer.connections.Load(), "retry replaced the surviving session")
-	requireRecoveryStored(t, worker.stored, first.MessageID)
+	requireRetainedStored(t, worker.stored, first.MessageID)
 	if overload {
-		requireRecoveryStored(t, worker.stored, second.MessageID)
+		requireRetainedStored(t, worker.stored, second.MessageID)
 	}
 	// The same bounded replay pass may have queued one exact successor before
 	// its stored receipt was read; that admitted duplicate is allowed to finish.
@@ -134,26 +134,26 @@ func runRecoverySession(t *testing.T, refusal pairing.ErrorCode) {
 	}
 	select {
 	case extra := <-peer.offered:
-		t.Fatalf("stored original retried in a later recovery opportunity: %s", extra.MessageID)
+		t.Fatalf("stored original retried in a later retry opportunity: %s", extra.MessageID)
 	case <-time.After(1100 * time.Millisecond):
 	}
 }
 
-type recoveryWorker struct {
+type retentionWorker struct {
 	*workersannouncementresponder.Worker
 
 	attached chan struct{}
 	stored   chan pairing.RelayReceipt
 }
 
-func (w *recoveryWorker) Attach(link workersannouncementresponder.Link) workersannouncementresponder.Attachment {
+func (w *retentionWorker) Attach(link workersannouncementresponder.Link) workersannouncementresponder.Attachment {
 	detach := w.Worker.Attach(link)
 	close(w.attached)
 
 	return detach
 }
 
-func (w *recoveryWorker) Stored(ctx context.Context, receipt pairing.RelayReceipt) error {
+func (w *retentionWorker) Stored(ctx context.Context, receipt pairing.RelayReceipt) error {
 	err := w.Worker.Stored(ctx, receipt)
 	if err != nil {
 		return err
@@ -163,18 +163,18 @@ func (w *recoveryWorker) Stored(ctx context.Context, receipt pairing.RelayReceip
 	return nil
 }
 
-type recoveryNoAttempts struct{}
+type retentionNoAttempts struct{}
 
-func (recoveryNoAttempts) Attempt(context.Context, ids.AttemptID) (*account.Attempt, bool, error) {
+func (retentionNoAttempts) Attempt(context.Context, ids.AttemptID) (*account.Attempt, bool, error) {
 	return nil, false, nil
 }
 
-type recoverySealer struct {
+type retentionSealer struct {
 	private identity.PrivateKey
 	sealed  atomic.Int64
 }
 
-func (s *recoverySealer) SealEnvelope(
+func (s *retentionSealer) SealEnvelope(
 	_ context.Context,
 	header envelope.Header,
 	recipient envelope.EncryptionPublicKey,
@@ -185,11 +185,11 @@ func (s *recoverySealer) SealEnvelope(
 	return envelope.Seal(rand.Reader, header, s.private, recipient, plaintext)
 }
 
-func (*recoverySealer) OpenEnvelope(context.Context, *envelope.Envelope, identity.PublicKey) ([]byte, error) {
+func (*retentionSealer) OpenEnvelope(context.Context, *envelope.Envelope, identity.PublicKey) ([]byte, error) {
 	panic("this sender-only regression must not receive a peer envelope")
 }
 
-func recoveryEnvelopeWithin(t *testing.T, offered <-chan pairing.Envelope) pairing.Envelope {
+func retainedEnvelopeWithin(t *testing.T, offered <-chan pairing.Envelope) pairing.Envelope {
 	t.Helper()
 	select {
 	case value := <-offered:
@@ -201,9 +201,9 @@ func recoveryEnvelopeWithin(t *testing.T, offered <-chan pairing.Envelope) pairi
 	}
 }
 
-// recoverySessionPeer controls only the remote failure boundary; Relay,
+// retentionSessionPeer controls only the remote failure boundary; Relay,
 // Worker, signed handshake, session dispatch and serialized writer stay real.
-type recoverySessionPeer struct {
+type retentionSessionPeer struct {
 	hub         *sessiontest.Hub
 	inbound     chan pairing.HubFrame
 	offered     chan pairing.Envelope
@@ -218,20 +218,20 @@ type recoverySessionPeer struct {
 	overload    bool
 }
 
-func newRecoverySessionPeer(hub *sessiontest.Hub) *recoverySessionPeer {
-	return &recoverySessionPeer{
+func newRetentionSessionPeer(hub *sessiontest.Hub) *retentionSessionPeer {
+	return &retentionSessionPeer{
 		hub: hub, inbound: make(chan pairing.HubFrame, 64), offered: make(chan pairing.Envelope, 64),
 		refusalRead: make(chan struct{}), done: make(chan struct{}),
 	}
 }
 
-func (p *recoverySessionPeer) Connect(context.Context, string) (transport.Stream, error) {
+func (p *retentionSessionPeer) Connect(context.Context, string) (transport.Stream, error) {
 	p.connections.Add(1)
 
 	return p, nil
 }
 
-func (p *recoverySessionPeer) Send(frame pairing.SignerFrame) error {
+func (p *retentionSessionPeer) Send(frame pairing.SignerFrame) error {
 	switch frame.Kind {
 	case pairing.SignerFrameHello:
 		p.inbound <- pairing.HubFrame{Kind: pairing.HubFrameHello, Hello: p.hub.Hello(frame.Hello.SignerID, frame.Hello.HubNonce)}
@@ -270,15 +270,15 @@ func (p *recoverySessionPeer) Send(frame pairing.SignerFrame) error {
 	case pairing.SignerFrameUnknown, pairing.SignerFrameResponse, pairing.SignerFrameRelayAccepted,
 		pairing.SignerFrameError, pairing.SignerFrameDirectoryRequest,
 		pairing.SignerFrameVaultLineageRequest, pairing.SignerFrameVaultConflictReport:
-		panic("unexpected signer control frame in recovery session")
+		panic("unexpected signer control frame in retention session")
 	default:
-		panic("unknown signer frame in recovery session")
+		panic("unknown signer frame in retention session")
 	}
 
 	return nil
 }
 
-func (p *recoverySessionPeer) Recv() (pairing.HubFrame, error) {
+func (p *retentionSessionPeer) Recv() (pairing.HubFrame, error) {
 	select {
 	case frame := <-p.inbound:
 		if frame.Kind == pairing.HubFrameError {
@@ -291,17 +291,17 @@ func (p *recoverySessionPeer) Recv() (pairing.HubFrame, error) {
 	}
 }
 
-func (p *recoverySessionPeer) Close() error {
+func (p *retentionSessionPeer) Close() error {
 	p.closeOnce.Do(func() { close(p.done) })
 
 	return nil
 }
 
-func (*recoverySessionPeer) ResolveSigners(context.Context, []ids.SignerID) ([]pairing.SignerBundle, error) {
+func (*retentionSessionPeer) ResolveSigners(context.Context, []ids.SignerID) ([]pairing.SignerBundle, error) {
 	panic("this pre-resolved attempt must not perform directory lookup")
 }
 
-func requireRecoveryStored(t *testing.T, receipts <-chan pairing.RelayReceipt, want ids.MessageID) {
+func requireRetainedStored(t *testing.T, receipts <-chan pairing.RelayReceipt, want ids.MessageID) {
 	t.Helper()
 	select {
 	case receipt := <-receipts:
@@ -311,7 +311,7 @@ func requireRecoveryStored(t *testing.T, receipts <-chan pairing.RelayReceipt, w
 	}
 }
 
-func (p *recoverySessionPeer) confirm(value pairing.Envelope) {
+func (p *retentionSessionPeer) confirm(value pairing.Envelope) {
 	p.inbound <- pairing.HubFrame{Kind: pairing.HubFrameRelayStored, RelayStored: &pairing.RelayReceipt{
 		AttemptID: value.AttemptID, MessageID: value.MessageID,
 	}}

@@ -461,8 +461,9 @@ func TestEveryInboundClassIsMapped(t *testing.T) {
 }
 
 // The schema only grows, so a frame whose payload this build does not
-// recognise -- none at all, or a case a later contract added, which the
-// Protobuf runtime keeps as an unknown field -- decodes as the unknown kind,
+// recognise -- none at all, or a case the contract does not declare, just past
+// the declared ones or one a later contract added, which the Protobuf runtime
+// keeps as an unknown field -- decodes as the unknown kind,
 // without an error: the session decides what to do with it, and it answers
 // rather than ending anything.
 func TestAFramePayloadThisBuildDoesNotKnowDecodesAsUnknown(t *testing.T) {
@@ -474,6 +475,11 @@ func TestAFramePayloadThisBuildDoesNotKnowDecodesAsUnknown(t *testing.T) {
 			t.Helper()
 
 			return laterPayloadFrame(t)
+		},
+		"a payload case just past the declared ones": func(t *testing.T) *relayv1.HubFrame {
+			t.Helper()
+
+			return payloadFrameAt(t, undeclaredPayloadField)
 		},
 	}
 
@@ -494,8 +500,16 @@ func TestAFramePayloadThisBuildDoesNotKnowDecodesAsUnknown(t *testing.T) {
 func laterPayloadFrame(t *testing.T) *relayv1.HubFrame {
 	t.Helper()
 
-	raw := protowire.AppendTag(nil, laterPayloadField, protowire.BytesType)
-	raw = protowire.AppendBytes(raw, []byte("a later contract's frame"))
+	return payloadFrameAt(t, laterPayloadField)
+}
+
+// payloadFrameAt is a frame whose payload is a bytes field at number, which
+// the hub frame does not declare: the runtime keeps it as an unknown field.
+func payloadFrameAt(t *testing.T, number protowire.Number) *relayv1.HubFrame {
+	t.Helper()
+
+	raw := protowire.AppendTag(nil, number, protowire.BytesType)
+	raw = protowire.AppendBytes(raw, []byte("a frame of a payload the contract does not declare"))
 
 	frame := &relayv1.HubFrame{}
 	require.NoError(t, proto.Unmarshal(raw, frame))
@@ -506,6 +520,10 @@ func laterPayloadFrame(t *testing.T) *relayv1.HubFrame {
 
 // laterPayloadField is far above every field number the hub frame declares.
 const laterPayloadField protowire.Number = 1000
+
+// undeclaredPayloadField is a field number just past the hub frame's declared
+// payloads, which it does not declare.
+const undeclaredPayloadField protowire.Number = 22
 
 // A code a later contract added is carried as its number and reads as
 // unknown; the frame it arrived on decodes like any other protocol error.
