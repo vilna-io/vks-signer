@@ -572,9 +572,6 @@ func TestConsider(t *testing.T) {
 		RecordedAt:        storedAt(),
 	}}
 
-	hashOnly := chainMemory(ver0)
-	hashOnly.HashOnly = []vault.HashOnly{{VaultHash: hashOf("a version known by its hash")}}
-
 	elsewhere := laterVersion(hashOf("on another previous version"), 1, hashOf("another previous version"),
 		vault.VersionStatusPending)
 	liveElsewhere := chainMemory(ver0)
@@ -696,8 +693,6 @@ func TestConsider(t *testing.T) {
 		{"after it was revoked", member(revokedBy(base, replaceC), sibling(replaceC), self),
 			vault.OutcomeConsidered, ""},
 		{"removal record on the predecessor", member(removalRecorded, replaceC, self),
-			vault.OutcomeDeferred, vault.ReasonSiblingLive},
-		{"hash-only acceptance in the vault", member(hashOnly, replaceC, self),
 			vault.OutcomeDeferred, vault.ReasonSiblingLive},
 		{"an acceptance live on another previous version", member(liveElsewhere, replaceC, self),
 			vault.OutcomeConsidered, ""},

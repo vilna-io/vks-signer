@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gokern/null"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/accessrule"
@@ -44,37 +43,6 @@ func (l *chainLive) sendLineage(t *testing.T, vaultID ids.VaultID, entries ...ar
 	require.NoError(t, err)
 
 	return handled
-}
-
-// own is this node's own signed decision on a version.
-func (l *chainLive) own(t *testing.T, vaultHash string, decision artifacts.Decision) artifact.Signed {
-	t.Helper()
-
-	return signedBy(t, l.self, l.self.id, vaultHash, decision, l.now)
-}
-
-// heldByHash keeps this node's own acceptance of a version it does not
-// store, known only by the version's hash, as the node's storage holds one.
-func (l *chainLive) heldByHash(t *testing.T, vaultID ids.VaultID, vaultHash string) {
-	t.Helper()
-
-	acceptance := l.own(t, vaultHash, artifacts.DecisionAccepted)
-
-	l.seed(t, vaultID, func(ctx context.Context) error {
-		return postgres.NewVaultVersionRepo(l.owner).InsertHashOnly(ctx, vaultID,
-			vault.HashOnly{VaultHash: vaultHash, Sequence: null.Null[uint64]{}}, acceptance.Encode(), l.now)
-	})
-}
-
-func signedBy(
-	t *testing.T, key chainHolder, signer uuid.UUID, vaultHash string, decision artifacts.Decision, at time.Time,
-) artifact.Signed {
-	t.Helper()
-
-	acceptance, err := artifacts.NewVaultAcceptance(key.private, vaultHash, signer, decision, at.UnixMilli())
-	require.NoError(t, err)
-
-	return artifact.Signed{Canonical: acceptance.Canonical(), IdentitySignature: acceptance.IdentitySignature}
 }
 
 // ── building vaults ──────────────────────────────────────────────────────
@@ -711,60 +679,6 @@ func TestANewcomerWithoutAVaultRowStoresNothingOnALateVersion(t *testing.T) {
 	})
 }
 
-// ── the node's own acceptances known only by hash ────────────────────
-
-// The node's own acceptance of a version known only by hash is not kept once
-// the version arrives at a depth the node's chain already reaches.
-func TestAHashOnlyAcceptanceOfADepthAlreadyFinalIsNotKept(t *testing.T) {
-	t.Parallel()
-
-	live := newChainLive(t)
-	vlt := live.memberVault(t)
-	final := successor(t, vlt.first, live.now, map[uuid.UUID]chainHolder{vlt.c.id: live.holder(t)})
-	require.NoError(t, live.makeFinal(t, live.entry(t, final)))
-
-	// A sibling of the final version the node knows only by hash until it
-	// arrives.
-	later := successor(t, vlt.first, live.now.Add(2*time.Millisecond),
-		map[uuid.UUID]chainHolder{vlt.b.id: live.holder(t)})
-
-	live.heldByHash(t, vlt.vaultID, later.Hash())
-	require.Len(t, live.memory(t, vlt.vaultID).HashOnly, 1)
-
-	require.Equal(t, vault.HandlingHashOnlyUpdated, live.invite(t, later).Handling)
-	require.Empty(t, live.memory(t, vlt.vaultID).HashOnly, "an acceptance whose depth is final once known was kept")
-	require.Empty(t, live.invitationOrNone(t, later.Hash()), "the version known by hash was stored as a proposal")
-}
-
-func (l *chainLive) invitationOrNone(t *testing.T, vaultHash string) []vault.Invitation {
-	t.Helper()
-
-	invitation, found, err := postgres.NewVaultVersionRepo(l.owner).InvitationByHash(t.Context(), vaultHash)
-	require.NoError(t, err)
-
-	if !found {
-		return nil
-	}
-
-	return []vault.Invitation{invitation}
-}
-
-// The depth of a version known only by hash is recorded when the version
-// arrives, and the version is not offered as a proposal.
-func TestAHashOnlyAcceptanceTakesTheDepthOfTheVersionWhenItArrives(t *testing.T) {
-	t.Parallel()
-
-	live := newChainLive(t)
-	vlt := live.memberVault(t)
-	later := successor(t, vlt.first, live.now, map[uuid.UUID]chainHolder{vlt.c.id: live.holder(t)})
-
-	live.heldByHash(t, vlt.vaultID, later.Hash())
-	require.Equal(t, vault.HandlingHashOnlyUpdated, live.invite(t, later).Handling)
-	require.Equal(t, []vault.HashOnly{{VaultHash: later.Hash(), Sequence: null.From(uint64(1))}},
-		live.memory(t, vlt.vaultID).HashOnly)
-	require.Empty(t, live.invitationOrNone(t, later.Hash()))
-}
-
 // ── what a hostile hub can send ──────────────────────────────────────────
 
 // A lineage the node cannot rely on, in any of the shapes the frames carry
@@ -1245,29 +1159,6 @@ func TestANewProposalLetsTheEarlierLineageEntriesGo(t *testing.T) {
 	lineage, ok := memory.NewcomerLineage(next.Hash())
 	require.True(t, ok)
 	require.Equal(t, hashes(branchLineage), hashes(lineage))
-}
-
-// The node's own acceptance of a hash it knows nowhere, kept in two of its
-// vaults: once the version arrives in one of them, only that vault's row
-// takes its depth.
-func TestAHashOnlyDepthIsFilledOnlyInItsOwnVault(t *testing.T) {
-	t.Parallel()
-
-	live := newChainLive(t)
-	own := live.memberVault(t)
-	other := live.memberVault(t)
-
-	later := successor(t, own.first, live.now, map[uuid.UUID]chainHolder{own.c.id: live.holder(t)})
-
-	live.heldByHash(t, own.vaultID, later.Hash())
-	live.heldByHash(t, other.vaultID, later.Hash())
-
-	require.Equal(t, vault.HandlingHashOnlyUpdated, live.invite(t, later).Handling)
-
-	require.Equal(t, []vault.HashOnly{{VaultHash: later.Hash(), Sequence: null.From(uint64(1))}},
-		live.memory(t, own.vaultID).HashOnly)
-	require.Equal(t, []vault.HashOnly{{VaultHash: later.Hash(), Sequence: null.Null[uint64]{}}},
-		live.memory(t, other.vaultID).HashOnly, "another vault's row took the depth")
 }
 
 // A lineage whose binding a held lineage another unit is changing cannot

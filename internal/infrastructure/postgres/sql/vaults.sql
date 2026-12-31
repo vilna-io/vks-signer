@@ -152,7 +152,7 @@ WHERE vaults.vault_id = sqlc.arg('vault_id')
 
 -- The joining vaults whose managers decided nothing and that the node did
 -- not reject anything in: no decision of either kind on any invitation, no
--- removal record and no acceptance known only by hash.
+-- removal record.
 -- name: VaultCountUndecidedJoining :one
 SELECT count(*)
 FROM vaults AS a
@@ -163,8 +163,7 @@ WHERE a.state = 'joining'
       JOIN vault_invitations AS i ON i.vault_hash = v.vault_hash
       WHERE v.vault_id = a.vault_id
         AND (i.manager_decision IS NOT NULL OR i.node_rejected_at IS NOT NULL OR i.revoked_at IS NOT NULL))
-  AND NOT EXISTS (SELECT 1 FROM vault_removal_records AS r WHERE r.vault_id = a.vault_id)
-  AND NOT EXISTS (SELECT 1 FROM vault_hash_only_acceptances AS h WHERE h.vault_id = a.vault_id);
+  AND NOT EXISTS (SELECT 1 FROM vault_removal_records AS r WHERE r.vault_id = a.vault_id);
 
 -- The oldest created of those vaults; its row is locked, and a vault another
 -- transaction holds, or this call already tried and kept, is passed over.
@@ -179,7 +178,6 @@ WHERE a.state = 'joining'
       WHERE v.vault_id = a.vault_id
         AND (i.manager_decision IS NOT NULL OR i.node_rejected_at IS NOT NULL OR i.revoked_at IS NOT NULL))
   AND NOT EXISTS (SELECT 1 FROM vault_removal_records AS r WHERE r.vault_id = a.vault_id)
-  AND NOT EXISTS (SELECT 1 FROM vault_hash_only_acceptances AS h WHERE h.vault_id = a.vault_id)
   AND NOT (a.vault_id::text = ANY (sqlc.arg('tried')::text[]))
 ORDER BY a.created_at, a.vault_id
 LIMIT 1
@@ -195,7 +193,7 @@ FOR UPDATE OF a SKIP LOCKED;
 -- in recovery_keys.sql, BackupAccountUpsert in backup.sql and
 -- AccountAcceptanceRaise in account_acceptances.sql) refuse every joining
 -- vault, decided or not: a decision that spares a vault here (a removal
--- record, an acceptance known only by hash) can be deleted again. Should
+-- record) can be deleted again. Should
 -- this statement ever delete a vault in another state, change those writes
 -- with it.
 -- name: VaultDeleteUndecidedJoining :execrows
@@ -211,7 +209,6 @@ WITH target AS (
           WHERE v.vault_id = a.vault_id
             AND (i.manager_decision IS NOT NULL OR i.node_rejected_at IS NOT NULL OR i.revoked_at IS NOT NULL))
       AND NOT EXISTS (SELECT 1 FROM vault_removal_records AS r WHERE r.vault_id = a.vault_id)
-      AND NOT EXISTS (SELECT 1 FROM vault_hash_only_acceptances AS h WHERE h.vault_id = a.vault_id)
 ), invitations AS (
     DELETE FROM vault_invitations
     WHERE vault_invitations.vault_id IN (SELECT target.vault_id FROM target)
@@ -241,8 +238,8 @@ WHERE vaults.vault_id IN (SELECT target.vault_id FROM target);
 -- one.
 -- "Decided" means a manager decision on one of its invitations: that is when
 -- the managers anchored the first version. The eviction statements spare more
--- (removal records, acceptances known only by hash), because they delete the
--- vault, and with it those decisions, rather than replace its root.
+-- (removal records), because they delete the vault, and with it those
+-- decisions, rather than replace its root.
 --
 -- A proposal the node rejected on its own rests on the first version and the
 -- lineage entries it was judged on, and the node keeps that rejection until

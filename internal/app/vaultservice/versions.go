@@ -85,7 +85,6 @@ type VersionStore interface {
 		changedAt time.Time,
 	) error
 	PruneProvisional(ctx context.Context, vaultID ids.VaultID) (int64, error)
-	HashesOfOtherVaults(ctx context.Context, vaultID ids.VaultID, hashes []string) ([]string, error)
 	SetVersionStatus(
 		ctx context.Context,
 		vaultID ids.VaultID,
@@ -98,20 +97,14 @@ type VersionStore interface {
 }
 
 // VaultRecords is what the node remembers about a vault beyond its versions:
-// known and removed participants, conflicts, the managers' removal records,
-// acceptances known only by hash, and the notices that a version expired
-// before all its participants accepted it.
+// known and removed participants, conflicts, the managers' removal records
+// and the notices that a version expired before all its participants
+// accepted it.
 type VaultRecords interface {
 	AddKnown(ctx context.Context, vaultID ids.VaultID, p []vault.KnownParticipant, changedAt time.Time) error
 	AddRemoved(ctx context.Context, vaultID ids.VaultID, p []vault.RemovedParticipant, changedAt time.Time) error
 	InsertConflict(ctx context.Context, vaultID ids.VaultID, c vault.Conflict) (bool, error)
 	DeleteRemovalRecord(ctx context.Context, vaultID ids.VaultID, removingHash string) (int64, error)
-	DeleteHashOnly(ctx context.Context, vaultID ids.VaultID, vaultHash string) (int64, error)
-	DeleteHashOnlyAtDepth(ctx context.Context, vaultID ids.VaultID, sequence uint64, except string) (int64, error)
-	InsertHashOnly(
-		ctx context.Context, vaultID ids.VaultID, h vault.HashOnly, acceptance []byte, changedAt time.Time,
-	) error
-	SetHashOnlySequence(ctx context.Context, vaultID ids.VaultID, vaultHash string, sequence uint64) (int64, error)
 	RecordExpiryNotice(ctx context.Context, vaultID ids.VaultID, vaultHash string, n vault.ExpiryNotice) (int64, error)
 }
 

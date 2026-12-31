@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gokern/null"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/artifacts"
@@ -350,8 +349,8 @@ func TestConflictCapIsEight(t *testing.T) {
 
 // What the node remembers about a vault reads back through its memory: known
 // participants from the chain (signer process) and from an accepted proposal
-// (API), removed participants, removal records and acceptances known only by
-// hash, each written by the role that writes it in production.
+// (API), removed participants and removal records, each written by the role
+// that writes it in production.
 func TestTheVaultMemoryReadsBackWhatEachRoleRecorded(t *testing.T) {
 	t.Parallel()
 
@@ -373,7 +372,6 @@ func TestTheVaultMemoryReadsBackWhatEachRoleRecorded(t *testing.T) {
 		SignerID: chainKnown.SignerID, IdentityFingerprint: chainKnown.IdentityFingerprint,
 		EncryptionFingerprint: chainKnown.EncryptionFingerprint, RemovedByVaultHash: offer.version.VaultHash,
 	}
-	unknown := hashOf("a version known only by hash")
 	record := vault.RemovalRecord{
 		PreviousVaultHash: parent.VaultHash, RemovingVaultHash: offer.version.VaultHash, RecordedAt: store.now,
 	}
@@ -383,11 +381,8 @@ func TestTheVaultMemoryReadsBackWhatEachRoleRecorded(t *testing.T) {
 		require.NoError(t, store.versions.AddKnown(ctx, parent.VaultID, known, store.now))
 		require.NoError(t, store.versions.AddKnown(ctx, parent.VaultID, known, store.now),
 			"a participant known from the same version is recorded once")
-		require.NoError(t, store.versions.AddRemoved(ctx, parent.VaultID,
-			[]vault.RemovedParticipant{removed}, store.now))
 
-		return store.versions.InsertHashOnly(ctx, parent.VaultID,
-			vault.HashOnly{VaultHash: unknown, Sequence: null.Null[uint64]{}}, []byte("own acceptance"), store.now)
+		return store.versions.AddRemoved(ctx, parent.VaultID, []vault.RemovedParticipant{removed}, store.now)
 	})
 
 	store.asAPI(t, parent.VaultID, func(ctx context.Context) error {
@@ -404,17 +399,6 @@ func TestTheVaultMemoryReadsBackWhatEachRoleRecorded(t *testing.T) {
 		return err
 	})
 
-	store.asWorker(t, parent.VaultID, func(ctx context.Context) error {
-		filled, err := store.versions.SetHashOnlySequence(ctx, parent.VaultID, unknown, 2)
-		require.Equal(t, int64(1), filled)
-		require.NoError(t, err)
-
-		filled, err = store.versions.SetHashOnlySequence(ctx, parent.VaultID, unknown, 3)
-		require.Equal(t, int64(0), filled, "the depth is filled once")
-
-		return err
-	})
-
 	store.read(t, func(ctx context.Context) error {
 		memory, err := store.apiVersions.LoadMemory(ctx, parent.VaultID)
 		require.NoError(t, err)
@@ -422,7 +406,6 @@ func TestTheVaultMemoryReadsBackWhatEachRoleRecorded(t *testing.T) {
 		require.Equal(t, []vault.RemovedParticipant{removed}, memory.Removed)
 		require.True(t, memory.IsRemoved(chainKnown.SignerID))
 		require.Equal(t, []vault.RemovalRecord{record}, memory.Removals)
-		require.Equal(t, []vault.HashOnly{{VaultHash: unknown, Sequence: null.From(uint64(2))}}, memory.HashOnly)
 
 		return nil
 	})
@@ -433,15 +416,7 @@ func TestTheVaultMemoryReadsBackWhatEachRoleRecorded(t *testing.T) {
 	require.Equal(t, offer.version.VaultHash, removalOffers[0].VaultHash)
 
 	store.asWorker(t, parent.VaultID, func(ctx context.Context) error {
-		kept, deleteErr := store.versions.DeleteHashOnlyAtDepth(ctx, parent.VaultID, 2, unknown)
-		require.Equal(t, int64(0), kept, "the one named is kept")
-		require.NoError(t, deleteErr)
-
-		deleted, deleteErr := store.versions.DeleteHashOnly(ctx, parent.VaultID, unknown)
-		require.Equal(t, int64(1), deleted)
-		require.NoError(t, deleteErr)
-
-		deleted, deleteErr = store.versions.DeleteRemovalRecord(ctx, parent.VaultID, offer.version.VaultHash)
+		deleted, deleteErr := store.versions.DeleteRemovalRecord(ctx, parent.VaultID, offer.version.VaultHash)
 		require.Equal(t, int64(1), deleted)
 
 		return deleteErr

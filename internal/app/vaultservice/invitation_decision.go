@@ -432,8 +432,8 @@ func (s *Service) decidedLater(ctx context.Context, invitationID ids.InvitationI
 //   - a decision of the managers is stored: the same one is answered as it
 //     stands (settled), another one, or the node's own rejection, is
 //     invitation.not_pending; so is a rejection of a version the node holds
-//     its own acceptance of outside the invitation (known only by hash, or a
-//     removal record), which only a revocation can take back;
+//     its own acceptance of outside the invitation (a removal record), which
+//     only a revocation can take back;
 //   - the version is not in force already (invitation.not_pending), not
 //     withdrawn for the node and in a vault with no recorded conflict
 //     (invitation.withdrawn), not expired;
@@ -566,11 +566,10 @@ func judgeOpenVersion(memory vault.Memory, invitation vault.Invitation, now time
 	return version, nil
 }
 
-// acceptedByNode reports whether an acceptance of this node binds the
-// version outside its invitation: one it knows only by the version's hash, or
-// the managers' removal record naming it. Such a version is decided; a
-// rejection of it would put two opposite signatures of this node on one
-// version.
+// acceptedByNode reports whether an acceptance of this node binds the version
+// outside its invitation: the managers' removal record naming it. Such a
+// version is decided; a rejection of it would put two opposite signatures of
+// this node on one version.
 func acceptedByNode(memory vault.Memory, vaultHash string) bool {
 	for _, live := range memory.LiveAcceptances() {
 		if live.VaultHash == vaultHash {

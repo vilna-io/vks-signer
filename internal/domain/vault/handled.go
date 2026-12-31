@@ -13,8 +13,6 @@ import "slices"
 //   - answered_stored: a version the node stored before, answered with the
 //     latest decision on it (none while it is undecided) and judged no
 //     further;
-//   - hash_only_updated: a version the node knew only by the hash of its own
-//     acceptance, whose depth is now recorded;
 //   - no_room: a version the bound on stored versions left no room for;
 //   - refused: a version the node does not show; Reason says which rule;
 //   - deferred: a version that waits while another acceptance of the node
@@ -31,8 +29,6 @@ import "slices"
 //     participants accepted it, kept with its invitation;
 //   - removal_offer_stored: a version that removes this node from the
 //     vault, kept for its managers to confirm;
-//   - hash_only_cleared: a verified rejection of a version the node knew
-//     only by the hash of its own acceptance, which it let go;
 //   - rejected_by_node: a version the node rejected on its own, at its
 //     deadline or after the client stopped the revision, within the bound on
 //     such rejections; Answer is the rejection as stored;
@@ -44,7 +40,6 @@ import "slices"
 // ENUM(
 // stored_pending,
 // answered_stored,
-// hash_only_updated,
 // no_room,
 // refused,
 // deferred,
@@ -54,7 +49,6 @@ import "slices"
 // notice_applied,
 // expiry_recorded,
 // removal_offer_stored,
-// hash_only_cleared,
 // rejected_by_node,
 // no_rejection_slot,
 // dropped,
@@ -135,9 +129,8 @@ type Handled struct {
 // a version on its own.
 func (h Handled) Quiet() bool {
 	switch h.Handling {
-	case HandlingStoredPending, HandlingAnsweredStored, HandlingHashOnlyUpdated,
-		HandlingLineageRequested, HandlingLineageHeld, HandlingExpiryRecorded,
-		HandlingRemovalOfferStored, HandlingHashOnlyCleared, HandlingRejectedByNode:
+	case HandlingStoredPending, HandlingAnsweredStored, HandlingLineageRequested, HandlingLineageHeld,
+		HandlingExpiryRecorded, HandlingRemovalOfferStored, HandlingRejectedByNode:
 		return true
 	case HandlingLineageApplied, HandlingNoticeApplied:
 		return !h.Replaced && !h.conflicting()

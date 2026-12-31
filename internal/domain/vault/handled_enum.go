@@ -109,8 +109,6 @@ const (
 	HandlingStoredPending Handling = "stored_pending"
 	// HandlingAnsweredStored is a Handling of type answered_stored.
 	HandlingAnsweredStored Handling = "answered_stored"
-	// HandlingHashOnlyUpdated is a Handling of type hash_only_updated.
-	HandlingHashOnlyUpdated Handling = "hash_only_updated"
 	// HandlingNoRoom is a Handling of type no_room.
 	HandlingNoRoom Handling = "no_room"
 	// HandlingRefused is a Handling of type refused.
@@ -129,8 +127,6 @@ const (
 	HandlingExpiryRecorded Handling = "expiry_recorded"
 	// HandlingRemovalOfferStored is a Handling of type removal_offer_stored.
 	HandlingRemovalOfferStored Handling = "removal_offer_stored"
-	// HandlingHashOnlyCleared is a Handling of type hash_only_cleared.
-	HandlingHashOnlyCleared Handling = "hash_only_cleared"
 	// HandlingRejectedByNode is a Handling of type rejected_by_node.
 	HandlingRejectedByNode Handling = "rejected_by_node"
 	// HandlingNoRejectionSlot is a Handling of type no_rejection_slot.
@@ -148,7 +144,6 @@ func HandlingValues() []Handling {
 	return []Handling{
 		HandlingStoredPending,
 		HandlingAnsweredStored,
-		HandlingHashOnlyUpdated,
 		HandlingNoRoom,
 		HandlingRefused,
 		HandlingDeferred,
@@ -158,7 +153,6 @@ func HandlingValues() []Handling {
 		HandlingNoticeApplied,
 		HandlingExpiryRecorded,
 		HandlingRemovalOfferStored,
-		HandlingHashOnlyCleared,
 		HandlingRejectedByNode,
 		HandlingNoRejectionSlot,
 		HandlingDropped,
@@ -181,7 +175,6 @@ func (x Handling) IsValid() bool {
 var _HandlingValue = map[string]Handling{
 	"stored_pending":       HandlingStoredPending,
 	"answered_stored":      HandlingAnsweredStored,
-	"hash_only_updated":    HandlingHashOnlyUpdated,
 	"no_room":              HandlingNoRoom,
 	"refused":              HandlingRefused,
 	"deferred":             HandlingDeferred,
@@ -191,7 +184,6 @@ var _HandlingValue = map[string]Handling{
 	"notice_applied":       HandlingNoticeApplied,
 	"expiry_recorded":      HandlingExpiryRecorded,
 	"removal_offer_stored": HandlingRemovalOfferStored,
-	"hash_only_cleared":    HandlingHashOnlyCleared,
 	"rejected_by_node":     HandlingRejectedByNode,
 	"no_rejection_slot":    HandlingNoRejectionSlot,
 	"dropped":              HandlingDropped,

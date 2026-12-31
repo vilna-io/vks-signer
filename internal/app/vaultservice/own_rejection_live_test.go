@@ -51,6 +51,21 @@ func (l *chainLive) sweep(t *testing.T) int64 {
 	return moved
 }
 
+// removalRecordOf stores the managers' removal record naming version, on
+// the version it follows, as the record of a confirmed removal is stored.
+func (l *chainLive) removalRecordOf(t *testing.T, vaultID ids.VaultID, version artifacts.VaultManifest) {
+	t.Helper()
+
+	l.seed(t, vaultID, func(ctx context.Context) error {
+		recorded, err := postgres.NewVaultVersionRepo(l.owner).InsertRemovalRecord(ctx, vaultID, vault.RemovalRecord{
+			PreviousVaultHash: version.PreviousVaultHash, RemovingVaultHash: version.Hash(), RecordedAt: l.now,
+		})
+		require.True(t, recorded)
+
+		return err
+	})
+}
+
 // sweepBatch is the most invitations one sweep of the tests moves.
 const sweepBatch = 10
 
@@ -512,10 +527,10 @@ func TestALateVersionWithNoRejectionSlotIsShownExpired(t *testing.T) {
 	live.requireNothingWritten(t, func() { require.Zero(t, live.sweep(t)) })
 }
 
-// No late version is rejected where the node does not reject on its own: in
-// a vault it gave up its seat in nothing is recorded; a version it accepted
-// itself, known by hash, or one the managers hold as a removal offer, is not
-// stored as an invitation, so the sweep finds nothing to sign.
+// No late version is rejected where the node does not reject on its own: in a
+// vault it gave up its seat in nothing is recorded; a version the managers
+// hold as a removal offer is not stored as an invitation, so the sweep finds
+// nothing to sign.
 func TestALateVersionTheNodeIsBoundOnIsNotRejected(t *testing.T) {
 	t.Parallel()
 
@@ -529,23 +544,6 @@ func TestALateVersionTheNodeIsBoundOnIsNotRejected(t *testing.T) {
 			require.Equal(t, refusedAs(vault.ReasonMembershipReplaced), live.invite(t, live.late(t, vlt, time.Minute)))
 		})
 		require.Zero(t, live.signer.calls())
-	})
-
-	t.Run("an own acceptance known by hash", func(t *testing.T) {
-		t.Parallel()
-
-		live := newChainLive(t)
-		vlt := live.memberVault(t)
-		late := live.late(t, vlt, time.Minute)
-		live.seed(t, vlt.vaultID, func(ctx context.Context) error {
-			return postgres.NewVaultVersionRepo(live.owner).InsertHashOnly(ctx, vlt.vaultID,
-				vault.HashOnly{VaultHash: late.Hash(), Sequence: null.Null[uint64]{}},
-				live.own(t, late.Hash(), artifacts.DecisionAccepted).Encode(), live.now)
-		})
-
-		require.Equal(t, vault.HandledAs(vault.HandlingHashOnlyUpdated), live.invite(t, late))
-		require.Zero(t, live.rows(t, "vault_invitations", "vault_hash = $1", late.Hash()))
-		live.requireNothingWritten(t, func() { require.Zero(t, live.sweep(t)) })
 	})
 
 	t.Run("a removal offer", func(t *testing.T) {
@@ -636,7 +634,7 @@ func TestAVaultThisNodeLeftSignsNoOwnRejection(t *testing.T) {
 
 // The node never signs a rejection of a first version, of a version it holds
 // no invitation to (an unknown one, a removal offer), or of a version an
-// acceptance of its own binds -- one it knows only by hash.
+// acceptance of its own binds -- the managers' removal record naming it.
 func TestTheNodeRejectsOnlyAnInvitationItHolds(t *testing.T) {
 	t.Parallel()
 
@@ -663,11 +661,7 @@ func TestTheNodeRejectsOnlyAnInvitationItHolds(t *testing.T) {
 	accepted := successor(t, vlt.first, live.now.Add(2*time.Millisecond),
 		map[uuid.UUID]chainHolder{vlt.b.id: live.holder(t)})
 	live.invited(t, accepted)
-	live.seed(t, vlt.vaultID, func(ctx context.Context) error {
-		return postgres.NewVaultVersionRepo(live.owner).InsertHashOnly(ctx, vlt.vaultID,
-			vault.HashOnly{VaultHash: accepted.Hash(), Sequence: null.From(uint64(1))},
-			live.own(t, accepted.Hash(), artifacts.DecisionAccepted).Encode(), live.now)
-	})
+	live.removalRecordOf(t, vlt.vaultID, accepted)
 
 	live.requireNothingWritten(t, func() {
 		require.Equal(t, refusedAs(vault.ReasonOwnAcceptance), live.stop(t, accepted))
@@ -1236,9 +1230,9 @@ func (h *lockHook) GetLockByVaultID(ctx context.Context, vaultID ids.VaultID) (*
 }
 
 // At the deadline, an invitation the node declined to sign for at its first
-// read -- its own acceptance of the version, known only by hash, bound it --
-// is marked expired unsigned even when that acceptance is gone by the time
-// the vault is locked, and the outcome says the state changed rather than
+// read -- the managers' removal record naming the version bound it -- is
+// marked expired unsigned even when that record is gone by the time the
+// vault is locked, and the outcome says the state changed rather than
 // blaming the budget.
 func TestADeadlineRefusalThatNoLongerHoldsUnderTheLockSaysSo(t *testing.T) {
 	t.Parallel()
@@ -1251,12 +1245,13 @@ func TestADeadlineRefusalThatNoLongerHoldsUnderTheLockSaysSo(t *testing.T) {
 	}))
 	vlt := live.memberVault(t)
 	next, _ := live.nextOf(t, vlt)
-	live.acceptedByHash(t, live.invited(t, next))
+	live.invited(t, next)
+	live.removalRecordOf(t, vlt.vaultID, next)
 	live.now = live.now.Add(2 * time.Hour)
 
 	hook.before = func() {
 		require.NoError(t, live.ownerUnit.Do(t.Context(), func(ctx context.Context) error {
-			affected, err := postgres.NewVaultVersionRepo(live.owner).DeleteHashOnly(ctx, vlt.vaultID, next.Hash())
+			affected, err := postgres.NewVaultVersionRepo(live.owner).DeleteRemovalRecord(ctx, vlt.vaultID, next.Hash())
 			require.Equal(t, int64(1), affected)
 
 			return err
@@ -1274,22 +1269,14 @@ func TestADeadlineRefusalThatNoLongerHoldsUnderTheLockSaysSo(t *testing.T) {
 	require.Empty(t, live.events(t))
 }
 
-// A joining vault whose managers decided nothing stays deletable whatever
-// else the node keeps there -- here its own acceptance, known only by hash,
-// of a version it never saw -- so the node's own rejection in it names no
-// vault in the audit chain, exactly as a withdrawal there does.
+// A joining vault whose managers decided nothing stays deletable, so the
+// node's own rejection in it names no vault in the audit chain, exactly as a
+// withdrawal there does.
 func TestAnOwnRejectionInADeletableJoiningVaultNamesNoVault(t *testing.T) {
 	t.Parallel()
 
 	live := newChainLive(t)
 	path := live.newcomer(t)
-
-	unseen := hashOf("a version the node never saw")
-	live.seed(t, path.vaultID, func(ctx context.Context) error {
-		return postgres.NewVaultVersionRepo(live.owner).InsertHashOnly(ctx, path.vaultID,
-			vault.HashOnly{VaultHash: unseen, Sequence: null.Null[uint64]{}},
-			[]byte("the node's acceptance of "+unseen), live.now)
-	})
 	require.False(t, live.memory(t, path.vaultID).HasManagerDecision())
 
 	live.now = live.now.Add(time.Minute)

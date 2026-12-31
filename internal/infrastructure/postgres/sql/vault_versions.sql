@@ -269,7 +269,7 @@ WHERE vault_versions.vault_hash IN (SELECT victim.vault_hash FROM victim);
 
 -- The proposals the node rejected on its own in every joining vault whose
 -- managers have decided nothing: no manager decision on any invitation, no
--- removal record and no acceptance known only by hash.
+-- removal record.
 -- name: VaultVersionCountNewcomerRejections :one
 SELECT count(*)
 FROM vaults AS a
@@ -285,8 +285,7 @@ WHERE a.state = 'joining'
       JOIN vault_invitations AS di ON di.vault_hash = dv.vault_hash
       WHERE dv.vault_id = a.vault_id
         AND di.manager_decision IS NOT NULL)
-  AND NOT EXISTS (SELECT 1 FROM vault_removal_records AS dr WHERE dr.vault_id = a.vault_id)
-  AND NOT EXISTS (SELECT 1 FROM vault_hash_only_acceptances AS dh WHERE dh.vault_id = a.vault_id);
+  AND NOT EXISTS (SELECT 1 FROM vault_removal_records AS dr WHERE dr.vault_id = a.vault_id);
 
 -- The oldest received of those proposals that may go: in a vault other than
 -- the one being rejected, with its deadline and rejection both at or before
@@ -294,10 +293,10 @@ WHERE a.state = 'joining'
 -- passed over, and so is a proposal this call already tried and kept.
 --
 -- "The managers decided" is wider here than for replacing a joining vault's
--- first version: eviction also spares a vault with a removal record or an
--- acceptance known only by hash, since each is a decision about the vault
--- that deleting it would lose, while the first version only has to stay
--- fixed once a manager decided on one of its invitations.
+-- first version: eviction also spares a vault with a removal record, since it
+-- is a decision about the vault that deleting it would lose, while the first
+-- version only has to stay fixed once a manager decided on one of its
+-- invitations.
 -- name: VaultVersionNewcomerRejectionVictim :one
 SELECT v.vault_id, v.vault_hash
 FROM vaults AS a
@@ -319,7 +318,6 @@ WHERE a.state = 'joining'
       WHERE dv.vault_id = a.vault_id
         AND di.manager_decision IS NOT NULL)
   AND NOT EXISTS (SELECT 1 FROM vault_removal_records AS dr WHERE dr.vault_id = a.vault_id)
-  AND NOT EXISTS (SELECT 1 FROM vault_hash_only_acceptances AS dh WHERE dh.vault_id = a.vault_id)
 ORDER BY v.received_at, v.vault_hash
 LIMIT 1
 FOR UPDATE OF a SKIP LOCKED;
@@ -353,7 +351,6 @@ WITH victim AS (
           WHERE dv.vault_id = a.vault_id
             AND di.manager_decision IS NOT NULL)
       AND NOT EXISTS (SELECT 1 FROM vault_removal_records AS dr WHERE dr.vault_id = a.vault_id)
-      AND NOT EXISTS (SELECT 1 FROM vault_hash_only_acceptances AS dh WHERE dh.vault_id = a.vault_id)
 ), gone AS (
     DELETE FROM vault_invitations
     WHERE vault_invitations.vault_hash IN (SELECT victim.vault_hash FROM victim)
@@ -418,7 +415,6 @@ SELECT ((
           WHERE dv.vault_id = a.vault_id
             AND di.manager_decision IS NOT NULL)
       AND NOT EXISTS (SELECT 1 FROM vault_removal_records AS dr WHERE dr.vault_id = a.vault_id)
-      AND NOT EXISTS (SELECT 1 FROM vault_hash_only_acceptances AS dh WHERE dh.vault_id = a.vault_id)
 ) < sqlc.arg('bound')::bigint OR EXISTS (
     SELECT 1
     FROM vaults AS a
@@ -443,7 +439,6 @@ SELECT ((
           WHERE dv.vault_id = a.vault_id
             AND di.manager_decision IS NOT NULL)
       AND NOT EXISTS (SELECT 1 FROM vault_removal_records AS dr WHERE dr.vault_id = a.vault_id)
-      AND NOT EXISTS (SELECT 1 FROM vault_hash_only_acceptances AS dh WHERE dh.vault_id = a.vault_id)
 ))::boolean AS free;
 
 -- The proposals a vault still holds: every version that is not a lineage
@@ -453,17 +448,3 @@ SELECT count(*)
 FROM vault_versions
 WHERE vault_id = sqlc.arg('vault_id')
   AND status <> 'provisional';
-
--- The hashes among the given ones that name a version of another vault than
--- the one given: a later version stored for it, or its first version. A plain
--- read: the other vaults are not locked.
--- name: VaultVersionHashesOfOtherVaults :many
-SELECT v.vault_hash
-FROM vault_versions AS v
-WHERE v.vault_hash = ANY (sqlc.arg('vault_hashes')::text[])
-  AND v.vault_id <> sqlc.arg('vault_id')
-UNION
-SELECT a.vault_hash
-FROM vaults AS a
-WHERE a.vault_hash = ANY (sqlc.arg('vault_hashes')::text[])
-  AND a.vault_id <> sqlc.arg('vault_id');

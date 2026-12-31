@@ -113,51 +113,6 @@ DELETE FROM vault_removal_records
 WHERE vault_id = sqlc.arg('vault_id')
   AND removing_vault_hash = sqlc.arg('removing_vault_hash');
 
--- name: VaultHashOnlySelectByVault :many
-SELECT *
-FROM vault_hash_only_acceptances
-WHERE vault_id = sqlc.arg('vault_id')
-ORDER BY vault_hash;
-
--- name: VaultHashOnlyInsert :exec
-INSERT INTO vault_hash_only_acceptances (
-    vault_id,
-    vault_hash,
-    sequence,
-    acceptance_bytes,
-    recorded_at
-) VALUES (
-    sqlc.arg('vault_id'),
-    sqlc.arg('vault_hash'),
-    sqlc.narg('sequence'),
-    sqlc.arg('acceptance_bytes'),
-    sqlc.arg('recorded_at')
-)
-ON CONFLICT DO NOTHING;
-
--- The depth of a version known only by hash is filled once, when a manifest
--- with that hash is seen, and only in the vault the caller locked: a hash is
--- no vault's own until a manifest names it, so another vault's row with the
--- same hash is never touched.
--- name: VaultHashOnlySetSequence :execrows
-UPDATE vault_hash_only_acceptances
-SET sequence = sqlc.arg('sequence')
-WHERE vault_id = sqlc.arg('vault_id')
-  AND vault_hash = sqlc.arg('vault_hash')
-  AND sequence IS NULL;
-
--- name: VaultHashOnlyDelete :execrows
-DELETE FROM vault_hash_only_acceptances
-WHERE vault_id = sqlc.arg('vault_id')
-  AND vault_hash = sqlc.arg('vault_hash');
-
--- Every acceptance known only by hash at one depth but the one kept.
--- name: VaultHashOnlyDeleteAtDepth :execrows
-DELETE FROM vault_hash_only_acceptances
-WHERE vault_id = sqlc.arg('vault_id')
-  AND sequence = sqlc.arg('sequence')
-  AND vault_hash <> sqlc.arg('except');
-
 -- name: VaultPendingLineageUpsert :exec
 INSERT INTO vault_pending_lineages (
     vault_id,

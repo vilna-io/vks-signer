@@ -161,8 +161,7 @@ type removalJudgement struct {
 //     (not_current);
 //   - it can still become final (withdrawn);
 //   - no acceptance of the node binds it on that previous version: a live
-//     acceptance of another version, another removal record, or an
-//     acceptance known only by hash, which binds on every previous version
+//     acceptance of another version or another removal record
 //     (sibling_live);
 //   - the node's own rules for a removal offer still pass on the memory read
 //     under the lock (vault.ConsiderRemovalOffer): a version that would seat

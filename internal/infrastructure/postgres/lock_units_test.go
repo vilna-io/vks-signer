@@ -242,18 +242,6 @@ func versionUnitBound(
 		{"VaultVersionRepo.DeleteRemovalRecord", func(ctx context.Context) {
 			_, _ = versions.DeleteRemovalRecord(ctx, vaultID, hash)
 		}},
-		{"VaultVersionRepo.InsertHashOnly", func(ctx context.Context) {
-			_ = versions.InsertHashOnly(ctx, vaultID, vault.HashOnly{}, nil, now)
-		}},
-		{"VaultVersionRepo.SetHashOnlySequence", func(ctx context.Context) {
-			_, _ = versions.SetHashOnlySequence(ctx, vaultID, hash, 1)
-		}},
-		{"VaultVersionRepo.DeleteHashOnly", func(ctx context.Context) {
-			_, _ = versions.DeleteHashOnly(ctx, vaultID, hash)
-		}},
-		{"VaultVersionRepo.DeleteHashOnlyAtDepth", func(ctx context.Context) {
-			_, _ = versions.DeleteHashOnlyAtDepth(ctx, vaultID, 1, hash)
-		}},
 		{"VaultVersionRepo.HoldLineage", func(ctx context.Context) {
 			_ = versions.HoldLineage(ctx, vaultID, nil, now)
 		}},

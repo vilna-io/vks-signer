@@ -446,7 +446,7 @@ func noticeOf(
 //nolint:gochecknoglobals // a fixed list the snapshot reads.
 var framesVaultTables = []string{
 	"vaults", "vault_versions", "vault_invitations", "vault_known_participants", "vault_removed_participants",
-	"vault_conflicts", "vault_removal_records", "vault_hash_only_acceptances", "vault_pending_lineages",
+	"vault_conflicts", "vault_removal_records", "vault_pending_lineages",
 	"audit_events",
 }
 

@@ -3,7 +3,6 @@ package vault
 import (
 	"time"
 
-	"github.com/gokern/null"
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/identity"
 
@@ -21,10 +20,10 @@ import (
 type KnownOrigin string
 
 // LiveKind names what keeps an acceptance of this node live: the managers'
-// acceptance on an invitation, their confirmation of a version that removes
-// this node, or an acceptance of a version the node knows only by its hash.
+// acceptance on an invitation, or their confirmation of a version that
+// removes this node.
 //
-// ENUM(invitation, removal_record, hash_only)
+// ENUM(invitation, removal_record)
 type LiveKind string
 
 // KnownParticipant is a participant the node knows from a vault, and is
@@ -78,19 +77,12 @@ type RemovalRecord struct {
 	RecordedAt        time.Time
 }
 
-// HashOnly is the node's own acceptance of a version it knows only by its
-// hash. Sequence is set once a manifest with that hash was seen.
-type HashOnly struct {
-	VaultHash string
-	Sequence  null.Null[uint64]
-}
-
 // Memory is everything the node knows about one vault: the row (nil when
 // there is none), the chain of final versions (index = sequence, Chain[0] the
 // first version read through VersionZero), every stored version with a
 // sequence of 1 and above, their invitations, the participants it knows and
-// the ones it removed, the conflicts it recorded, the managers' removal
-// records and its hash-only acceptances.
+// the ones it removed, the conflicts it recorded and the managers' removal
+// records.
 //
 // Its queries decide whether the node accepts a change of the vault proposed
 // by a hub it does not trust, so each one answers on storage it does not
@@ -106,7 +98,6 @@ type Memory struct {
 	Removed     []RemovedParticipant
 	Conflicts   []Conflict
 	Removals    []RemovalRecord
-	HashOnly    []HashOnly
 }
 
 // LiveAcceptance is an acceptance of this node that still binds it: the
@@ -182,12 +173,11 @@ func (m Memory) WithdrawnForNode(vaultHash string) bool {
 }
 
 // LiveAcceptances lists the acceptances that still bind the node: every
-// invitation its managers accepted and did not revoke whose version is
-// neither final nor withdrawn, bound on that version's previous version;
-// every removal record, bound on its previous version; every hash-only
-// acceptance, bound on every previous version. An accepted invitation whose
-// version the memory does not hold exactly once is bound on every previous
-// version: an acceptance the memory cannot place still counts.
+// invitation its managers accepted and did not revoke whose version is neither
+// final nor withdrawn, bound on that version's previous version; every removal
+// record, bound on its previous version. An accepted invitation whose version
+// the memory does not hold exactly once is bound on every previous version: an
+// acceptance the memory cannot place still counts.
 func (m Memory) LiveAcceptances() []LiveAcceptance {
 	var live []LiveAcceptance
 
@@ -203,14 +193,6 @@ func (m Memory) LiveAcceptances() []LiveAcceptance {
 			PreviousVaultHash: removal.PreviousVaultHash,
 			VaultHash:         removal.RemovingVaultHash,
 			Kind:              LiveKindRemovalRecord,
-		})
-	}
-
-	for _, hashOnly := range m.HashOnly {
-		live = append(live, LiveAcceptance{
-			PreviousVaultHash: "",
-			VaultHash:         hashOnly.VaultHash,
-			Kind:              LiveKindHashOnly,
 		})
 	}
 

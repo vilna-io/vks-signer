@@ -634,8 +634,8 @@ func noSlot() rejectionVerdict {
 // deadline, an invitation whose deadline has not come; a vault this node gave
 // up its seat in; a version not stored exactly once as pending at sequence 1
 // or above (a first version, a removal offer, an expired, withdrawn or final
-// version); a version an acceptance of this node binds (one known only by its
-// hash, or the managers' removal record).
+// version); a version an acceptance of this node binds (the managers'
+// removal record).
 func judgeRejection(
 	memory vault.Memory, vaultHash string, cause vault.RejectionCause, decidedAt time.Time,
 ) rejectionVerdict {
@@ -723,13 +723,8 @@ func onlyInvitation(memory vault.Memory, vaultHash string) (vault.Invitation, bo
 }
 
 // boundByOwnAcceptance reports whether an acceptance of this node binds the
-// version outside its invitation: one it knows only by the version's hash,
-// or the managers' removal record naming it.
+// version outside its invitation: the managers' removal record naming it.
 func boundByOwnAcceptance(memory vault.Memory, vaultHash string) bool {
-	if _, known := hashOnlyFor(memory, vaultHash); known {
-		return true
-	}
-
 	for _, removal := range memory.Removals {
 		if removal.RemovingVaultHash == vaultHash {
 			return true
@@ -741,10 +736,10 @@ func boundByOwnAcceptance(memory vault.Memory, vaultHash string) bool {
 
 // undecidedJoining reports whether the vault is one this node is joining and
 // whose managers decided nothing -- no decision on any invitation, no removal
-// record, no acceptance known only by hash -- the vaults whose proposals the
+// record -- the vaults whose proposals the
 // node-wide newcomer budget counts, and which nothing that cannot be deleted
 // may name.
 func undecidedJoining(memory vault.Memory) bool {
-	return len(memory.HashOnly) == 0 && len(memory.Removals) == 0 &&
+	return len(memory.Removals) == 0 &&
 		memory.Vault.State == vault.StateJoining && !memory.HasManagerDecision()
 }

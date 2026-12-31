@@ -7,7 +7,7 @@ import "time"
 //
 //   - not_accepted: the invitation carries no acceptance of the managers that
 //     still stands: undecided, expired, rejected by them or by the node on
-//     its own, or a version accepted only by its hash;
+//     its own;
 //   - final: the version is in force for the node, the first version of a
 //     vault its managers accepted included;
 //   - withdrawn: the version can no longer become final for the node, or the

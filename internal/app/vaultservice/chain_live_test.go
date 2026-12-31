@@ -466,48 +466,9 @@ func TestASiblingIsWithdrawnWhenAVersionBecomesFinal(t *testing.T) {
 	}, live.events(t))
 }
 
-// Finality clears the node's acceptances known only by hash of the version
-// and of every other version of its depth, and keeps those of other depths
-// and those whose depth is not known.
-func TestFinalityClearsHashOnlyAcceptancesOfThatDepth(t *testing.T) {
-	t.Parallel()
-
-	live := newChainLive(t)
-	vlt := live.memberVault(t)
-
-	next := successor(t, vlt.first, live.now, map[uuid.UUID]chainHolder{vlt.c.id: live.holder(t)})
-	sameDepth, deeper, unplaced := hashOf("another version one"), hashOf("a version two"), hashOf("a version")
-
-	live.seed(t, vlt.vaultID, func(ctx context.Context) error {
-		versions := postgres.NewVaultVersionRepo(live.owner)
-
-		for hash, depth := range map[string]null.Null[uint64]{
-			next.Hash(): {}, sameDepth: null.From(uint64(1)), deeper: null.From(uint64(2)), unplaced: {},
-		} {
-			err := versions.InsertHashOnly(ctx, vlt.vaultID, vault.HashOnly{VaultHash: hash, Sequence: depth},
-				[]byte("the node's acceptance of "+hash), live.now)
-			if err != nil {
-				return err
-			}
-		}
-
-		return nil
-	})
-
-	require.NoError(t, live.makeFinal(t, live.entry(t, next)))
-
-	kept := map[string]bool{}
-	for _, hashOnly := range live.memory(t, vlt.vaultID).HashOnly {
-		kept[hashOnly.VaultHash] = true
-	}
-
-	require.Equal(t, map[string]bool{deeper: true, unplaced: true}, kept)
-}
-
 // removingVault is a member vault with a stored version removing this node
-// that its managers confirmed, a lineage held for the vault, a sibling and
-// acceptances known only by hash at that depth: everything a version
-// removing this node settles when it becomes final.
+// that its managers confirmed, a lineage held for the vault and a sibling:
+// everything a version removing this node settles when it becomes final.
 func (l *chainLive) removingVault(t *testing.T) (memberVault, artifacts.VaultManifest) {
 	t.Helper()
 
@@ -526,13 +487,6 @@ func (l *chainLive) removingVault(t *testing.T) (memberVault, artifacts.VaultMan
 		})
 		require.True(t, recorded)
 
-		if err != nil {
-			return err
-		}
-
-		err = versions.InsertHashOnly(ctx, vlt.vaultID, vault.HashOnly{
-			VaultHash: hashOf("another version one"), Sequence: null.From(uint64(1)),
-		}, []byte("the node's acceptance"), l.now)
 		if err != nil {
 			return err
 		}
@@ -562,7 +516,6 @@ func TestAVersionRemovingThisNodeLeavesItReplaced(t *testing.T) {
 	memory := live.memory(t, vlt.vaultID)
 	require.Equal(t, []ids.SignerID{vlt.a.signerID()}, removedIDs(memory))
 	require.Empty(t, memory.Removals)
-	require.Empty(t, memory.HashOnly)
 
 	_, held, err := postgres.NewVaultVersionRepo(live.owner).HeldLineage(t.Context(), vlt.vaultID)
 	require.NoError(t, err)
@@ -591,8 +544,7 @@ func (f failingFinality) Append(
 
 // A failure at the very end of a finality leaves everything as it was: the
 // version, the chain, the participants, the seat, the sibling, the
-// acceptances known only by hash, the managers' confirmation, the held
-// lineage and the audit chain.
+// managers' confirmation, the held lineage and the audit chain.
 func TestAFailureLateInFinalityLeavesEverythingAsItWas(t *testing.T) {
 	t.Parallel()
 

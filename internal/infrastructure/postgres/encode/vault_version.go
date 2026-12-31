@@ -305,32 +305,6 @@ func (*Encoder) ConflictInsert(
 	}, nil
 }
 
-// HashOnlyInsert records an acceptance of a version known only by hash.
-func (*Encoder) HashOnlyInsert(
-	vaultID ids.VaultID,
-	value vault.HashOnly,
-	acceptance []byte,
-	changedAt time.Time,
-) (sqlc.VaultHashOnlyInsertParams, error) {
-	var none sqlc.VaultHashOnlyInsertParams
-
-	sequence := pgconv.Int8Nullable(null.Null[int64]{})
-
-	if value.Sequence.Valid {
-		known, err := laterSequence(value.Sequence.Val)
-		if err != nil {
-			return none, err
-		}
-
-		sequence = pgconv.Int8(known)
-	}
-
-	return sqlc.VaultHashOnlyInsertParams{
-		VaultID: vaultID.UUID(), VaultHash: value.VaultHash, Sequence: sequence,
-		AcceptanceBytes: acceptance, RecordedAt: pgconv.Timestamptz(changedAt),
-	}, nil
-}
-
 // HeldLineage encodes a held lineage as a list of entries, each in its own
 // canonical form.
 func (*Encoder) HeldLineage(

@@ -177,91 +177,6 @@ func (r *VaultVersionRepo) DeleteRemovalRecord(
 	return affected, nil
 }
 
-// InsertHashOnly records the node's own acceptance of a version it knows only
-// by hash; one already recorded is left as it is.
-func (r *VaultVersionRepo) InsertHashOnly(
-	ctx context.Context,
-	vaultID ids.VaultID,
-	h vault.HashOnly,
-	acceptance []byte,
-	changedAt time.Time,
-) error {
-	client := r.TxClient(ctx)
-
-	params, err := r.encoder.HashOnlyInsert(vaultID, h, acceptance, changedAt)
-	if err != nil {
-		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "encoding acceptance known only by hash")
-	}
-
-	err = r.sql.VaultHashOnlyInsert(ctx, client, params)
-	if err != nil {
-		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "recording acceptance known only by hash")
-	}
-
-	return nil
-}
-
-// SetHashOnlySequence fills the depth of a version known only by hash in one
-// vault, once. A row of another vault with the same hash is left as it is.
-func (r *VaultVersionRepo) SetHashOnlySequence(
-	ctx context.Context, vaultID ids.VaultID, vaultHash string, sequence uint64,
-) (int64, error) {
-	client := r.TxClient(ctx)
-
-	depth, err := r.encoder.Sequence(sequence)
-	if err != nil {
-		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "encoding hash-only depth")
-	}
-
-	affected, err := r.sql.VaultHashOnlySetSequence(ctx, client, sqlc.VaultHashOnlySetSequenceParams{
-		Sequence: pgconv.Int8(depth), VaultID: vaultID.UUID(), VaultHash: vaultHash,
-	})
-	if err != nil {
-		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "recording hash-only depth")
-	}
-
-	return affected, nil
-}
-
-// DeleteHashOnly deletes the acceptance of one version known only by hash.
-func (r *VaultVersionRepo) DeleteHashOnly(ctx context.Context, vaultID ids.VaultID, vaultHash string) (int64, error) {
-	client := r.TxClient(ctx)
-
-	affected, err := r.sql.VaultHashOnlyDelete(ctx, client, sqlc.VaultHashOnlyDeleteParams{
-		VaultID: vaultID.UUID(), VaultHash: vaultHash,
-	})
-	if err != nil {
-		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "deleting acceptance known only by hash")
-	}
-
-	return affected, nil
-}
-
-// DeleteHashOnlyAtDepth deletes every acceptance known only by hash at one
-// depth of the vault except the one for except.
-func (r *VaultVersionRepo) DeleteHashOnlyAtDepth(
-	ctx context.Context,
-	vaultID ids.VaultID,
-	sequence uint64,
-	except string,
-) (int64, error) {
-	client := r.TxClient(ctx)
-
-	depth, err := r.encoder.Sequence(sequence)
-	if err != nil {
-		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "encoding hash-only depth")
-	}
-
-	affected, err := r.sql.VaultHashOnlyDeleteAtDepth(ctx, client, sqlc.VaultHashOnlyDeleteAtDepthParams{
-		VaultID: vaultID.UUID(), Sequence: pgconv.Int8(depth), Except: except,
-	})
-	if err != nil {
-		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "deleting acceptances known only by hash")
-	}
-
-	return affected, nil
-}
-
 // HoldLineage holds a verified lineage for a vault until the version it leads
 // to arrives, replacing the one held for the vault, and keeps the newest
 // vault.MaxHeldLineages, this one among them: the oldest received go.
@@ -345,8 +260,8 @@ func (r *VaultVersionRepo) DropHeldLineage(ctx context.Context, vaultID ids.Vaul
 }
 
 // loadRemembered reads what the node remembers about a vault beyond its
-// versions and invitations: known and removed participants, conflicts,
-// removal records and acceptances known only by hash.
+// versions and invitations: known and removed participants, conflicts and
+// removal records.
 func (r *VaultVersionRepo) loadRemembered(
 	ctx context.Context,
 	client sqlc.DBTX,
@@ -389,8 +304,7 @@ func (r *VaultVersionRepo) loadRemembered(
 	return r.loadDecisions(ctx, client, vaultID, memory)
 }
 
-// loadDecisions reads the managers' removal records and the node's
-// acceptances known only by hash.
+// loadDecisions reads the managers' removal records.
 func (r *VaultVersionRepo) loadDecisions(
 	ctx context.Context,
 	client sqlc.DBTX,
@@ -406,17 +320,6 @@ func (r *VaultVersionRepo) loadDecisions(
 	if err != nil {
 		return werr.Wrapf(errors.Join(errorz.StorageFailure, ErrUndecodableMemory, err),
 			"decoding removal records")
-	}
-
-	hashOnly, err := r.sql.VaultHashOnlySelectByVault(ctx, client, vaultID.UUID())
-	if err != nil {
-		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading acceptances known only by hash")
-	}
-
-	memory.HashOnly, err = r.decoder.HashOnly(hashOnly)
-	if err != nil {
-		return werr.Wrapf(errors.Join(errorz.StorageFailure, ErrUndecodableMemory, err),
-			"decoding acceptances known only by hash")
 	}
 
 	return nil

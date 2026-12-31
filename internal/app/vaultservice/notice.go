@@ -52,9 +52,7 @@ import (
 //     version the chain does not reach asks for the vault's lineage after the
 //     unit and stores nothing;
 //   - rejected: at least one participant's verified rejection. A version
-//     stored and still undecided is withdrawn; the node's acceptance of the
-//     version known only by hash goes, with or without a stored version; a
-//     final version stays final;
+//     stored and still undecided is withdrawn; a final version stays final;
 //   - expired with an incomplete set: the first such notice is kept with the
 //     version's invitation, with the decisions the node verified, as the
 //     precondition its managers need to revoke their acceptance;
@@ -71,12 +69,11 @@ import (
 // themselves.
 //
 // A stop by the client is the hub's word alone and carries no decisions. The
-// unit above takes it like any notice -- a vault with no row, or one this
-// node left, ends it there, and a depth known only by hash is recorded --
-// and once that unit committed, it goes to the node's own rejection
-// (OwnRejections.Reject), which signs outside any transaction and stores in
-// a unit of its own, never inside this one. Its outcome answers the hub: the
-// rejection it stored, or the decision stored before it.
+// unit above takes it like any notice -- a vault with no row, or one this node
+// left, ends it there -- and once that unit committed, it goes to the node's
+// own rejection (OwnRejections.Reject), which signs outside any transaction
+// and stores in a unit of its own, never inside this one. Its outcome answers
+// the hub: the rejection it stored, or the decision stored before it.
 func (s *Versions) Notice(ctx context.Context, notice pairing.VaultNotice) (vault.Handled, error) {
 	manifest, refusal := noticedVersion(notice.ManifestCanonical)
 	if refusal != nil {
@@ -162,11 +159,6 @@ func (u vaultUnit) notice(
 		return noEffects(refusedFor(vault.ReasonMembershipReplaced), nil)
 	}
 
-	memory, err = u.noticedDepth(ctx, memory, entry.Manifest)
-	if err != nil {
-		return vault.Handled{}, afterCommit{}, err
-	}
-
 	return u.byOutcome(ctx, memory, outcome, entry)
 }
 
@@ -196,26 +188,6 @@ func (u vaultUnit) byOutcome(
 	}
 
 	return noEffects(vault.HandledAs(vault.HandlingIgnored), nil)
-}
-
-// noticedDepth records the depth of a version the node knows only by the
-// hash of its own acceptance, from the version's validated manifest, and lets
-// that acceptance go when the depth is final already; the memory is read
-// again when anything moved.
-func (u vaultUnit) noticedDepth(
-	ctx context.Context, memory vault.Memory, manifest artifacts.VaultManifest,
-) (vault.Memory, error) {
-	known, ok := hashOnlyFor(memory, manifest.Hash())
-	if !ok {
-		return memory, nil
-	}
-
-	_, err := u.placeHashOnly(ctx, memory, known, manifest)
-	if err != nil {
-		return memory, err
-	}
-
-	return u.reread(ctx, memory)
 }
 
 // acceptedByAll acts on a version whose every participant's acceptance the
@@ -280,8 +252,7 @@ func (u vaultUnit) againstChain(
 }
 
 // rejected acts on a version at least one participant's rejection of which
-// the node verified: the node's acceptance of it known only by hash goes,
-// and a version stored and still undecided is withdrawn.
+// the node verified: a version stored and still undecided is withdrawn.
 func (u vaultUnit) rejected(
 	ctx context.Context, memory vault.Memory, entry artifacts.LineageEntry,
 ) (vault.Handled, afterCommit, error) {
@@ -290,42 +261,16 @@ func (u vaultUnit) rejected(
 	}
 
 	hash := entry.Manifest.Hash()
-
-	after, cleared, err := u.clearHashOnly(ctx, memory, hash)
-	if err != nil {
-		return vault.Handled{}, afterCommit{}, err
-	}
-
-	version, stored := storedVersion(after, hash)
+	version, stored := storedVersion(memory, hash)
 
 	switch {
 	case stored && undecidedStatus(version.Status):
-		return applied(u.withdraw(ctx, after, hash, vault.WithdrawalCauseRejected))
+		return applied(u.withdraw(ctx, memory, hash, vault.WithdrawalCauseRejected))
 	case stored && (version.Status == vault.VersionStatusFinal || version.Status == vault.VersionStatusWithdrawn):
 		return noEffects(unchanged(), nil)
-	case cleared:
-		return noEffects(vault.HandledAs(vault.HandlingHashOnlyCleared), nil)
 	default:
 		return noEffects(vault.DroppedFor(vault.DropReasonUnplaced), nil)
 	}
-}
-
-// clearHashOnly deletes the node's acceptance known only by hash of a
-// version a participant rejected, and reports whether there was one, with
-// the memory read again after it.
-func (u vaultUnit) clearHashOnly(ctx context.Context, memory vault.Memory, hash string) (vault.Memory, bool, error) {
-	if _, ok := hashOnlyFor(memory, hash); !ok {
-		return memory, false, nil
-	}
-
-	_, err := u.records.DeleteHashOnly(ctx, memory.Vault.VaultID, hash)
-	if err != nil {
-		return memory, false, werr.Wrapf(err, "clearing an acceptance a participant's rejection ended")
-	}
-
-	after, err := u.reread(ctx, memory)
-
-	return after, true, err
 }
 
 // expiredIncomplete keeps the first notice that a stored version expired

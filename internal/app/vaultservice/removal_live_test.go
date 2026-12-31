@@ -270,20 +270,3 @@ func TestARemovalRecordIsTakenOnlyFromAnOwnerOfAHeldVault(t *testing.T) {
 			confirmBy(t, decisions, vaultID, offer.Hash()))
 	}
 }
-
-// An acceptance of this node known only by a version's hash binds it on
-// every previous version, so it blocks a removal record as a sibling would.
-func TestAnAcceptanceKnownOnlyByHashBlocksARemovalRecord(t *testing.T) {
-	t.Parallel()
-
-	live := newChainLive(t)
-	decisions := live.decisions(t, nil)
-
-	member := live.memberVault(t)
-	offer := live.offered(t, member, live.now)
-	live.acceptedByHash(t, live.invited(t, successor(t, member.first, live.now.Add(time.Second),
-		map[uuid.UUID]chainHolder{member.c.id: live.holder(t)})))
-
-	live.requireRemovalRefused(t, vault.RemovalRefusalSiblingLive,
-		confirmBy(t, decisions, member.vaultID, offer.Hash()))
-}

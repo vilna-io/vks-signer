@@ -108,10 +108,6 @@ func (u vaultUnit) invited(
 		return refusedFor(vault.ReasonMembershipReplaced), nil
 	}
 
-	if known, ok := hashOnlyFor(memory, hash); ok {
-		return u.placeHashOnly(ctx, memory, known, manifest)
-	}
-
 	if storedTimes(memory, hash) > 0 {
 		return vault.DroppedFor(vault.DropReasonVersionStored), nil
 	}
@@ -169,39 +165,6 @@ func (u vaultUnit) judge(
 	})
 
 	return verdict, lineage, nil
-}
-
-// placeHashOnly records the depth of a version the node knows only by the
-// hash of its own acceptance, once its manifest is seen and valid, and lets
-// the acceptance go when the node's chain reaches that depth already: no
-// version of a final depth can still bind the node.
-func (u vaultUnit) placeHashOnly(
-	ctx context.Context, memory vault.Memory, known vault.HashOnly, manifest artifacts.VaultManifest,
-) (vault.Handled, error) {
-	if !validLaterVersion(manifest) {
-		return vault.Handled{
-			Handling: vault.HandlingRefused, Reason: vault.ReasonManifestInvalid, Drop: "", Answer: nil,
-			Changes: nil, Replaced: false,
-		}, nil
-	}
-
-	hash := manifest.Hash()
-
-	if !known.Sequence.Valid {
-		_, err := u.records.SetHashOnlySequence(ctx, memory.Vault.VaultID, hash, manifest.Sequence)
-		if err != nil {
-			return vault.Handled{}, werr.Wrapf(err, "recording the depth of a version known only by hash")
-		}
-	}
-
-	if manifest.Sequence <= memory.Vault.FinalSequence {
-		_, err := u.records.DeleteHashOnly(ctx, memory.Vault.VaultID, hash)
-		if err != nil {
-			return vault.Handled{}, werr.Wrapf(err, "clearing an acceptance known only by hash at a final depth")
-		}
-	}
-
-	return vault.HandledAs(vault.HandlingHashOnlyUpdated), nil
 }
 
 // lineageFor is the lineage a node not yet in the vault judges a proposal
@@ -558,19 +521,6 @@ func invitationFor(memory vault.Memory, hash string) (vault.Invitation, bool) {
 	}
 
 	return memory.Invitations[index], true
-}
-
-// hashOnlyFor is the node's own acceptance of a version it knows only by
-// hash.
-func hashOnlyFor(memory vault.Memory, hash string) (vault.HashOnly, bool) {
-	index := slices.IndexFunc(memory.HashOnly, func(known vault.HashOnly) bool { return known.VaultHash == hash })
-	if index < 0 {
-		var none vault.HashOnly
-
-		return none, false
-	}
-
-	return memory.HashOnly[index], true
 }
 
 // validLaterVersion reports whether manifest is a valid later version. The

@@ -485,33 +485,6 @@ func (*Decoder) RemovalRecords(rows []sqlc.VaultRemovalRecord) ([]vault.RemovalR
 	return result, nil
 }
 
-// HashOnly decodes the node's acceptances of versions known only by hash.
-func (*Decoder) HashOnly(rows []sqlc.VaultHashOnlyAcceptance) ([]vault.HashOnly, error) {
-	result := make([]vault.HashOnly, 0, len(rows))
-
-	for _, row := range rows {
-		err := storedHash(row.VaultHash, "vault hash")
-		if err != nil {
-			return nil, err
-		}
-
-		value := vault.HashOnly{VaultHash: row.VaultHash, Sequence: null.Null[uint64]{}}
-
-		if row.Sequence.Valid {
-			sequence, sequenceErr := storedSequence(row.Sequence.Int64, 1)
-			if sequenceErr != nil {
-				return nil, sequenceErr
-			}
-
-			value.Sequence = null.From(sequence)
-		}
-
-		result = append(result, value)
-	}
-
-	return result, nil
-}
-
 // heldEntries decodes the entries of a held lineage, each a version of the
 // vault the lineage is held for.
 func heldEntries(elems [][]byte, row sqlc.VaultPendingLineage) ([]artifacts.LineageEntry, error) {

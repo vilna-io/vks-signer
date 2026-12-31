@@ -604,9 +604,7 @@ func (s *Versions) recordParticipants(
 }
 
 // clearSettled deletes what a version becoming final settles: the managers'
-// removal record naming it, the node's acceptances known only by hash of it
-// and of every other version of its depth, and the lineage held for the
-// vault.
+// removal record naming it and the lineage held for the vault.
 func (s *Versions) clearSettled(ctx context.Context, vaultID ids.VaultID, steps []step) error {
 	for _, final := range steps {
 		hash := final.entry.Manifest.Hash()
@@ -614,16 +612,6 @@ func (s *Versions) clearSettled(ctx context.Context, vaultID ids.VaultID, steps 
 		_, err := s.records.DeleteRemovalRecord(ctx, vaultID, hash)
 		if err != nil {
 			return werr.Wrapf(err, "clearing the removal record of the final version")
-		}
-
-		_, err = s.records.DeleteHashOnly(ctx, vaultID, hash)
-		if err != nil {
-			return werr.Wrapf(err, "clearing the acceptance of the final version known only by hash")
-		}
-
-		_, err = s.records.DeleteHashOnlyAtDepth(ctx, vaultID, final.entry.Manifest.Sequence, hash)
-		if err != nil {
-			return werr.Wrapf(err, "clearing acceptances known only by hash at the final version's depth")
 		}
 	}
 

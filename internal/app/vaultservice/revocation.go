@@ -251,8 +251,8 @@ func (s *Service) storeRevocation(
 //     request with the managers' confirmation (else
 //     invitation.marks_missing);
 //   - the managers' acceptance is stored on the invitation (not_accepted): an
-//     undecided or expired invitation, a rejection of the managers or of
-//     the node, and an acceptance known only by the version's hash are none;
+//     undecided or expired invitation and a rejection of the managers or of
+//     the node are none;
 //   - the version is not final for the node (final) and can still become
 //     final for it (withdrawn);
 //   - the hub's notice that the version expired before every participant

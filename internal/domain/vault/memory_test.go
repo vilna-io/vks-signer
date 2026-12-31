@@ -210,16 +210,6 @@ func TestLiveAcceptancesTable(t *testing.T) {
 			want: liveOn(previous, other, vault.LiveKindRemovalRecord),
 		},
 		{
-			name: "hash-only: live on every previous version",
-			memory: func() vault.Memory {
-				memory := memberMemory()
-				memory.HashOnly = []vault.HashOnly{{VaultHash: other, Sequence: null.Null[uint64]{}}}
-
-				return memory
-			}(),
-			want: liveOn("", other, vault.LiveKindHashOnly),
-		},
-		{
 			name:   "accepted, its version not stored: live on every previous version",
 			memory: withInvitations(memberMemory(), managerAccepted(proposal)),
 			want:   liveOn("", proposal, vault.LiveKindInvitation),

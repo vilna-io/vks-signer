@@ -390,9 +390,9 @@ func TestRevocationWithoutTheMarkIsRefused(t *testing.T) {
 
 // Only an acceptance of the managers that still stands is revoked: an
 // invitation undecided past its deadline, one the managers or the node
-// rejected, a version the node accepted only by its hash and a vault's first
-// version still waiting are not, even with the expiry notice stored and the
-// delay passed. An invitation the node does not hold is not found.
+// rejected and a vault's first version still waiting are not, even with the
+// expiry notice stored and the delay passed. An invitation the node does not
+// hold is not found.
 func TestEachRefusalOfARevocation(t *testing.T) {
 	t.Parallel()
 
@@ -448,15 +448,6 @@ func TestEachRefusalOfARevocation(t *testing.T) {
 				require.NoError(t, err)
 				live.expiredWithout(t, next, member)
 				decisions.clock.set(vault.RevocableFrom(invitation.ExpiresAt))
-
-				return invitation.InvitationID
-			}},
-		{"a version accepted only by its hash", nil, vault.RevocationRefusalNotAccepted,
-			func(t *testing.T, live *chainLive, decisions *apiDecisions) ids.InvitationID {
-				t.Helper()
-
-				invitation := overdue(t, live, decisions)
-				live.acceptedByHash(t, invitation)
 
 				return invitation.InvitationID
 			}},

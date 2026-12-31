@@ -1,13 +1,11 @@
 package vaultservice_test
 
 import (
-	"context"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/gokern/null"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/artifacts"
@@ -16,7 +14,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
-	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 )
 
 // A hub's notice of where a version stands is only a carrier: what the node
@@ -589,77 +586,6 @@ func TestARejectionAfterFinalityChangesNothing(t *testing.T) {
 
 	require.Equal(t, vault.VersionStatusFinal, live.status(t, next.Hash()))
 	require.Nil(t, live.invitationOf(t, next.Hash()).ExpiryNotice)
-}
-
-// A verified rejection of a version the node knows only by the hash of its
-// own acceptance lets that acceptance go, with no version row needed: the
-// version's own manifest and a participant's rejection suffice.
-func TestARejectionClearsAHashOnlyAcceptanceWithoutAVersionRow(t *testing.T) {
-	t.Parallel()
-
-	live := newChainLive(t)
-	vlt := live.memberVault(t)
-	next, taker := live.nextOf(t, vlt)
-	other := hashOf("another version the node accepted")
-
-	live.seed(t, vlt.vaultID, func(ctx context.Context) error {
-		versions := postgres.NewVaultVersionRepo(live.owner)
-
-		for _, hash := range []string{next.Hash(), other} {
-			err := versions.InsertHashOnly(ctx, vlt.vaultID,
-				vault.HashOnly{VaultHash: hash, Sequence: null.Null[uint64]{}},
-				[]byte("the node's acceptance of "+hash), live.now)
-			if err != nil {
-				return err
-			}
-		}
-
-		return nil
-	})
-
-	require.Equal(t, vault.HandledAs(vault.HandlingHashOnlyCleared), live.notify(t, next,
-		pairing.NoticeOutcomeRejected, live.decided(t, taker, next, artifacts.DecisionRejected)))
-
-	memory := live.memory(t, vlt.vaultID)
-	require.Equal(t, []vault.HashOnly{{VaultHash: other, Sequence: null.Null[uint64]{}}}, memory.HashOnly)
-	require.Empty(t, live.status(t, next.Hash()), "a rejection stored the version")
-	require.Empty(t, live.events(t))
-}
-
-// The depth of a version the node knows only by the hash of its acceptance
-// is taken from any notice about it, and the acceptance goes once that depth
-// is final already.
-func TestANoticeRecordsTheDepthOfAVersionKnownOnlyByHash(t *testing.T) {
-	t.Parallel()
-
-	live := newChainLive(t)
-	vlt := live.memberVault(t)
-	next, _ := live.nextOf(t, vlt)
-	later := successor(t, next, live.now, map[uuid.UUID]chainHolder{vlt.b.id: live.holder(t)})
-	sibling := successor(t, vlt.first, live.now.Add(-time.Second), map[uuid.UUID]chainHolder{vlt.c.id: live.holder(t)})
-
-	live.notify(t, next, pairing.NoticeOutcomeAcceptedByAll, live.acceptedByAll(t, next)...)
-
-	live.seed(t, vlt.vaultID, func(ctx context.Context) error {
-		versions := postgres.NewVaultVersionRepo(live.owner)
-
-		for _, hash := range []string{later.Hash(), sibling.Hash()} {
-			err := versions.InsertHashOnly(ctx, vlt.vaultID,
-				vault.HashOnly{VaultHash: hash, Sequence: null.Null[uint64]{}},
-				[]byte("the node's acceptance of "+hash), live.now)
-			if err != nil {
-				return err
-			}
-		}
-
-		return nil
-	})
-
-	live.notify(t, later, pairing.NoticeOutcomeUnknown)
-	live.notify(t, sibling, pairing.NoticeOutcomeClientStopped)
-
-	require.Equal(t, []vault.HashOnly{{VaultHash: later.Hash(), Sequence: null.From(uint64(2))}},
-		live.memory(t, vlt.vaultID).HashOnly)
 }
 
 // ── expired before every participant accepted ────────────────────────────

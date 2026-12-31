@@ -28,12 +28,11 @@ WHERE a.state = 'joining'
       WHERE dv.vault_id = a.vault_id
         AND di.manager_decision IS NOT NULL)
   AND NOT EXISTS (SELECT 1 FROM vault_removal_records AS dr WHERE dr.vault_id = a.vault_id)
-  AND NOT EXISTS (SELECT 1 FROM vault_hash_only_acceptances AS dh WHERE dh.vault_id = a.vault_id)
 `
 
 // The proposals the node rejected on its own in every joining vault whose
 // managers have decided nothing: no manager decision on any invitation, no
-// removal record and no acceptance known only by hash.
+// removal record.
 func (q *Queries) VaultVersionCountNewcomerRejections(ctx context.Context, db DBTX) (int64, error) {
 	row := db.QueryRow(ctx, vaultVersionCountNewcomerRejections)
 	var count int64
@@ -192,7 +191,6 @@ WITH victim AS (
           WHERE dv.vault_id = a.vault_id
             AND di.manager_decision IS NOT NULL)
       AND NOT EXISTS (SELECT 1 FROM vault_removal_records AS dr WHERE dr.vault_id = a.vault_id)
-      AND NOT EXISTS (SELECT 1 FROM vault_hash_only_acceptances AS dh WHERE dh.vault_id = a.vault_id)
 ), gone AS (
     DELETE FROM vault_invitations
     WHERE vault_invitations.vault_hash IN (SELECT victim.vault_hash FROM victim)
@@ -398,46 +396,6 @@ func (q *Queries) VaultVersionFindFinalAt(ctx context.Context, db DBTX, arg Vaul
 	return i, err
 }
 
-const vaultVersionHashesOfOtherVaults = `-- name: VaultVersionHashesOfOtherVaults :many
-SELECT v.vault_hash
-FROM vault_versions AS v
-WHERE v.vault_hash = ANY ($1::text[])
-  AND v.vault_id <> $2
-UNION
-SELECT a.vault_hash
-FROM vaults AS a
-WHERE a.vault_hash = ANY ($1::text[])
-  AND a.vault_id <> $2
-`
-
-type VaultVersionHashesOfOtherVaultsParams struct {
-	VaultHashes []string  `db:"vault_hashes"`
-	VaultID     uuid.UUID `db:"vault_id"`
-}
-
-// The hashes among the given ones that name a version of another vault than
-// the one given: a later version stored for it, or its first version. A plain
-// read: the other vaults are not locked.
-func (q *Queries) VaultVersionHashesOfOtherVaults(ctx context.Context, db DBTX, arg VaultVersionHashesOfOtherVaultsParams) ([]string, error) {
-	rows, err := db.Query(ctx, vaultVersionHashesOfOtherVaults, arg.VaultHashes, arg.VaultID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []string
-	for rows.Next() {
-		var vault_hash string
-		if err := rows.Scan(&vault_hash); err != nil {
-			return nil, err
-		}
-		items = append(items, vault_hash)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const vaultVersionInsert = `-- name: VaultVersionInsert :exec
 INSERT INTO vault_versions (
     vault_hash,
@@ -518,7 +476,6 @@ SELECT ((
           WHERE dv.vault_id = a.vault_id
             AND di.manager_decision IS NOT NULL)
       AND NOT EXISTS (SELECT 1 FROM vault_removal_records AS dr WHERE dr.vault_id = a.vault_id)
-      AND NOT EXISTS (SELECT 1 FROM vault_hash_only_acceptances AS dh WHERE dh.vault_id = a.vault_id)
 ) < $1::bigint OR EXISTS (
     SELECT 1
     FROM vaults AS a
@@ -543,7 +500,6 @@ SELECT ((
           WHERE dv.vault_id = a.vault_id
             AND di.manager_decision IS NOT NULL)
       AND NOT EXISTS (SELECT 1 FROM vault_removal_records AS dr WHERE dr.vault_id = a.vault_id)
-      AND NOT EXISTS (SELECT 1 FROM vault_hash_only_acceptances AS dh WHERE dh.vault_id = a.vault_id)
 ))::boolean AS free
 `
 
@@ -586,7 +542,6 @@ WHERE a.state = 'joining'
       WHERE dv.vault_id = a.vault_id
         AND di.manager_decision IS NOT NULL)
   AND NOT EXISTS (SELECT 1 FROM vault_removal_records AS dr WHERE dr.vault_id = a.vault_id)
-  AND NOT EXISTS (SELECT 1 FROM vault_hash_only_acceptances AS dh WHERE dh.vault_id = a.vault_id)
 ORDER BY v.received_at, v.vault_hash
 LIMIT 1
 FOR UPDATE OF a SKIP LOCKED
@@ -609,10 +564,10 @@ type VaultVersionNewcomerRejectionVictimRow struct {
 // passed over, and so is a proposal this call already tried and kept.
 //
 // "The managers decided" is wider here than for replacing a joining vault's
-// first version: eviction also spares a vault with a removal record or an
-// acceptance known only by hash, since each is a decision about the vault
-// that deleting it would lose, while the first version only has to stay
-// fixed once a manager decided on one of its invitations.
+// first version: eviction also spares a vault with a removal record, since it
+// is a decision about the vault that deleting it would lose, while the first
+// version only has to stay fixed once a manager decided on one of its
+// invitations.
 func (q *Queries) VaultVersionNewcomerRejectionVictim(ctx context.Context, db DBTX, arg VaultVersionNewcomerRejectionVictimParams) (VaultVersionNewcomerRejectionVictimRow, error) {
 	row := db.QueryRow(ctx, vaultVersionNewcomerRejectionVictim, arg.Rejecting, arg.Tried, arg.Cutoff)
 	var i VaultVersionNewcomerRejectionVictimRow

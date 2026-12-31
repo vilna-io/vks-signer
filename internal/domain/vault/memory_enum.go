@@ -57,8 +57,6 @@ const (
 	LiveKindInvitation LiveKind = "invitation"
 	// LiveKindRemovalRecord is a LiveKind of type removal_record.
 	LiveKindRemovalRecord LiveKind = "removal_record"
-	// LiveKindHashOnly is a LiveKind of type hash_only.
-	LiveKindHashOnly LiveKind = "hash_only"
 )
 
 var ErrInvalidLiveKind = errors.New("not a valid LiveKind")
@@ -68,7 +66,6 @@ func LiveKindValues() []LiveKind {
 	return []LiveKind{
 		LiveKindInvitation,
 		LiveKindRemovalRecord,
-		LiveKindHashOnly,
 	}
 }
 
@@ -87,7 +84,6 @@ func (x LiveKind) IsValid() bool {
 var _LiveKindValue = map[string]LiveKind{
 	"invitation":     LiveKindInvitation,
 	"removal_record": LiveKindRemovalRecord,
-	"hash_only":      LiveKindHashOnly,
 }
 
 // ParseLiveKind attempts to convert a string to a LiveKind.
