@@ -152,7 +152,7 @@ func CertifiedAccount(
 ) Account {
 	t.Helper()
 
-	return certifiedAt(t, parties, version, chains, 0, "", uuid.Must(uuid.NewV7()))
+	return certifiedAt(t, parties, version, chains, 0, "", uuid.Must(uuid.NewV7()), nil)
 }
 
 // ContinuingAccount is an account CertifiedAccount makes, certified the way
@@ -171,7 +171,7 @@ func ContinuingAccount(
 	require.Positive(t, keyEpoch, "a continuing certificate is above key epoch zero")
 	require.NotEmpty(t, previous, "a continuing certificate names the certificate it continues")
 
-	return certifiedAt(t, parties, version, chains, keyEpoch, previous, uuid.Must(uuid.NewV7()))
+	return certifiedAt(t, parties, version, chains, keyEpoch, previous, uuid.Must(uuid.NewV7()), nil)
 }
 
 // ForgedContinuation is a certificate of predecessor's account at keyEpoch,
@@ -187,15 +187,56 @@ func ForgedContinuation(
 
 	require.Positive(t, keyEpoch, "a continuing certificate is above key epoch zero")
 
-	return certifiedAt(t, parties, version, chains, keyEpoch, predecessor.Certificate.Hash(), predecessor.ID.UUID())
+	return certifiedAt(t, parties, version, chains, keyEpoch, predecessor.Certificate.Hash(), predecessor.ID.UUID(),
+		nil)
+}
+
+// HonestContinuation is the certificate at keyEpoch, above zero, that
+// continues predecessor's under version, a Successor that gives the seat of
+// replaced to newcomer: the same account, key and address, every kept
+// holder attesting its own share as carried, and newcomer attesting as
+// restored the share replaced held, which it is given here as a copy. Every
+// core check passes, the successor checks against predecessor's certificate
+// included.
+func HonestContinuation(
+	t *testing.T, parties []Party, version artifacts.VaultManifest, chains chain.Set,
+	keyEpoch uint64, predecessor Account, newcomer, replaced ids.SignerID,
+) Account {
+	t.Helper()
+
+	require.Positive(t, keyEpoch, "a continuing certificate is above key epoch zero")
+
+	shares := make(map[ids.SignerID]mpc.Material, len(parties))
+	for _, party := range parties {
+		shares[party.ID] = predecessor.Shares[party.ID]
+	}
+
+	shares[newcomer] = predecessor.Shares[replaced]
+
+	key := &accountKey{
+		shares: shares, publicKey: predecessor.Certificate.PublicKey, restored: map[ids.SignerID]bool{newcomer: true},
+	}
+
+	return certifiedAt(t, parties, version, chains, keyEpoch, predecessor.Certificate.Hash(), predecessor.ID.UUID(),
+		key)
+}
+
+// accountKey is the key a certificate is made for: each party's share, the
+// account's public key, and the parties whose share is restored rather than
+// carried.
+type accountKey struct {
+	shares    map[ids.SignerID]mpc.Material
+	publicKey []byte
+	restored  map[ids.SignerID]bool
 }
 
 // certifiedAt is CertifiedAccount at keyEpoch, naming previous: the
 // account's first certificate at key epoch 0 with no previous certificate,
-// or a later one, of the account accountID.
+// or a later one, of the account accountID, under key, or a fresh key from
+// a key generation when key is nil.
 func certifiedAt(
 	t *testing.T, parties []Party, version artifacts.VaultManifest, chains chain.Set,
-	keyEpoch uint64, previous string, accountID uuid.UUID,
+	keyEpoch uint64, previous string, accountID uuid.UUID, key *accountKey,
 ) Account {
 	t.Helper()
 
@@ -205,25 +246,15 @@ func certifiedAt(
 	lineage, held := parties[0].lineages.lineageOf(version.Hash())
 	require.True(t, held, "party %s does not hold the version the account is made under", parties[0].ID)
 
-	manifest := artifacts.AccountManifest{
-		Version:       artifacts.AccountManifestVersion,
-		AccountID:     accountID,
-		VaultHash:     version.Hash(),
-		AddressFormat: protocol.AddressFormatEVM,
-		Protocol: artifacts.ProtocolBlock{
-			Suite:          descriptor.Suite,
-			Scheme:         descriptor.Scheme,
-			Curve:          descriptor.Curve,
-			Backend:        descriptor.Backend,
-			BackendVersion: descriptor.Version,
-		},
-		KeyEpoch:        keyEpoch,
-		CreatedAtUnixMs: instant.Add(-time.Minute).UnixMilli(),
-		ExpiresAtUnixMs: instant.Add(accountWindow).UnixMilli(),
-	}
-	require.NoError(t, manifest.Validate())
+	manifest := accountManifest(t, accountID, version, descriptor, keyEpoch, instant)
 
-	shares, publicKey := generateKey(t, parties, version, descriptor.Suite)
+	carried := key
+	if carried == nil {
+		shares, publicKey := generateKey(t, parties, version, descriptor.Suite)
+		carried = &accountKey{shares: shares, publicKey: publicKey, restored: nil}
+	}
+
+	shares, publicKey := carried.shares, carried.publicKey
 
 	certificate := &artifacts.AccountCertificate{
 		Version:                 artifacts.AccountCertificateVersion2,
@@ -248,7 +279,15 @@ func certifiedAt(
 	attested := make(map[ids.SignerID]artifact.Signed, len(parties))
 
 	for _, party := range parties {
-		signed, attestation := keyAttestation(t, party, version, shares[party.ID], certificate, instant)
+		signed, attestation := keyAttestation(
+			t,
+			party,
+			version,
+			shares[party.ID],
+			certificate,
+			carried.restored[party.ID],
+			instant,
+		)
 		attested[party.ID] = signed
 		certificate.KeyAttestations = append(certificate.KeyAttestations, attestation)
 	}
@@ -272,11 +311,40 @@ func certifiedAt(
 	}
 }
 
+// accountManifest is the account manifest of accountID at keyEpoch under
+// version, in the protocol descriptor names.
+func accountManifest(
+	t *testing.T, accountID uuid.UUID, version artifacts.VaultManifest, descriptor mpc.Descriptor,
+	keyEpoch uint64, instant time.Time,
+) artifacts.AccountManifest {
+	t.Helper()
+
+	manifest := artifacts.AccountManifest{
+		Version:       artifacts.AccountManifestVersion,
+		AccountID:     accountID,
+		VaultHash:     version.Hash(),
+		AddressFormat: protocol.AddressFormatEVM,
+		Protocol: artifacts.ProtocolBlock{
+			Suite:          descriptor.Suite,
+			Scheme:         descriptor.Scheme,
+			Curve:          descriptor.Curve,
+			Backend:        descriptor.Backend,
+			BackendVersion: descriptor.Version,
+		},
+		KeyEpoch:        keyEpoch,
+		CreatedAtUnixMs: instant.Add(-time.Minute).UnixMilli(),
+		ExpiresAtUnixMs: instant.Add(accountWindow).UnixMilli(),
+	}
+	require.NoError(t, manifest.Validate())
+
+	return manifest
+}
+
 // keyAttestation is party's signed statement of the key it holds a share
 // of, in the form a certificate of the second layout carries: its seat in
 // version, the own public share its backend reads from share, the key
 // generation as origin, or the key of the certificate a later certificate
-// continues, carried. It is signed with party's custodian, as the node
+// continues, carried, or restored when restored is set. It is signed with party's custodian, as the node
 // signs the attestation it reports, and returned both as the signed pair
 // and decoded as the certificate carries it.
 func keyAttestation(
@@ -285,6 +353,7 @@ func keyAttestation(
 	version artifacts.VaultManifest,
 	share mpc.Material,
 	certificate *artifacts.AccountCertificate,
+	restored bool,
 	instant time.Time,
 ) (artifact.Signed, *artifacts.KeyAttestation) {
 	t.Helper()
@@ -296,8 +365,13 @@ func keyAttestation(
 	require.NoError(t, err)
 
 	origin := artifacts.KeyOriginDKG
-	if certificate.PreviousCertificateHash != "" {
+
+	switch {
+	case certificate.PreviousCertificateHash != "" && restored:
+		origin = artifacts.KeyOriginRestored
+	case certificate.PreviousCertificateHash != "":
 		origin = artifacts.KeyOriginCarried
+	default:
 	}
 
 	//nolint:exhaustruct_v5 // the custodian sets the version, the identity key and the signature.

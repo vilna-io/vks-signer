@@ -60,12 +60,13 @@ func (nd *node) transfersLocking(t *testing.T, vaults transferservice.VaultLocke
 }
 
 // seams are the ports a test may watch: the units, the vault locker, the
-// settings and the audit chain.
+// settings, the audit chain and the custodian.
 type seams struct {
 	manager  transferservice.Manager
 	vaults   transferservice.VaultLocker
 	settings transferservice.Settings
 	auditor  transferservice.Auditor
+	custody  transferservice.Custody
 }
 
 // seams are the node's own ports.
@@ -75,6 +76,7 @@ func (nd *node) seams() seams {
 		vaults:   postgres.NewVaultRepo(nd.worker),
 		settings: postgres.NewSettingsRepo(nd.worker),
 		auditor:  auditservice.NewChain(postgres.NewAuditEventRepo(nd.worker), nd.self.Custodian),
+		custody:  nd.self.Custodian.Restore(),
 	}
 }
 
@@ -98,7 +100,7 @@ func (nd *node) transfersOf(t *testing.T, with seams) *transferservice.Transfers
 		Restores:     postgres.NewTransferRepo(nd.worker),
 		Copies:       postgres.NewBackupRepo(nd.worker),
 		Library:      nd.self.Backend,
-		Custody:      nd.self.Custodian.Restore(),
+		Custody:      with.custody,
 		Settings:     with.settings,
 		Auditor:      with.auditor,
 		Audits:       postgres.NewAuditEventRepo(nd.worker),
@@ -156,7 +158,15 @@ func newHolderWorld(t *testing.T) world {
 func keptHolderWorld(t *testing.T) world {
 	t.Helper()
 
-	live := newNode(t, currentShape())
+	return keptHolderWorldIn(t, currentShape())
+}
+
+// keptHolderWorldIn is keptHolderWorld with the vault and account made in
+// kind.
+func keptHolderWorldIn(t *testing.T, kind shape) world {
+	t.Helper()
+
+	live := newNode(t, kind)
 	holders := live.all[:3]
 	first := live.shape.first(t, holders, backuptest.AnyTwo(holders))
 	made := live.shape.certify(t, holders, first, chains(new(atomic.Int32)))
@@ -1502,7 +1512,7 @@ func (w world) rebase(t *testing.T, change func(*artifacts.AccountCertificate)) 
 // A base version that holds the node's seat by the node's signer id under
 // other key fingerprints, or that seats the node on another seat than its
 // seat in the target, is no seat the node keeps and none it is new to:
-// holder_mismatch, and nothing is stored.
+// holder_mismatch, and nothing is stored, opened or signed.
 func TestABaseThatHoldsTheNodeOtherwiseIsAHolderMismatch(t *testing.T) {
 	t.Parallel()
 
@@ -1540,9 +1550,11 @@ func TestABaseThatHoldsTheNodeOtherwiseIsAHolderMismatch(t *testing.T) {
 			made := keptHolderWorld(t)
 			made.rebase(t, change(made))
 			before := made.live.tableCounts(t)
+			transfers, custody := made.keyWatched(t)
 
-			requireRefused(t, admitManifest(t, made.live.transfers(t), manifestDoor(made.manifest(1), 0)),
+			requireRefused(t, admitManifest(t, transfers, manifestDoor(made.manifest(1), 0)),
 				transfer.ReasonHolderMismatch)
+			require.Equal(t, custodyCalls{opened: 0, signed: 0}, custody.counts(), "a holder mismatch opened or signed")
 
 			_, found := made.live.try(t, made.account.ID, 1)
 			require.False(t, found, "a try was stored for a holder mismatch")
@@ -1617,7 +1629,9 @@ func TestTheBaseMovedRefusesAKeyAttestation(t *testing.T) {
 
 	made.rebase(t, func(base *artifacts.AccountCertificate) { base.CreatedAtUnixMs++ })
 
-	requireRefused(t, admitManifest(t, made.live.transfers(t), admission), transfer.ReasonBaseMoved)
+	transfers, custody := made.keyWatched(t)
+	requireRefused(t, admitManifest(t, transfers, admission), transfer.ReasonBaseMoved)
+	require.Zero(t, custody.counts().signed, "a key attestation was signed on a base that moved")
 
 	stored, found := made.live.try(t, made.account.ID, 1)
 	require.True(t, found, "a refused key attestation dropped the try")

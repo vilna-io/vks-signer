@@ -812,8 +812,9 @@ func TestAnAccountRowAppearingMeanwhileStoresItsHistory(t *testing.T) {
 // continues its predecessor. A node that holds the predecessor in the
 // account's history checks the certificate against it: one of the same
 // account under another key passes every check of its own and is refused,
-// with no row. A node that does not hold the predecessor verifies the
-// certificate on its own and stores it.
+// with no row, and the honest one that carries the key is stored. A node
+// that does not hold the predecessor verifies the certificate on its own
+// and stores it.
 func TestTheHistoryRefusesACertificateThatDoesNotContinueItsPredecessor(t *testing.T) {
 	t.Parallel()
 
@@ -835,6 +836,12 @@ func TestTheHistoryRefusesACertificateThatDoesNotContinueItsPredecessor(t *testi
 
 		require.Equal(t, transfer.RecordedRefused, record(t, histories, made.account.ID, frameOf(forged.Certificate)))
 		requireNoHistory(t, live, made.account.ID, forged.Certificate.Hash())
+
+		honest := backuptest.HonestContinuation(t, []backuptest.Party{made.holders[0], made.holders[1], live.self},
+			made.joining.Manifest, served, 1, made.account, live.self.ID, made.holders[2].ID)
+		require.True(t, artifacts.VerifySuccessor(made.account.Certificate, honest.Certificate, served).OK(),
+			"the honest certificate does not continue its predecessor")
+		require.Equal(t, transfer.RecordedStored, record(t, histories, made.account.ID, frameOf(honest.Certificate)))
 	})
 
 	t.Run("without the predecessor in history", func(t *testing.T) {

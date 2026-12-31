@@ -148,7 +148,8 @@ func TestATryIsOnePerAccount(t *testing.T) {
 	require.Equal(t, first, *stored)
 }
 
-// The table's checks refuse what no admitted try has, each by its own name.
+// The tables' checks refuse what no admitted try or stored answer has, each
+// by its own name.
 func TestTheTryShapeIsEnforced(t *testing.T) {
 	t.Parallel()
 
@@ -190,13 +191,33 @@ func TestTheTryShapeIsEnforced(t *testing.T) {
 	kept := store.try(newAccountID(), 1, "kept", transfer.RoleKept)
 	require.True(t, store.putTry(t, kept))
 
+	_, err := store.owner.Exec(t.Context(), `
+		UPDATE transfer_tries
+		SET attestation_canonical = '\x01', attestation_signature = $2, attested_at = now()
+		WHERE account_id = $1`, kept.AccountID.UUID(), fixedBytes(0x5a, 64))
+	postgresError, ok := errorsAsPg(err)
+	require.True(t, ok, "%v", err)
+	require.Equal(t, "transfer_tries_attestation_shape_check", postgresError.ConstraintName,
+		"a kept try took an attestation")
+
+	_, err = store.owner.Exec(t.Context(), `
+		INSERT INTO transfer_answers (account_id, key_epoch, attempt_id, seat, backup_hash, refusal,
+		                              part_canonical, part_signature, stored_at)
+		VALUES ($1, $2, $3, 'seat-2', $4, 'not_a_core_refusal', 'part', $5, now())`,
+		kept.AccountID.UUID(), int64(kept.KeyEpoch), kept.AttemptID.UUID(), hashOf("copy seat-2"), fixedBytes(0x5a, 64))
+	postgresError, ok = errorsAsPg(err)
+	require.True(t, ok, "%v", err)
+	require.Equal(t, "transfer_answers_refusal_check", postgresError.ConstraintName,
+		"an answer took a refusal outside the core's")
+
 	accounts := uuidArray(
 		epochZero.AccountID.UUID(), baseNotBelow.AccountID.UUID(), oversized.AccountID.UUID(), kept.AccountID.UUID(),
 	)
 
 	var rows int
-	require.NoError(t, store.owner.QueryRow(t.Context(),
-		`SELECT count(*) FROM transfer_tries WHERE account_id = ANY($1::uuid[])`, accounts).Scan(&rows))
+	require.NoError(t, store.owner.QueryRow(t.Context(), `
+		SELECT (SELECT count(*) FROM transfer_tries WHERE account_id = ANY($1::uuid[]))
+		     + (SELECT count(*) FROM transfer_answers WHERE account_id = ANY($1::uuid[]))`, accounts).Scan(&rows))
 	require.Equal(t, 1, rows, "a refused row was stored")
 }
 
