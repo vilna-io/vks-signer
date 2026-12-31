@@ -6,8 +6,8 @@ as `https://signer.example`. Clients without an Origin header remain supported.
 The worker has no authentication settings or auth-table grants. Owner activation,
 node naming and pairing do not gate worker signing.
 
-On a fresh database migration 000015 records `fresh_pending`. The worker creates
-the identity and existing master key; the API only opens them. The API prepares a
+A new database holds the initialization marker `fresh_pending`. The worker
+creates the identity and the master key; the API only opens them. The API prepares a
 random temporary password and its Argon2id verifier outside the transaction, then
 writes `.owner-credentials.<user UUID>.tmp` exclusively with mode 0600 in the
 existing 0700 signer data directory. It fsyncs the file before committing the
@@ -34,8 +34,8 @@ password expired, use explicit pending-owner recovery below.
 
 ## Administrative prerequisites
 
-Stop **both API and signer** before legacy bootstrap, pending-owner reissue or
-existing-owner recovery. Save a coherent database backup together with the
+Stop **both API and signer** before pending-owner reissue or existing-owner
+recovery. Save a coherent database backup together with the
 existing master key and configuration. Use a separately configured administrative
 PostgreSQL connection (`PGSERVICE`, protected `.pgpass`, or your deployment's
 existing credential mechanism); do not put database passwords in command history.
@@ -87,15 +87,7 @@ parallelism one and a 32-byte result. `printf` sends the exact password without 
 trailing newline. Keep the temporary password in your approved operator secret
 store for delivery; recovery SQL receives only its PHC verifier and expiry.
 
-## Legacy rollout and explicit recovery
-
-For legacy rollout, stop both processes and apply all release migrations through
-000017 with the DDL role before restarting either process. Migration 000015 adds
-local authorization and records `legacy_pending` for an existing identity;
-confirm that state with no owner. Migration 000016 adds audit actor metadata,
-and migration 000017 adds persisted signing participation completion. Apply the
-complete supported migration sequence before restart; do not downgrade after
-newer participation/auth state has been written.
+## Explicit owner recovery
 
 For an existing pending or active owner, use `build/auth/recover-owner.sql`.
 This also handles **explicit local preactivation reissue** after delivery loss;
@@ -142,12 +134,7 @@ Restart both processes, verify the new temporary login returns
 passwords and TOTP factors must fail. A failed local credential-file removal does
 not change this database-enforced revocation.
 
-## Rollback
-
-An old API exposes unauthenticated management. Before rollback, close management
-ingress, stop both processes and restore the coherent database/master-key/config
-backup. Verify state and the intended access controls before separately reopening
-access. Never restore a database and a different node's master key, or delete a
+Never restore a database together with a different node's master key, or delete a
 master key, pairing or shares as part of owner recovery.
 
 ## TOTP storage encoding

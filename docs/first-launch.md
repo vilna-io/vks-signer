@@ -17,7 +17,7 @@ test "$(docker image inspect "$IMAGE" --format '{{index .Config.Labels "org.open
 echo "SIGNER_IMAGE=$IMAGE"
 ```
 
-Stop if `cosign verify` or the label check fails. Images published before the first signed release carry no signature, so `cosign verify` and `update.sh` refuse them; install a signed release instead. Then download the deployment files of that image's source revision into a new directory:
+Stop if `cosign verify` or the label check fails. Then download the deployment files of that image's source revision into a new directory:
 
 ```sh
 mkdir -m 0700 vks-signer
@@ -54,7 +54,7 @@ docker compose up -d --wait
 
 Use your configured directory instead of `data` if you changed `SIGNER_DATA_PATH`. Compose waits for PostgreSQL, runs the one-shot migrator, waits for worker readiness and starts the API and HTTPS proxy. Neither runtime runs migrations itself. A failed migration prevents the runtimes from starting.
 
-The worker's standard error must be bounded where it is collected. The worker writes its log there, and the native library it calls can write lines there that no budget of the node limits; a Hub together with a holder or a participant can cause such lines without limit ([what a hostile Hub can do with backups](overview.md#what-a-hostile-hub-can-do-with-backups)). The bundled `compose.yaml` bounds it by default: the `signer` and `api` services use the `json-file` log driver with `max-size: 10m` and `max-file: '5'`, at most 50 MiB each. Docker's `json-file` driver keeps every line unless `max-size` is set, so keep those options if you edit the file. `update.sh` does not change `compose.yaml`: a deployment made from an earlier bundle gains the bound only when you add the `logging` options to its file. If you run the worker another way, with another log driver, another container runtime or a service manager, rotate or limit the size of its standard error there.
+The worker's standard error must be bounded where it is collected. The worker writes its log there, and the native library it calls can write lines there that no budget of the node limits; a Hub together with a participant of a session can cause such lines without limit ([the native library's standard error](overview.md#the-native-librarys-standard-error)). The bundled `compose.yaml` bounds it by default: the `signer` and `api` services use the `json-file` log driver with `max-size: 10m` and `max-file: '5'`, at most 50 MiB each. Docker's `json-file` driver keeps every line unless `max-size` is set, so keep those options if you edit the file. `update.sh` does not change `compose.yaml`. If you run the worker another way, with another log driver, another container runtime or a service manager, rotate or limit the size of its standard error there.
 
 ## 3. Activate the owner
 
@@ -92,7 +92,7 @@ Update with `update.sh` from the deployment directory, as the owner of `.env`, n
 ./update.sh --signer vX.Y.Z
 ```
 
-Add `--ui vA.B.C` to move the self-hosted UI as well, and `--backup-dir DIR` to choose where the backup goes. The script reads nothing from the Hub and changes nothing until every check passes. A node running an image published before the first signed release updates the same way: the script reads its release from the image label and refuses only the unsigned target.
+Add `--ui vA.B.C` to move the self-hosted UI as well, and `--backup-dir DIR` to choose where the backup goes. The script reads nothing from the Hub and changes nothing until every check passes.
 
 1. It reads the running release from the version label of the running `signer` container, or else of the image `SIGNER_IMAGE` names. If neither has a release label, for example an image built from source, a downgrade cannot be ruled out: the script asks a separate question that `--yes` does not answer, and refuses without an answer unless `--allow-downgrade` is given.
 2. It refuses a release lower than the running one, resolves the tag to its image index digest, verifies that digest's signature with the release workflow identity shown in [installation](#first-launch), and requires the verified image's version label to equal the tag. Releases compare by their numbers, without the `v` and any pre-release suffix, so a pre-release of the running release is accepted.
@@ -104,7 +104,7 @@ Add `--ui vA.B.C` to move the self-hosted UI as well, and `--backup-dir DIR` to 
 
 `--yes` skips the questions of steps 3 and 5 and requires `--backup-dir`, since the backup stays where it was written until the update ends; move it to protected storage right after.
 
-If a step after the backup started fails, the script stops and prints the way back: `cp .env.previous .env` if `.env` was already changed, then `docker compose up -d --wait`. If it failed while the node was starting on the new images, stop `api` and `signer` and check `docker compose logs migrate` first. When new migrations were applied, the previous release cannot open the database: restore it from `database.dump` in the backup as [PostgreSQL](postgres.md#coordinated-backup-and-restore) describes before starting the previous images.
+If a step after the backup started fails, the script stops and prints the way back: `cp .env.previous .env` if `.env` was already changed, then `docker compose up -d --wait`. If it failed while the node was starting on the new images, stop `api` and `signer` and check `docker compose logs migrate` first. When new migrations were applied, the images the update replaced cannot open the database: restore it from `database.dump` in the backup as [PostgreSQL](postgres.md#coordinated-backup-and-restore) describes before starting those images again.
 
 `--allow-downgrade` accepts a lower or unreadable running release. Use it only for recovery, together with the backup taken before the update: do not assume an older image can open an upgraded schema.
 
