@@ -28,7 +28,7 @@ type AcceptanceMarks struct {
 
 // marksDomain separates the digest of the marks from every hash the node
 // signs or publishes, and names the encoding Digest writes.
-const marksDomain canonical.Domain = "VKS_SIGNER_ACCEPTANCE_MARKS_V2"
+const marksDomain canonical.Domain = "VKS_SIGNER_ACCEPTANCE_MARKS_V1"
 
 // Digest names the marks together with the acceptance they were given for,
 // in the form of every audit payload. The participants are a set, digested

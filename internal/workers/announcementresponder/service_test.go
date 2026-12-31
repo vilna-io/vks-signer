@@ -577,14 +577,14 @@ func (f *fixture) keyAttemptRow(t *testing.T) (*account.Attempt, artifact.Signed
 func (f *fixture) certificate(t *testing.T) *artifacts.AccountCertificate {
 	t.Helper()
 
-	return f.certificateV2(t, f.ownAttestation(t))
+	return f.certificateWith(t, f.ownAttestation(t))
 }
 
-// certificateV2 is the certificate of the fixture's account with own, the
+// certificateWith is the certificate of the fixture's account with own, the
 // attestation this signer stored, for its own seat, a key attestation of
 // every other participant with an own public share of its own, and the
 // lineage of the vault's first version.
-func (f *fixture) certificateV2(t *testing.T, own artifact.Signed) *artifacts.AccountCertificate {
+func (f *fixture) certificateWith(t *testing.T, own artifact.Signed) *artifacts.AccountCertificate {
 	t.Helper()
 
 	quorums, err := f.vaultManifest.AccessRule.MinimalQuorums()

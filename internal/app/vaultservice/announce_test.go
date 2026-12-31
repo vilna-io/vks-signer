@@ -353,11 +353,11 @@ func TestAnnounceRefusesAStoredHashWhoseBytesDisagree(t *testing.T) {
 	require.Empty(t, auditor.appends)
 }
 
-// layoutTwoManifest re-encodes the fixture in the second manifest layout at
-// the given position in its vault's history: seats of its own, a change kind,
-// and for a later version the hash of the one before. The result is a value
-// the core accepts, so a refusal below is the signer's own.
-func layoutTwoManifest(t *testing.T, sequence uint64) artifacts.VaultManifest {
+// manifestAt re-encodes the fixture at the given position in its vault's
+// history: seats of its own, a change kind, and for a later version the hash of
+// the one before. The result is a value the core accepts, so a refusal below is
+// the signer's own.
+func manifestAt(t *testing.T, sequence uint64) artifacts.VaultManifest {
 	t.Helper()
 
 	manifest := testManifest()
@@ -382,9 +382,9 @@ func layoutTwoManifest(t *testing.T, sequence uint64) artifacts.VaultManifest {
 	return manifest
 }
 
-// A first version that names seats is stored as a vault's first version:
-// shown with the seats its manifest names, this signer's own among them, and
-// decided by the managers like any first version.
+// A created first version is stored as a vault's first version: shown with the
+// seats its manifest names, this signer's own among them, and decided by the
+// managers like any first version.
 func TestAFirstVersionWithSeatsIsStored(t *testing.T) {
 	t.Parallel()
 
@@ -400,7 +400,7 @@ func TestAFirstVersionWithSeatsIsStored(t *testing.T) {
 		respMapper:   vaultservice.NewRespMapper(),
 		now:          testNow,
 	})
-	created := layoutTwoManifest(t, 0)
+	created := manifestAt(t, 0)
 
 	stored, err := service.announcements.Announce(t.Context(), created)
 	require.NoError(t, err)
@@ -449,12 +449,12 @@ func TestAFirstVersionThatIsNotACreationIsRefused(t *testing.T) {
 		"a replacement": func(t *testing.T) artifacts.VaultManifest {
 			t.Helper()
 
-			return layoutTwoManifest(t, 1)
+			return manifestAt(t, 1)
 		},
 		"rule lists out of order": func(t *testing.T) artifacts.VaultManifest {
 			t.Helper()
 
-			created := layoutTwoManifest(t, 0)
+			created := manifestAt(t, 0)
 			created.AccessRule.Required = slices.Clone(created.AccessRule.Required)
 			slices.Reverse(created.AccessRule.Required)
 
@@ -463,7 +463,7 @@ func TestAFirstVersionThatIsNotACreationIsRefused(t *testing.T) {
 		"a seat derived from a signer id": func(t *testing.T) artifacts.VaultManifest {
 			t.Helper()
 
-			created := layoutTwoManifest(t, 0)
+			created := manifestAt(t, 0)
 			created.Participants = slices.Clone(created.Participants)
 			created.Participants[0].Seat = artifacts.PartyName(created.Participants[0].SignerID)
 
@@ -472,7 +472,7 @@ func TestAFirstVersionThatIsNotACreationIsRefused(t *testing.T) {
 		"a created version of another manifest version": func(t *testing.T) artifacts.VaultManifest {
 			t.Helper()
 
-			other := layoutTwoManifest(t, 0)
+			other := manifestAt(t, 0)
 			other.Version = artifacts.VaultManifestVersion + 1
 
 			return other
@@ -499,7 +499,7 @@ func TestAFirstVersionThatIsNotACreationIsRefused(t *testing.T) {
 // process routes every version of sequence 1 and above to), never the
 // first-version path: announced here it is refused, so it is not mistaken for
 // a new vault's first version.
-func TestALayoutTwoLaterVersionTakesTheVersionPath(t *testing.T) {
+func TestALaterVersionTakesTheVersionPath(t *testing.T) {
 	t.Parallel()
 
 	manager := &testManager{}
@@ -507,7 +507,7 @@ func TestALayoutTwoLaterVersionTakesTheVersionPath(t *testing.T) {
 	auditor := &testAuditor{manager: manager}
 	announcements := newAnnouncements(t, repo, manager, newTestIdentity(t, manager), auditor, nil)
 
-	_, err := announcements.Announce(t.Context(), layoutTwoManifest(t, 1))
+	_, err := announcements.Announce(t.Context(), manifestAt(t, 1))
 	require.ErrorIs(t, err, errorz.VaultManifestInvalid)
 
 	require.Zero(t, repo.insertCalls, "a later version was stored as a first version")

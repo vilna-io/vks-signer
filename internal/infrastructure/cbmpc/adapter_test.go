@@ -1287,7 +1287,7 @@ func replacementVersion() artifacts.VaultManifest {
 	}
 }
 
-// TestALayoutTwoVersionNamesPartiesBySeat covers the two ways a version
+// TestAVersionNamesPartiesBySeat covers the two ways a version
 // names a party by its seat rather than its signer id.
 //
 // A newcomer on an inherited seat signs with the share made for that seat,
@@ -1295,7 +1295,7 @@ func replacementVersion() artifacts.VaultManifest {
 // leaves are seats, and the job calls the newcomer by the seat, or cb-mpc
 // would refuse the share. A created vault names its parties by
 // "urn:vks:seat:" seats, which need not sort as the signer ids do.
-func TestALayoutTwoVersionNamesPartiesBySeat(t *testing.T) {
+func TestAVersionNamesPartiesBySeat(t *testing.T) {
 	t.Parallel()
 
 	t.Run("a newcomer on an inherited seat", func(t *testing.T) {
@@ -1329,7 +1329,7 @@ func TestALayoutTwoVersionNamesPartiesBySeat(t *testing.T) {
 	t.Run("a vault created with seats of its own", func(t *testing.T) {
 		t.Parallel()
 
-		version, roster := createdLayoutTwoVersion()
+		version, roster := createdVersion()
 		require.NoError(t, version.Validate())
 
 		shares := runDKGUnder(t, roster, version)
@@ -1355,9 +1355,9 @@ func TestALayoutTwoVersionNamesPartiesBySeat(t *testing.T) {
 	})
 }
 
-// createdLayoutTwoVersion is a created first version whose seats are in the
+// createdVersion is a created first version whose seats are in the
 // opposite order to its signer ids, and the roster in seat order.
-func createdLayoutTwoVersion() (artifacts.VaultManifest, []ids.SignerID) {
+func createdVersion() (artifacts.VaultManifest, []ids.SignerID) {
 	first := uuid.MustParse("00000000-0000-7000-8000-000000000011")
 	second := uuid.MustParse("00000000-0000-7000-8000-000000000012")
 	third := uuid.MustParse("00000000-0000-7000-8000-000000000013")

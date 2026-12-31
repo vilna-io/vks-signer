@@ -30,7 +30,7 @@ import (
 func chains() chain.Set { return chain.Set{protocol.FamilyEVM: evm.Family{}} }
 
 // world is three holders of a two-of-three vault and one account of it, in
-// the shape the product makes them: a first version that names seats and a
+// the shape the product makes them: a created first version and a
 // certificate that carries every holder's key attestation.
 type world struct {
 	parties []backuptest.Party
@@ -41,7 +41,7 @@ type world struct {
 func newWorld(t *testing.T, parties []backuptest.Party) world {
 	t.Helper()
 
-	version := backuptest.FirstVersionV2(t, parties, backuptest.AnyTwo(parties))
+	version := backuptest.FirstVersion(t, parties, backuptest.AnyTwo(parties))
 
 	return world{
 		parties: parties,
@@ -59,11 +59,11 @@ func chainOf(first artifacts.VaultManifest) []string { return []string{first.Has
 // its own share answers to, its seat in the version and the attestation it
 // signed itself included, and under the binding a holder without the
 // account uses.
-func TestTheLayoutTwoFixtureCertificatePassesFullVerification(t *testing.T) {
+func TestTheFixtureCertificatePassesFullVerification(t *testing.T) {
 	t.Parallel()
 
 	parties := backuptest.NewParties(t, 3)
-	version := backuptest.FirstVersionV2(t, parties, backuptest.AnyTwo(parties))
+	version := backuptest.FirstVersion(t, parties, backuptest.AnyTwo(parties))
 	certified := backuptest.CertifiedAccount(t, parties, version, chains())
 	certificate := certified.Certificate
 

@@ -19,7 +19,7 @@ import (
 // access rule kept by seat. Every participant of the new version signs its
 // acceptance with its own identity, so the entry passes VerifyAcceptances.
 //
-// previous must be a version the kept holders hold: FirstVersionV2, or an
+// previous must be a version the kept holders hold: FirstVersion, or an
 // earlier Successor they were seated in. Every holder of the new version then
 // knows the lineage from the vault's first version up to it, and the newcomer
 // alone is invited on the lineage up to previous, through which

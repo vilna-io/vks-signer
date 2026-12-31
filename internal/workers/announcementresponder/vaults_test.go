@@ -420,9 +420,9 @@ func TestALaterVersionWithoutAStoredDecisionIsNotAnswered(t *testing.T) {
 	}
 }
 
-// An invitation to a created version of sequence 0, which names seats,
-// keeps the first-version path: it is stored there, and the managers'
-// decision stored for it is answered as the node's vault acceptance.
+// An invitation to a created version of sequence 0 keeps the first-version
+// path: it is stored there, and the managers' decision stored for it is
+// answered as the node's vault acceptance.
 func TestAFirstVersionInvitationKeepsTheFirstVersionPath(t *testing.T) {
 	t.Parallel()
 

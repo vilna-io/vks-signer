@@ -563,10 +563,10 @@ func TestIsRemoved(t *testing.T) {
 	require.False(t, vault.Memory{}.IsRemoved(removed))
 }
 
-// A newcomer to a vault whose first version names seats rebuilds a lineage
-// that verifies only with the acceptances stored for that first version:
-// without them the root of the lineage fails the core's check.
-func TestANewcomerLineageOfAFormatTwoRootVerifies(t *testing.T) {
+// A newcomer to a vault rebuilds a lineage that verifies only with the
+// acceptances stored for its first version: without them the root of the
+// lineage fails the core's check.
+func TestANewcomerLineageVerifiesWithTheRootsAcceptances(t *testing.T) {
 	t.Parallel()
 
 	who := newCast(t)

@@ -109,7 +109,8 @@ Feed the protected verifier through stdin to COPY, not SQL interpolation. The
 script's input is exactly one tab-separated PHC/expiry row and the COPY
 terminator. It runs a transaction, locks settings → owner → sessions, validates
 input, and rolls back on any error. psql history/echo are disabled by the script
-and terse errors suppress COPY context. `printf` below is the Bash builtin; PHC is never an external argument.
+and terse errors suppress COPY context. `printf` below is the Bash builtin; PHC
+is never an external argument.
 
 ```bash
 set +x

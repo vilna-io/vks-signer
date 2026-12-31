@@ -897,7 +897,7 @@ func refusalCases() []refusalCase {
 				made := newHolderWorld(t)
 				parties := []backuptest.Party{made.live.self, made.live.others[3], made.holders[0]}
 				sortParties(parties)
-				other := backuptest.FirstVersionV2(t, parties, backuptest.AnyTwo(parties))
+				other := backuptest.FirstVersion(t, parties, backuptest.AnyTwo(parties))
 				backuptest.StoreAccepted(t, made.live.database, made.live.self, other)
 
 				return sending(made, transferManifest(made.account.Manifest, other, 1))

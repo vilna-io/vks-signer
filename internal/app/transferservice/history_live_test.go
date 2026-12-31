@@ -70,7 +70,7 @@ type shape struct {
 
 // currentShape is the shape the product makes a new vault and account in.
 func currentShape() shape {
-	return shape{first: backuptest.FirstVersionV2, certify: backuptest.CertifiedAccount}
+	return shape{first: backuptest.FirstVersion, certify: backuptest.CertifiedAccount}
 }
 
 // node is one signer's database and the parties around it: self is the

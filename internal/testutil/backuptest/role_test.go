@@ -87,9 +87,9 @@ func aReplacedNodeTakesNoLaterVersion(t *testing.T, firstVersion firstVersionBui
 type firstVersionBuilder func(*testing.T, []Party, accessrule.Rule) artifacts.VaultManifest
 
 // forEachFirstVersion runs check on the first version the product creates
-// a vault in, a created version that names seats.
+// a vault in, a created version.
 func forEachFirstVersion(t *testing.T, check func(*testing.T, firstVersionBuilder)) {
 	t.Helper()
 
-	check(t, FirstVersionV2)
+	check(t, FirstVersion)
 }

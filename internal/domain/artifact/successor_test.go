@@ -26,7 +26,7 @@ import (
 // its activation test under the account's key. Every signature is made at
 // run time. parties[0] is this signer, a holder that keeps its seat.
 type successorFixture struct {
-	*layoutTwo
+	*certifiedWorld
 
 	next         *certFixture
 	predecessor  *artifacts.AccountCertificate
@@ -38,7 +38,7 @@ type successorFixture struct {
 func newSuccessorFixture(t *testing.T) *successorFixture {
 	t.Helper()
 
-	base := newLayoutTwo(t)
+	base := newCertifiedWorld(t)
 	predecessor := base.complete(t)
 	leaving := base.parties[2]
 	newcomer := newCertParty(t)
@@ -88,7 +88,7 @@ func newSuccessorFixture(t *testing.T) *successorFixture {
 	require.NoError(t, next.account.Validate())
 
 	fixture := &successorFixture{
-		layoutTwo: base, next: &next, predecessor: predecessor, lineage: lineage,
+		certifiedWorld: base, next: &next, predecessor: predecessor, lineage: lineage,
 		attestations: nil, tests: nil,
 	}
 	fixture.attestations = fixture.attestUnder(t, predecessor.Hash())
@@ -530,7 +530,7 @@ func TestAFinalIsRefusedForEachBindingMismatch(t *testing.T) {
 			) {
 				t.Helper()
 
-				bound.Chain = newLayoutTwo(t).chain()
+				bound.Chain = newCertifiedWorld(t).chain()
 			},
 			names: "did not verify",
 		},
@@ -541,7 +541,7 @@ func TestAFinalIsRefusedForEachBindingMismatch(t *testing.T) {
 			) {
 				t.Helper()
 
-				bound.Chain = append(newLayoutTwo(t).chain(), bound.Chain...)
+				bound.Chain = append(newCertifiedWorld(t).chain(), bound.Chain...)
 			},
 			names: "lineage",
 		},

@@ -111,7 +111,7 @@ func TestQuarantinePendingMaterialLeavesAttemptsAlone(t *testing.T) {
 		"the material quarantine moved an attempt the abort step owns")
 }
 
-// A share committed in ONE transaction with its own SUCCEEDED DKG attestation
+// A share committed in ONE transaction with its own SUCCEEDED key attestation
 // is committed, not uncertain: a restart between the key generation and the
 // certificate must leave it activatable. The alternative bricks
 // the account on any ordinary stop and start, permanently.

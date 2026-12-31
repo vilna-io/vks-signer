@@ -267,11 +267,11 @@ func TestCertificateActivationRefusesTerminatedAccount(t *testing.T) {
 	require.Empty(t, self.evidence.recorded)
 }
 
-// withLayoutTwoCertificateFixture is an account of a vault whose first
-// version names seats, provisioning, whose key generation this signer
-// answered with a key attestation: the attempt row is read back once per
-// certificate announcement. It returns the stored attestation.
-func withLayoutTwoCertificateFixture(t *testing.T, deliveries int) (*harness, *fixture, artifact.Signed) {
+// withCertificateFixture is an account of a vault, provisioning, whose key
+// generation this signer answered with a key attestation: the attempt row is
+// read back once per certificate announcement. It returns the stored
+// attestation.
+func withCertificateFixture(t *testing.T, deliveries int) (*harness, *fixture, artifact.Signed) {
 	t.Helper()
 
 	self := newHarness(t)
@@ -288,11 +288,11 @@ func withLayoutTwoCertificateFixture(t *testing.T, deliveries int) (*harness, *f
 // A certificate that carries this signer's own attestation and a lineage that
 // is its chain of the vault is accepted in the draft round and makes the
 // account active in the complete round.
-func TestALayoutTwoCertificateIsAcceptedAndActivatesTheAccount(t *testing.T) {
+func TestACertificateIsAcceptedAndActivatesTheAccount(t *testing.T) {
 	t.Parallel()
 
-	self, sample, own := withLayoutTwoCertificateFixture(t, 2)
-	certificate := sample.certificateV2(t, own)
+	self, sample, own := withCertificateFixture(t, 2)
+	certificate := sample.certificateWith(t, own)
 
 	stored := &account.Certificate{
 		AcceptanceBytes: artifact.Signed{Canonical: []byte("my acceptance"), IdentitySignature: []byte("sig")}.Encode(),
@@ -325,7 +325,7 @@ func TestALayoutTwoCertificateIsAcceptedAndActivatesTheAccount(t *testing.T) {
 // signed it: a re-signed attestation over another own public share passes
 // every core check. So is a certificate whose lineage does not start at this
 // signer's first version of the vault.
-func TestALayoutTwoCertificateThatIsNotThisSignersOwnIsRefused(t *testing.T) {
+func TestACertificateThatIsNotThisSignersOwnIsRefused(t *testing.T) {
 	t.Parallel()
 
 	cases := map[string]func(t *testing.T, self *harness, sample *fixture, own artifact.Signed) *artifacts.AccountCertificate{
@@ -334,7 +334,7 @@ func TestALayoutTwoCertificateThatIsNotThisSignersOwnIsRefused(t *testing.T) {
 		) *artifacts.AccountCertificate {
 			t.Helper()
 
-			certificate := sample.certificateV2(t, own)
+			certificate := sample.certificateWith(t, own)
 			for index, attestation := range certificate.KeyAttestations {
 				if attestation.SignerID == sample.signerID.UUID() {
 					certificate.KeyAttestations[index] = sample.keyAttestationOf(t, sample.signerID)
@@ -357,7 +357,7 @@ func TestALayoutTwoCertificateThatIsNotThisSignersOwnIsRefused(t *testing.T) {
 
 			self.acceptedVaults.chain = []vault.Version{zero}
 
-			return sample.certificateV2(t, own)
+			return sample.certificateWith(t, own)
 		},
 	}
 
@@ -365,7 +365,7 @@ func TestALayoutTwoCertificateThatIsNotThisSignersOwnIsRefused(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			self, sample, own := withLayoutTwoCertificateFixture(t, 1)
+			self, sample, own := withCertificateFixture(t, 1)
 			certificate := bend(t, self, sample, own)
 
 			require.True(t, certificate.VerifyDraft(testChains).OK(),

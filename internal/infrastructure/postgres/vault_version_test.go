@@ -2079,8 +2079,8 @@ func (s *versionStore) storedRootEntry(t *testing.T, vaultID ids.VaultID) []byte
 	return stored
 }
 
-// The acceptances of a first version that names seats are stored with the
-// row and read back as the entry they were stored as.
+// The acceptances of a first version are stored with the row and read back
+// as the entry they were stored as.
 func TestSetRootEntryStoresAVerifiedRoot(t *testing.T) {
 	t.Parallel()
 

@@ -193,12 +193,12 @@ func (u vaultUnit) applyMemberLineage(
 
 // keepRootEntry stores root, the first entry of a verified lineage, as the
 // vault's first version with every participant's acceptance, when it is the
-// vault's own first version, names seats, and the row of a vault the node
-// takes part in holds no such entry yet: whatever the lineage then shows
-// against the chain, its root verified. The first entry kept stays; a later
-// one in other bytes -- a participant may sign twice, a hub may send either
-// -- is left as it is. After a write it reads the memory again, so the rest
-// of the unit sees the row as it now stands.
+// vault's own first version and the row of a vault the node takes part in holds
+// no such entry yet: whatever the lineage then shows against the chain, its
+// root verified. The first entry kept stays; a later one in other bytes -- a
+// participant may sign twice, a hub may send either -- is left as it is. After
+// a write it reads the memory again, so the rest of the unit sees the row as it
+// now stands.
 func (u vaultUnit) keepRootEntry(
 	ctx context.Context, memory vault.Memory, row *vault.Vault, root artifacts.LineageEntry, changedAt time.Time,
 ) (vault.Memory, error) {

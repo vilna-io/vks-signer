@@ -217,16 +217,16 @@ func (u vaultUnit) acceptedByAll(
 	return u.againstChain(ctx, memory, current, entry)
 }
 
-// againstChain acts on a version accepted by all by where it stands against
-// the node's chain: after the current final version it is made final; a
-// version of the chain stays as it is; after an earlier version of the chain
-// it is a fork, whose conflict and removed holders are recorded from the
-// lineage the node rebuilds from its chain (forkingLineage). A fork of a
-// vault whose first version names seats, while the node holds none of that
-// version's acceptances, cannot be rebuilt into a lineage that verifies: the
-// vault's lineage is asked for instead, nothing is stored, and the lineage
-// frame that follows records the fork. After a version the chain does not
-// reach, the vault's lineage is asked for as well, and nothing is stored.
+// againstChain acts on a version accepted by all by where it stands against the
+// node's chain: after the current final version it is made final; a version of
+// the chain stays as it is; after an earlier version of the chain it is a fork,
+// whose conflict and removed holders are recorded from the lineage the node
+// rebuilds from its chain (forkingLineage). A fork of a vault while the node
+// holds none of its first version's acceptances cannot be rebuilt into a
+// lineage that verifies: the vault's lineage is asked for instead, nothing is
+// stored, and the lineage frame that follows records the fork. After a version
+// the chain does not reach, the vault's lineage is asked for as well, and
+// nothing is stored.
 func (u vaultUnit) againstChain(
 	ctx context.Context, memory vault.Memory, current vault.Version, entry artifacts.LineageEntry,
 ) (vault.Handled, afterCommit, error) {

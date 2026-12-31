@@ -229,9 +229,9 @@ func (r *VaultRepo) JoinChain(
 }
 
 // InsertJoining creates the row of a vault this node joins through a later
-// version, holding the first version of the lineage that leads to it and,
-// when that version names seats, its root entry. False: a row holds the
-// vault id or hash already; the caller locks and reloads it.
+// version, holding the first version of the lineage that leads to it and
+// its root entry. False: a row holds the vault id or hash already; the
+// caller locks and reloads it.
 func (r *VaultRepo) InsertJoining(ctx context.Context, v *vault.Vault) (bool, error) {
 	client := r.TxClient(ctx)
 
@@ -273,15 +273,13 @@ func (r *VaultRepo) MakeRoomForJoining(ctx context.Context) (bool, error) {
 
 // ReplaceJoiningRoot gives a joining vault whose managers decided nothing a
 // different first version, the manifest of root, in one statement; the row's
-// root entry becomes root when that version names seats and none otherwise.
-// It deletes what rested on the
-// one it held: every lineage entry, and every proposal the node rejected on
-// its own with its invitation. It does so only once every such rejection may
-// be forgotten at changedAt (vault.OwnRejectionForgettable, the cutoff the
-// eviction statements use); the caller gives up the undecided proposals
-// first. Zero rows: the vault is not joining, holds this root already, a
-// manager decided on one of its invitations, or the node must still remember
-// a rejection of its own there.
+// root entry becomes root. It deletes what rested on the one it held: every
+// lineage entry, and every proposal the node rejected on its own with its
+// invitation. It does so only once every such rejection may be forgotten at
+// changedAt (vault.OwnRejectionForgettable, the cutoff the eviction statements
+// use); the caller gives up the undecided proposals first. Zero rows: the vault
+// is not joining, holds this root already, a manager decided on one of its
+// invitations, or the node must still remember a rejection of its own there.
 func (r *VaultRepo) ReplaceJoiningRoot(
 	ctx context.Context,
 	vaultID ids.VaultID,

@@ -21,7 +21,7 @@ const (
 	anyThree = 3
 )
 
-// FirstVersionV2 is a first version of a new vault, the shape the product
+// FirstVersion is a first version of a new vault, the shape the product
 // creates a vault in: created, each party on a seat of its own, the rule's
 // lists in the order the manifest format requires, and an acceptance by
 // every party. It is held by parties under their real fingerprints, with
@@ -32,7 +32,7 @@ const (
 //	accessrule.Rule{Optional: []accessrule.SignerID{a, b, c}, Threshold: anyTwo}
 //
 // The parties must be sorted by signer id, as NewParties returns them.
-func FirstVersionV2(t *testing.T, parties []Party, rule accessrule.Rule) artifacts.VaultManifest {
+func FirstVersion(t *testing.T, parties []Party, rule accessrule.Rule) artifacts.VaultManifest {
 	t.Helper()
 
 	instant := now()
@@ -58,7 +58,7 @@ func FirstVersionV2(t *testing.T, parties []Party, rule accessrule.Rule) artifac
 }
 
 // AcceptFirstVersion has every one of parties accept manifest, a created
-// version whose participants they are, and hold it as FirstVersionV2 holds the
+// version whose participants they are, and hold it as FirstVersion holds the
 // version it makes. It is for a test that makes the manifest itself, such as a
 // hub's own version of a vault with keys it chose.
 //

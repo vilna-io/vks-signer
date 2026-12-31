@@ -17,7 +17,7 @@
 // library call.
 //
 // The shape is the one the product makes a new vault and a new account in:
-// a first version that names seats (FirstVersionV2) and a certificate that
+// a created first version (FirstVersion) and a certificate that
 // carries each holder's key attestation and the vault's lineage
 // (CertifiedAccount).
 //

@@ -268,44 +268,44 @@ func ecdsaProfile(t *testing.T) keyprofile.Profile {
 	return profile
 }
 
-// layoutTwo is the fixture's world certified: the vault's first version
+// certifiedWorld is the fixture's world certified: the vault's first version
 // carries every participant's acceptance, and every participant attests the
 // key with its seat and an own public share of its own. parties[0] is this
 // signer.
 // lineage is the vault's lineage up to the version the account is made
 // under: the first version alone, or with a later version after it
-// (newLaterLayoutTwo).
+// (newLaterCertifiedWorld).
 //
 // The attestations are signed once, here, so this signer's stored
 // attestation and the one every certificate built from the fixture carries
 // are the same bytes, as they are when the hub relays the attestation this
 // signer reported.
-type layoutTwo struct {
+type certifiedWorld struct {
 	*certFixture
 
 	lineage      []artifacts.LineageEntry
 	attestations []*artifacts.KeyAttestation
 }
 
-func newLayoutTwo(t *testing.T) *layoutTwo {
+func newCertifiedWorld(t *testing.T) *certifiedWorld {
 	t.Helper()
 
 	fixture := newCertFixture(t)
 
-	world := &layoutTwo{certFixture: fixture, lineage: nil, attestations: nil}
+	world := &certifiedWorld{certFixture: fixture, lineage: nil, attestations: nil}
 	world.makeUnder(t, []artifacts.LineageEntry{accepted(t, fixture, fixture.vault, fixture.parties)})
 
 	return world
 }
 
-// newLaterLayoutTwo is the certified world one version later: the
+// newLaterCertifiedWorld is the certified world one version later: the
 // vault's first version seats another holder where parties[2] sits, the
 // version after it gives that seat to parties[2], and the account is made
 // under the later version, so the certificate's lineage holds both.
-func newLaterLayoutTwo(t *testing.T) *layoutTwo {
+func newLaterCertifiedWorld(t *testing.T) *certifiedWorld {
 	t.Helper()
 
-	world := newLayoutTwo(t)
+	world := newCertifiedWorld(t)
 	later := world.vault
 	leaving := newCertParty(t)
 	arriving := world.parties[2]
@@ -354,7 +354,7 @@ func newLaterLayoutTwo(t *testing.T) *layoutTwo {
 
 // makeUnder makes the fixture's account under the last version of lineage,
 // a lineage that verifies, and has every party attest the key under it.
-func (f *layoutTwo) makeUnder(t *testing.T, lineage []artifacts.LineageEntry) {
+func (f *certifiedWorld) makeUnder(t *testing.T, lineage []artifacts.LineageEntry) {
 	t.Helper()
 
 	require.NoError(t, artifacts.VerifyLineage(lineage))
@@ -437,7 +437,7 @@ func ownPublicShare(t *testing.T) []byte {
 // attestation, the lineage of the vault up to the account's version and
 // every activation test, no acceptances. Each call carries copies of the
 // attestations, so a test that bends one bends its own certificate only.
-func (f *layoutTwo) draft(t *testing.T) *artifacts.AccountCertificate {
+func (f *certifiedWorld) draft(t *testing.T) *artifacts.AccountCertificate {
 	t.Helper()
 
 	quorums, err := f.vault.AccessRule.MinimalQuorums()
@@ -476,7 +476,7 @@ func (f *layoutTwo) draft(t *testing.T) *artifacts.AccountCertificate {
 
 // complete is the draft with one acceptance from every participant, which
 // is what the second round announces.
-func (f *layoutTwo) complete(t *testing.T) *artifacts.AccountCertificate {
+func (f *certifiedWorld) complete(t *testing.T) *artifacts.AccountCertificate {
 	t.Helper()
 
 	certificate := f.draft(t)
@@ -488,7 +488,7 @@ func (f *layoutTwo) complete(t *testing.T) *artifacts.AccountCertificate {
 // chain is the node's chain of the vault by hash while the version the
 // account is made under is its current final version: the hashes of the
 // lineage.
-func (f *layoutTwo) chain() []string {
+func (f *certifiedWorld) chain() []string {
 	links := make([]string, 0, len(f.lineage))
 	for _, entry := range f.lineage {
 		links = append(links, entry.Manifest.Hash())
@@ -501,7 +501,7 @@ func (f *layoutTwo) chain() []string {
 // final. Only the later version's hash is read when a lineage is placed
 // against a chain, so it is a manifest that follows the account's version
 // and nothing more.
-func (f *layoutTwo) laterChain() []string {
+func (f *certifiedWorld) laterChain() []string {
 	later := f.vault
 	later.Sequence++
 	later.PreviousVaultHash = f.vault.Hash()
@@ -515,7 +515,7 @@ func (f *layoutTwo) laterChain() []string {
 // describes: the vault manifest a manager accepted here, the key and address
 // this node's own ceremony produced, the seat and the key attestation it
 // stored, and its chain of the vault.
-func (f *layoutTwo) local() artifact.Local {
+func (f *certifiedWorld) local() artifact.Local {
 	own := f.attestations[0]
 
 	return artifact.Local{
@@ -533,6 +533,6 @@ func (f *layoutTwo) local() artifact.Local {
 
 // binding is what a holder without the account matches the certificate to:
 // its account and the node's chain.
-func (f *layoutTwo) binding(links []string) artifact.FinalBinding {
+func (f *certifiedWorld) binding(links []string) artifact.FinalBinding {
 	return artifact.FinalBinding{AccountID: ids.AccountID(f.account.AccountID), Chain: links}
 }

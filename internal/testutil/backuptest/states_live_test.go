@@ -275,9 +275,9 @@ func readNodeIdentity(t *testing.T, database *pgtest.Database, self ids.SignerID
 type firstVersionBuilder func(*testing.T, []backuptest.Party, accessrule.Rule) artifacts.VaultManifest
 
 // forEachFirstVersion runs check on the first version the product creates
-// a vault in, a created version that names seats.
+// a vault in, a created version.
 func forEachFirstVersion(t *testing.T, check func(*testing.T, firstVersionBuilder)) {
 	t.Helper()
 
-	check(t, backuptest.FirstVersionV2)
+	check(t, backuptest.FirstVersion)
 }

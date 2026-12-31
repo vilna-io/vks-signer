@@ -32,9 +32,9 @@ import (
 //     at the first version the vault holds. Its first version must be the
 //     vault's own once its managers decided anything there or while the node
 //     must still remember a rejection of its own of a proposal resting on it
-//     (vault.Memory.RootFixed). A first version that names seats comes with
-//     every participant's acceptance, which the verification above checked
-//     and the joining row keeps with it;
+//     (vault.Memory.RootFixed). The first version comes with every
+//     participant's acceptance, which the verification above checked and the
+//     joining row keeps with it;
 //   - anything else: dropped.
 func (s *Versions) Lineage(
 	ctx context.Context, vaultID ids.VaultID, entries []artifacts.LineageEntry,

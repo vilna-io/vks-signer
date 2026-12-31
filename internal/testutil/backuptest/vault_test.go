@@ -16,7 +16,7 @@ func TestAFirstVersionWithSeatsIsHeldWithItsAcceptances(t *testing.T) {
 
 	parties := NewParties(t, 4)
 	holders, newcomer := parties[:3], parties[3]
-	first := FirstVersionV2(t, holders, AnyTwo(holders))
+	first := FirstVersion(t, holders, AnyTwo(holders))
 
 	require.Equal(t, artifacts.VaultManifestVersion, first.Version)
 	require.Equal(t, artifacts.ChangeCreated, first.Change)

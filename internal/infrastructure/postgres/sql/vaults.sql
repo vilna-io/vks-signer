@@ -1,6 +1,5 @@
--- The root entry is set only on the joining row of a vault whose first
--- version names seats, from the lineage the node verified; an invitation is
--- inserted without it.
+-- The root entry is set only on the joining row of a vault, from the
+-- lineage the node verified; an invitation is inserted without it.
 -- name: VaultInsert :one
 INSERT INTO vaults (
     vault_id,

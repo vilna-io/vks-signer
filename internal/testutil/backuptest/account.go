@@ -53,7 +53,7 @@ type Account struct {
 // member on its own backend; every party signs its activation attestations
 // and its acceptance with its custodian; and the certificate carries the
 // lineage of version every party holds. version must be a version the
-// parties hold: FirstVersionV2, AcceptFirstVersion or a Successor they are
+// parties hold: FirstVersion, AcceptFirstVersion or a Successor they are
 // seated in. chains must serve the EVM family, through which the address is
 // derived.
 //

@@ -77,10 +77,9 @@ func TestTheMarksDigestIsStableAndNamesEveryMark(t *testing.T) {
 	require.NotEqual(t, digest, marks.Digest("sha256:"+string(make64('e'))), "the acceptance")
 }
 
-// The digest covers the at-risk hash under a domain of its own: another hash
-// gives another digest, and neither the same encoding nor one that names the
-// accounts by an id set gives this digest under the domain
-// VKS_SIGNER_ACCEPTANCE_MARKS_V1.
+// The digest is the canonical encoding of the marks, the at-risk list by its
+// hash, under the domain VKS_SIGNER_ACCEPTANCE_MARKS_V1, and another at-risk
+// hash gives another digest.
 func TestTheMarksDigestCoversTheAtRiskHashUnderItsOwnDomain(t *testing.T) {
 	t.Parallel()
 
@@ -101,16 +100,8 @@ func TestTheMarksDigestCoversTheAtRiskHashUnderItsOwnDomain(t *testing.T) {
 		String(marks.AtRiskHash).
 		Finish()
 
-	require.NotEqual(t, canonical.HashString("VKS_SIGNER_ACCEPTANCE_MARKS_V1", encoded), marks.Digest(acceptance),
-		"the same encoding under VKS_SIGNER_ACCEPTANCE_MARKS_V1 gives this digest")
-	require.NotEqual(t, canonical.HashString("VKS_SIGNER_ACCEPTANCE_MARKS_V1", canonical.New().
-		String(marks.VersionHash).
-		String(acceptance).
-		Uint64(1).
-		Nested(signerSet(marks.Removed)).
-		Nested(signerSet(nil)).
-		Finish()), marks.Digest(acceptance),
-		"an id-set encoding under VKS_SIGNER_ACCEPTANCE_MARKS_V1 gives this digest")
+	require.Equal(t, canonical.HashString("VKS_SIGNER_ACCEPTANCE_MARKS_V1", encoded), marks.Digest(acceptance),
+		"the digest is not the marks' encoding under VKS_SIGNER_ACCEPTANCE_MARKS_V1")
 }
 
 // signerSet encodes signer ids ascending, each once, as the marks encode a

@@ -22,7 +22,7 @@ import (
 func TestSignedRoundTripsEveryArtifactOfThisSigner(t *testing.T) {
 	t.Parallel()
 
-	fixture := newLayoutTwo(t)
+	fixture := newCertifiedWorld(t)
 	party := fixture.parties[0]
 
 	certificate := fixture.complete(t)
@@ -107,7 +107,7 @@ func TestSignedRoundTripsEveryArtifactOfThisSigner(t *testing.T) {
 func TestResponseRoundTripsTheQuorumSignatureBesideTheAttestation(t *testing.T) {
 	t.Parallel()
 
-	fixture := newLayoutTwo(t)
+	fixture := newCertifiedWorld(t)
 	test := fixture.complete(t).ActivationTests[0]
 
 	response := artifact.Response{

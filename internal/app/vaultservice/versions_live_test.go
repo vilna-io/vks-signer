@@ -133,8 +133,8 @@ func withAcceptance(entry artifacts.LineageEntry, decision artifacts.SignedVault
 	return artifacts.LineageEntry{Manifest: entry.Manifest, Acceptances: acceptances}
 }
 
-// seatedJoinPath is a joinPath whose first version names seats, carried in
-// its lineage with every participant's acceptance.
+// seatedJoinPath is a joinPath whose first version is carried in its
+// lineage with every participant's acceptance.
 func (l *chainLive) seatedJoinPath(t *testing.T, vaultID uuid.UUID) joinPath {
 	t.Helper()
 
@@ -954,11 +954,10 @@ func TestAnExpiredProposalOnAVersionTheVaultDoesNotHoldIsDropped(t *testing.T) {
 	require.Equal(t, hashes(path.lineage), hashes(lineage))
 }
 
-// A newcomer joins a vault whose first version names seats like any other:
-// the joining row keeps the first version with every participant's
-// acceptance as the lineage brought them, and once its managers accepted the
-// proposal and every participant's acceptance of it arrives, its chain is
-// final up to the proposal, rebuilt from that root.
+// A newcomer joins a vault like any other: the joining row keeps the first
+// version with every participant's acceptance as the lineage brought them, and
+// once its managers accepted the proposal and every participant's acceptance of
+// it arrives, its chain is final up to the proposal, rebuilt from that root.
 func TestANewcomerJoinsAVaultWhoseFirstVersionCarriesSeats(t *testing.T) {
 	t.Parallel()
 
@@ -1012,11 +1011,11 @@ func TestAJoiningRowReplacesItsRootEntryWithItsRoot(t *testing.T) {
 		"the row's first version changed without the acceptances kept with it")
 }
 
-// A member of a vault whose first version names seats keeps that version's
-// acceptances from the first verified lineage that starts there, whether it
-// repeats the chain or extends it. A later lineage whose first version
-// carries other valid bytes -- a participant signed its acceptance twice --
-// is taken as any other and changes nothing of what is kept.
+// A member of a vault keeps its first version's acceptances from the first
+// verified lineage that starts there, whether it repeats the chain or extends
+// it. A later lineage whose first version carries other valid bytes -- a
+// participant signed its acceptance twice -- is taken as any other and changes
+// nothing of what is kept.
 func TestAMemberKeepsTheRootAcceptancesALineageBrings(t *testing.T) {
 	t.Parallel()
 
@@ -1070,9 +1069,8 @@ func TestAMemberKeepsTheRootAcceptancesALineageBrings(t *testing.T) {
 	})
 }
 
-// A verified lineage of a vault whose first version names seats stores
-// nothing of it while the managers have not accepted that version, or after
-// they rejected it.
+// A verified lineage of a vault stores nothing of its first version while the
+// managers have not accepted that version, or after they rejected it.
 func TestALineageBeforeTheDecisionStoresNoRootEntry(t *testing.T) {
 	t.Parallel()
 
@@ -1093,15 +1091,14 @@ func TestALineageBeforeTheDecisionStoresNoRootEntry(t *testing.T) {
 	}
 }
 
-// A fork of a vault whose first version names seats is recorded whether or
-// not the node holds that version's acceptances. A member that holds none
-// answers a notice of a forking version by asking for the vault's lineage and
-// stores nothing; the lineage that shows the fork brings the root's
-// acceptances itself: the root is kept, and the conflict and the holders the
-// fork removed are recorded. One whose root acceptances do not verify is
-// dropped and stores nothing. Once the root is kept, a notice of a further
-// fork is rebuilt into a lineage from it and records the conflict without
-// asking for anything.
+// A fork of a vault is recorded whether or not the node holds its first
+// version's acceptances. A member that holds none answers a notice of a forking
+// version by asking for the vault's lineage and stores nothing; the lineage
+// that shows the fork brings the root's acceptances itself: the root is kept,
+// and the conflict and the holders the fork removed are recorded. One whose
+// root acceptances do not verify is dropped and stores nothing. Once the root
+// is kept, a notice of a further fork is rebuilt into a lineage from it and
+// records the conflict without asking for anything.
 func TestAForkOfAVaultWithSeatsIsRecorded(t *testing.T) {
 	t.Parallel()
 

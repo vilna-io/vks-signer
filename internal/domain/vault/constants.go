@@ -57,11 +57,11 @@ const (
 	// most artifacts.MaxLineageLength versions, the first of them sequence 0.
 	MaxSequence = artifacts.MaxLineageLength - 1
 
-	// MaxManifestCanonicalBytes is the longest canonical vault manifest a
-	// relay frame may carry. The largest manifest the core accepts -- five
-	// participants under the longest seat names -- is about 1.3 KB, so the
-	// bound refuses only bytes no genuine version can be, and does so before
-	// anything decodes, hashes or verifies them.
+	// MaxManifestCanonicalBytes is the longest canonical vault manifest a relay
+	// frame may carry. The largest manifest the core accepts -- five
+	// participants, each with the longest seat the core takes -- is about
+	// 1.3 KB, so the bound refuses only bytes no genuine version can be, and
+	// does so before anything decodes, hashes or verifies them.
 	MaxManifestCanonicalBytes = 4096
 
 	// MaxDecisionCanonicalBytes is the longest canonical vault decision -- an

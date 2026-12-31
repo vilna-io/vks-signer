@@ -320,9 +320,8 @@ type VaultInsertParams struct {
 	UpdatedAt          pgtype.Timestamptz `db:"updated_at"`
 }
 
-// The root entry is set only on the joining row of a vault whose first
-// version names seats, from the lineage the node verified; an invitation is
-// inserted without it.
+// The root entry is set only on the joining row of a vault, from the
+// lineage the node verified; an invitation is inserted without it.
 func (q *Queries) VaultInsert(ctx context.Context, db DBTX, arg VaultInsertParams) (Vault, error) {
 	row := db.QueryRow(ctx, vaultInsert,
 		arg.VaultID,

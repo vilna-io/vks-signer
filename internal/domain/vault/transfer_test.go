@@ -272,7 +272,7 @@ func TestTargetState(t *testing.T) {
 // epoch are judged against them: from the certificate's key attestations
 // under a first version, from the verified acceptances of the stored entry
 // under a later version, and the node's own key in every case. A certificate
-// of any other format gives none.
+// of any other version gives none.
 func TestHolderKeysReadsEachHoldersKeyFromItsSource(t *testing.T) {
 	t.Parallel()
 
