@@ -29,8 +29,8 @@ const (
 	// Validate.
 	SuccessorManifestInvalid SuccessorRule = "manifest_invalid"
 	// SuccessorNotNext: the proposed manifest is not the next version of the
-	// current one. It must be layout 2, a replacement, of the same vault,
-	// exactly one sequence deeper, and name the current manifest's hash as
+	// current one. It must be a replacement of the same vault, exactly one
+	// sequence deeper, and name the current manifest's hash as
 	// its predecessor.
 	SuccessorNotNext SuccessorRule = "not_next"
 	// SuccessorShapeChanged: the vault's shape differs. Both versions must
@@ -61,7 +61,7 @@ const (
 // SuccessorError is the refusal of CheckSuccessor: the condition the
 // proposed version failed and a human-readable detail. It is in the
 // ErrInvalid class. When a manifest fails Validate, the error Validate
-// returned stays in the chain as well, so a manifest of a layout this
+// returned stays in the chain as well, so a manifest of a version this
 // package does not know is also ErrUnsupported.
 type SuccessorError struct {
 	Rule   SuccessorRule
@@ -98,9 +98,6 @@ func successorError(rule SuccessorRule, format string, args ...any) *SuccessorEr
 // signing set has members; at least one seat changes; and the acceptance
 // window is at most RevisionMaxWindowMs.
 //
-// current may be a layout-1 manifest, whose seats are derived from its
-// signer ids; its successor keeps those seats.
-//
 // What the two manifests cannot decide stays with the caller:
 //
 //   - current is the caller's own current, final version of the vault;
@@ -112,8 +109,7 @@ func successorError(rule SuccessorRule, format string, args ...any) *SuccessorEr
 //     named exactly once, with its own signer id and fingerprints;
 //   - proposed.CreatedAtUnixMs is at most RevisionMaxFutureSkewMs ahead of
 //     the caller's clock, and the window has not expired;
-//   - any conflict the caller has recorded for the vault, and whether the
-//     caller's share was restored from a backup;
+//   - any conflict the caller has recorded for the vault;
 //   - at most one acceptance is live for each previous version.
 func CheckSuccessor(current, proposed VaultManifest) error {
 	checks := []func(current, proposed VaultManifest) *SuccessorError{
@@ -158,9 +154,6 @@ func checkSuccessorValid(current, proposed VaultManifest) *SuccessorError {
 
 func checkSuccessorIsNext(current, proposed VaultManifest) *SuccessorError {
 	switch {
-	case proposed.Version != VaultManifestVersion2:
-		return successorError(SuccessorNotNext, "proposed version has layout %d, want %d",
-			proposed.Version, VaultManifestVersion2)
 	case proposed.Change != ChangeReplacement:
 		return successorError(SuccessorNotNext, "proposed version is %q, want %q",
 			proposed.Change, ChangeReplacement)
@@ -337,8 +330,8 @@ func keptAndChanged(current, proposed VaultManifest) ([]uuid.UUID, int) {
 }
 
 // sameHolder reports whether two participants are one holder: the same
-// signer id and the same two key fingerprints. The seat is not compared;
-// a layout-1 participant stores none.
+// signer id and the same two key fingerprints. The seat is not compared: the
+// caller pairs the two by seat.
 func sameHolder(a, b Participant) bool {
 	return a.SignerID == b.SignerID &&
 		a.IdentityKeyFingerprint == b.IdentityKeyFingerprint &&

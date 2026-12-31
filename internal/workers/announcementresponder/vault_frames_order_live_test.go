@@ -256,7 +256,7 @@ func (s *framesStore) vault(t *testing.T) *framesVault {
 	now := framesNow()
 
 	first := artifacts.VaultManifest{
-		Version: artifacts.VaultManifestVersion2, VaultID: uuid.Must(uuid.NewV7()), Change: artifacts.ChangeCreated,
+		Version: artifacts.VaultManifestVersion, VaultID: uuid.Must(uuid.NewV7()), Change: artifacts.ChangeCreated,
 		CreatedAtUnixMs: now.Add(-time.Hour).UnixMilli(), ExpiresAtUnixMs: now.Add(time.Hour).UnixMilli(),
 		AccessRule: accessrule.Rule{Threshold: 2},
 	}
@@ -366,7 +366,7 @@ func framesSuccessor(
 	t.Helper()
 
 	next := artifacts.VaultManifest{
-		Version: artifacts.VaultManifestVersion2, VaultID: previous.VaultID, Sequence: previous.Sequence + 1,
+		Version: artifacts.VaultManifestVersion, VaultID: previous.VaultID, Sequence: previous.Sequence + 1,
 		PreviousVaultHash: previous.Hash(), Change: artifacts.ChangeReplacement,
 		AccessRule:      accessrule.Rule{Threshold: 2},
 		CreatedAtUnixMs: created.UnixMilli(), ExpiresAtUnixMs: created.Add(time.Hour).UnixMilli(),

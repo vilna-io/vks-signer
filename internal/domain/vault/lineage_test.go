@@ -129,11 +129,22 @@ func TestCheckNewcomerLineage(t *testing.T) {
 	err := vault.CheckNewcomerLineage([]artifacts.LineageEntry{who.entry(t, ver1)}, onV1)
 	require.ErrorIs(t, err, vault.ErrLineageMismatch)
 	require.ErrorContains(t, err, "the lineage root")
+
+	// A root of another manifest version is refused by the lineage's own
+	// verification, though every participant accepted it.
+	for _, version := range []uint64{0, artifacts.VaultManifestVersion + 1} {
+		other := ver0
+		other.Version = version
+
+		err = vault.CheckNewcomerLineage([]artifacts.LineageEntry{who.entry(t, other)}, onV0)
+		require.ErrorIs(t, err, vault.ErrLineageMismatch, "a root of version %d", version)
+		require.ErrorContains(t, err, "the lineage fails its continuity check at version 0",
+			"a root of version %d", version)
+	}
 }
 
-// A vault's first version is a created version of the one manifest format
-// the node knows. A later version of that format is not one, and neither is
-// a manifest that claims any other format number, created or not.
+// A vault's first version is a created version. A later version is not one.
+// The manifest's version is Validate's to judge.
 func TestOnlyACreatedVersionIsAFirstVersion(t *testing.T) {
 	t.Parallel()
 
@@ -143,11 +154,4 @@ func TestOnlyACreatedVersionIsAFirstVersion(t *testing.T) {
 
 	later := valid(t, created, seats{})
 	require.False(t, vault.IsFirstVersion(later), "a later version is taken for a first version")
-
-	for _, format := range []uint64{0, artifacts.VaultManifestVersion2 - 1, artifacts.VaultManifestVersion2 + 1} {
-		claimed := created
-		claimed.Version = format
-
-		require.Falsef(t, vault.IsFirstVersion(claimed), "a manifest of format %d is taken for a first version", format)
-	}
 }

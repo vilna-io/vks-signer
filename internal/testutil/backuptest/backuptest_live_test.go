@@ -67,7 +67,7 @@ func TestTheLayoutTwoFixtureCertificatePassesFullVerification(t *testing.T) {
 	certified := backuptest.CertifiedAccount(t, parties, version, chains())
 	certificate := certified.Certificate
 
-	require.Equal(t, artifacts.AccountCertificateVersion2, certificate.Version)
+	require.Equal(t, artifacts.AccountCertificateVersion, certificate.Version)
 	require.Len(t, certificate.KeyAttestations, 3)
 	require.Len(t, certificate.Acceptances, 3)
 	require.Len(t, certificate.ActivationTests, 3, "two of three has three minimal quorums")

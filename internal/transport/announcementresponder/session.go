@@ -566,7 +566,7 @@ func (s *Supervisor) signHello(
 
 	body := artifacts.SignerHelloBody{
 		Version:           artifacts.SignerHelloBodyVersion,
-		ProtocolVersion:   protocol.SignerProtocolV2,
+		ProtocolVersion:   protocol.SignerProtocolV1,
 		SignerID:          metadata.SignerID.UUID(),
 		HubID:             pinned.HubID.UUID(),
 		HubNonce:          challenge,

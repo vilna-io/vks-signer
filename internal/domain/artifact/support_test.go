@@ -98,7 +98,7 @@ func newCertFixture(t *testing.T) *certFixture {
 	// an activation test for each. The vault's first version is created with
 	// a seat for every participant.
 	vaultManifest := artifacts.VaultManifest{
-		Version:      artifacts.VaultManifestVersion2,
+		Version:      artifacts.VaultManifestVersion,
 		VaultID:      uuid.New(),
 		Change:       artifacts.ChangeCreated,
 		Participants: participants,
@@ -455,7 +455,7 @@ func (f *layoutTwo) draft(t *testing.T) *artifacts.AccountCertificate {
 	}
 
 	return &artifacts.AccountCertificate{
-		Version:                 artifacts.AccountCertificateVersion2,
+		Version:                 artifacts.AccountCertificateVersion,
 		AccountID:               f.account.AccountID,
 		VaultManifest:           f.vault,
 		VaultHash:               f.vault.Hash(),

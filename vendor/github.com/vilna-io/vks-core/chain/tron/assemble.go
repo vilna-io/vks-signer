@@ -36,9 +36,9 @@ func (Family) Assemble(i chain.Intent, plan chain.SigningPlan, sigs []chain.Sign
 	}
 
 	// RecoverableSignature converts DER to Tron's r||s||v wire form -- two
-	// 32-byte components with the parity byte last -- and is the union of
-	// the checks this package used to make inline before accepting a
-	// signature: low S, full verification against this key and this digest,
+	// 32-byte components with the parity byte last -- and makes every check
+	// a signature needs before it is accepted: low S, full verification
+	// against this key and this digest,
 	// the DER parse, RecoverParity as the only source of v, and a final
 	// independent recovery from the assembled bytes themselves.
 	signature, err := secp256k1.RecoverableSignature(plan.Account.PublicKey, planDigest, sigs[0].Value)

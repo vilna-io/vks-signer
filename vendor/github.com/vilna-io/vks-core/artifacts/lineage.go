@@ -23,13 +23,13 @@ type SignedVaultDecision struct {
 // LineageEntry is one version of a vault with the acceptances that made it
 // final.
 //
-// A layout-2 entry carries exactly one accepted decision per participant,
-// ascending by signer id with no element nil. A layout-1 entry can only be
-// the root of a lineage and carries no acceptances: its acceptances predate
-// lineages and are not part of one.
+// An entry carries exactly one accepted decision per participant, ascending
+// by signer id with no element nil, the first version of a lineage as much
+// as every later one.
 //
-// The entry's encoding has no layout number of its own: an entry exists only
-// inside a layout-2 account certificate and changes only with that layout.
+// The entry's encoding has no version number of its own: an entry exists
+// only inside an account certificate and changes only with the
+// certificate's format.
 type LineageEntry struct {
 	Manifest    VaultManifest
 	Acceptances []SignedVaultDecision
@@ -87,32 +87,20 @@ func compareDecisions(a, b SignedVaultDecision) int {
 	return bytes.Compare(a.Acceptance.SignerID[:], b.Acceptance.SignerID[:])
 }
 
-// VerifyAcceptances checks the entry's decisions against its manifest. A
-// layout-2 entry needs exactly one decision per participant, ascending by
-// signer id, each an acceptance that passes VerifyVaultDecision. A layout-1
-// entry needs none. Errors wrap ErrInvalid, or ErrSignatureInvalid for a
-// signature that does not verify; another layout is ErrUnsupported.
+// VerifyAcceptances checks the entry's decisions against its manifest: it
+// needs exactly one decision per participant, ascending by signer id, each
+// an acceptance that passes VerifyVaultDecision. Errors wrap ErrInvalid, or
+// ErrSignatureInvalid for a signature that does not verify; a manifest
+// version this package does not support is ErrUnsupported.
 //
 // It does not validate the manifest or the lineage the entry belongs to: it
 // says who accepted the version, not that the version is one to trust. Use
 // VerifyLineage to trust a version.
 func (e LineageEntry) VerifyAcceptances() error {
-	switch e.Manifest.Version {
-	case VaultManifestVersion1:
-		if len(e.Acceptances) != 0 {
-			return fmt.Errorf("%w: a layout-1 vault version carries %d acceptances, want none",
-				ErrInvalid, len(e.Acceptances))
-		}
-
-		return nil
-	case VaultManifestVersion2:
-		return e.verifyAcceptancesV2()
+	if e.Manifest.Version != VaultManifestVersion {
+		return fmt.Errorf("%w: vault manifest version %d", ErrUnsupported, e.Manifest.Version)
 	}
 
-	return fmt.Errorf("%w: vault manifest version %d", ErrUnsupported, e.Manifest.Version)
-}
-
-func (e LineageEntry) verifyAcceptancesV2() error {
 	participants := e.Manifest.Participants
 	if len(e.Acceptances) != len(participants) {
 		return fmt.Errorf("%w: %d decisions for %d participants", ErrInvalid,
@@ -152,7 +140,7 @@ func (e LineageEntry) verifyAcceptancesV2() error {
 // It does not validate version or place it in a lineage: it says who decided
 // on version, not that version is one to trust. VerifyLineage does that.
 //
-// Errors wrap ErrInvalid (or ErrUnsupported for the acceptance's layout),
+// Errors wrap ErrInvalid (or ErrUnsupported for the acceptance's version),
 // and ErrSignatureInvalid for a signature that does not verify. A
 // well-formed identity key that is not the one version records for the
 // signer is also ErrSignatureInvalid: whatever it verifies is not that
@@ -207,7 +195,7 @@ const (
 	// LineagePartContinuity: the list is not one unbroken chain of valid
 	// versions of one vault from its first version.
 	LineagePartContinuity LineagePart = "continuity"
-	// LineagePartAcceptances: a layout-2 version is not accepted, under
+	// LineagePartAcceptances: a version is not accepted, under
 	// verified signatures, by every one of its participants.
 	LineagePartAcceptances LineagePart = "acceptances"
 	// LineagePartInvariants: a version is not a valid successor of the one
@@ -221,7 +209,7 @@ const (
 // LineageError is the refusal of VerifyLineage: the part that failed, the
 // entry it failed at (-1 for the list as a whole) and the cause. It unwraps
 // to the cause, which wraps ErrInvalid, ErrUnsupported (a manifest or
-// acceptance of a layout this package does not know) or ErrSignatureInvalid;
+// acceptance of a version this package does not know) or ErrSignatureInvalid;
 // for the invariants part it is a *SuccessorError.
 type LineageError struct {
 	Index int
@@ -248,19 +236,17 @@ func lineageError(part LineagePart, index int, err error) error {
 }
 
 // VerifyLineage checks that entries is a consistent lineage of one vault:
-// the chain holds together from its first entry, and every layout-2 version
-// in it was accepted, under verified signatures, by all of that version's
+// the chain holds together from its first entry, and every version in it
+// was accepted, under verified signatures, by all of that version's
 // own participants. It runs four parts in order and returns the first
 // failure as a *LineageError:
 //
 //   - continuity: 1 to MaxLineageLength entries, each manifest valid; the
-//     first is a layout-1 manifest carrying no acceptances or a layout-2
-//     created version; every later one is a layout-2 version of the same
+//     first is a created version; every later one is a version of the same
 //     vault whose sequence is its index and which names the hash of the
 //     entry before it as its predecessor;
-//   - acceptances: the first entry, if layout 1, carries no acceptances, and
-//     every layout-2 version carries one verified acceptance by each of its
-//     participants (VerifyAcceptances);
+//   - acceptances: every version, the first included, carries one verified
+//     acceptance by each of its participants (VerifyAcceptances);
 //   - invariants: every version is a valid successor of the one before it
 //     (CheckSuccessor);
 //   - freshness: every holder that a version puts on a seat, other than the
@@ -272,9 +258,9 @@ func lineageError(part LineagePart, index int, err error) error {
 // What a verified lineage does not prove stays with the caller:
 //
 //   - that the first entry is the vault's genuine first version. Anyone can
-//     build a self-consistent chain from participants they made up, and a
-//     layout-1 first entry carries no acceptances, so the lineage does not
-//     authenticate it at all. The caller anchors the first entry, for
+//     build a self-consistent chain from participants they made up and sign
+//     every acceptance of it, so the lineage does not authenticate its first
+//     entry. The caller anchors the first entry, for
 //     example against a version it accepted itself or a vault hash it trusts;
 //   - that the last entry is the version the caller expects. Every prefix of
 //     a genuine lineage verifies too, so the caller compares the last entry
@@ -285,11 +271,11 @@ func lineageError(part LineagePart, index int, err error) error {
 //
 // The successor conditions applied between neighbours, including the
 // smallest-signing-set bound (MinSigningSetSize) and the acceptance window
-// limit (RevisionMaxWindowMs), are part of this lineage layout. Relaxing them
-// would let a weaker lineage verify, and tightening them would make lineages
-// that verified before stop verifying, so neither can change without a new
-// vault manifest layout and a new layout of every artifact that carries a
-// lineage.
+// limit (RevisionMaxWindowMs), are part of this lineage format. Relaxing
+// them would let a weaker lineage verify, and tightening them would make
+// lineages that verified before stop verifying, so neither can change
+// without a new vault manifest version and a new version of every artifact
+// that carries a lineage.
 //
 // VerifyLineage reads no clock.
 func VerifyLineage(entries []LineageEntry) error {
@@ -336,14 +322,10 @@ func verifyLineageContinuity(entries []LineageEntry) error {
 	return nil
 }
 
-// checkLineageRoot accepts a layout-1 manifest without acceptances or a
-// layout-2 created version.
+// checkLineageRoot accepts a created version. Its acceptances are checked by
+// the acceptances part, as every other version's are.
 func checkLineageRoot(root LineageEntry) error {
-	switch {
-	case root.Manifest.Version == VaultManifestVersion1 && len(root.Acceptances) != 0:
-		return fmt.Errorf("%w: a layout-1 lineage root carries %d acceptances, want none",
-			ErrInvalid, len(root.Acceptances))
-	case root.Manifest.Version == VaultManifestVersion2 && root.Manifest.Change != ChangeCreated:
+	if root.Manifest.Change != ChangeCreated {
 		return fmt.Errorf("%w: the lineage root is a %q version, want %q", ErrInvalid,
 			root.Manifest.Change, ChangeCreated)
 	}
@@ -353,13 +335,7 @@ func checkLineageRoot(root LineageEntry) error {
 
 // checkLineageLink checks that next, at index, directly follows previous.
 func checkLineageLink(previous, next VaultManifest, index int) error {
-	// A layout-1 manifest always has sequence 0, so the sequence check
-	// would refuse one here as well; the layout is named first so that no
-	// other layout can ever follow the root.
 	switch {
-	case next.Version != VaultManifestVersion2:
-		return fmt.Errorf("%w: a later lineage version has layout %d, want %d", ErrInvalid,
-			next.Version, VaultManifestVersion2)
 	case next.VaultID != previous.VaultID:
 		return fmt.Errorf("%w: version of vault %s in the lineage of vault %s", ErrInvalid,
 			next.VaultID, previous.VaultID)
@@ -374,14 +350,6 @@ func checkLineageLink(previous, next VaultManifest, index int) error {
 
 func verifyLineageAcceptances(entries []LineageEntry) error {
 	for i, entry := range entries {
-		// Only the first entry may be layout 1, and it then carries no
-		// acceptances. Checked here as well as in continuity, so the part
-		// is correct when it runs on its own.
-		if i > 0 && entry.Manifest.Version == VaultManifestVersion1 {
-			return lineageError(LineagePartAcceptances, i, fmt.Errorf(
-				"%w: a layout-1 vault version after the first is not accepted by anyone", ErrInvalid))
-		}
-
 		err := entry.VerifyAcceptances()
 		if err != nil {
 			return lineageError(LineagePartAcceptances, i, err)

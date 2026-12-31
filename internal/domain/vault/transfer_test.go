@@ -295,7 +295,7 @@ func TestHolderKeysReadsEachHoldersKeyFromItsSource(t *testing.T) {
 		t.Parallel()
 
 		certificate := &artifacts.AccountCertificate{
-			Version:   artifacts.AccountCertificateVersion2,
+			Version:   artifacts.AccountCertificateVersion,
 			VaultHash: chain.v0.Hash(),
 			KeyAttestations: []*artifacts.KeyAttestation{
 				{SignerID: signer(holderA), IdentityPublicKey: who.pubs[signer(holderA)]},
@@ -309,12 +309,12 @@ func TestHolderKeysReadsEachHoldersKeyFromItsSource(t *testing.T) {
 		require.Equal(t, keysOf(holderA, holderB, holderC), keys)
 	})
 
-	t.Run("a first version under a certificate of another format", func(t *testing.T) {
+	t.Run("a first version under a certificate of another version", func(t *testing.T) {
 		t.Parallel()
 
-		for _, format := range []uint64{0, artifacts.AccountCertificateVersion2 - 1, artifacts.AccountCertificateVersion2 + 1} {
+		for _, version := range []uint64{0, artifacts.AccountCertificateVersion + 1} {
 			certificate := &artifacts.AccountCertificate{
-				Version:   format,
+				Version:   version,
 				VaultHash: chain.v0.Hash(),
 				KeyAttestations: []*artifacts.KeyAttestation{
 					{SignerID: signer(holderA), IdentityPublicKey: who.pubs[signer(holderA)]},
@@ -323,7 +323,7 @@ func TestHolderKeysReadsEachHoldersKeyFromItsSource(t *testing.T) {
 			}
 
 			_, err := vault.HolderKeys(first, certificate, self, selfKey)
-			require.ErrorIsf(t, err, errorz.BackendFailure, "a certificate of format %d gave holder keys", format)
+			require.ErrorIsf(t, err, errorz.BackendFailure, "a certificate of version %d gave holder keys", version)
 		}
 	})
 
@@ -334,7 +334,7 @@ func TestHolderKeysReadsEachHoldersKeyFromItsSource(t *testing.T) {
 		require.ErrorIs(t, err, errorz.BackendFailure)
 
 		other := &artifacts.AccountCertificate{
-			Version:   artifacts.AccountCertificateVersion2,
+			Version:   artifacts.AccountCertificateVersion,
 			VaultHash: chain.v1.Hash(),
 		}
 		_, err = vault.HolderKeys(first, other, self, selfKey)

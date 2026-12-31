@@ -354,7 +354,7 @@ func (f *fixture) laterManifest(t *testing.T, sequence uint64) artifacts.VaultMa
 	t.Helper()
 
 	later := f.vaultManifest
-	later.Version = artifacts.VaultManifestVersion2
+	later.Version = artifacts.VaultManifestVersion
 	later.Sequence = sequence
 	later.Change = artifacts.ChangeCreated
 

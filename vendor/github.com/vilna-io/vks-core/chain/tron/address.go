@@ -12,12 +12,11 @@ import (
 // DeriveAddress returns the Base58Check address for the account's 65-byte
 // uncompressed SEC1 secp256k1 public key.
 //
-// There is no format parameter: the account carries its format (design
-// D12), and one account has one address. The format gate below is what
-// keeps an EVM or Bitcoin account from deriving a Tron address by accident;
-// the suite-vs-format and key checks are chain.ValidateAccount's, the
-// seam's shared version of what this package used to police against
-// SuiteFor -- a Schnorr-suite account shares this curve with the ECDSA
+// There is no format parameter: the account carries its format, and one
+// account has one address. The format gate below is what keeps an EVM or
+// Bitcoin account from deriving a Tron address by accident; the
+// suite-vs-format and key checks are chain.ValidateAccount's, shared by
+// every family -- a Schnorr-suite account shares this curve with the ECDSA
 // suite Tron needs, and only the exact suite comparison refuses it.
 func DeriveAddress(acc chain.Account) (string, error) {
 	if acc.Format != protocol.AddressFormatTron {

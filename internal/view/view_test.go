@@ -609,7 +609,7 @@ func newVersionCast(t *testing.T) versionCast {
 	cast := versionCast{a: participant(10), b: participant(20), c: participant(30), d: participant(40)}
 
 	cast.first = artifacts.VaultManifest{
-		Version: artifacts.VaultManifestVersion2, VaultID: uuid.Must(uuid.NewV7()), Change: artifacts.ChangeCreated,
+		Version: artifacts.VaultManifestVersion, VaultID: uuid.Must(uuid.NewV7()), Change: artifacts.ChangeCreated,
 		Participants: sorted(cast.a, cast.b, cast.d),
 		AccessRule: accessrule.Rule{
 			Required: []accessrule.SignerID{cast.a.SignerID}, Optional: signerIDs(cast.b, cast.d), Threshold: 1,
@@ -624,7 +624,7 @@ func newVersionCast(t *testing.T) versionCast {
 	newC.Seat = artifacts.NewSeat(cast.b.SignerID)
 
 	cast.next = artifacts.VaultManifest{
-		Version: artifacts.VaultManifestVersion2, VaultID: cast.first.VaultID, Sequence: 1,
+		Version: artifacts.VaultManifestVersion, VaultID: cast.first.VaultID, Sequence: 1,
 		PreviousVaultHash: cast.first.Hash(), Change: artifacts.ChangeReplacement,
 		Participants: sorted(keptA, keptD, newC),
 		AccessRule: accessrule.Rule{

@@ -39,8 +39,7 @@ func DecodeActivationChallenge(canonicalBytes []byte) (*ActivationChallenge, err
 
 // decodeActivationChallengeHeader reads the version and the account id, split
 // out purely to keep DecodeActivationChallenge's own cognitive complexity
-// under the repository's threshold -- the same reason
-// decodeDKGAttestationHeader is split out of decodeOneDKGAttestation.
+// under the repository's threshold.
 func decodeActivationChallengeHeader(dec *canonical.Decoder, challenge *ActivationChallenge) error {
 	version, err := dec.Uint64()
 	if err != nil {

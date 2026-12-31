@@ -66,7 +66,7 @@ func (l *chainLive) firstVersionWithSeats(
 	t.Helper()
 
 	manifest := artifacts.VaultManifest{
-		Version: artifacts.VaultManifestVersion2, VaultID: vaultID, Change: artifacts.ChangeCreated,
+		Version: artifacts.VaultManifestVersion, VaultID: vaultID, Change: artifacts.ChangeCreated,
 		AccessRule:      accessrule.Rule{Threshold: 2},
 		CreatedAtUnixMs: l.now.Add(-time.Hour).UnixMilli(), ExpiresAtUnixMs: l.now.Add(time.Hour).UnixMilli(),
 	}
@@ -719,6 +719,19 @@ func TestAHostileLineageIsDroppedWithoutATrace(t *testing.T) {
 
 	member := successor(t, vlt.first, live.now, map[uuid.UUID]chainHolder{vlt.c.id: live.holder(t)})
 
+	// The root of another manifest version, accepted by each of its holders.
+	otherRoot := artifacts.LineageEntry{Manifest: path.root, Acceptances: nil}
+	otherRoot.Manifest.Version = artifacts.VaultManifestVersion + 1
+
+	for _, holder := range []chainHolder{path.x, path.y, path.z} {
+		acceptance, err := artifacts.NewVaultAcceptance(holder.private, otherRoot.Manifest.Hash(), holder.id,
+			artifacts.DecisionAccepted, live.now.UnixMilli())
+		require.NoError(t, err)
+
+		otherRoot.Acceptances = append(otherRoot.Acceptances,
+			artifacts.SignedVaultDecision{Acceptance: acceptance, IdentityPublicKey: holder.public})
+	}
+
 	cases := []struct {
 		name    string
 		vaultID ids.VaultID
@@ -735,6 +748,10 @@ func TestAHostileLineageIsDroppedWithoutATrace(t *testing.T) {
 			[]artifacts.LineageEntry{accepted, path.lineage[0]}, vault.DropReasonUnverified,
 		},
 		{"a lineage of another vault", vlt.vaultID, path.lineage, vault.DropReasonOtherVault},
+		{
+			"a root of another manifest version", path.vaultID,
+			[]artifacts.LineageEntry{otherRoot}, vault.DropReasonUnverified,
+		},
 		{
 			"acceptances by the previous version's holders", path.vaultID,
 			[]artifacts.LineageEntry{path.lineage[0], strangers}, vault.DropReasonUnverified,

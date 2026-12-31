@@ -240,20 +240,20 @@ func TestALayoutTwoCertificateThatContinuesAnotherIsRefused(t *testing.T) {
 	}
 }
 
-// A certificate that claims any format number but the one this signer
-// verifies is refused in either round of an account's creation and by a
-// holder without the account, before any core check runs over it.
-func TestACertificateOfAnotherFormatIsRefused(t *testing.T) {
+// A certificate of any version but the one this signer verifies is refused
+// in either round of an account's creation and by a holder without the
+// account: vks-core's first check refuses its version.
+func TestACertificateOfAnotherVersionIsRefused(t *testing.T) {
 	t.Parallel()
 
 	world := newLayoutTwo(t)
 
-	for _, format := range []uint64{0, artifacts.AccountCertificateVersion2 - 1, artifacts.AccountCertificateVersion2 + 1} {
+	for _, version := range []uint64{0, artifacts.AccountCertificateVersion + 1} {
 		draft := world.draft(t)
-		draft.Version = format
+		draft.Version = version
 
 		complete := world.complete(t)
-		complete.Version = format
+		complete.Version = version
 
 		for round, err := range map[string]error{
 			"the draft round":    artifact.VerifyDraftCertificate(draft, world.local(), world.families()),
@@ -261,23 +261,9 @@ func TestACertificateOfAnotherFormatIsRefused(t *testing.T) {
 			"a holder without the account": artifact.VerifyFinalCertificate(
 				complete, world.binding(world.chain()), world.families()),
 		} {
-			require.ErrorIsf(t, err, artifact.ErrCertificateInvalid, "%s accepted format %d", round, format)
-			require.ErrorContainsf(
-				t,
-				err,
-				"certificate format",
-				"%s refused format %d for another reason",
-				round,
-				format,
-			)
-			require.NotContainsf(
-				t,
-				err.Error(),
-				"failed at check",
-				"%s ran the core checks over format %d",
-				round,
-				format,
-			)
+			require.ErrorIsf(t, err, artifact.ErrCertificateInvalid, "%s accepted version %d", round, version)
+			require.ErrorContainsf(t, err, `failed at check "vault manifest is valid"`,
+				"%s refused version %d for another reason", round, version)
 		}
 	}
 }

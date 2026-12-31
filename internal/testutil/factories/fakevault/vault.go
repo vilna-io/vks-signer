@@ -48,7 +48,7 @@ func Manifest() *artifacts.VaultManifest {
 	createdAt := time.Now()
 
 	manifest := &artifacts.VaultManifest{
-		Version:           artifacts.VaultManifestVersion2,
+		Version:           artifacts.VaultManifestVersion,
 		VaultID:           vaultID,
 		Sequence:          0,
 		PreviousVaultHash: "",

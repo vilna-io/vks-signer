@@ -173,7 +173,7 @@ func TestInboundHelloSchemaRefusesShortProof(t *testing.T) {
 		HubIdentityPublicKey: make([]byte, 32),
 		Nonce:                make([]byte, 32),
 		SentAtUnixMs:         new(int64(0)),
-		ProtocolVersion:      new(uint64(protocol.SignerProtocolV2)),
+		ProtocolVersion:      new(uint64(protocol.SignerProtocolV1)),
 		IdentitySignature:    make([]byte, 63),
 		HubReleaseVersion:    new("1.0.0"),
 		Support: relayv1.SupportStatus_builder{

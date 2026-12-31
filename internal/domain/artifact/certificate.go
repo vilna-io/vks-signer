@@ -38,9 +38,9 @@ type Local struct {
 
 // VerifyDraftCertificate runs vks-core's draft checks over an announced
 // certificate, the thirteen draft checks and the five lineage and seat checks,
-// and then the local ones. A certificate of another format than the one this
-// signer verifies (ofTheFormat), and one that continues an earlier certificate
-// (firstCertificate), are refused before any of them.
+// and then the local ones. A certificate that continues an earlier certificate
+// (firstCertificate) is refused before any of them; one of another version
+// fails the core's first check.
 //
 // chains is the set of chain families this process serves; check 7 derives
 // the account's address through the family that serves the manifest's
@@ -65,9 +65,9 @@ func VerifyDraftCertificate(
 
 // VerifyCertificate runs vks-core's full checks — the draft's plus the two
 // that stand over the collected acceptances, twenty in all — and then the
-// local ones. A certificate of another format than the one this signer
-// verifies (ofTheFormat), and one that continues an earlier certificate
-// (firstCertificate), are refused before any of them.
+// local ones. A certificate that continues an earlier certificate
+// (firstCertificate) is refused before any of them; one of another version
+// fails the core's first check.
 //
 // It is what runs in the second round, before this signer makes the epoch
 // active. Every check vks-core offers is required to pass, and check 7 is the
@@ -149,15 +149,14 @@ type FinalBinding struct {
 // that joined the vault after the version it continues holds no file to check
 // it against, and the certificate carries the acceptance of every holder of a
 // version on the node's chain, each of whom checked it against its own
-// predecessor before it signed. Its shape is judged first: it is of the one
-// certificate format this signer verifies (ofTheFormat), and (continuation)
-// above key epoch zero it names the certificate it continues, at key epoch
-// zero it names none. Then vks-core's checks run, then the binding is
-// compared. A caller that holds the predecessor checks the certificate against
-// it as well. chains is the set of chain families this process serves: a
-// family it does not serve fails the address check, and the certificate is
-// refused. Every refusal wraps ErrCertificateInvalid and quotes none of the
-// certificate's bytes.
+// predecessor before it signed. Its shape is judged first (continuation): above
+// key epoch zero it names the certificate it continues, at key epoch zero it
+// names none. Then vks-core's checks run, the first of which refuses a
+// certificate of another version, then the binding is compared. A caller that
+// holds the predecessor checks the certificate against it as well. chains is
+// the set of chain families this process serves: a family it does not serve
+// fails the address check, and the certificate is refused. Every refusal wraps
+// ErrCertificateInvalid and quotes none of the certificate's bytes.
 func VerifyFinalCertificate(
 	certificate *artifacts.AccountCertificate, bound FinalBinding, chains chain.Set,
 ) error {
@@ -169,12 +168,7 @@ func VerifyFinalCertificate(
 		return werr.Wrapf(ErrCertificateInvalid, "the binding names no account or no verified vault version")
 	}
 
-	err := ofTheFormat(certificate)
-	if err != nil {
-		return err
-	}
-
-	err = continuation(certificate)
+	err := continuation(certificate)
 	if err != nil {
 		return err
 	}
@@ -207,30 +201,12 @@ func boundToChain(certificate *artifacts.AccountCertificate, bound FinalBinding)
 	return nil
 }
 
-// ofTheFormat refuses, before any core check runs, a certificate that claims
-// any other format than the one this signer verifies. The core would judge
-// such bytes by the rules of the format they claim; nothing of another
-// format is read as one of this.
-func ofTheFormat(certificate *artifacts.AccountCertificate) error {
-	if certificate.Version != artifacts.AccountCertificateVersion2 {
-		return werr.Wrapf(ErrCertificateInvalid, "it is of a certificate format this signer does not verify")
-	}
-
-	return nil
-}
-
 // creationShape refuses, before any core check runs, what the doors of an
-// account's creation take no certificate of: none at all, one of another
-// format (ofTheFormat) and one that continues an earlier certificate
-// (firstCertificate).
+// account's creation take no certificate of: none at all, and one that
+// continues an earlier certificate (firstCertificate).
 func creationShape(certificate *artifacts.AccountCertificate) error {
 	if certificate == nil {
 		return werr.Wrapf(ErrCertificateInvalid, "no certificate was announced")
-	}
-
-	err := ofTheFormat(certificate)
-	if err != nil {
-		return err
 	}
 
 	return firstCertificate(certificate)

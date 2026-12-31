@@ -116,7 +116,7 @@ func newGuardVault(t *testing.T, removed ...int) *guardVault {
 	}
 
 	manifest := artifacts.VaultManifest{
-		Version: artifacts.VaultManifestVersion2, VaultID: uuid.Must(uuid.NewV7()), Change: artifacts.ChangeCreated,
+		Version: artifacts.VaultManifestVersion, VaultID: uuid.Must(uuid.NewV7()), Change: artifacts.ChangeCreated,
 		AccessRule:      ruleOf(holders[0], holders[1], holders[2]),
 		CreatedAtUnixMs: now.Add(-time.Hour).UnixMilli(), ExpiresAtUnixMs: now.Add(time.Hour).UnixMilli(),
 	}
@@ -200,7 +200,7 @@ func newGuardVault(t *testing.T, removed ...int) *guardVault {
 
 	// Version 1, in which D took C's seat, final; and a conflicting version 1.
 	later := manifest
-	later.Version = artifacts.VaultManifestVersion2
+	later.Version = artifacts.VaultManifestVersion
 	later.Sequence = 1
 	later.PreviousVaultHash = manifest.Hash()
 	later.Change = artifacts.ChangeReplacement

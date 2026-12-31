@@ -264,7 +264,7 @@ func admittedVault(manifestVaultHash string, state vault.State) *vault.Vault {
 		State:     state,
 		VaultHash: manifestVaultHash,
 		Manifest: artifacts.VaultManifest{
-			Version:      artifacts.VaultManifestVersion2,
+			Version:      artifacts.VaultManifestVersion,
 			Change:       artifacts.ChangeCreated,
 			Participants: []artifacts.Participant{{SignerID: uuid.Must(uuid.NewV7())}},
 		},
@@ -322,7 +322,7 @@ func TestKeyGenerationUnderTheFirstVersionOfAJoinedVaultIsRefused(t *testing.T) 
 	harness.vaults.vault.FinalSequence = 1
 	harness.vaults.current = &vault.Version{
 		VaultID: harness.vaults.vault.VaultID, VaultHash: "sha256:" + repeatedDigit('7'), Sequence: 1,
-		Manifest: artifacts.VaultManifest{Version: artifacts.VaultManifestVersion2}, Status: vault.VersionStatusFinal,
+		Manifest: artifacts.VaultManifest{Version: artifacts.VaultManifestVersion}, Status: vault.VersionStatusFinal,
 	}
 
 	_, err := harness.service.Admit(t.Context(), manifest)

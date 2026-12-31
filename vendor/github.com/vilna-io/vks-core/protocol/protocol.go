@@ -14,14 +14,8 @@ import (
 //go:generate go tool go-enum --values --template ../configs/go-enum-header.tmpl
 type SignerProtocolVersion uint64
 
-// SignerProtocolV1 is a signer protocol version this module refuses.
-//
-// Deprecated: protocol 1 is refused. Use SignerProtocolV2 to produce a body
-// and SupportsSignerProtocol to check one.
+// SignerProtocolV1 is the only supported signer protocol version.
 const SignerProtocolV1 SignerProtocolVersion = 1
-
-// SignerProtocolV2 is the only supported signer protocol version.
-const SignerProtocolV2 SignerProtocolVersion = 2
 
 // Suite identifies a cryptographic suite: a combination of curve, signature
 // scheme, and protocol implementation. Three suites are declared from the
@@ -100,27 +94,11 @@ type IntentKind string
 // rely on it.
 func (k IntentKind) IsValid() bool { return k != "" }
 
-// Suites lists every declared suite. It exists so tests can iterate the set
-// rather than restate it: a suite added to the vocabulary but not covered by
-// CurveOf is caught by TestSuitesIsComplete.
-//
-// Deprecated: use SuiteValues, which the generator derives from the ENUM
-// block. Kept as an alias for one release while consumers are translated.
-func Suites() []Suite { return SuiteValues() }
-
-// AddressFormats lists every declared address format, in the order Vilna's
-// enum declares them. Mapping-completeness tests iterate it.
-//
-// Deprecated: use AddressFormatValues, which the generator derives from the
-// ENUM block. Kept as an alias for one release while consumers are
-// translated.
-func AddressFormats() []AddressFormat { return AddressFormatValues() }
-
 // SignerProtocolVersions lists every supported signer protocol version. It
 // is the one list SupportsSignerProtocol checks against, so a new version is
 // added here only.
 func SignerProtocolVersions() []SignerProtocolVersion {
-	return []SignerProtocolVersion{SignerProtocolV2}
+	return []SignerProtocolVersion{SignerProtocolV1}
 }
 
 // SupportsSignerProtocol reports whether v is a supported signer protocol

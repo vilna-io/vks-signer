@@ -1029,8 +1029,7 @@ func sameRow(locked, remembered *vault.Vault) bool {
 // made final or stored as a conflict.
 func verifiedEntry(entry artifacts.LineageEntry) error {
 	version := entry.Manifest
-	if version.Sequence == 0 || version.Sequence > vault.MaxSequence ||
-		version.Version != artifacts.VaultManifestVersion2 || version.Validate() != nil {
+	if version.Sequence == 0 || version.Sequence > vault.MaxSequence || version.Validate() != nil {
 		return werr.Wrapf(ErrChainRefused, "the version is not a valid later vault version")
 	}
 

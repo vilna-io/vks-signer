@@ -2,16 +2,15 @@ package artifacts
 
 import (
 	"fmt"
-	"slices"
 
 	"github.com/vilna-io/vks-core/accessrule"
 	"github.com/vilna-io/vks-core/canonical"
 	"github.com/vilna-io/vks-core/identity"
 )
 
-// DecodeVaultManifest reverses VaultManifest.Canonical: it reads the layout
-// version first, decodes the rest in that layout, and explicitly rejects
-// every unsupported layout version.
+// DecodeVaultManifest reverses VaultManifest.Canonical: it reads the version
+// first and refuses, with ErrUnsupported, any version but
+// VaultManifestVersion before it reads another field.
 //
 // It validates nothing beyond the shape of the encoding: a decoded manifest
 // is untrusted input that has been parsed, not one anyone has accepted.
@@ -49,23 +48,18 @@ func decodeVaultManifestHeader(dec *canonical.Decoder) (VaultManifest, error) {
 		return manifest, fmt.Errorf(
 			"%w: reading the vault manifest version: %w", ErrInvalid, err)
 	}
-	layout := slices.Index(vaultManifestLayouts, version)
-	if layout < 0 {
+	if version != VaultManifestVersion {
 		return manifest, fmt.Errorf(
-			"%w: vault manifest version %d, want one of %v", ErrUnsupported, version, vaultManifestLayouts)
+			"%w: vault manifest version %d, want %d", ErrUnsupported, version, VaultManifestVersion)
 	}
-	manifest.Version = vaultManifestLayouts[layout]
+	manifest.Version = VaultManifestVersion
 
 	manifest.VaultID, err = decodeUUIDField(dec, "vault_id")
 	if err != nil {
 		return manifest, err
 	}
 
-	if manifest.Version == VaultManifestVersion2 {
-		err = decodeVaultLineagePosition(dec, &manifest)
-	}
-
-	return manifest, err
+	return manifest, decodeVaultLineagePosition(dec, &manifest)
 }
 
 func decodeVaultManifestBody(dec *canonical.Decoder, manifest *VaultManifest) error {
@@ -74,12 +68,7 @@ func decodeVaultManifestBody(dec *canonical.Decoder, manifest *VaultManifest) er
 		return fmt.Errorf("%w: reading the participant list: %w", ErrInvalid, err)
 	}
 
-	decodeParticipant := decodeVaultParticipant
-	if manifest.Version == VaultManifestVersion2 {
-		decodeParticipant = decodeVaultParticipantV2
-	}
-
-	manifest.Participants, err = decodeVaultParticipants(elements, decodeParticipant)
+	manifest.Participants, err = decodeVaultParticipants(elements)
 	if err != nil {
 		return err
 	}
@@ -105,16 +94,14 @@ func decodeVaultManifestBody(dec *canonical.Decoder, manifest *VaultManifest) er
 	return nil
 }
 
-func decodeVaultParticipants(
-	elements [][]byte, decodeParticipant func([]byte) (Participant, error),
-) ([]Participant, error) {
+func decodeVaultParticipants(elements [][]byte) ([]Participant, error) {
 	if len(elements) == 0 {
 		return nil, nil
 	}
 
 	participants := make([]Participant, len(elements))
 	for i, raw := range elements {
-		participant, err := decodeParticipant(raw)
+		participant, err := decodeVaultParticipant(raw)
 		if err != nil {
 			return nil, fmt.Errorf("decoding participant %d: %w", i, err)
 		}
@@ -124,6 +111,33 @@ func decodeVaultParticipants(
 	return participants, nil
 }
 
+// decodeVaultLineagePosition reads the three fields that follow the vault
+// id: Sequence, PreviousVaultHash and Change.
+func decodeVaultLineagePosition(dec *canonical.Decoder, manifest *VaultManifest) error {
+	var err error
+
+	manifest.Sequence, err = dec.Uint64()
+	if err != nil {
+		return fmt.Errorf("%w: reading sequence: %w", ErrInvalid, err)
+	}
+
+	manifest.PreviousVaultHash, err = dec.String()
+	if err != nil {
+		return fmt.Errorf("%w: reading previous_vault_hash: %w", ErrInvalid, err)
+	}
+
+	change, err := dec.String()
+	if err != nil {
+		return fmt.Errorf("%w: reading change: %w", ErrInvalid, err)
+	}
+	manifest.Change = ChangeKind(change)
+
+	return nil
+}
+
+// decodeVaultParticipant reads a participant: SignerID, Seat and the two
+// key fingerprints. A participant written without a seat fails here rather
+// than decoding into shifted fields.
 func decodeVaultParticipant(raw []byte) (Participant, error) {
 	dec, err := canonical.NewDecoder(raw)
 	if err != nil {
@@ -131,27 +145,32 @@ func decodeVaultParticipant(raw []byte) (Participant, error) {
 	}
 
 	var participant Participant
+
 	participant.SignerID, err = decodeUUIDField(dec, "signer_id")
 	if err != nil {
 		return Participant{}, err
 	}
+
+	participant.Seat, err = dec.String()
+	if err != nil {
+		return Participant{}, fmt.Errorf("%w: reading seat: %w", ErrInvalid, err)
+	}
+
 	identityFingerprint, err := dec.String()
 	if err != nil {
-		return Participant{}, fmt.Errorf(
-			"%w: reading identity_key_fingerprint: %w", ErrInvalid, err)
+		return Participant{}, fmt.Errorf("%w: reading identity_key_fingerprint: %w", ErrInvalid, err)
 	}
 	participant.IdentityKeyFingerprint = identity.Fingerprint(identityFingerprint)
+
 	encryptionFingerprint, err := dec.String()
 	if err != nil {
-		return Participant{}, fmt.Errorf(
-			"%w: reading encryption_key_fingerprint: %w", ErrInvalid, err)
+		return Participant{}, fmt.Errorf("%w: reading encryption_key_fingerprint: %w", ErrInvalid, err)
 	}
 	participant.EncryptionKeyFingerprint = identity.Fingerprint(encryptionFingerprint)
 
 	err = dec.Finish()
 	if err != nil {
-		return Participant{}, fmt.Errorf(
-			"%w: finishing a participant decode: %w", ErrInvalid, err)
+		return Participant{}, fmt.Errorf("%w: finishing a participant decode: %w", ErrInvalid, err)
 	}
 
 	return participant, nil

@@ -37,7 +37,7 @@ func Successor(
 
 	instant := now()
 	next := artifacts.VaultManifest{
-		Version:           artifacts.VaultManifestVersion2,
+		Version:           artifacts.VaultManifestVersion,
 		VaultID:           previous.VaultID,
 		Sequence:          previous.Sequence + 1,
 		PreviousVaultHash: previous.Hash(),

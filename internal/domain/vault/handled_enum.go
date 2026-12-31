@@ -17,8 +17,6 @@ const (
 	DropReasonUnverified DropReason = "unverified"
 	// DropReasonOtherVault is a DropReason of type other_vault.
 	DropReasonOtherVault DropReason = "other_vault"
-	// DropReasonRootLayout is a DropReason of type root_layout.
-	DropReasonRootLayout DropReason = "root_layout"
 	// DropReasonRootMismatch is a DropReason of type root_mismatch.
 	DropReasonRootMismatch DropReason = "root_mismatch"
 	// DropReasonLiveAcceptance is a DropReason of type live_acceptance.
@@ -51,7 +49,6 @@ func DropReasonValues() []DropReason {
 		DropReasonUndecodable,
 		DropReasonUnverified,
 		DropReasonOtherVault,
-		DropReasonRootLayout,
 		DropReasonRootMismatch,
 		DropReasonLiveAcceptance,
 		DropReasonNotJoinable,
@@ -82,7 +79,6 @@ var _DropReasonValue = map[string]DropReason{
 	"undecodable":       DropReasonUndecodable,
 	"unverified":        DropReasonUnverified,
 	"other_vault":       DropReasonOtherVault,
-	"root_layout":       DropReasonRootLayout,
 	"root_mismatch":     DropReasonRootMismatch,
 	"live_acceptance":   DropReasonLiveAcceptance,
 	"not_joinable":      DropReasonNotJoinable,

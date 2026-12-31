@@ -43,7 +43,7 @@ func FirstVersionV2(t *testing.T, parties []Party, rule accessrule.Rule) artifac
 	}
 
 	manifest := artifacts.VaultManifest{
-		Version:           artifacts.VaultManifestVersion2,
+		Version:           artifacts.VaultManifestVersion,
 		VaultID:           uuid.Must(uuid.NewV7()),
 		Sequence:          0,
 		PreviousVaultHash: "",

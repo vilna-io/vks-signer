@@ -66,7 +66,7 @@ func TestEveryOutboundClassIsMapped(t *testing.T) {
 			frame: pairing.SignerFrame{
 				Kind: pairing.SignerFrameHello,
 				Hello: &pairing.SignerHello{
-					SignerID: signerID, SessionGeneration: 12, ProtocolVersion: protocol.SignerProtocolV2,
+					SignerID: signerID, SessionGeneration: 12, ProtocolVersion: protocol.SignerProtocolV1,
 					IdentitySignature: []byte("sig"),
 				},
 			},
@@ -238,7 +238,7 @@ func TestEveryInboundClassIsMapped(t *testing.T) {
 			build: func() *relayv1.HubFrame {
 				frame := &relayv1.HubFrame{}
 				frame.SetHubHello(relayv1.HubHello_builder{
-					HubId: id[:], SignerId: id[:], ProtocolVersion: new(uint64(protocol.SignerProtocolV2)),
+					HubId: id[:], SignerId: id[:], ProtocolVersion: new(uint64(protocol.SignerProtocolV1)),
 					HubReleaseVersion: new("1.0.0"),
 					Support: relayv1.SupportStatus_builder{
 						State:         relayv1.SupportState_SUPPORT_STATE_SUPPORTED.Enum(),
@@ -742,7 +742,7 @@ func TestThePeersMessageTextIsNotCarriedInland(t *testing.T) {
 func decodableHeaderBytes(id uuid.UUID) []byte {
 	return envelope.Header{
 		Version:             envelope.HeaderVersion,
-		ProtocolVersion:     protocol.SignerProtocolV2,
+		ProtocolVersion:     protocol.SignerProtocolV1,
 		MessageID:           id,
 		AccountID:           id,
 		AccountManifestHash: "sha256:0000",
@@ -842,7 +842,7 @@ func helloFrame() pairing.SignerFrame {
 		Kind: pairing.SignerFrameHello,
 		Hello: &pairing.SignerHello{
 			SignerID: ids.SignerID(uuid.New()), SessionGeneration: 1,
-			ProtocolVersion: protocol.SignerProtocolV2, IdentitySignature: []byte("sig"),
+			ProtocolVersion: protocol.SignerProtocolV1, IdentitySignature: []byte("sig"),
 		},
 	}
 }
@@ -934,7 +934,7 @@ func TestTheHelloCarriesTheAnnouncedNameBesideItsUntouchedSignature(t *testing.T
 		Kind: pairing.SignerFrameHello,
 		Hello: &pairing.SignerHello{
 			SignerID: ids.SignerID(uuid.New()), SessionGeneration: 1,
-			ProtocolVersion: protocol.SignerProtocolV2, IdentitySignature: signature,
+			ProtocolVersion: protocol.SignerProtocolV1, IdentitySignature: signature,
 			Name: "owner-node",
 		},
 	}, testBackends())
@@ -956,7 +956,7 @@ func TestAnUnnamedSignerAnnouncesNoNameAtAll(t *testing.T) {
 		Kind: pairing.SignerFrameHello,
 		Hello: &pairing.SignerHello{
 			SignerID: ids.SignerID(uuid.New()), SessionGeneration: 1,
-			ProtocolVersion: protocol.SignerProtocolV2, IdentitySignature: []byte("sig"),
+			ProtocolVersion: protocol.SignerProtocolV1, IdentitySignature: []byte("sig"),
 		},
 	}, testBackends())
 	require.NoError(t, err)
@@ -1056,8 +1056,8 @@ func TestAMalformedHubHelloIsUndecodableAndKeepsItsKind(t *testing.T) {
 	}
 }
 
-// supportedHubHello is a hub hello carrying only the fields every protocol 2
-// hello must: the Hub's release and a supported status.
+// supportedHubHello is a hub hello carrying only the fields every hello
+// must: the Hub's release and a supported status.
 func supportedHubHello() *relayv1.HubHello {
 	return relayv1.HubHello_builder{
 		HubReleaseVersion: new("1.0.0"),
@@ -1207,7 +1207,7 @@ func roundTripSignerHello(t *testing.T) {
 	hello := &pairing.SignerHello{
 		SignerID: signerID, HubID: hubID, HubNonce: []byte("32-byte-challenge"),
 		SessionGeneration: 42, SentAtUnixMs: 1_700_000_000_000,
-		ProtocolVersion: protocol.SignerProtocolV2, IdentitySignature: []byte("sig"), Name: "owner",
+		ProtocolVersion: protocol.SignerProtocolV1, IdentitySignature: []byte("sig"), Name: "owner",
 		Release:      support.Release{Major: 0, Minor: 10, Patch: 2},
 		Capabilities: []support.Capability{support.AccountDKGV1, support.FamilyV1(protocol.FamilyEVM)},
 	}
@@ -1351,7 +1351,7 @@ func roundTripHubHello(t *testing.T) {
 	frame.SetHubHello(relayv1.HubHello_builder{
 		HubId: hubID[:], SignerId: signerID[:],
 		HubIdentityPublicKey: []byte("hub-key"), Nonce: []byte("echoed-challenge"),
-		SentAtUnixMs: new(int64(1_700_000_000_000)), ProtocolVersion: new(uint64(protocol.SignerProtocolV2)),
+		SentAtUnixMs: new(int64(1_700_000_000_000)), ProtocolVersion: new(uint64(protocol.SignerProtocolV1)),
 		IdentitySignature: []byte("sig"), SignerName: new("owner"),
 		SignerNameStatus:  relayv1.SignerNameStatus_SIGNER_NAME_STATUS_ACCEPTED.Enum(),
 		HubReleaseVersion: new("1.4.0"),
@@ -1374,7 +1374,7 @@ func roundTripHubHello(t *testing.T) {
 	require.Equal(t, []byte("hub-key"), decoded.Hello.HubIdentityPublicKey)
 	require.Equal(t, []byte("echoed-challenge"), decoded.Hello.Nonce)
 	require.Equal(t, int64(1_700_000_000_000), decoded.Hello.SentAtUnixMs)
-	require.Equal(t, protocol.SignerProtocolV2, decoded.Hello.ProtocolVersion)
+	require.Equal(t, protocol.SignerProtocolV1, decoded.Hello.ProtocolVersion)
 	require.Equal(t, []byte("sig"), decoded.Hello.IdentitySignature)
 	require.Equal(t, "owner", decoded.Hello.SignerName)
 	require.Equal(t, pairing.SignerNameAccepted, decoded.Hello.SignerNameStatus)
@@ -1706,7 +1706,7 @@ func fullEnvelope(t *testing.T) pairing.Envelope {
 		Encapsulation:   []byte("encapsulation"),
 		Ciphertext:      []byte("opaque"),
 		SenderSignature: []byte("sender-signature"),
-		ProtocolVersion: protocol.SignerProtocolV2,
+		ProtocolVersion: protocol.SignerProtocolV1,
 		MessageID:       ids.MessageID(uuid.New()),
 		AccountID:       ids.AccountID(uuid.New()),
 		// The prefixed hash form, as bytes: this is a projection of the string
@@ -1736,8 +1736,8 @@ func mustUUIDBytes(t *testing.T, raw []byte) uuid.UUID {
 }
 
 // HubHello's field list is pinned as a whole, not just the fields this
-// adapter happens to read; signer protocol 2 added the Hub's release and its
-// support status, which the decoder reads.
+// adapter happens to read; among them are the Hub's release and its support
+// status, which the decoder reads.
 //
 // A field ADDED to it is the failure this guards: the Hub would be saying
 // something on every handshake that this signer silently drops, and nothing
@@ -2602,7 +2602,7 @@ func laterVaultManifest(t *testing.T, vaultID uuid.UUID) artifacts.VaultManifest
 
 	created := time.Date(2026, time.December, 1, 10, 0, 0, 0, time.UTC)
 	manifest := artifacts.VaultManifest{
-		Version:           artifacts.VaultManifestVersion2,
+		Version:           artifacts.VaultManifestVersion,
 		VaultID:           vaultID,
 		Sequence:          1,
 		PreviousVaultHash: "sha256:" + strings.Repeat("ab", 32),

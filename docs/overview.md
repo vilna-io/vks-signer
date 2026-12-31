@@ -19,7 +19,7 @@ See [PostgreSQL](postgres.md) and [owner recovery](local-auth-operations.md) for
 
 ## Releases and Hub support
 
-The worker speaks signer protocol 2 with the paired Hub. Its hello names the release it runs and what it can do, and the Hub answers whether it still supports that release.
+The worker speaks signer protocol 1 with the paired Hub. Its hello names the release it runs and what it can do, and the Hub answers whether it still supports that release.
 
 This is an early version with a short support window, set by the Hub operator. The Hub may announce a deadline in its answer, and the project's practice is to announce mandatory updates in the release notes as well. Install updates as [first launch](first-launch.md#updates) describes.
 

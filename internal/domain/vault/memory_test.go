@@ -32,7 +32,7 @@ func storedAt() time.Time {
 // as the version it stands for.
 func laterVersion(hash string, sequence uint64, previous string, status vault.VersionStatus) vault.Version {
 	manifest := artifacts.VaultManifest{
-		Version:           artifacts.VaultManifestVersion2,
+		Version:           artifacts.VaultManifestVersion,
 		VaultID:           uuid.Nil,
 		Sequence:          sequence,
 		PreviousVaultHash: previous,

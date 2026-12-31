@@ -28,8 +28,6 @@ Names this package defines:
 - `account.activate.v1`: account activation.
 - `transaction.sign.v1`: transaction signing.
 - `vault.revise.v1`: vault version revisions.
-- `account.backup.v1`: share backups.
-- `account.restore.v1`: share restore.
 
 ## Support policy
 
@@ -112,6 +110,6 @@ trust or authorization.
 ## Errors
 
 `ErrInvalid` identifies a string or field that does not parse or validate.
-`ErrUnsupported` identifies a layout version this build does not speak.
+`ErrUnsupported` identifies a format version this build does not speak.
 `ErrSignatureInvalid` identifies a signature that does not verify.
 A refusal answering another hello nonce is `ErrInvalid`.

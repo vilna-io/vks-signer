@@ -13,7 +13,7 @@ import (
 // Canonical writes a nil acceptance as), and decisions that are not strictly
 // ascending by signer id, which includes one signer deciding twice, and
 // more decisions than a vault may have participants. The
-// manifest's layout is checked as DecodeVaultManifest checks it.
+// manifest's version is checked as DecodeVaultManifest checks it.
 //
 // It returns owned copies and validates nothing further: a decoded entry is
 // parsed input, and VerifyLineage over the whole lineage is the caller's

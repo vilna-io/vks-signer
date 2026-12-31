@@ -18,10 +18,9 @@ import (
 // There is no format parameter: the account carries its format,
 // and one account has one address. The format gate below is what keeps a
 // Bitcoin or Tron account from deriving an EVM address by accident; the
-// suite-vs-format and key checks are chain.ValidateAccount's, the seam's
-// shared version of what this package used to police against SuiteFor -- a
-// Schnorr-suite account shares this curve with the ECDSA suite EVM needs,
-// and only the exact suite comparison refuses it.
+// suite-vs-format and key checks are chain.ValidateAccount's, shared by
+// every family -- a Schnorr-suite account shares this curve with the ECDSA
+// suite EVM needs, and only the exact suite comparison refuses it.
 func DeriveAddress(acc chain.Account) (string, error) {
 	if acc.Format != protocol.AddressFormatEVM {
 		return "", fmt.Errorf("%w: format %q derives no EVM address",

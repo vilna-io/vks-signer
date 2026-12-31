@@ -207,7 +207,7 @@ func liveVaultManifest() artifacts.VaultManifest {
 	received := liveNow().Add(-time.Hour)
 
 	return artifacts.VaultManifest{
-		Version: artifacts.VaultManifestVersion2,
+		Version: artifacts.VaultManifestVersion,
 		VaultID: uuid.Must(uuid.NewV7()),
 		Change:  artifacts.ChangeCreated,
 		Participants: []artifacts.Participant{
@@ -640,7 +640,7 @@ func TestKeyGenerationRunsUnderTheCurrentVersionAtAnyDepth(t *testing.T) {
 	seated := live.seatedVault(t)
 	superseded := live.seatedVault(t)
 	overSeated := live.laterVersion(t, superseded, vault.VersionStatusFinal, 0)
-	require.Equal(t, artifacts.VaultManifestVersion2, overSeated.Manifest.Version)
+	require.Equal(t, artifacts.VaultManifestVersion, overSeated.Manifest.Version)
 
 	joined := live.joinedVault(t)
 	joinedRow, found, err := postgres.NewVaultRepo(live.handle).GetByVaultHash(t.Context(), joined)
@@ -838,7 +838,7 @@ func (l *admitLive) laterVersion(t *testing.T, firstHash string, status vault.Ve
 	require.True(t, found)
 
 	manifest := parent.Manifest
-	manifest.Version = artifacts.VaultManifestVersion2
+	manifest.Version = artifacts.VaultManifestVersion
 	manifest.Sequence = 1
 	manifest.PreviousVaultHash = firstHash
 	manifest.Change = artifacts.ChangeReplacement
@@ -1105,7 +1105,7 @@ func replacing(t *testing.T, previous artifacts.VaultManifest, indexes []int) ar
 	t.Helper()
 
 	version := previous
-	version.Version = artifacts.VaultManifestVersion2
+	version.Version = artifacts.VaultManifestVersion
 	version.Sequence = 1
 	version.PreviousVaultHash = previous.Hash()
 	version.Change = artifacts.ChangeReplacement

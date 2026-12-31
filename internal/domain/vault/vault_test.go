@@ -131,7 +131,7 @@ func validManifest() artifacts.VaultManifest {
 	second := uuid.Must(uuid.NewV7())
 
 	return artifacts.VaultManifest{
-		Version: artifacts.VaultManifestVersion2,
+		Version: artifacts.VaultManifestVersion,
 		VaultID: uuid.Must(uuid.NewV7()),
 		Change:  artifacts.ChangeCreated,
 		Participants: []artifacts.Participant{

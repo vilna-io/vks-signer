@@ -333,7 +333,7 @@ func (v *mpcVault) laterVersion(t *testing.T, status vault.VersionStatus) vault.
 	t.Helper()
 
 	manifest := v.vault
-	manifest.Version = artifacts.VaultManifestVersion2
+	manifest.Version = artifacts.VaultManifestVersion
 	manifest.Sequence = 1
 	manifest.PreviousVaultHash = v.vault.Hash()
 	manifest.Change = artifacts.ChangeReplacement

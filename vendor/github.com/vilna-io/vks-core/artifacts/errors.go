@@ -6,7 +6,7 @@ import "errors"
 // sentinels, not codes: a caller branches with errors.Is, and the artifact
 // that refused wraps its own reason behind them, so what exactly went wrong
 // stays in the message and in the chain while the class stays comparable
-// across a process boundary (design D11 -- vks-core carries no codes).
+// across a process boundary. This module defines no error codes.
 //
 // Four rather than one because hub and signer act differently on each. An
 // artifact that does not decode or does not validate is permanently

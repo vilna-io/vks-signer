@@ -26,6 +26,7 @@ import (
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
+	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 	"github.com/vilna-io/vks-signer/internal/testutil/backuptest"
 	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
@@ -817,6 +818,31 @@ func TestTheHistoryRefusesACertificateThatDoesNotContinueItsPredecessor(t *testi
 		require.True(t, artifacts.VerifySuccessor(made.account.Certificate, honest.Certificate, served).OK(),
 			"the honest certificate does not continue its predecessor")
 		require.Equal(t, transfer.RecordedStored, record(t, histories, made.account.ID, frameOf(honest.Certificate)))
+	})
+
+	t.Run("with a predecessor of another certificate version in history", func(t *testing.T) {
+		t.Parallel()
+
+		live := newNode(t, currentShape())
+		made := live.joined(t)
+		histories := live.histories(t)
+		require.Equal(t, transfer.RecordedStored,
+			record(t, histories, made.account.ID, frameOf(made.account.Certificate)))
+
+		other := *made.account.Certificate
+		other.Version = artifacts.AccountCertificateVersion + 1
+		_, err := live.database.Owner.Exec(t.Context(),
+			"UPDATE account_history SET certificate_file = $1 WHERE account_id = $2 AND certificate_hash = $3",
+			other.EncodeFile(), made.account.ID.UUID(), made.account.Certificate.Hash())
+		require.NoError(t, err)
+
+		honest := backuptest.HonestContinuation(t, []backuptest.Party{made.holders[0], made.holders[1], live.self},
+			made.joining.Manifest, chains(new(atomic.Int32)), 1, made.account, live.self.ID, made.holders[2].ID)
+
+		recorded, err := histories.Record(t.Context(), made.account.ID, frameOf(honest.Certificate))
+		require.ErrorIs(t, err, errorz.StorageFailure)
+		require.Empty(t, recorded)
+		requireNoHistory(t, live, made.account.ID, honest.Certificate.Hash())
 	})
 
 	t.Run("without the predecessor in history", func(t *testing.T) {

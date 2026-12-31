@@ -8,41 +8,26 @@ import (
 	"github.com/google/uuid"
 )
 
-// A seat is the name a share of a vault's key is bound to: the cb-mpc party
-// name of one position in the vault. A seat outlives the signer holding it,
-// so the signer on a seat can change while every account's shares stay
-// bound to the same names.
+// SeatPrefix begins every seat. A seat is the name a share of a vault's key
+// is bound to: the cb-mpc party name of one position in the vault. A seat
+// outlives the signer holding it, so the signer on a seat can change while
+// every account's shares stay bound to the same names.
 //
-// Every seat is one of two prefixes followed by a canonical lowercase,
-// non-nil UUID:
-//
-//   - SeatPrefix ("urn:vks:seat:") names a seat created in its own right;
-//   - "urn:vks:signer:" is the seat of a layout-1 participant, derived from
-//     its signer id (PartyName), and a later version of such a vault keeps
-//     those seats.
-//
-// Neither form can be confused with the party names cb-mpc treats
-// specially: a seat is never "party<number>", an IP address or host:port.
-const (
-	SeatPrefix       = "urn:vks:seat:"
-	signerSeatPrefix = partyNamePrefix
-)
+// Every seat is SeatPrefix followed by a canonical lowercase, non-nil UUID.
+// It cannot be confused with the party names cb-mpc treats specially: a seat
+// is never "party<number>", an IP address or host:port.
+const SeatPrefix = "urn:vks:seat:"
 
 // NewSeat returns the seat named by id: SeatPrefix followed by the id.
 func NewSeat(id uuid.UUID) string { return SeatPrefix + id.String() }
 
-// ValidateSeat reports whether seat is SeatPrefix or "urn:vks:signer:"
-// followed by exactly the canonical lowercase form of a non-nil UUID. Any
-// other spelling of the same UUID is refused, so one seat has one name.
+// ValidateSeat reports whether seat is SeatPrefix followed by exactly the
+// canonical lowercase form of a non-nil UUID. Any other spelling of the same
+// UUID is refused, so one seat has one name, and so is a signer's name
+// (PartyName): it is not a seat.
 func ValidateSeat(seat string) error {
-	var rest string
-
-	switch {
-	case strings.HasPrefix(seat, SeatPrefix):
-		rest = seat[len(SeatPrefix):]
-	case strings.HasPrefix(seat, signerSeatPrefix):
-		rest = seat[len(signerSeatPrefix):]
-	default:
+	rest, ok := strings.CutPrefix(seat, SeatPrefix)
+	if !ok {
 		return fmt.Errorf("%w: seat %q has no seat prefix", ErrInvalid, seat)
 	}
 
@@ -78,12 +63,12 @@ type SeatRule struct {
 // not one-to-one (a participant without a seat, a signer listed twice, two
 // participants on one seat), and a rule that names a signer who is not a
 // participant or names one signer more than once. It refuses an unknown
-// layout with ErrUnsupported. It does not check the rest of the manifest:
+// version with ErrUnsupported. It does not check the rest of the manifest:
 // that is Validate.
 func (m VaultManifest) SeatRule() (SeatRule, error) {
 	var none SeatRule
 
-	if !slices.Contains(vaultManifestLayouts, m.Version) {
+	if m.Version != VaultManifestVersion {
 		return none, fmt.Errorf("%w: vault manifest version %d", ErrUnsupported, m.Version)
 	}
 

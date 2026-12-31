@@ -277,8 +277,8 @@ func checkAuthorizationDelegate(hint *Authorization, chainDelegate DelegateEntry
 // normalizedTableDelegate returns entry's own address in the EIP-55 form
 // every delegate comparison in this package makes -- a sponsored payment's
 // installation hint (checkAuthorizationDelegate) and a sponsor's own envelope
-// tuple (checkEnvelopeAuthorizationDelegate) both compare against it, and
-// both used to normalise it themselves with the identical refusal. The table
+// tuple (checkEnvelopeAuthorizationDelegate) both compare against it, so
+// both get the same normalisation and the same refusal. The table
 // is hand-written source (delegate.go), which is exactly why its rows are
 // normalised rather than trusted verbatim -- TestDelegateTableIsChecksummed
 // pins the same invariant from the other side.

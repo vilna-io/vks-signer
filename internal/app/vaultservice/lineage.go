@@ -99,10 +99,6 @@ func (u vaultUnit) newcomerLineage(
 	root := entries[0].Manifest
 
 	switch {
-	case !vault.IsFirstVersion(root):
-		// The verification refuses such a root already; this keeps the rule
-		// with the code that relies on it.
-		return vault.DroppedFor(vault.DropReasonRootLayout), nil
 	case memory.Vault == nil:
 		return u.holdLineage(ctx, entries)
 	case len(memory.LiveAcceptances()) > 0:

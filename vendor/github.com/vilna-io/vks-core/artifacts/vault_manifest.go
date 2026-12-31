@@ -23,25 +23,17 @@ import (
 	"github.com/vilna-io/vks-core/protocol"
 )
 
-// The VaultManifest layouts this package accepts.
-//
-// Layout 1 is a single, immutable roster whose seats are derived from the
-// signer ids. Layout 2 is one version in a vault's lineage: it records each
-// participant's seat, its position in the lineage and what changed from its
-// predecessor. A layout-1 manifest encodes exactly the bytes it always has,
-// so its hash, and every acceptance of it, stay valid.
-const (
-	VaultManifestVersion1 uint64 = 1
-	VaultManifestVersion2 uint64 = 2
-)
+// VaultManifestVersion is the only VaultManifest format this package
+// writes and accepts. A manifest is one version in a vault's lineage: it
+// records each participant's seat, its position in the lineage and what
+// changed from its predecessor.
+const VaultManifestVersion uint64 = 1
 
-// vaultManifestLayouts is the list Validate and DecodeVaultManifest accept.
-//
-//nolint:gochecknoglobals // accepted layout list, read by Validate and the decoder only
-var vaultManifestLayouts = []uint64{VaultManifestVersion1, VaultManifestVersion2}
+// MaxLineageLength is the most versions one vault's lineage may hold. It
+// also bounds Sequence: a manifest's Sequence is at most MaxLineageLength-1.
+const MaxLineageLength = 64
 
-// ChangeKind is what a layout-2 vault version did relative to its
-// predecessor.
+// ChangeKind is what a vault version did relative to its predecessor.
 type ChangeKind string
 
 const (
@@ -65,25 +57,20 @@ const (
 // therefore cannot influence the vault hash — a node renaming itself does not
 // invalidate a manifest managers have already accepted.
 //
-// The cb-mpc party name is the participant's seat. In layout 1 it is not a
-// field: it is a function of SignerID (PartyName below), so there is nothing
-// for a hostile hub to disagree with, and Seat must be empty. In layout 2 the
-// seat is stored, because a seat keeps its name when its holder changes; it
-// is covered by the vault hash like every other field.
+// The cb-mpc party name is the participant's seat. It is stored, because a
+// seat keeps its name when its holder changes, and it is covered by the vault
+// hash like every other field.
 type Participant struct {
 	SignerID uuid.UUID
-	// Seat is the participant's seat in a layout-2 manifest; empty in
-	// layout 1.
+	// Seat is the participant's seat (see ValidateSeat).
 	Seat                     string
 	IdentityKeyFingerprint   identity.Fingerprint
 	EncryptionKeyFingerprint identity.Fingerprint
 }
 
-// PartyName is the seat, and so the cb-mpc party name, of a layout-1
-// participant: "urn:vks:signer:" followed by its signer id. It is derived
-// rather than stored so hub and signer cannot hold two different names for
-// one participant. A layout-2 manifest that replaces holders of a layout-1
-// vault keeps these names as its seats.
+// PartyName names a signer: "urn:vks:signer:" followed by its signer id. It
+// is not a seat, and ValidateSeat refuses it: a seat outlives the signer
+// holding it, a signer's name does not.
 func PartyName(id uuid.UUID) string { return partyNamePrefix + id.String() }
 
 // ProtocolBlock names the cryptographic protocol an account's key was
@@ -106,15 +93,15 @@ type ProtocolBlock struct {
 // statement, so an account can be created inside an accepted vault without
 // asking the managers again.
 //
-// A layout-2 manifest is one version of a vault: Sequence counts versions
-// from 0, PreviousVaultHash is the hash of the version it succeeds, and
-// Change says what happened. The three fields are zero in layout 1.
+// A manifest is one version of a vault: Sequence counts versions from 0,
+// PreviousVaultHash is the hash of the version it succeeds, and Change says
+// what happened.
 type VaultManifest struct {
 	Version           uint64
 	VaultID           uuid.UUID
-	Sequence          uint64     // layout 2 only
-	PreviousVaultHash string     // layout 2 only
-	Change            ChangeKind // layout 2 only
+	Sequence          uint64
+	PreviousVaultHash string
+	Change            ChangeKind
 	Participants      []Participant
 	AccessRule        accessrule.Rule
 	CreatedAtUnixMs   int64
@@ -127,16 +114,27 @@ type VaultManifest struct {
 // it in. Validate additionally requires the caller's own slice to be in that
 // order, so one vault has one value as well as one hash.
 //
-// Version 2 selects the layout-2 encoding. Every other version is encoded in
-// layout 1, which leaves out Sequence, PreviousVaultHash, Change and every
-// participant's Seat; Validate refuses a layout-1 manifest that sets any of
-// them, because the hash would not cover them.
+// The fields are Version, VaultID, Sequence, PreviousVaultHash, Change, the
+// participants sorted by SignerID (each SignerID, Seat, identity and
+// encryption key fingerprints), AccessRule, CreatedAtUnixMs and
+// ExpiresAtUnixMs. Validate and DecodeVaultManifest refuse any version but
+// VaultManifestVersion.
 func (m VaultManifest) Canonical() []byte {
-	if m.Version == VaultManifestVersion2 {
-		return m.canonicalV2()
-	}
+	participants := sortedParticipants(m.Participants)
 
-	return m.canonicalV1()
+	return canonical.New().
+		Uint64(m.Version).
+		Bytes(m.VaultID[:]).
+		Uint64(m.Sequence).
+		String(m.PreviousVaultHash).
+		String(string(m.Change)).
+		Repeated(len(participants), func(i int, sub *canonical.Encoder) {
+			sub.Nested(encodeParticipant(participants[i]))
+		}).
+		Nested(m.AccessRule.Canonical()).
+		Int64(m.CreatedAtUnixMs).
+		Int64(m.ExpiresAtUnixMs).
+		Finish()
 }
 
 // Hash is the sole VaultHash: domain-separated SHA-256 over Canonical,
@@ -155,120 +153,83 @@ func (m VaultManifest) ParticipantIDs() []uuid.UUID {
 	return ids
 }
 
-// SeatOf returns the seat signerID holds: in layout 1 the seat derived from
-// the id (PartyName), in layout 2 the stored one. It reports false when the
-// manifest does not name signerID or its layout is not supported. The answer
-// is only meaningful for a manifest that passed Validate.
+// SeatOf returns the seat signerID holds. It reports false when the
+// manifest does not name signerID, stores no seat for it or carries a
+// version this package does not support. The answer is only meaningful for a
+// manifest that passed Validate.
 func (m VaultManifest) SeatOf(signerID uuid.UUID) (string, bool) {
-	for _, participant := range m.Participants {
-		if participant.SignerID != signerID {
-			continue
-		}
+	if m.Version != VaultManifestVersion {
+		return "", false
+	}
 
-		switch m.Version {
-		case VaultManifestVersion1:
-			return PartyName(signerID), true
-		case VaultManifestVersion2:
+	for _, participant := range m.Participants {
+		if participant.SignerID == signerID {
 			return participant.Seat, participant.Seat != ""
 		}
-
-		return "", false
 	}
 
 	return "", false
 }
 
 // HolderOf returns the participant holding seat, exactly as the manifest
-// stores it. In layout 1 that is the participant whose derived seat
-// (PartyName of its SignerID) equals seat; in layout 2 the one whose stored
-// Seat does. It reports false for an empty seat, a seat the manifest does not
-// contain and an unsupported layout. The answer is only meaningful for a
-// manifest that passed Validate.
+// stores it. It reports false for an empty seat, a seat the manifest does not
+// contain and a version this package does not support. The answer is only
+// meaningful for a manifest that passed Validate.
 func (m VaultManifest) HolderOf(seat string) (Participant, bool) {
 	var none Participant
 
-	if seat == "" {
+	if seat == "" || m.Version != VaultManifestVersion {
 		return none, false
 	}
 
 	for _, participant := range m.Participants {
-		switch m.Version {
-		case VaultManifestVersion1:
-			if PartyName(participant.SignerID) == seat {
-				return participant, true
-			}
-		case VaultManifestVersion2:
-			if participant.Seat == seat {
-				return participant, true
-			}
-		default:
-			return none, false
+		if participant.Seat == seat {
+			return participant, true
 		}
 	}
 
 	return none, false
 }
 
-// Validate checks the manifest layout, the roster and the access rule that
-// covers it, and the invitation window; for layout 2 also the manifest's
-// position in its lineage and its seats.
+// Validate checks the manifest version, the vault id, the manifest's
+// position in its lineage, the roster, that every key fingerprint in the
+// version is distinct, the seats, the order of the access rule's member
+// lists, the access rule against the roster, and the invitation window.
 //
 // The window check is structural, not a clock reading: this module is the one
 // code hub and signer execute byte for byte identically, so whether the window
 // has actually elapsed is the caller's business (see TransactionIntent.Validate).
 func (m VaultManifest) Validate() error {
-	if !slices.Contains(vaultManifestLayouts, m.Version) {
+	if m.Version != VaultManifestVersion {
 		return fmt.Errorf(
-			"%w: vault manifest version %d, want one of %v", ErrUnsupported, m.Version, vaultManifestLayouts)
-	}
-
-	if m.Version == VaultManifestVersion2 {
-		return m.validateV2()
-	}
-
-	return m.validateV1()
-}
-
-// canonicalV1 is the layout-1 encoding, unchanged since the layout was
-// introduced: Version, VaultID, the participants sorted by SignerID (each
-// SignerID and the two key fingerprints), AccessRule, CreatedAtUnixMs,
-// ExpiresAtUnixMs.
-func (m VaultManifest) canonicalV1() []byte {
-	participants := sortedParticipants(m.Participants)
-
-	return canonical.New().
-		Uint64(m.Version).
-		Bytes(m.VaultID[:]).
-		Repeated(len(participants), func(i int, sub *canonical.Encoder) {
-			sub.Nested(encodeParticipant(participants[i]))
-		}).
-		Nested(m.AccessRule.Canonical()).
-		Int64(m.CreatedAtUnixMs).
-		Int64(m.ExpiresAtUnixMs).
-		Finish()
-}
-
-// validateV1 checks a layout-1 manifest. Its encoding leaves out every
-// layout-2 field, so a value setting one would hash like a manifest that does
-// not: such a value is refused rather than silently dropped.
-func (m VaultManifest) validateV1() error {
-	if m.Sequence != 0 || m.PreviousVaultHash != "" || m.Change != "" {
-		return fmt.Errorf(
-			"%w: a layout-1 vault manifest has no sequence, previous_vault_hash or change", ErrInvalid)
-	}
-
-	for _, participant := range m.Participants {
-		if participant.Seat != "" {
-			return fmt.Errorf(
-				"%w: participant %s of a layout-1 vault manifest stores a seat", ErrInvalid, participant.SignerID)
-		}
+			"%w: vault manifest version %d, want %d", ErrUnsupported, m.Version, VaultManifestVersion)
 	}
 
 	if m.VaultID == uuid.Nil {
 		return fmt.Errorf("%w: vault_id is nil", ErrInvalid)
 	}
 
-	err := validateVaultParticipants(m.Participants)
+	err := m.validateLineagePosition()
+	if err != nil {
+		return err
+	}
+
+	err = validateVaultParticipants(m.Participants)
+	if err != nil {
+		return err
+	}
+
+	err = validateDistinctKeys(m.Participants)
+	if err != nil {
+		return err
+	}
+
+	err = validateVaultSeats(m.Participants)
+	if err != nil {
+		return err
+	}
+
+	err = validateRuleOrder(m.AccessRule)
 	if err != nil {
 		return err
 	}
@@ -277,7 +238,7 @@ func (m VaultManifest) validateV1() error {
 }
 
 // validateRuleAndWindow checks the access rule against the roster and the
-// invitation window, the last two checks of every layout.
+// invitation window, the last two checks of Validate.
 func (m VaultManifest) validateRuleAndWindow() error {
 	err := m.AccessRule.Validate(m.ParticipantIDs())
 	if err != nil {
@@ -302,14 +263,6 @@ func sortedParticipants(participants []Participant) []Participant {
 	})
 
 	return sorted
-}
-
-func encodeParticipant(participant Participant) []byte {
-	return canonical.New().
-		Bytes(participant.SignerID[:]).
-		String(string(participant.IdentityKeyFingerprint)).
-		String(string(participant.EncryptionKeyFingerprint)).
-		Finish()
 }
 
 // validateVaultParticipants checks the roster: size within the access
@@ -489,6 +442,102 @@ func validateAccountAttemptBinding(
 	}
 	if !validCanonicalHash(accountManifestHash) {
 		return fmt.Errorf("%w: account_manifest_hash is malformed", ErrInvalid)
+	}
+
+	return nil
+}
+
+func encodeParticipant(participant Participant) []byte {
+	return canonical.New().
+		Bytes(participant.SignerID[:]).
+		String(participant.Seat).
+		String(string(participant.IdentityKeyFingerprint)).
+		String(string(participant.EncryptionKeyFingerprint)).
+		Finish()
+}
+
+// validateLineagePosition checks that Change, Sequence and PreviousVaultHash
+// agree: a created version is sequence 0 with no predecessor, a replacement
+// is a later sequence naming its predecessor's hash, and no lineage is longer
+// than MaxLineageLength.
+func (m VaultManifest) validateLineagePosition() error {
+	if m.Change != ChangeCreated && m.Change != ChangeReplacement {
+		return fmt.Errorf("%w: vault change %q is not %q or %q", ErrInvalid, m.Change,
+			ChangeCreated, ChangeReplacement)
+	}
+
+	first := m.Change == ChangeCreated
+	if (m.Sequence == 0) != first || (m.PreviousVaultHash == "") != first {
+		return fmt.Errorf(
+			"%w: a %q vault version has sequence %d and previous_vault_hash %q; "+
+				"only a created version is sequence 0, and only it has no predecessor",
+			ErrInvalid, m.Change, m.Sequence, m.PreviousVaultHash)
+	}
+
+	if m.PreviousVaultHash != "" && !validCanonicalHash(m.PreviousVaultHash) {
+		return fmt.Errorf("%w: previous_vault_hash is malformed", ErrInvalid)
+	}
+
+	if m.Sequence > MaxLineageLength-1 {
+		return fmt.Errorf("%w: vault sequence %d exceeds the lineage limit of %d versions", ErrInvalid,
+			m.Sequence, MaxLineageLength)
+	}
+
+	return nil
+}
+
+// validateDistinctKeys refuses a version in which one fingerprint names two
+// keys: every identity and encryption fingerprint of every participant must
+// differ from every other fingerprint in the version, of either kind,
+// including the participant's own other key.
+func validateDistinctKeys(participants []Participant) error {
+	seen := make(map[identity.Fingerprint]struct{})
+
+	for _, participant := range participants {
+		for _, fingerprint := range []identity.Fingerprint{
+			participant.IdentityKeyFingerprint, participant.EncryptionKeyFingerprint,
+		} {
+			if _, repeated := seen[fingerprint]; repeated {
+				return fmt.Errorf("%w: participant %s: key fingerprint %q names another key of this vault version",
+					ErrInvalid, participant.SignerID, fingerprint)
+			}
+
+			seen[fingerprint] = struct{}{}
+		}
+	}
+
+	return nil
+}
+
+// validateVaultSeats checks that every participant holds a well-formed seat
+// (ValidateSeat) and that no two hold the same one.
+func validateVaultSeats(participants []Participant) error {
+	seen := make(map[string]struct{}, len(participants))
+
+	for _, participant := range participants {
+		err := ValidateSeat(participant.Seat)
+		if err != nil {
+			return fmt.Errorf("participant %s: %w", participant.SignerID, err)
+		}
+
+		if _, ok := seen[participant.Seat]; ok {
+			return fmt.Errorf("%w: seat %q appears more than once", ErrInvalid, participant.Seat)
+		}
+
+		seen[participant.Seat] = struct{}{}
+	}
+
+	return nil
+}
+
+// validateRuleOrder requires the access rule's Required and Optional lists in
+// the order Canonical encodes them, ascending by signer id, as the roster is.
+// Canonical sorts copies, so without this two values differing only in that
+// order would share one hash.
+func validateRuleOrder(rule accessrule.Rule) error {
+	sorted := rule.Canonicalize()
+	if !slices.Equal(rule.Required, sorted.Required) || !slices.Equal(rule.Optional, sorted.Optional) {
+		return fmt.Errorf("%w: the access rule's member lists are not sorted by signer id", ErrInvalid)
 	}
 
 	return nil

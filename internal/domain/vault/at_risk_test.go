@@ -46,7 +46,7 @@ func firstVersion(t *testing.T, rule accessrule.Rule) artifacts.VaultManifest {
 	t.Helper()
 
 	manifest := artifacts.VaultManifest{
-		Version:           artifacts.VaultManifestVersion2,
+		Version:           artifacts.VaultManifestVersion,
 		VaultID:           signer(atRiskVault),
 		Sequence:          0,
 		PreviousVaultHash: "",
@@ -127,7 +127,7 @@ func successor(
 	}
 
 	manifest := artifacts.VaultManifest{
-		Version:           artifacts.VaultManifestVersion2,
+		Version:           artifacts.VaultManifestVersion,
 		VaultID:           previous.VaultID,
 		Sequence:          previous.Sequence + 1,
 		PreviousVaultHash: previous.Hash(),

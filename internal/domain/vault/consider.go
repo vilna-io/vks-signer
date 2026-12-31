@@ -343,10 +343,10 @@ func seatChanges(previous, version artifacts.VaultManifest) []seatChange {
 	return changes
 }
 
-// validLaterVersion: the proposal passes the library's validation, is of the
-// manifest format the node knows, lies within the deepest sequence the node
-// stores and belongs to the vault the memory holds. It runs first, so every
-// later rule reads seats and holders of a manifest that is valid.
+// validLaterVersion: the proposal passes the library's validation, which
+// refuses a manifest of another version, lies within the deepest sequence the
+// node stores and belongs to the vault the memory holds. It runs first, so
+// every later rule reads seats and holders of a manifest that is valid.
 func validLaterVersion(run *evaluation) (Verdict, bool) {
 	proposed, row := run.in.Proposed, run.in.Memory.Vault
 
@@ -358,9 +358,9 @@ func validLaterVersion(run *evaluation) (Verdict, bool) {
 		return refused(ReasonFirstVersion)
 	}
 
-	// Validate already refuses both today; the check stays as a second line
-	// in case the library's own formats or sequence bound move.
-	if proposed.Version != artifacts.VaultManifestVersion2 || proposed.Sequence > MaxSequence {
+	// Validate already refuses it today; the check stays as a second line in
+	// case the library's own sequence bound moves.
+	if proposed.Sequence > MaxSequence {
 		return refused(ReasonManifestInvalid)
 	}
 

@@ -23,7 +23,7 @@ const ActivationAttestationVersion uint64 = 1
 const activationNonceLen = 32
 
 // ActivationChallenge is a random, one-time value the hub issues once every
-// DKGAttestation agrees (AgreeOn), binding the account's freshly-derived key
+// KeyAttestation agrees (AgreeOnKeyAttestations), binding the account's freshly-derived key
 // to a self-test signature before the account is ever activated for real
 // signing. Nonce is what makes each challenge usable exactly once: a Digest
 // that ignored it would let an old ActivationAttestation be replayed as

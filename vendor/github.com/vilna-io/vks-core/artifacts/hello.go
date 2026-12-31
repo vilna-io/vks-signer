@@ -13,28 +13,13 @@ import (
 	"github.com/vilna-io/vks-core/support"
 )
 
-// SignerHelloBodyVersion is the SignerHelloBody layout this package
-// produces. Verify accepts only the layouts in signerHelloLayouts.
-const SignerHelloBodyVersion uint64 = 2
+// SignerHelloBodyVersion is the only SignerHelloBody layout this package
+// produces and accepts.
+const SignerHelloBodyVersion uint64 = 1
 
-// HubHelloBodyVersion is the HubHelloBody layout this package produces.
-// Verify accepts only the layouts in hubHelloLayouts.
-const HubHelloBodyVersion uint64 = 2
-
-// The layouts each hello body's Verify accepts. A new layout is added beside
-// the current one.
-//
-//nolint:gochecknoglobals // one accepted-layout list per hello format, read by Verify only
-var (
-	signerHelloLayouts = []uint64{SignerHelloBodyVersion}
-	hubHelloLayouts    = []uint64{HubHelloBodyVersion}
-)
-
-// supportsHello reports whether a hello body declares a layout in layouts
-// and a signer protocol this build supports.
-func supportsHello(layouts []uint64, version uint64, protocolVersion protocol.SignerProtocolVersion) bool {
-	return slices.Contains(layouts, version) && protocol.SupportsSignerProtocol(protocolVersion)
-}
+// HubHelloBodyVersion is the only HubHelloBody layout this package produces
+// and accepts.
+const HubHelloBodyVersion uint64 = 1
 
 // SignerHelloBody binds a signer identity, a peer's nonce, and a session
 // generation in one signed statement, together with the signer's release and
@@ -67,7 +52,7 @@ func NewSignerHelloBody(
 ) (*SignerHelloBody, error) {
 	b := &SignerHelloBody{
 		Version:           SignerHelloBodyVersion,
-		ProtocolVersion:   protocol.SignerProtocolV2,
+		ProtocolVersion:   protocol.SignerProtocolV1,
 		SignerID:          signerID,
 		HubID:             hubID,
 		HubNonce:          hubNonce,
@@ -104,7 +89,7 @@ func NewSignerHelloBody(
 // transport fields may call it before Verify to refuse malformed content with
 // ErrInvalid instead of a signature failure.
 func (b *SignerHelloBody) Validate() error {
-	if !supportsHello(signerHelloLayouts, b.Version, b.ProtocolVersion) {
+	if b.Version != SignerHelloBodyVersion || !protocol.SupportsSignerProtocol(b.ProtocolVersion) {
 		return fmt.Errorf(
 			"%w: signer hello layout %d protocol %d is unsupported", ErrUnsupported, b.Version, b.ProtocolVersion)
 	}
@@ -139,7 +124,7 @@ func (b *SignerHelloBody) Canonical() []byte {
 // b.Canonical() under pub. It does not check the field contents; Validate
 // does.
 func (b *SignerHelloBody) Verify(pub identity.PublicKey) error {
-	if !supportsHello(signerHelloLayouts, b.Version, b.ProtocolVersion) {
+	if b.Version != SignerHelloBodyVersion || !protocol.SupportsSignerProtocol(b.ProtocolVersion) {
 		return fmt.Errorf(
 			"%w: signer hello layout %d protocol %d is unsupported", ErrUnsupported, b.Version, b.ProtocolVersion)
 	}
@@ -183,7 +168,7 @@ func NewHubHelloBody(
 ) (*HubHelloBody, error) {
 	b := &HubHelloBody{
 		Version:              HubHelloBodyVersion,
-		ProtocolVersion:      protocol.SignerProtocolV2,
+		ProtocolVersion:      protocol.SignerProtocolV1,
 		HubID:                hubID,
 		SignerID:             signerID,
 		HubIdentityPublicKey: hubPub,
@@ -221,7 +206,7 @@ func NewHubHelloBody(
 // fields may call it before Verify to refuse malformed content with
 // ErrInvalid instead of a signature failure.
 func (b *HubHelloBody) Validate() error {
-	if !supportsHello(hubHelloLayouts, b.Version, b.ProtocolVersion) {
+	if b.Version != HubHelloBodyVersion || !protocol.SupportsSignerProtocol(b.ProtocolVersion) {
 		return fmt.Errorf(
 			"%w: hub hello layout %d protocol %d is unsupported", ErrUnsupported, b.Version, b.ProtocolVersion)
 	}
@@ -262,7 +247,7 @@ func (b *HubHelloBody) Canonical() []byte {
 // b.Canonical() under pub. It does not check the field contents; Validate
 // does.
 func (b *HubHelloBody) Verify(pub identity.PublicKey) error {
-	if !supportsHello(hubHelloLayouts, b.Version, b.ProtocolVersion) {
+	if b.Version != HubHelloBodyVersion || !protocol.SupportsSignerProtocol(b.ProtocolVersion) {
 		return fmt.Errorf(
 			"%w: hub hello layout %d protocol %d is unsupported", ErrUnsupported, b.Version, b.ProtocolVersion)
 	}

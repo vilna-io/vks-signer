@@ -361,7 +361,7 @@ func layoutTwoManifest(t *testing.T, sequence uint64) artifacts.VaultManifest {
 	t.Helper()
 
 	manifest := testManifest()
-	manifest.Version = artifacts.VaultManifestVersion2
+	manifest.Version = artifacts.VaultManifestVersion
 	manifest.Sequence = sequence
 	manifest.Change = artifacts.ChangeCreated
 
@@ -439,9 +439,9 @@ func TestAFirstVersionWithSeatsIsStored(t *testing.T) {
 
 // At the door of a vault's first version, a manifest is taken only as a
 // well-formed created version: a replacement, a rule whose lists are out of
-// order, a seat derived from a signer id and a manifest of another format,
-// with no seats and no change, are each refused as an invalid manifest, and
-// nothing is stored.
+// order, a seat derived from a signer id and a created version of another
+// manifest version are each refused as an invalid manifest, and nothing is
+// stored.
 func TestAFirstVersionThatIsNotACreationIsRefused(t *testing.T) {
 	t.Parallel()
 
@@ -469,17 +469,11 @@ func TestAFirstVersionThatIsNotACreationIsRefused(t *testing.T) {
 
 			return created
 		},
-		"a manifest of another format": func(t *testing.T) artifacts.VaultManifest {
+		"a created version of another manifest version": func(t *testing.T) artifacts.VaultManifest {
 			t.Helper()
 
 			other := layoutTwoManifest(t, 0)
-			other.Version = artifacts.VaultManifestVersion2 - 1
-			other.Change = ""
-			other.Participants = slices.Clone(other.Participants)
-
-			for index := range other.Participants {
-				other.Participants[index].Seat = ""
-			}
+			other.Version = artifacts.VaultManifestVersion + 1
 
 			return other
 		},

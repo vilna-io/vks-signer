@@ -59,7 +59,7 @@ func TestTheSupervisorRunsAgainstTheContractsOwnRelayServer(t *testing.T) {
 	require.Equal(t, self.identity.meta.SignerID.UUID().String(),
 		mustUUID(t, hello.GetSignerId()), "the wire hello names another signer")
 	require.Equal(t, uint64(self.pairings.generation), hello.GetSessionGeneration())
-	require.Equal(t, uint64(protocol.SignerProtocolV2), hello.GetProtocolVersion())
+	require.Equal(t, uint64(protocol.SignerProtocolV1), hello.GetProtocolVersion())
 	require.Equal(t, testAnnouncement().Release.String(), hello.GetReleaseVersion())
 	require.Len(t, hello.GetCapabilities(), len(testAnnouncement().Capabilities))
 

@@ -58,7 +58,7 @@ func testManifest() artifacts.VaultManifest {
 	received := testNow().Add(-time.Hour)
 
 	return artifacts.VaultManifest{
-		Version: artifacts.VaultManifestVersion2,
+		Version: artifacts.VaultManifestVersion,
 		VaultID: uuid.MustParse("01993c3c-0000-7000-8000-000000000101"),
 		Change:  artifacts.ChangeCreated,
 		Participants: []artifacts.Participant{

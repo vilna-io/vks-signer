@@ -119,15 +119,16 @@ func newHubKeys(t *testing.T) hubKeys {
 // helloShape is every value a hostile Hub might substitute in its half of the
 // handshake. Each hostile test changes exactly one field of a conforming one.
 type helloShape struct {
-	hubID      ids.HubID
-	signerID   ids.SignerID
-	advertised identity.PublicKey
-	version    protocol.SignerProtocolVersion
-	signing    identity.PrivateKey
-	nonce      []byte
-	sentAt     time.Time
-	hubRelease support.Release
-	status     support.Status
+	hubID       ids.HubID
+	signerID    ids.SignerID
+	advertised  identity.PublicKey
+	bodyVersion uint64
+	version     protocol.SignerProtocolVersion
+	signing     identity.PrivateKey
+	nonce       []byte
+	sentAt      time.Time
+	hubRelease  support.Release
+	status      support.Status
 
 	// The Hub's answer about the announced name. It is outside the signed
 	// body, so a shape carries it beside the fields above rather than among
@@ -152,14 +153,15 @@ func (s helloShape) answering(name string, status pairing.SignerNameStatus) hell
 // freshness rests on — the exact challenge the signer just sent.
 func (h hubKeys) hello(signerID ids.SignerID, challenge []byte) helloShape {
 	return helloShape{
-		hubID:      h.id,
-		signerID:   signerID,
-		advertised: h.public,
-		version:    protocol.SignerProtocolV2,
-		signing:    h.private,
-		nonce:      challenge,
-		sentAt:     time.Now(),
-		hubRelease: sessiontest.SupportedRelease,
+		hubID:       h.id,
+		signerID:    signerID,
+		advertised:  h.public,
+		bodyVersion: artifacts.HubHelloBodyVersion,
+		version:     protocol.SignerProtocolV1,
+		signing:     h.private,
+		nonce:       challenge,
+		sentAt:      time.Now(),
+		hubRelease:  sessiontest.SupportedRelease,
 		status: support.Status{
 			State: support.StateSupported, LatestRelease: sessiontest.SupportedRelease,
 			SupportedUntilUnixMs: 0, UpdateRequired: false, Reason: support.ReasonNone, Detail: "",
@@ -175,7 +177,7 @@ func (s helloShape) sign(t *testing.T) pairing.HubHello {
 	t.Helper()
 
 	body := artifacts.HubHelloBody{
-		Version:              artifacts.HubHelloBodyVersion,
+		Version:              s.bodyVersion,
 		ProtocolVersion:      s.version,
 		HubID:                s.hubID.UUID(),
 		SignerID:             s.signerID.UUID(),

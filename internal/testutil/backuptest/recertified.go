@@ -19,7 +19,7 @@ import (
 func Recertified(t *testing.T, previous Account, version artifacts.VaultManifest, keyEpoch uint64) Account {
 	t.Helper()
 
-	require.Equal(t, artifacts.AccountCertificateVersion2, previous.Certificate.Version,
+	require.Equal(t, artifacts.AccountCertificateVersion, previous.Certificate.Version,
 		"a recertified account continues a certificate of the node's certificate format")
 	require.Positive(t, keyEpoch, "a later certificate is above key epoch zero")
 

@@ -42,7 +42,7 @@ func NewEnrollmentChallenge(
 ) (*EnrollmentChallenge, error) {
 	a := &EnrollmentChallenge{
 		Version:             EnrollmentChallengeVersion,
-		ProtocolVersion:     protocol.SignerProtocolV2,
+		ProtocolVersion:     protocol.SignerProtocolV1,
 		SignerID:            signerID,
 		HubID:               hubID,
 		Challenge:           challenge,

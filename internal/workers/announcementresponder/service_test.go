@@ -157,7 +157,7 @@ func newFixture(t *testing.T) *fixture {
 	}.Canonicalize()
 
 	vaultManifest := artifacts.VaultManifest{
-		Version:         artifacts.VaultManifestVersion2,
+		Version:         artifacts.VaultManifestVersion,
 		VaultID:         vaultID,
 		Change:          artifacts.ChangeCreated,
 		Participants:    participants,
@@ -613,7 +613,7 @@ func (f *fixture) certificateV2(t *testing.T, own artifact.Signed) *artifacts.Ac
 	}
 
 	return &artifacts.AccountCertificate{
-		Version:                 artifacts.AccountCertificateVersion2,
+		Version:                 artifacts.AccountCertificateVersion,
 		AccountID:               f.accountID,
 		VaultManifest:           f.vaultManifest,
 		VaultHash:               f.vaultManifest.Hash(),
@@ -1070,7 +1070,7 @@ func (f *fixture) laterVersion(t *testing.T, status vault.VersionStatus) vault.V
 	t.Helper()
 
 	manifest := f.vaultManifest
-	manifest.Version = artifacts.VaultManifestVersion2
+	manifest.Version = artifacts.VaultManifestVersion
 	manifest.Sequence = 1
 	manifest.PreviousVaultHash = f.vaultManifest.Hash()
 	manifest.Change = artifacts.ChangeReplacement

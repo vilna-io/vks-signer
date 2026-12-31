@@ -38,10 +38,10 @@ require (
 	github.com/stretchr/testify v1.12.1
 	github.com/testcontainers/testcontainers-go v0.45.0
 	github.com/testcontainers/testcontainers-go/modules/postgres v0.45.0
-	github.com/vilna-io/vks-core v0.10.1-0.20261226155642-1a7b435a27de
+	github.com/vilna-io/vks-core v0.10.1-0.20261231065705-134401e5f33d
 	github.com/vilna-io/vks-core/chain/bitcoin v0.1.0
-	github.com/vilna-io/vks-core/chain/evm v0.1.0
-	github.com/vilna-io/vks-core/chain/tron v0.1.0
+	github.com/vilna-io/vks-core/chain/evm v0.1.1-0.20261231065705-134401e5f33d
+	github.com/vilna-io/vks-core/chain/tron v0.1.1-0.20261231065705-134401e5f33d
 	github.com/vilna-io/vks-openapi/signer v0.1.1-0.20261231060541-471799aa335a
 	github.com/vilna-io/vks-proto/vks/relay v0.1.1-0.20261231060300-38d7800ed42c
 	go.opentelemetry.io/otel v1.48.0

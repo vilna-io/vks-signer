@@ -86,7 +86,7 @@ func relayOver(
 func envelopeFor(attemptID ids.AttemptID) pairing.Envelope {
 	//nolint:exhaustruct // the fields a header names; no case here opens the envelope.
 	header := envelope.Header{
-		Version: envelope.HeaderVersion, ProtocolVersion: protocol.SignerProtocolV2,
+		Version: envelope.HeaderVersion, ProtocolVersion: protocol.SignerProtocolV1,
 		MessageID: uuid.New(), AccountID: uuid.New(), AccountManifestHash: "sha256:" + strings.Repeat("a", 64),
 		KeyEpoch: 1, AttemptID: attemptID.UUID(), Suite: protocol.SuiteCBMPCEcdsaMPACv1,
 		SenderSignerID: uuid.New(), RecipientSignerID: uuid.New(), Round: 1, Sequence: 1,

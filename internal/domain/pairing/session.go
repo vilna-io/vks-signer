@@ -423,13 +423,13 @@ type RelayReceipt struct {
 // hello carries it: unsigned diagnostic data beside the signed body, never
 // part of it.
 //
-// The V1 hello carries a LIST of them (relay 0.3.0 retired the single field),
-// because one build can support more than one address format's backend at
-// once. The Hub replaces whatever it held for this signer with the whole
-// array on every hello, and refuses to create an account whose address format
-// no participant announced a backend for. It is a product-owned type here
-// rather than the adapter's own so the value travels from the crypto backend
-// to the wire without any layer between them naming the other.
+// The V1 hello carries a LIST of them, because one build can support more
+// than one address format's backend at once. The Hub replaces whatever it
+// held for this signer with the whole array on every hello, and refuses to
+// create an account whose address format no participant announced a backend
+// for. It is a product-owned type here rather than the adapter's own so the
+// value travels from the crypto backend to the wire without any layer between
+// them naming the other.
 type BackendDescriptor struct {
 	Suite   protocol.Suite
 	Curve   protocol.Curve

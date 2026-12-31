@@ -13,6 +13,7 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/require"
+	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/protocol"
 	"github.com/vilna-io/vks-core/support"
 
@@ -97,7 +98,7 @@ func TestSupervisorSignsTheGenerationItPersistedBeforeConnecting(t *testing.T) {
 			"the hello signed a generation the database does not hold")
 		require.Equal(t, self.identity.meta.SignerID, hello.SignerID)
 		require.Equal(t, self.hub.id, hello.HubID)
-		require.Equal(t, protocol.SignerProtocolV2, hello.ProtocolVersion)
+		require.Equal(t, protocol.SignerProtocolV1, hello.ProtocolVersion)
 		require.Equal(t, testAnnouncement().Release, hello.Release,
 			"the hello does not announce the release the composition root gave it")
 		require.Equal(t, testAnnouncement().Capabilities, hello.Capabilities,
@@ -246,22 +247,22 @@ func TestAHostileHubHelloEndsOnlyTheAttempt(t *testing.T) {
 			message: "did not pin",
 		},
 		{
-			name: "speaking the retired protocol version 1",
-			mutate: func(t *testing.T, _ *harness, shape *helloShape) {
-				t.Helper()
-
-				shape.version = protocol.SignerProtocolVersion(1)
-			},
-			message: "signer protocol",
-		},
-		{
 			name: "speaking a protocol version newer than this build",
 			mutate: func(t *testing.T, _ *harness, shape *helloShape) {
 				t.Helper()
 
-				shape.version = protocol.SignerProtocolV2 + 1
+				shape.version = protocol.SignerProtocolV1 + 1
 			},
 			message: "signer protocol",
+		},
+		{
+			name: "signing a hello body of another version",
+			mutate: func(t *testing.T, _ *harness, shape *helloShape) {
+				t.Helper()
+
+				shape.bodyVersion = artifacts.HubHelloBodyVersion + 1
+			},
+			message: "verifying the hub hello",
 		},
 		{
 			name: "changing its support status after signing",

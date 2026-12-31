@@ -243,7 +243,8 @@ func (h *Histories) verifyFinal(
 // names, when the account's history holds that one: vks-core's
 // VerifySuccessor must pass in full. A certificate that names none, or one
 // the history does not hold, is not judged here. A stored row that is not
-// the certificate it is found by is the node's own storage failure.
+// the certificate it is found by, one of another certificate version
+// included, which does not decode, is the node's own storage failure.
 func (h *Histories) continuesHeld(
 	ctx context.Context, accountID ids.AccountID, certificate *artifacts.AccountCertificate,
 ) (bool, error) {

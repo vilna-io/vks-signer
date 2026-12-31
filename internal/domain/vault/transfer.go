@@ -131,8 +131,9 @@ func HolderKeys(
 // firstVersionKeys are the holders' identity keys of a first version, from
 // the key attestations of a certificate made under it. The certificate's
 // verification bound every attestation's key to its signer's fingerprint in
-// the version. A certificate of any other format carries no key
-// attestations, and is refused rather than read as one that does.
+// the version. The key attestations are read here from the certificate as it
+// is given, so one of another certificate version is refused rather than
+// read.
 func firstVersionKeys(
 	current Version, certificate *artifacts.AccountCertificate,
 ) (map[accessrule.SignerID]identity.PublicKey, error) {
@@ -141,9 +142,9 @@ func firstVersionKeys(
 			"the account certificate is not made under the vault's first version")
 	}
 
-	if certificate.Version != artifacts.AccountCertificateVersion2 {
+	if certificate.Version != artifacts.AccountCertificateVersion {
 		return nil, werr.Wrapf(errorz.BackendFailure,
-			"the account certificate is not of the certificate format this signer verifies")
+			"the account certificate is not of the certificate version this signer verifies")
 	}
 
 	return keyAttestationKeys(certificate.KeyAttestations), nil

@@ -166,7 +166,7 @@ func conflictEntry(t *testing.T, vaultID ids.VaultID, created int64) artifacts.L
 	}
 
 	manifest := artifacts.VaultManifest{
-		Version: artifacts.VaultManifestVersion2, VaultID: vaultID.UUID(), Sequence: 0, PreviousVaultHash: "",
+		Version: artifacts.VaultManifestVersion, VaultID: vaultID.UUID(), Sequence: 0, PreviousVaultHash: "",
 		Change: artifacts.ChangeCreated, Participants: participants,
 		AccessRule:      accessrule.Rule{Required: nil, Optional: holders, Threshold: 2}.Canonicalize(),
 		CreatedAtUnixMs: created, ExpiresAtUnixMs: created + 1000,

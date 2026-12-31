@@ -511,7 +511,7 @@ func newLiveVaultWithRule(t *testing.T, rule func([]*liveSigner) accessrule.Rule
 	}
 
 	vaultManifest := artifacts.VaultManifest{
-		Version:      artifacts.VaultManifestVersion2,
+		Version:      artifacts.VaultManifestVersion,
 		VaultID:      vaultID.UUID(),
 		Change:       artifacts.ChangeCreated,
 		Participants: participants,

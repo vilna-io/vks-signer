@@ -211,7 +211,7 @@ func laterManifest(vaultID ids.VaultID, sequence uint64, previous string, create
 	signer := uuid.Must(uuid.NewV7())
 
 	return artifacts.VaultManifest{
-		Version: artifacts.VaultManifestVersion2, VaultID: vaultID.UUID(), Sequence: sequence,
+		Version: artifacts.VaultManifestVersion, VaultID: vaultID.UUID(), Sequence: sequence,
 		PreviousVaultHash: previous, Change: artifacts.ChangeReplacement,
 		Participants: []artifacts.Participant{{
 			SignerID: signer, Seat: "seat-1", IdentityKeyFingerprint: repositoryTestFingerprint(signer),
@@ -1964,7 +1964,7 @@ func newSeatedRoot(t *testing.T, vaultID uuid.UUID, created time.Time) seatedRoo
 	}
 
 	root.manifest = artifacts.VaultManifest{
-		Version: artifacts.VaultManifestVersion2, VaultID: vaultID, Sequence: 0, PreviousVaultHash: "",
+		Version: artifacts.VaultManifestVersion, VaultID: vaultID, Sequence: 0, PreviousVaultHash: "",
 		Change: artifacts.ChangeCreated, Participants: participants,
 		AccessRule:      accessrule.Rule{Required: signers[:1], Optional: signers[1:], Threshold: 1},
 		CreatedAtUnixMs: created.UnixMilli(), ExpiresAtUnixMs: created.Add(time.Hour).UnixMilli(),
@@ -2167,12 +2167,12 @@ func TestSetRootEntryRefusesAnotherRoot(t *testing.T) {
 	require.ErrorIs(t, err, errorz.StorageFailure)
 	require.Nil(t, store.storedRootEntry(t, accepted.VaultID))
 
-	for _, format := range []uint64{0, artifacts.VaultManifestVersion2 - 1, artifacts.VaultManifestVersion2 + 1} {
+	for _, version := range []uint64{0, artifacts.VaultManifestVersion + 1} {
 		claimed := root.entry(t, store.now)
-		claimed.Manifest.Version = format
+		claimed.Manifest.Version = version
 
 		err = store.setRootEntry(t, accepted.VaultID, claimed)
-		require.ErrorIsf(t, err, errorz.StorageFailure, "a root entry of format %d was taken", format)
+		require.ErrorIsf(t, err, errorz.StorageFailure, "a root entry of version %d was taken", version)
 		require.Nil(t, store.storedRootEntry(t, accepted.VaultID))
 	}
 }

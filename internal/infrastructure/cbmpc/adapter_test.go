@@ -134,7 +134,7 @@ func versionOf(rule accessrule.Rule) artifacts.VaultManifest {
 	}
 
 	return artifacts.VaultManifest{
-		Version:           artifacts.VaultManifestVersion2,
+		Version:           artifacts.VaultManifestVersion,
 		VaultID:           demoVaultID,
 		Sequence:          0,
 		PreviousVaultHash: "",
@@ -1267,7 +1267,7 @@ func replacementVersion() artifacts.VaultManifest {
 	roster := demoRoster()
 
 	return artifacts.VaultManifest{
-		Version:           artifacts.VaultManifestVersion2,
+		Version:           artifacts.VaultManifestVersion,
 		VaultID:           demoVaultID,
 		Sequence:          1,
 		PreviousVaultHash: demoVersion().Hash(),
@@ -1363,7 +1363,7 @@ func createdLayoutTwoVersion() (artifacts.VaultManifest, []ids.SignerID) {
 	third := uuid.MustParse("00000000-0000-7000-8000-000000000013")
 
 	version := artifacts.VaultManifest{
-		Version:           artifacts.VaultManifestVersion2,
+		Version:           artifacts.VaultManifestVersion,
 		VaultID:           uuid.MustParse("00000000-0000-7000-8000-0000000000b0"),
 		Sequence:          0,
 		PreviousVaultHash: "",

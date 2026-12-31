@@ -20,10 +20,10 @@ import (
 // vaultInvitation persists a new manifest and replays any stored manager
 // decision. It never decides; an unanswered vault produces no response.
 //
-// A version of the node's manifest format at sequence 1 and above is a later
-// version of a vault, and takes the later-version path; every other manifest
-// takes the first-version path, which stores a created version, which names
-// seats, and refuses anything else.
+// A version at sequence 1 and above is a later version of a vault, and takes
+// the later-version path; every other manifest takes the first-version path,
+// which stores a created version and refuses anything else. The decoder
+// refuses a manifest of another version before either.
 // vaultservice.Announce validates structure, signer identity, access rules
 // and expiry. This method decodes the artifact and maps identifier reuse to a
 // relay refusal.
@@ -33,7 +33,7 @@ func (w *Worker) vaultInvitation(ctx context.Context, frame announcement) (*pair
 		return nil, werr.Wrapf(err, "decoding the announced vault manifest")
 	}
 
-	if manifest.Version == artifacts.VaultManifestVersion2 && manifest.Sequence >= 1 {
+	if manifest.Sequence >= 1 {
 		return w.laterVersion(ctx, *manifest)
 	}
 

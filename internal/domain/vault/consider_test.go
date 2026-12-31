@@ -109,7 +109,7 @@ func (c *cast) first(t *testing.T, rule accessrule.Rule, holders ...string) arti
 	}
 
 	manifest := artifacts.VaultManifest{
-		Version:           artifacts.VaultManifestVersion2,
+		Version:           artifacts.VaultManifestVersion,
 		VaultID:           signer(considerVault),
 		Sequence:          0,
 		PreviousVaultHash: "",
@@ -165,7 +165,7 @@ func next(previous artifacts.VaultManifest, holders seats) artifacts.VaultManife
 	}
 
 	return artifacts.VaultManifest{
-		Version:           artifacts.VaultManifestVersion2,
+		Version:           artifacts.VaultManifestVersion,
 		VaultID:           previous.VaultID,
 		Sequence:          previous.Sequence + 1,
 		PreviousVaultHash: previous.Hash(),

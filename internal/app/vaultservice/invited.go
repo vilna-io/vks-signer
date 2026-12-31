@@ -522,12 +522,11 @@ func invitationFor(memory vault.Memory, hash string) (vault.Invitation, bool) {
 }
 
 // validLaterVersion reports whether manifest is a valid later version. The
-// format and sequence checks beyond Validate guard against a caller other
-// than the router, which sends only versions of the node's manifest format
-// at sequence 1 and above; the vault is the one the memory was read for.
+// sequence check beyond Validate guards against a caller other than the
+// router, which sends only versions at sequence 1 and above; the vault is
+// the one the memory was read for.
 func validLaterVersion(manifest artifacts.VaultManifest) bool {
-	return manifest.Version == artifacts.VaultManifestVersion2 && manifest.Sequence >= 1 &&
-		manifest.Validate() == nil
+	return manifest.Sequence >= 1 && manifest.Validate() == nil
 }
 
 // laterRow is a later version as the node stores one it received.

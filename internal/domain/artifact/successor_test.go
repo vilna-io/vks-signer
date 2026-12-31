@@ -166,7 +166,7 @@ func (f *successorFixture) draftOf(
 	previous string, attestations []*artifacts.KeyAttestation,
 ) *artifacts.AccountCertificate {
 	certificate := &artifacts.AccountCertificate{
-		Version: artifacts.AccountCertificateVersion2, AccountID: f.next.account.AccountID,
+		Version: artifacts.AccountCertificateVersion, AccountID: f.next.account.AccountID,
 		VaultManifest: f.next.vault, VaultHash: f.next.vault.Hash(), AccountManifest: f.next.account,
 		AccountManifestHash: f.next.account.Hash(), KeyEpoch: f.next.account.KeyEpoch,
 		DKGAttemptID: f.next.dkgAttemptID, PublicKey: f.next.publicKey, Address: f.next.address,
@@ -591,10 +591,10 @@ func TestAFinalIsRefusedForEachBindingMismatch(t *testing.T) {
 
 // A certificate that continues another is verified on its own where the
 // node holds no file it continues: the history of an account the node does
-// not hold. It must be of the one certificate format the node verifies,
-// and above key epoch 0 name the certificate it continues; at key epoch 0 it
-// names none. A shape outside that rule is refused before any core check
-// runs.
+// not hold. Above key epoch 0 it names the certificate it continues; at key
+// epoch 0 it names none. A shape outside that rule is refused before any core
+// check runs. One of another certificate version fails the core's first
+// check.
 func TestAContinuingCertificateIsVerifiedOnItsOwnForTheHistory(t *testing.T) {
 	t.Parallel()
 
@@ -611,9 +611,6 @@ func TestAContinuingCertificateIsVerifiedOnItsOwnForTheHistory(t *testing.T) {
 			c.PreviousCertificateHash = ""
 		},
 		"key epoch 0 with a predecessor": func(c *artifacts.AccountCertificate) { c.KeyEpoch = 0 },
-		"another certificate format above key epoch 0": func(c *artifacts.AccountCertificate) {
-			c.Version = artifacts.AccountCertificateVersion2 - 1
-		},
 	} {
 		final := fixture.final(t)
 		bend(final)
@@ -622,40 +619,37 @@ func TestAContinuingCertificateIsVerifiedOnItsOwnForTheHistory(t *testing.T) {
 		require.ErrorIsf(t, err, artifact.ErrCertificateInvalid, "%s was taken", name)
 		require.NotContainsf(t, err.Error(), "failed at check", "%s ran the core checks", name)
 	}
+
+	other := fixture.final(t)
+	other.Version = artifacts.AccountCertificateVersion + 1
+
+	err := artifact.VerifyFinalCertificate(other, bound, fixture.chains)
+	require.ErrorIs(t, err, artifact.ErrCertificateInvalid, "another certificate version above key epoch 0 was taken")
+	require.ErrorContains(t, err, `failed at check "vault manifest is valid"`)
 }
 
 // A draft or a final certificate that continues a predecessor of another
-// certificate format than the one the node verifies is refused before any
-// core check runs: nothing of that format is judged as a predecessor.
-func TestASuccessorOfAPredecessorOfAnotherFormatIsRefused(t *testing.T) {
+// certificate version than the one the node verifies is refused: vks-core
+// refuses the predecessor's version in its first check.
+func TestASuccessorOfAPredecessorOfAnotherVersionIsRefused(t *testing.T) {
 	t.Parallel()
 
 	fixture := newSuccessorFixture(t)
 
-	for _, format := range []uint64{0, artifacts.AccountCertificateVersion2 - 1, artifacts.AccountCertificateVersion2 + 1} {
+	for _, version := range []uint64{0, artifacts.AccountCertificateVersion + 1} {
 		predecessor := *fixture.predecessor
-		predecessor.Version = format
+		predecessor.Version = version
 
 		err := artifact.VerifySuccessorDraft(&predecessor, fixture.draft(), fixture.successorLocal(), fixture.chains)
-		require.ErrorIsf(t, err, artifact.ErrCertificateInvalid, "a draft on format %d was taken", format)
-		require.ErrorContainsf(
-			t,
-			err,
-			"certificate format",
-			"a draft on format %d was refused for another reason",
-			format,
-		)
+		require.ErrorIsf(t, err, artifact.ErrCertificateInvalid, "a draft on version %d was taken", version)
+		require.ErrorContainsf(t, err, `failed at check "predecessor verifies"`,
+			"a draft on version %d was refused for another reason", version)
 
 		own, err := artifact.VerifySuccessorFinal(&predecessor, fixture.final(t), fixture.successorBinding(),
 			fixture.chains)
-		require.ErrorIsf(t, err, artifact.ErrCertificateInvalid, "a final on format %d was taken", format)
-		require.ErrorContainsf(
-			t,
-			err,
-			"certificate format",
-			"a final on format %d was refused for another reason",
-			format,
-		)
+		require.ErrorIsf(t, err, artifact.ErrCertificateInvalid, "a final on version %d was taken", version)
+		require.ErrorContainsf(t, err, `failed at check "both certificates verify"`,
+			"a final on version %d was refused for another reason", version)
 		require.Nil(t, own)
 	}
 }

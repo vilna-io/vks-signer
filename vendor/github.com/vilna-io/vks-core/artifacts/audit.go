@@ -26,25 +26,24 @@ const auditHashHexLen = sha256.Size * 2
 type EventType string
 
 const (
-	EventSignerInitialized     EventType = "SIGNER_INITIALIZED"
-	EventHubPaired             EventType = "HUB_PAIRED"
-	EventHubUnpaired           EventType = "HUB_UNPAIRED"
-	EventInvitationReceived    EventType = "INVITATION_RECEIVED"
-	EventManifestAccepted      EventType = "MANIFEST_ACCEPTED"
-	EventManifestRejected      EventType = "MANIFEST_REJECTED"
-	EventCeremonyStarted       EventType = "CEREMONY_STARTED"
-	EventCeremonySucceeded     EventType = "CEREMONY_SUCCEEDED"
-	EventCeremonyFailed        EventType = "CEREMONY_FAILED"
-	EventCeremonyAborted       EventType = "CEREMONY_ABORTED"
-	EventMismatchDetected      EventType = "MISMATCH_DETECTED"
-	EventReplayDetected        EventType = "REPLAY_DETECTED"
-	EventMaterialPersisted     EventType = "MATERIAL_PERSISTED"
-	EventMaterialQuarantined   EventType = "MATERIAL_QUARANTINED"
-	EventMaterialActivated     EventType = "MATERIAL_ACTIVATED"
-	EventDKGAttestationEmitted EventType = "DKG_ATTESTATION_EMITTED"
-	EventActivationSigned      EventType = "ACTIVATION_SIGNED"
-	EventCertificateAccepted   EventType = "CERTIFICATE_ACCEPTED"
-	EventIntegrityFailure      EventType = "STARTUP_INTEGRITY_FAILURE"
+	EventSignerInitialized   EventType = "SIGNER_INITIALIZED"
+	EventHubPaired           EventType = "HUB_PAIRED"
+	EventHubUnpaired         EventType = "HUB_UNPAIRED"
+	EventInvitationReceived  EventType = "INVITATION_RECEIVED"
+	EventManifestAccepted    EventType = "MANIFEST_ACCEPTED"
+	EventManifestRejected    EventType = "MANIFEST_REJECTED"
+	EventCeremonyStarted     EventType = "CEREMONY_STARTED"
+	EventCeremonySucceeded   EventType = "CEREMONY_SUCCEEDED"
+	EventCeremonyFailed      EventType = "CEREMONY_FAILED"
+	EventCeremonyAborted     EventType = "CEREMONY_ABORTED"
+	EventMismatchDetected    EventType = "MISMATCH_DETECTED"
+	EventReplayDetected      EventType = "REPLAY_DETECTED"
+	EventMaterialPersisted   EventType = "MATERIAL_PERSISTED"
+	EventMaterialQuarantined EventType = "MATERIAL_QUARANTINED"
+	EventMaterialActivated   EventType = "MATERIAL_ACTIVATED"
+	EventActivationSigned    EventType = "ACTIVATION_SIGNED"
+	EventCertificateAccepted EventType = "CERTIFICATE_ACCEPTED"
+	EventIntegrityFailure    EventType = "STARTUP_INTEGRITY_FAILURE"
 
 	// EventTransactionReceived, EventTransactionDecided and EventTransactionSigned
 	// record receipt, an approval decision and signature production.
@@ -71,7 +70,6 @@ func EventTypes() []EventType {
 		EventMaterialPersisted,
 		EventMaterialQuarantined,
 		EventMaterialActivated,
-		EventDKGAttestationEmitted,
 		EventActivationSigned,
 		EventCertificateAccepted,
 		EventIntegrityFailure,
@@ -156,8 +154,15 @@ func (e *AuditEvent) Hash() string {
 	return canonical.HashString(canonical.DomainAuditEvent, e.Canonical())
 }
 
-// Verify checks e.IdentitySignature against e.Canonical() under pub.
+// Verify checks the version, then e.IdentitySignature against e.Canonical()
+// under pub. A version other than AuditEventVersion is ErrUnsupported, and
+// its signature is not evaluated.
 func (e *AuditEvent) Verify(pub identity.PublicKey) error {
+	if e.Version != AuditEventVersion {
+		return fmt.Errorf(
+			"%w: audit event version %d, want %d", ErrUnsupported, e.Version, AuditEventVersion)
+	}
+
 	err := identity.Verify(pub, canonical.DomainAuditEvent, e.Canonical(), e.IdentitySignature)
 	if err != nil {
 		return fmt.Errorf("%w: verifying audit event: %w", ErrSignatureInvalid, err)
@@ -168,8 +173,9 @@ func (e *AuditEvent) Verify(pub identity.PublicKey) error {
 
 // VerifyChain checks that events form one unbroken chain for one signer:
 // sequences ascending from 0 with no gap, each PreviousEventHash equal to
-// the previous element's Hash(), one SignerID throughout, and every
-// signature valid under pub. It reports the index of the first break.
+// the previous element's Hash(), one SignerID throughout, and every element
+// passing Verify under pub: the supported version and a valid signature. It
+// reports the index of the first break.
 //
 // The head is held to the same link rule as every other element: at
 // sequence 0 there is no previous element, so its PreviousEventHash must be
@@ -182,6 +188,9 @@ func (e *AuditEvent) Verify(pub identity.PublicKey) error {
 // gap, a broken link or a spliced-in foreign SignerID means that statement
 // does not hold -- exactly what a bad signature means. A consumer branches on
 // one class for "this audit log is not trustworthy" rather than on prose.
+// When an element fails Verify, the chain error also keeps that element's
+// own error, so an element of an unsupported version is ErrUnsupported as
+// well.
 //
 // A nil element is reported rather than dereferenced: this runs over a file
 // somebody else wrote, and it must never panic on one.
@@ -199,7 +208,7 @@ func (e *AuditEvent) Verify(pub identity.PublicKey) error {
 // trust models in one package.
 //
 // So pub must come from a binding the caller already trusts for that
-// SignerID. The established source is DKGAttestation.IdentityPublicKey of
+// SignerID. The established source is KeyAttestation.IdentityPublicKey of
 // the same SignerID, which AccountCertificate.Verify check 9 is what makes
 // trustworthy -- the same key the certificate's own acceptances are verified
 // under. A caller that instead takes pub from beside the chain it is checking

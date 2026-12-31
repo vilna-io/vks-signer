@@ -449,7 +449,7 @@ func (s *Service) sign(
 
 	challenge := artifacts.EnrollmentChallenge{
 		Version:             artifacts.EnrollmentChallengeVersion,
-		ProtocolVersion:     protocol.SignerProtocolV2,
+		ProtocolVersion:     protocol.SignerProtocolV1,
 		SignerID:            metadata.SignerID.UUID(),
 		HubID:               attempt.begin.HubID.UUID(),
 		Challenge:           attempt.begin.Challenge,

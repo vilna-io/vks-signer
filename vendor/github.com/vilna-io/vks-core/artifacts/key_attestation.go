@@ -2,6 +2,7 @@ package artifacts
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"fmt"
 
 	"github.com/google/uuid"
@@ -16,6 +17,9 @@ import (
 // KeyAttestationVersion is the only KeyAttestation.Version this package
 // produces and accepts.
 const KeyAttestationVersion uint64 = 1
+
+// ownPublicShareBytes is the length of a SEC1 compressed secp256k1 point.
+const ownPublicShareBytes = 33
 
 // KeyOrigin says how the attesting signer came to hold its share of the
 // account key.
@@ -39,9 +43,10 @@ const (
 // attempt, the account's public key and address, the seat its share is
 // bound to, the public part of that share, and how the share was obtained.
 //
-// Like DKGAttestation it names no suite: the suite belongs to the account
-// manifest the attestation names by hash, and a verifier passes the profile
-// that manifest selects into Verify.
+// It names no suite: the suite belongs to the account manifest the
+// attestation names by hash, and a verifier passes the profile that manifest
+// selects into Verify -- an attestation that carried its own suite could name
+// one the manifest does not.
 //
 // The own public share is a SEC1 compressed secp256k1 point, so this layout
 // exists only for accounts whose suite is on secp256k1; Verify refuses any
@@ -51,15 +56,12 @@ const (
 // The own public share is the attesting holder's signed claim; nothing here
 // checks it against the share the holder holds. Before accepting a
 // certificate, a participant compares its own seat's attested own public
-// share with the share it holds, and each other seat's with every copy of
-// that seat it already stores and, when the certificate continues a
-// layout-2 certificate, with the share that certificate records for the
-// seat (VerifySuccessor makes the latter comparison). Where it stores no
-// copy of a seat and no earlier certificate records a share for it, as in
-// an account's first certificate, there is nothing to compare with: that own
-// public share stays its holder's signed claim, and neither a verified copy
-// nor a confirmed backup round shows that the seat can be restored to the
-// account's key.
+// share with the share it holds and, when the certificate continues an
+// earlier certificate, each other seat's with the share that certificate
+// records for the seat (VerifySuccessor makes that comparison). Where no
+// earlier certificate records a share for a seat, as in an account's first
+// certificate, there is nothing to compare with: that own public share stays
+// its holder's signed claim.
 type KeyAttestation struct {
 	Version             uint64
 	AccountID           uuid.UUID
@@ -323,4 +325,23 @@ func firstKeyDisagreement(a, b *KeyAttestation) string {
 	default:
 		return ""
 	}
+}
+
+// publicKeyFor derives the Ed25519 public key embedded in priv -- the second
+// half of the seed||public convention crypto/ed25519 uses -- after checking
+// priv has the expected length. ed25519.PrivateKey.Public() panics on a
+// short slice, and this runs before identity.Sign has had a chance to reject
+// one.
+func publicKeyFor(priv identity.PrivateKey) (identity.PublicKey, error) {
+	if len(priv) != ed25519.PrivateKeySize {
+		return nil, fmt.Errorf(
+			"%w: private key has length %d, want %d", ErrInvalid, len(priv), ed25519.PrivateKeySize)
+	}
+
+	pub, ok := ed25519.PrivateKey(priv).Public().(ed25519.PublicKey)
+	if !ok {
+		return nil, fmt.Errorf("%w: deriving public key from private key", ErrInvalid)
+	}
+
+	return identity.PublicKey(pub), nil
 }

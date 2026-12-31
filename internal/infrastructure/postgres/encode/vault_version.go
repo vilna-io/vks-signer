@@ -346,17 +346,18 @@ func firstVersionOf(manifest artifacts.VaultManifest, vaultID ids.VaultID) error
 }
 
 // rootEntryFor encodes the root entry a vault row keeps, refusing one of
-// another manifest format than the node's or one that carries no
-// acceptances. A nil entry is stored as none. Which first version the entry
+// another manifest version than the one the node reads or one that carries
+// no acceptances: the entry is stored as given, before anything decodes it
+// again. A nil entry is stored as none. Which first version the entry
 // must be is the caller's check.
 func rootEntryFor(entry *artifacts.LineageEntry) ([]byte, error) {
 	if entry == nil {
 		return nil, nil
 	}
 
-	if entry.Manifest.Version != artifacts.VaultManifestVersion2 || len(entry.Acceptances) == 0 {
+	if entry.Manifest.Version != artifacts.VaultManifestVersion || len(entry.Acceptances) == 0 {
 		return nil, werr.Wrapf(errorz.StorageFailure,
-			"a root entry is a first version of the node's manifest format, with its acceptances")
+			"a root entry is a first version of the manifest version the node reads, with its acceptances")
 	}
 
 	return entry.Canonical(), nil

@@ -16,8 +16,7 @@ import (
 // verifier holding both files can follow one account key through a change of
 // holders. Its seven checks, in order:
 //
-//   - "both certificates verify": prev and next each pass Verify under set,
-//     and next is layout 2, the only layout that can continue a key;
+//   - "both certificates verify": prev and next each pass Verify under set;
 //   - "successor names its predecessor": next's previous certificate hash is
 //     prev's hash;
 //   - "account, key and address are unchanged": the same account id, public
@@ -25,19 +24,16 @@ import (
 //   - "key epoch increases": next's key epoch is greater than prev's;
 //   - "predecessor lineage is a proper prefix": prev's vault lineage is
 //     shorter than next's and every one of its versions is, by hash, the
-//     version at the same depth of next's lineage. A layout-1 predecessor's
-//     lineage is its own vault version alone. Two lineages that agree up to a
-//     version and then diverge are siblings, and each can be valid on its own:
+//     version at the same depth of next's lineage. Two lineages that agree up
+//     to a version and then diverge are siblings, and each can be valid on its own:
 //     only this check refuses a successor from a sibling history, and it
 //     also refuses a successor at the predecessor's own version;
 //   - "origins match holder changes": for every seat of next's vault version,
 //     the key attestation of that seat is by its holder, and is carried when
 //     the holder is prev's holder of the seat (the same signer id and key
 //     fingerprints) and restored otherwise;
-//   - "own public shares are unchanged": when prev is layout 2, every seat's
-//     own public share in next equals the one prev's key attestation of that
-//     seat records. A layout-1 predecessor records no own public shares, so
-//     there is nothing to compare and the check passes.
+//   - "own public shares are unchanged": every seat's own public share in
+//     next equals the one prev's key attestation of that seat records.
 //
 // An own public share is each holder's own signed claim about its share.
 // This function checks only that a seat's share stays the same between the
@@ -71,8 +67,7 @@ func VerifySuccessor(prev, next *AccountCertificate, set chain.Set) VerifyResult
 //
 //   - "predecessor verifies": prev passes Verify under set. The predecessor
 //     is a final certificate, never a draft;
-//   - "successor verifies as a draft": next passes VerifyDraft under set and
-//     is layout 2, the only layout that can continue a key;
+//   - "successor verifies as a draft": next passes VerifyDraft under set;
 //   - the six checks VerifySuccessor lists after its first, under the same
 //     names.
 //
@@ -133,7 +128,7 @@ func checkBothCertificatesVerify(prev, next *AccountCertificate, set chain.Set) 
 		return Check{name, false, detail}
 	}
 
-	if detail := successorFailure(next, next.Verify(set)); detail != "" {
+	if detail := successorFailure(next.Verify(set)); detail != "" {
 		return Check{name, false, detail}
 	}
 
@@ -159,7 +154,7 @@ func checkSuccessorVerifiesAsDraft(prev, next *AccountCertificate, set chain.Set
 		return Check{name, false, detail}
 	}
 
-	if detail := successorFailure(next, next.VerifyDraft(set)); detail != "" {
+	if detail := successorFailure(next.VerifyDraft(set)); detail != "" {
 		return Check{name, false, detail}
 	}
 
@@ -177,17 +172,11 @@ func predecessorFailure(verified VerifyResult) string {
 }
 
 // successorFailure is the detail of the first check next's own verification
-// failed, or of its layout when that cannot continue a key; "" when verified
-// passed and next is layout 2. verified is the result of Verify for a final
-// certificate and of VerifyDraft for a draft.
-func successorFailure(next *AccountCertificate, verified VerifyResult) string {
+// failed; "" when verified passed. verified is the result of Verify for a
+// final certificate and of VerifyDraft for a draft.
+func successorFailure(verified VerifyResult) string {
 	if failure, failed := verified.FirstFailure(); failed {
 		return fmt.Sprintf("the successor fails %q: %s", failure.Name, failure.Detail)
-	}
-
-	if next.Version != AccountCertificateVersion2 {
-		return fmt.Sprintf(
-			"the successor is layout %d, only layout %d continues a key", next.Version, AccountCertificateVersion2)
 	}
 
 	return ""
@@ -251,23 +240,13 @@ func checkKeyEpochIncreases(prev, next *AccountCertificate) Check {
 	return Check{name, true, ""}
 }
 
-// predecessorLineage is the lineage a certificate's successor must extend:
-// in layout 2 its own, otherwise the certificate's vault version alone.
-func predecessorLineage(c *AccountCertificate) []LineageEntry {
-	if c.Version == AccountCertificateVersion2 {
-		return c.Lineage
-	}
-
-	return []LineageEntry{{Manifest: c.VaultManifest, Acceptances: nil}}
-}
-
 func checkPredecessorLineageIsProperPrefix(prev, next *AccountCertificate) Check {
 	const name = "predecessor lineage is a proper prefix"
 	if detail := missingCertificate(prev, next); detail != "" {
 		return Check{name, false, detail}
 	}
 
-	before := predecessorLineage(prev)
+	before := prev.Lineage
 	if len(before) == 0 {
 		return Check{name, false, "the predecessor has no lineage"}
 	}
@@ -355,12 +334,8 @@ func checkOwnPublicSharesUnchanged(prev, next *AccountCertificate) Check {
 		return Check{name, false, detail}
 	}
 
-	switch prev.Version {
-	case AccountCertificateVersion1:
-		return Check{name, true, ""}
-	case AccountCertificateVersion2:
-	default:
-		return Check{name, false, fmt.Sprintf("the predecessor's layout %d is not supported", prev.Version)}
+	if prev.Version != AccountCertificateVersion {
+		return Check{name, false, fmt.Sprintf("the predecessor's version %d is not supported", prev.Version)}
 	}
 
 	if len(next.VaultManifest.Participants) == 0 {

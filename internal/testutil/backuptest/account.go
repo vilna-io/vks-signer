@@ -170,9 +170,8 @@ func certifiedAt(
 
 	shares, publicKey := carried.shares, carried.publicKey
 
-	//nolint:exhaustruct_v5 // the certificate's format carries key attestations only.
 	certificate := &artifacts.AccountCertificate{
-		Version:                 artifacts.AccountCertificateVersion2,
+		Version:                 artifacts.AccountCertificateVersion,
 		AccountID:               manifest.AccountID,
 		VaultManifest:           version,
 		VaultHash:               version.Hash(),

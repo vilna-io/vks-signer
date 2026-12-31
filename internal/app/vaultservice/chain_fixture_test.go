@@ -357,7 +357,7 @@ func (l *chainLive) firstVersion(t *testing.T, holders ...chainHolder) artifacts
 	t.Helper()
 
 	manifest := artifacts.VaultManifest{
-		Version: artifacts.VaultManifestVersion2, VaultID: uuid.Must(uuid.NewV7()), Change: artifacts.ChangeCreated,
+		Version: artifacts.VaultManifestVersion, VaultID: uuid.Must(uuid.NewV7()), Change: artifacts.ChangeCreated,
 		CreatedAtUnixMs: l.now.Add(-time.Hour).UnixMilli(), ExpiresAtUnixMs: l.now.Add(time.Hour).UnixMilli(),
 	}
 
@@ -382,7 +382,7 @@ func successor(
 	t.Helper()
 
 	next := artifacts.VaultManifest{
-		Version: artifacts.VaultManifestVersion2, VaultID: previous.VaultID, Sequence: previous.Sequence + 1,
+		Version: artifacts.VaultManifestVersion, VaultID: previous.VaultID, Sequence: previous.Sequence + 1,
 		PreviousVaultHash: previous.Hash(), Change: artifacts.ChangeReplacement,
 		AccessRule:      accessrule.Rule{Threshold: previous.AccessRule.Threshold},
 		CreatedAtUnixMs: created.UnixMilli(), ExpiresAtUnixMs: created.Add(time.Hour).UnixMilli(),

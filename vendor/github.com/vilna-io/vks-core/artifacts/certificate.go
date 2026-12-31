@@ -13,23 +13,12 @@ import (
 	"github.com/vilna-io/vks-core/keyprofile"
 )
 
-// The AccountCertificate layouts this package produces and accepts.
-//
-// Layout 1 certifies a key generated in a layout-1 vault and carries DKG
-// attestations. Layout 2 also carries the vault's lineage from its first
-// version to the certificate's own, one key attestation per seat holder and,
-// for a key that outlives a change of holders, the hash of the certificate it
-// continues. A layout-1 certificate encodes exactly the bytes it always has,
-// so its hash, and every acceptance of it, stay valid.
-const (
-	AccountCertificateVersion1 uint64 = 1
-	AccountCertificateVersion2 uint64 = 2
-)
-
-// accountCertificateLayouts is the list the decoder and check 1 accept.
-//
-//nolint:gochecknoglobals // accepted layout list, read by the decoder and check 1 only
-var accountCertificateLayouts = []uint64{AccountCertificateVersion1, AccountCertificateVersion2}
+// AccountCertificateVersion is the only AccountCertificate format this
+// package produces and accepts. A certificate carries the vault's lineage
+// from its first version to the certificate's own, one key attestation per
+// seat holder and, for a key that outlives a change of holders, the hash of
+// the certificate it continues.
+const AccountCertificateVersion uint64 = 1
 
 // CertificateAcceptanceVersion is the only CertificateAcceptance.Version
 // this package produces.
@@ -132,14 +121,13 @@ func (a *CertificateAcceptance) Verify(pub identity.PublicKey) error {
 //
 // The certificate hash binds the roster and access rule for independent confirmation.
 //
-// In layout 2 the vault manifest is one version of the vault, and Lineage
-// carries every version from the first to that one, each with the
-// acceptances that made it final, so a verifier sees every step by which the
-// roster changed. KeyAttestations replaces DKGAttestations: each holder
-// attests the key, its seat, the public part of its share and how it came to
-// hold it. DKGAttemptID is the attempt all key attestations share: the key
-// generation for a new key, the attempt that moved the key to this version
-// otherwise.
+// The vault manifest is one version of the vault, and Lineage carries every
+// version from the first to that one, each with the acceptances that made it
+// final, so a verifier sees every step by which the roster changed. In
+// KeyAttestations each holder attests the key, its seat, the public part of
+// its share and how it came to hold it. DKGAttemptID is the attempt all key
+// attestations share: the key generation for a new key, the attempt that
+// moved the key to this version otherwise.
 type AccountCertificate struct {
 	Version             uint64
 	AccountID           uuid.UUID
@@ -151,17 +139,15 @@ type AccountCertificate struct {
 	DKGAttemptID        uuid.UUID
 	PublicKey           []byte
 	Address             string
-	DKGAttestations     []*DKGAttestation // layout 1 only
 	ActivationTests     []*ActivationTest
 	Acceptances         []*CertificateAcceptance
 	CreatedAtUnixMs     int64
-	KeyAttestations     []*KeyAttestation // layout 2 only
-	// PreviousCertificateHash is, in layout 2, the hash of the certificate
-	// whose key this one continues; empty for the account's first
-	// certificate. Layout 1 has no such field.
+	KeyAttestations     []*KeyAttestation
+	// PreviousCertificateHash is the hash of the certificate whose key this
+	// one continues; empty for the account's first certificate.
 	PreviousCertificateHash string
-	// Lineage is, in layout 2, the vault's versions from the first to the
-	// certificate's own. Layout 1 has no such field.
+	// Lineage is the vault's versions from the first to the certificate's
+	// own.
 	Lineage []LineageEntry
 }
 
@@ -177,23 +163,51 @@ type AccountCertificate struct {
 // then everything else. Bodies before summaries, so a reader of the bytes
 // meets the objects being summarised before the summary of them.
 //
-// A nil element of DKGAttestations or ActivationTests is encoded as though
+// A nil element of KeyAttestations or ActivationTests is encoded as though
 // its fields were empty, never dereferenced: Canonical has no error return,
 // so it cannot report the problem itself, and it must still not panic on
 // hub-supplied input. The checks that walk these same slices directly are
 // what actually report a nil element as a failing check; this only has to
 // stay total.
 //
-// Version 2 selects the layout-2 encoding (see canonicalV2). Every other
-// version is encoded in layout 1, which leaves out KeyAttestations,
-// PreviousCertificateHash and Lineage; check 1 refuses a layout-1
-// certificate that sets any of them, because the hash would not cover them.
+// The fields are Version, AccountID, the vault manifest and the account
+// manifest in full, VaultHash, AccountManifestHash, KeyEpoch, DKGAttemptID,
+// PublicKey, Address, PreviousCertificateHash, the lineage entries (each
+// LineageEntry.Canonical), the key attestations (each its canonical bytes and
+// identity signature, two empty fields for a nil one), the activation tests
+// and CreatedAtUnixMs. Check 1 and DecodeAccountCertificate refuse any version
+// but AccountCertificateVersion.
 func (c *AccountCertificate) Canonical() []byte {
-	if c.Version == AccountCertificateVersion2 {
-		return c.canonicalV2()
-	}
+	return canonical.New().
+		Uint64(c.Version).
+		Bytes(c.AccountID[:]).
+		Nested(c.VaultManifest.Canonical()).
+		Nested(c.AccountManifest.Canonical()).
+		String(c.VaultHash).
+		String(c.AccountManifestHash).
+		Uint64(c.KeyEpoch).
+		Bytes(c.DKGAttemptID[:]).
+		Bytes(c.PublicKey).
+		String(c.Address).
+		String(c.PreviousCertificateHash).
+		Repeated(len(c.Lineage), func(i int, sub *canonical.Encoder) {
+			sub.Nested(c.Lineage[i].Canonical())
+		}).
+		Repeated(len(c.KeyAttestations), func(i int, sub *canonical.Encoder) {
+			att := c.KeyAttestations[i]
 
-	return c.canonicalV1()
+			attCanonical, sig := []byte(nil), []byte(nil)
+			if att != nil {
+				attCanonical, sig = att.Canonical(), att.IdentitySignature
+			}
+
+			sub.Nested(encodeSignedPair(attCanonical, sig))
+		}).
+		Repeated(len(c.ActivationTests), func(i int, sub *canonical.Encoder) {
+			sub.Nested(encodeActivationTest(c.ActivationTests[i]))
+		}).
+		Int64(c.CreatedAtUnixMs).
+		Finish()
 }
 
 // encodeSignedPair is the block an attestation or an acceptance travels in
@@ -303,61 +317,79 @@ func (r VerifyResult) FirstFailure() (Check, bool) {
 	return Check{Name: "", Passed: true, Detail: ""}, false
 }
 
-// VerifyDraft runs checks 1 through 13 — everything Verify runs except the
-// two acceptance checks (14, 15), which cannot hold before any acceptance
-// exists (the fixpoint). A draft that passes is exactly as trustworthy
-// as a full certificate minus its acceptances: still entirely internal
-// (see Verify's doc comment on what NO check compares against).
-//
-// For a layout-2 certificate it runs checks 1 through 13 in their layout-2
-// form and then the lineage and seat checks 16 through 20.
+// VerifyDraft runs checks 1 through 13 and then the lineage and seat checks
+// 16 through 20 — everything Verify runs except the two acceptance checks
+// (14, 15), which cannot hold before any acceptance exists (the fixpoint). A
+// draft that passes is exactly as trustworthy as a full certificate minus
+// its acceptances: still entirely internal (see Verify's doc comment on what
+// NO check compares against).
 //
 // set is the caller's chain families (see Verify).
 func (c *AccountCertificate) VerifyDraft(set chain.Set) VerifyResult {
-	if c.Version == AccountCertificateVersion2 {
-		return VerifyResult{Checks: append(c.draftChecksV2(set), c.lineageChecksV2()...)}
-	}
-
-	return VerifyResult{Checks: []Check{
-		c.checkVaultManifestValid(),
-		c.checkVaultHashMatches(),
-		c.checkAccountManifestValidAndLinked(),
-		c.checkAccountManifestHashMatches(),
-		c.checkStageBindings(),
-		c.checkPublicKeyWellFormed(),
-		c.checkAddressDerivesFromPublicKey(set),
-		c.checkEveryParticipantAttested(),
-		c.checkAttestationSignaturesVerify(),
-		c.checkAttestationsAgree(),
-		c.checkActivationQuorumsAuthorized(c.dkgIdentityKeys()),
-		c.checkEveryMinimalQuorumTested(),
-		c.checkActivationSignaturesVerify(),
-	}}
+	return VerifyResult{Checks: append(c.draftChecks(set), c.lineageChecks()...)}
 }
 
 // Verify runs every offline check the certificate admits: nothing but the
 // certificate itself and the caller's chain set, no hub, no network, no
 // signer. It always runs every check and returns the full list -- it
-// never stops at the first failure. For layout 1 that is fifteen checks:
-// exactly VerifyDraft's thirteen plus the two acceptance checks (14, 15); the list of what runs
-// lives once, in VerifyDraft, not twice.
+// never stops at the first failure. That is twenty checks in number order,
+// VerifyDraft's checks with the two acceptance checks (14, 15) in their
+// place:
 //
-// A layout-2 certificate runs twenty checks in number order: the fifteen in
-// their layout-2 form, then checks 16 through 20 (see verifyV2). Any other
-// version runs the layout-1 list, whose check 1 refuses it.
+//  1. the certificate is of the supported version and its vault manifest
+//     valid;
+//  2. the vault hash is the embedded vault manifest's;
+//  3. the account manifest is valid and names this account, key epoch and
+//     vault;
+//  4. the account manifest hash is the embedded account manifest's;
+//  5. every key attestation binds the certificate's account, account
+//     manifest, key epoch and attempt;
+//  6. the public key is well formed for the account's suite;
+//  7. the address derives from the public key through the caller's family;
+//  8. exactly one key attestation per participant;
+//  9. each key attestation presents the identity key whose fingerprint the
+//     vault version records for its signer and verifies under it and the
+//     account's key profile;
+//  10. the key attestations agree, and with the certificate's key, address
+//     and bindings;
+//  11. every activation quorum is authorized, with unique attempts and
+//     challenges, and its activation attestations verify under the key
+//     attestations' identity keys;
+//  12. every minimal quorum was activation-tested;
+//  13. every activation signature verifies under the account key;
+//  14. exactly one acceptance per participant;
+//  15. every acceptance names this certificate's hash and verifies under its
+//     signer's key attestation identity key;
+//  16. the lineage is continuous from its first version and its last
+//     version is the certificate's vault manifest;
+//  17. every version of the lineage was accepted by all its participants;
+//  18. every version of the lineage is a valid successor of the one before;
+//  19. no version of the lineage brings back a former participant or one of
+//     its keys;
+//  20. each key attestation names its holder's seat, every seat is covered
+//     once, and the origins agree with the previous certificate and the key
+//     epoch.
 //
-// A layout-2 certificate's own public shares are each holder's signed
-// claim, which Verify does not check. Before accepting a layout-2
-// certificate, a participant compares its own seat's attested own public
-// share with the share it holds, and each other seat's with every copy of
-// that seat it already stores and, when the certificate continues a
-// layout-2 certificate, with the share that certificate records for the
-// seat (VerifySuccessor makes the latter comparison). Where it stores no
-// copy of a seat and no earlier certificate records a share for it, as in
-// an account's first certificate, there is nothing to compare with: that own
-// public share stays its holder's signed claim, and neither a verified copy
-// nor a confirmed backup round shows that the seat can be restored to the
-// account's key.
+// Checks 17 to 19 judge the lineage only when it is continuous; otherwise
+// they fail and say so. Together with checks 2 and 3 they bind the lineage
+// to the certificate: the account manifest names the vault hash, the vault
+// hash is the embedded manifest's, and the embedded manifest is the
+// lineage's last version.
+//
+// What the lineage cannot prove stays with the caller, as VerifyLineage
+// states: that its first version is the vault's genuine first version. A
+// certificate whose key is carried or restored names the certificate it
+// continues by hash only; VerifySuccessor checks the two together.
+//
+// A certificate's own public shares are each holder's signed claim, which
+// Verify does not check. Before accepting a certificate, a participant
+// compares its own seat's attested own public share with the share it holds
+// and, when the certificate continues an earlier certificate, each other
+// seat's with the share that certificate records for the seat
+// (VerifySuccessor makes that comparison). Where no
+// earlier certificate records a share for a seat, as in an account's first
+// certificate, there is nothing to compare with: that own public share stays
+// its holder's signed claim.
 //
 // set is the chain families the verifying process serves: check 7 derives
 // the account's address through the family that serves the manifest's
@@ -369,54 +401,19 @@ func (c *AccountCertificate) VerifyDraft(set chain.Set) VerifyResult {
 // nodes hold the claimed identity keys.
 //
 // Verify never panics on any input, including a certificate deserialised
-// from adversarial JSON: a nil element of DKGAttestations, KeyAttestations,
-// ActivationTests, ActivationTests[].Attestations or Acceptances, or a nil
-// decision in Lineage, is reported as a failing check with a clear detail, the same standard canonical.Decoder holds
-// itself to for the same reason -- this is the one function in the module
-// most exposed to a hub-supplied file.
+// from adversarial JSON: a nil element of KeyAttestations, ActivationTests,
+// ActivationTests[].Attestations or Acceptances, or a nil decision in
+// Lineage, is reported as a failing check with a clear detail, the same
+// standard canonical.Decoder holds itself to for the same reason -- this is
+// the one function in the module most exposed to a hub-supplied file.
 func (c *AccountCertificate) Verify(set chain.Set) VerifyResult {
-	if c.Version == AccountCertificateVersion2 {
-		return c.verifyV2(set)
-	}
-
-	result := c.VerifyDraft(set)
-	result.Checks = append(result.Checks,
+	checks := c.draftChecks(set)
+	checks = append(checks,
 		c.checkEveryParticipantAccepted(),
 		c.checkAcceptanceSignaturesVerify(),
 	)
 
-	return result
-}
-
-// canonicalV1 is the layout-1 encoding, unchanged since the layout was
-// introduced.
-func (c *AccountCertificate) canonicalV1() []byte {
-	return canonical.New().
-		Uint64(c.Version).
-		Bytes(c.AccountID[:]).
-		Nested(c.VaultManifest.Canonical()).
-		Nested(c.AccountManifest.Canonical()).
-		String(c.VaultHash).
-		String(c.AccountManifestHash).
-		Uint64(c.KeyEpoch).
-		Bytes(c.DKGAttemptID[:]).
-		Bytes(c.PublicKey).
-		String(c.Address).
-		Repeated(len(c.DKGAttestations), func(i int, sub *canonical.Encoder) {
-			att := c.DKGAttestations[i]
-
-			attCanonical, sig := []byte(nil), []byte(nil)
-			if att != nil {
-				attCanonical, sig = att.Canonical(), att.IdentitySignature
-			}
-
-			sub.Nested(encodeSignedPair(attCanonical, sig))
-		}).
-		Repeated(len(c.ActivationTests), func(i int, sub *canonical.Encoder) {
-			sub.Nested(encodeActivationTest(c.ActivationTests[i]))
-		}).
-		Int64(c.CreatedAtUnixMs).
-		Finish()
+	return VerifyResult{Checks: append(checks, c.lineageChecks()...)}
 }
 
 // profile resolves the key profile the embedded account manifest's suite
@@ -431,4 +428,53 @@ func (c *AccountCertificate) profile() (keyprofile.Profile, string) {
 	}
 
 	return profile, ""
+}
+
+// draftChecks is checks 1 through 13. Checks 1, 5, 8, 9 and 10 read the
+// key attestations, and check 11 verifies the holders' activation
+// attestations under the identity keys the key attestations present.
+func (c *AccountCertificate) draftChecks(set chain.Set) []Check {
+	return []Check{
+		c.checkVaultManifestValid(),
+		c.checkVaultHashMatches(),
+		c.checkAccountManifestValidAndLinked(),
+		c.checkAccountManifestHashMatches(),
+		c.checkKeyStageBindings(),
+		c.checkPublicKeyWellFormed(),
+		c.checkAddressDerivesFromPublicKey(set),
+		c.checkEveryParticipantKeyAttested(),
+		c.checkKeyAttestationSignaturesVerify(),
+		c.checkKeyAttestationsAgree(),
+		c.checkActivationQuorumsAuthorized(c.keyAttestationIdentityKeys()),
+		c.checkEveryMinimalQuorumTested(),
+		c.checkActivationSignaturesVerify(),
+	}
+}
+
+// lineageChecks is checks 16 through 20: the lineage and the seats its key
+// attestations name. The lineage's continuity is computed once here and
+// handed to the checks that read it.
+func (c *AccountCertificate) lineageChecks() []Check {
+	continuity := verifyLineageContinuity(c.Lineage)
+
+	return []Check{
+		c.checkLineageContinuous(continuity),
+		c.checkLineageAccepted(continuity),
+		c.checkLineageInvariants(continuity),
+		c.checkLineageFresh(continuity),
+		c.checkKeyAttestationSeatsAndOrigins(),
+	}
+}
+
+// keyAttestationIdentityKeys returns the identity key each key attestation
+// presents, by signer id, skipping nil elements.
+func (c *AccountCertificate) keyAttestationIdentityKeys() map[uuid.UUID]identity.PublicKey {
+	pubByID := make(map[uuid.UUID]identity.PublicKey, len(c.KeyAttestations))
+	for _, attestation := range c.KeyAttestations {
+		if attestation != nil {
+			pubByID[attestation.SignerID] = attestation.IdentityPublicKey
+		}
+	}
+
+	return pubByID
 }
