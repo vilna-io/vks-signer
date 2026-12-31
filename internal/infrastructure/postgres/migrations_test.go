@@ -4421,14 +4421,12 @@ func (s *successorSchema) storedTry(t *testing.T, value transfer.Try) transfer.S
 			return err
 		}
 
-		answered, err := tries.PutAnswer(ctx, transfer.Answer{
-			AccountID: value.AccountID, KeyEpoch: value.KeyEpoch, Seat: "seat-2", AttemptID: value.AttemptID,
-			BackupHash: hashOf("copy of " + value.AttemptID.String()),
-			Part:       transfer.Signed{Canonical: []byte("part"), IdentitySignature: fixedBytes(0x5a, 64)},
-			StoredAt:   s.now,
-		})
-		require.True(t, answered)
-
+		_, err = s.owner.Exec(ctx, `
+			INSERT INTO transfer_answers (account_id, key_epoch, attempt_id, seat, backup_hash, part_canonical,
+			                              part_signature, stored_at)
+			VALUES ($1, $2, $3, 'seat-2', $4, 'part', $5, $6)`,
+			value.AccountID.UUID(), int64(value.KeyEpoch), value.AttemptID.UUID(),
+			hashOf("copy of "+value.AttemptID.String()), fixedBytes(0x5a, 64), s.now)
 		if err != nil {
 			return err
 		}
@@ -4448,17 +4446,18 @@ func (s *successorSchema) storedTry(t *testing.T, value transfer.Try) transfer.S
 func (s *successorSchema) restoredShare(t *testing.T, value transfer.Try) {
 	t.Helper()
 
-	s.do(t, func(ctx context.Context) error {
-		return postgres.NewTransferRepo(s.handle).PutRestored(ctx, transfer.RestoredShare{
-			AccountID: value.AccountID, KeyEpoch: value.KeyEpoch, AttemptID: null.From(value.AttemptID),
-			Seat: value.OwnSeat, Suite: "suite", BackendVersion: "backend",
-			Sealed: secret.Sealed{
-				KDFVersion: 1, WrappedDEK: fixedBytes(0x71, 40), DEKNonce: fixedBytes(0x71, 12),
-				Nonce: fixedBytes(0x71, 12), Ciphertext: fixedBytes(0x71, 64),
-			},
-			OwnPublicShare: fixedBytes(0x71, 33), StoredAt: s.now,
-		})
-	})
+	sealed := secret.Sealed{
+		KDFVersion: 1, WrappedDEK: fixedBytes(0x71, 40), DEKNonce: fixedBytes(0x71, 12),
+		Nonce: fixedBytes(0x71, 12), Ciphertext: fixedBytes(0x71, 64),
+	}.Encode()
+
+	_, err := s.owner.Exec(t.Context(), `
+		INSERT INTO restored_shares (account_id, key_epoch, attempt_id, seat, suite, backend_version,
+		                             sealed_bytes, sealed_hash, own_public_share, stored_at)
+		VALUES ($1, $2, $3, $4, 'suite', 'backend', $5, $6, $7, $8)`,
+		value.AccountID.UUID(), int64(value.KeyEpoch), value.AttemptID.UUID(), value.OwnSeat,
+		sealed, artifact.Hash(sealed), fixedBytes(0x71, 33), s.now)
+	require.NoError(t, err)
 }
 
 // rowsOf counts the rows of the account in the table.
@@ -4504,10 +4503,8 @@ func TestTheMigrationKeepsTheGreatestTryOfEachAccount(t *testing.T) {
 	require.Equal(t, greatest, *stored)
 	require.Equal(t, 1, schema.rowsOf(t, "transfer_tries", twice))
 
-	_, found, err = tries.Answer(t.Context(), twice, 5, "seat-2")
-	require.NoError(t, err)
-	require.True(t, found, "the kept try lost its answer")
-	require.Equal(t, 1, schema.rowsOf(t, "transfer_answers", twice), "an answer of a deleted try outlived it")
+	require.Equal(t, 1, schema.rowsOf(t, "transfer_answers", twice),
+		"the kept try lost its answer, or an answer of a deleted try outlived it")
 
 	require.Zero(t, schema.rowsOf(t, "restored_shares", twice), "the restored share of a deleted try outlived it")
 

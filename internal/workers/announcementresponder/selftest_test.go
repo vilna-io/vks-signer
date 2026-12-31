@@ -208,14 +208,14 @@ func (c *clock) move(by time.Duration) {
 	c.at = c.at.Add(by)
 }
 
-// newClockedRestoreHarness is newRestoreHarness on a clock the test moves.
-func newClockedRestoreHarness(t *testing.T) (*harness, *clock) {
+// newClockedHarness is newHarness on a clock the test moves.
+func newClockedHarness(t *testing.T) (*harness, *clock) {
 	t.Helper()
 
 	moving := &clock{mu: sync.Mutex{}, at: testNow()}
 	h := newHarness(t)
 	h.now = moving.now
-	h.worker = newWorker(h.dependencies(true))
+	h.worker = newWorker(h.dependencies())
 
 	return h, moving
 }
@@ -272,7 +272,7 @@ func (b *lockedBuffer) dropLines() []string {
 func TestAnActivationAboveKeyEpochZeroGoesToTheTrySelfTest(t *testing.T) {
 	t.Parallel()
 
-	h := newRestoreHarness(t)
+	h := newHarness(t)
 	sample := newFixture(t)
 	h.accounts.getErr = errAccountPathTaken
 
@@ -302,33 +302,25 @@ func TestAnActivationAboveKeyEpochZeroGoesToTheTrySelfTest(t *testing.T) {
 	require.Equal(t, row, run.Attempt)
 }
 
-// A request at key epoch zero keeps the account's own path, and so does one
-// above it on a build without share restore, which that path refuses:
-// neither reaches the self-tests of tries (a strict mock armed with
-// nothing).
+// A request at key epoch zero keeps the account's own path: it never
+// reaches the self-tests of tries (a strict mock armed with nothing).
 func TestAnActivationAtKeyEpochZeroKeepsTheAccountPath(t *testing.T) {
 	t.Parallel()
 
-	restoring := newRestoreHarness(t)
+	self := newHarness(t)
 	sample := newFixture(t)
-	restoring.accounts.value = nil
+	self.accounts.value = nil
 
-	requireRefusal(t, restoring.announce(t, sample.activationControl(attemptID(t))), pairing.ErrorStaleAttempt)
-
-	plain := newHarness(t)
-	plain.accounts.value = sample.accountRow(account.StateProvisioning)
-
-	refusal := requireRefusal(t, plain.announce(t, sample.tryControl(attemptID(t))), pairing.ErrorStaleAttempt)
-	require.Contains(t, refusal.Message, "did not admit", "the account path did not judge the epoch")
+	requireRefusal(t, self.announce(t, sample.activationControl(attemptID(t))), pairing.ErrorStaleAttempt)
 }
 
 // The account's own self-test accepts a request without a deadline as it
-// always did, on a build with share restore too: it is adopted under the
+// always did: it is adopted under the
 // account manifest's window.
 func TestTheAccountSelfTestAcceptsARequestWithoutADeadlineAsBefore(t *testing.T) {
 	t.Parallel()
 
-	h := newRestoreHarness(t)
+	h := newHarness(t)
 	sample := newFixture(t)
 	h.accounts.value = sample.accountRow(account.StateProvisioning)
 	h.epochOf(t, sample.epochRow())
@@ -350,7 +342,7 @@ func TestTheAccountSelfTestAcceptsARequestWithoutADeadlineAsBefore(t *testing.T)
 func TestATrySelfTestWithoutADeadlineIsRefused(t *testing.T) {
 	t.Parallel()
 
-	h := newRestoreHarness(t)
+	h := newHarness(t)
 	sample := newFixture(t)
 
 	for range trySelfTestBudget + 1 {
@@ -383,7 +375,7 @@ func TestATrySelfTestWithoutADeadlineIsRefused(t *testing.T) {
 func TestARunOfATrySelfTestIsBuiltFromItsStoredRow(t *testing.T) {
 	t.Parallel()
 
-	h := newRestoreHarness(t)
+	h := newHarness(t)
 	sample := newFixture(t)
 
 	attempt := attemptID(t)
@@ -423,7 +415,7 @@ func TestARefusedTrySelfTestIsAnErrorFrame(t *testing.T) {
 		{reason: transfer.ReasonExpired, code: pairing.ErrorAttemptExpired},
 	} {
 		reason, code := refused.reason, refused.code
-		h := newRestoreHarness(t)
+		h := newHarness(t)
 		sample := newFixture(t)
 		attempt := attemptID(t)
 
@@ -444,7 +436,7 @@ func TestARefusedTrySelfTestIsAnErrorFrame(t *testing.T) {
 func TestAFailedTrySelfTestAdmissionAnswersNothing(t *testing.T) {
 	t.Parallel()
 
-	h := newRestoreHarness(t)
+	h := newHarness(t)
 	sample := newFixture(t)
 
 	h.noneStored()
@@ -469,7 +461,7 @@ func TestAFailedTrySelfTestAdmissionAnswersNothing(t *testing.T) {
 func TestARepeatOfAStoredTrySelfTestIsAnsweredFromItsRow(t *testing.T) {
 	t.Parallel()
 
-	h := newRestoreHarness(t)
+	h := newHarness(t)
 	sample := newFixture(t)
 
 	attempt := attemptID(t)
@@ -496,7 +488,7 @@ func TestARepeatOfAStoredTrySelfTestIsAnsweredFromItsRow(t *testing.T) {
 func TestARunOfADeletedTryIsDropped(t *testing.T) {
 	logs := captureLog(t)
 
-	h := newRestoreHarness(t)
+	h := newHarness(t)
 	sample := newFixture(t)
 
 	attempt := attemptID(t)
@@ -535,7 +527,7 @@ func TestARunOfADeletedTryIsDropped(t *testing.T) {
 func TestARunOfATryGoneBeforeItBeganIsDropped(t *testing.T) {
 	logs := captureLog(t)
 
-	h := newRestoreHarness(t)
+	h := newHarness(t)
 	sample := newFixture(t)
 
 	attempt := attemptID(t)
@@ -571,7 +563,7 @@ func TestARunOfATryGoneBeforeItBeganIsDropped(t *testing.T) {
 func TestTheGateKeepsOneTrySelfTestRunning(t *testing.T) {
 	t.Parallel()
 
-	h := newRestoreHarness(t)
+	h := newHarness(t)
 	sample := newFixture(t)
 
 	first, second := attemptID(t), attemptID(t)
@@ -644,7 +636,7 @@ func TestTheGateKeepsOneTrySelfTestRunning(t *testing.T) {
 func TestTheSelfTestBudgetBoundsTheProcess(t *testing.T) {
 	t.Parallel()
 
-	h, moving := newClockedRestoreHarness(t)
+	h, moving := newClockedHarness(t)
 	sample := newFixture(t)
 
 	stored := attemptID(t)
@@ -702,7 +694,7 @@ func TestTheSelfTestBudgetBoundsTheProcess(t *testing.T) {
 func TestTheDropLogStaysInsideItsBudget(t *testing.T) {
 	logs := captureLog(t)
 
-	h := newRestoreHarness(t)
+	h := newHarness(t)
 	sample := newFixture(t)
 
 	h.noneStored()
@@ -743,7 +735,7 @@ func TestAnUndecodableChallengeStaysInsideTheDropLogBudget(t *testing.T) {
 	logs := captureLog(t)
 
 	sample := newFixture(t)
-	workers := []*harness{newHarness(t), newRestoreHarness(t)}
+	workers := []*harness{newHarness(t), newHarness(t)}
 
 	for i := range 2000 {
 		control := sample.tryControl(attemptID(t))
@@ -778,7 +770,7 @@ func TestAnUndecodableChallengeStaysInsideTheDropLogBudget(t *testing.T) {
 func TestAFloodOfUndecodableChallengesLeavesTheTryDropLog(t *testing.T) {
 	logs := captureLog(t)
 
-	h := newRestoreHarness(t)
+	h := newHarness(t)
 	sample := newFixture(t)
 
 	for range 2000 {

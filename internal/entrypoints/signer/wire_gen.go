@@ -216,10 +216,9 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	announcementresponderHistories := ProvideHistories(histories)
 	ownShareRepo := postgres.NewOwnShareRepo(handle)
 	backupRepo := postgres.NewBackupRepo(handle)
-	recoveryKeyRepo := postgres.NewRecoveryKeyRepo(handle)
 	library := ProvideTransferLibrary(backend)
 	custody := ProvideTransferCustody(custodian)
-	transfersParams := ProvideTransfersParams(manager, vaultRepo, vaultVersionRepo, accountRepo, materialRepo, certificateRepo, acceptanceRepo, historyRepo, histories, transferRepo, ownShareRepo, backupRepo, recoveryKeyRepo, library, custody, settingsRepo, auditserviceChain, auditEventRepo, custodian, chains, v)
+	transfersParams := ProvideTransfersParams(manager, vaultRepo, vaultVersionRepo, accountRepo, materialRepo, certificateRepo, acceptanceRepo, historyRepo, histories, transferRepo, ownShareRepo, backupRepo, library, custody, settingsRepo, auditserviceChain, auditEventRepo, custodian, chains, v)
 	transfers, err := transferservice.NewTransfers(transfersParams)
 	if err != nil {
 		return nil, err
@@ -238,26 +237,24 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 		return nil, err
 	}
 	announcementresponderTrySelfTests := ProvideTrySelfTests(selfTests)
-	restoreAnnouncement := ProvideRestoreAnnounced(announcement)
 	dependencies := announcementresponder2.Dependencies{
-		Vaults:           vaults,
-		Versions:         vaultVersions,
-		AcceptedVaults:   versionReader,
-		Accounts:         announcementresponderAccounts,
-		Admissions:       announcementresponderAdmissions,
-		Ceremonies:       announcementresponderCeremonies,
-		Transactions:     transactions,
-		Evidence:         evidence,
-		Execution:        attemptExecution,
-		Closer:           closer,
-		Histories:        announcementresponderHistories,
-		Transfers:        announcementresponderTransfers,
-		Switches:         announcementresponderSwitches,
-		TrySelfTests:     announcementresponderTrySelfTests,
-		Relay:            relay,
-		Chains:           chains,
-		Now:              v,
-		RestoreAnnounced: restoreAnnouncement,
+		Vaults:         vaults,
+		Versions:       vaultVersions,
+		AcceptedVaults: versionReader,
+		Accounts:       announcementresponderAccounts,
+		Admissions:     announcementresponderAdmissions,
+		Ceremonies:     announcementresponderCeremonies,
+		Transactions:   transactions,
+		Evidence:       evidence,
+		Execution:      attemptExecution,
+		Closer:         closer,
+		Histories:      announcementresponderHistories,
+		Transfers:      announcementresponderTransfers,
+		Switches:       announcementresponderSwitches,
+		TrySelfTests:   announcementresponderTrySelfTests,
+		Relay:          relay,
+		Chains:         chains,
+		Now:            v,
 	}
 	worker := announcementresponder2.New(dependencies)
 	controlReactions := announcementresponder.ProvideControlReactions(worker)
@@ -268,6 +265,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	supportRepository := announcementresponder.ProvideSupportRepository(hubSupportRepo)
 	policySource := ProvidePolicySource(hubTransport)
 	vaultSessions := announcementresponder.ProvideVaultSessions(vaultPlane)
+	recoveryKeyRepo := postgres.NewRecoveryKeyRepo(handle)
 	accountReader := ProvideBackupAccounts(accountRepo, materialRepo, certificateRepo)
 	backupserviceLibrary := ProvideBackupLibrary(backend)
 	backupserviceCustody := ProvideBackupCustody(custodian)
@@ -281,8 +279,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	if err != nil {
 		return nil, err
 	}
-	restores := ProvideRestores(transfers)
-	backupPlaneParams := ProvideBackupPlaneParams(rounds, keys, announcementresponderTransfers, restores, announcement, v)
+	backupPlaneParams := ProvideBackupPlaneParams(rounds, keys, announcementresponderTransfers, announcement)
 	backupPlane := announcementresponder2.NewBackupPlane(backupPlaneParams)
 	backupSessions := announcementresponder.ProvideBackupSessions(backupPlane)
 	announcementresponderConfig := ProvideSupervisorConfig(session)

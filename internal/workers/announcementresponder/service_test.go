@@ -1200,42 +1200,31 @@ func newHarness(t *testing.T) *harness {
 	h.acceptedVaults.byHash = map[string]*vault.Vault{}
 
 	h.relay = workersannouncementresponder.NewRelay(fakeEnvelopes{}, h.ceremonies, testNow)
-	h.worker = newWorker(h.dependencies(false))
-
-	return h
-}
-
-// newRestoreHarness is newHarness for a build that announces share restore.
-func newRestoreHarness(t *testing.T) *harness {
-	t.Helper()
-
-	h := newHarness(t)
-	h.worker = newWorker(h.dependencies(true))
+	h.worker = newWorker(h.dependencies())
 
 	return h
 }
 
 // dependencies are the harness's doubles as the worker's dependencies.
-func (h *harness) dependencies(restoreAnnounced bool) workersannouncementresponder.Dependencies {
+func (h *harness) dependencies() workersannouncementresponder.Dependencies {
 	return workersannouncementresponder.Dependencies{
-		Vaults:           h.vaults,
-		Versions:         h.versions,
-		AcceptedVaults:   h.acceptedVaults,
-		Accounts:         h.accounts,
-		Admissions:       h.admissions,
-		Ceremonies:       h.ceremonies,
-		Transactions:     h.transactions,
-		Evidence:         h.evidence,
-		Execution:        h.execution,
-		Closer:           h.closer,
-		Histories:        h.histories,
-		Transfers:        h.transfers,
-		Switches:         h.switches,
-		TrySelfTests:     h.trySelfTests,
-		Relay:            h.relay,
-		Chains:           testChains,
-		Now:              h.now,
-		RestoreAnnounced: workersannouncementresponder.RestoreAnnouncement(restoreAnnounced),
+		Vaults:         h.vaults,
+		Versions:       h.versions,
+		AcceptedVaults: h.acceptedVaults,
+		Accounts:       h.accounts,
+		Admissions:     h.admissions,
+		Ceremonies:     h.ceremonies,
+		Transactions:   h.transactions,
+		Evidence:       h.evidence,
+		Execution:      h.execution,
+		Closer:         h.closer,
+		Histories:      h.histories,
+		Transfers:      h.transfers,
+		Switches:       h.switches,
+		TrySelfTests:   h.trySelfTests,
+		Relay:          h.relay,
+		Chains:         testChains,
+		Now:            h.now,
 	}
 }
 

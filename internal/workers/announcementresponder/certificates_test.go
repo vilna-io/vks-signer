@@ -406,41 +406,6 @@ func TestALayoutOneCertificateOfAKeyAttestedAccountIsRefused(t *testing.T) {
 	requireRefusal(t, frame, pairing.ErrorStaleAttempt)
 }
 
-// A first-layout certificate at key epoch 1 of an account row at key epoch
-// 1 is refused in either round with the stale-attempt answer, and no
-// acceptance is signed. The certificate keeps the attestations and
-// acceptances of the fixture, made at key epoch 0, so the core checks refuse
-// it as well: this pins the worker's answer, not which check refuses. That
-// the node refuses a certificate above key epoch zero on its own, one every
-// core check accepts, is pinned in domain/artifact.
-func TestALayoutOneCertificateAboveKeyEpochZeroIsRefusedBeforeAnythingIsSigned(t *testing.T) {
-	t.Parallel()
-
-	for name, complete := range map[string]bool{"the draft": false, "the complete certificate": true} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-
-			self, sample := withAcceptedCertificateFixture(t, 1)
-			self.accounts.value.KeyEpoch = 1
-
-			certificate := sample.certificate(t)
-			certificate.KeyEpoch = 1
-
-			var acceptances []pairing.SignedArtifact
-			if complete {
-				acceptances = sample.acceptancesFor(t, certificate, sample.roster)
-			}
-
-			frame := self.announce(t, sample.certificateControl(certificate, acceptances))
-
-			requireRefusal(t, frame, pairing.ErrorStaleAttempt)
-			// No Accept expectation is armed: an unexpected call fails the
-			// test by name, which is how the mock spells "an acceptance was
-			// signed".
-		})
-	}
-}
-
 // fakeHistories answers every certificate with answer and records the
 // account and frame of each call.
 type fakeHistories struct {
@@ -470,8 +435,7 @@ func (f *fakeHistories) calls() ([]ids.AccountID, []pairing.CertificateFrame) {
 	return slices.Clone(f.accounts), slices.Clone(f.frames)
 }
 
-// While the build announces share restore, the complete certificate of an
-// account this signer never admitted is kept as the account's history, with
+// The complete certificate of an account this signer never admitted is kept as the account's history, with
 // the frame's certificate and acceptances, and answered with no frame. A
 // certificate the history cannot judge yet gets no frame either, and one it
 // refuses is refused in the words an unknown account always was.
@@ -490,7 +454,7 @@ func TestACertificateForAnAccountWithoutStateIsStoredAndUnanswered(t *testing.T)
 		t.Run(string(tc.answer), func(t *testing.T) {
 			t.Parallel()
 
-			self := newRestoreHarness(t)
+			self := newHarness(t)
 			sample := newFixture(t)
 			self.accounts.value = nil
 			self.histories.answer = tc.answer
@@ -519,7 +483,7 @@ func TestACertificateForAnAccountWithoutStateIsStoredAndUnanswered(t *testing.T)
 	t.Run("a draft", func(t *testing.T) {
 		t.Parallel()
 
-		self := newRestoreHarness(t)
+		self := newHarness(t)
 		sample := newFixture(t)
 		self.accounts.value = nil
 		self.histories.answer = transfer.RecordedStored
@@ -531,27 +495,6 @@ func TestACertificateForAnAccountWithoutStateIsStoredAndUnanswered(t *testing.T)
 		accounts, _ := self.histories.calls()
 		require.Empty(t, accounts, "a draft is not history")
 	})
-}
-
-// A build that does not announce share restore refuses the certificate of
-// an account it never admitted, complete or not, and keeps nothing.
-func TestWithoutTheRestoreCapabilityACertificateForAnUnknownAccountIsRefusedAsBefore(t *testing.T) {
-	t.Parallel()
-
-	self := newHarness(t)
-	sample := newFixture(t)
-	self.accounts.value = nil
-	self.histories.answer = transfer.RecordedStored
-
-	certificate := sample.certificate(t)
-	acceptances := sample.acceptancesFor(t, certificate, sample.roster)
-	frame := self.announce(t, sample.certificateControl(certificate, acceptances))
-
-	refusal := requireRefusal(t, frame, pairing.ErrorStaleAttempt)
-	require.Equal(t, "this signer never admitted the account this certificate names", refusal.Message)
-
-	accounts, _ := self.histories.calls()
-	require.Empty(t, accounts, "nothing is kept as history")
 }
 
 // baseDeliveries announces the complete certificate of sample's account at
@@ -705,8 +648,7 @@ func successorControl(t *testing.T, sample *fixture) (*artifacts.AccountCertific
 	return certificate, sample.certificateControl(certificate, nil)
 }
 
-// While the build announces share restore, the draft of a certificate above
-// key epoch 0 reaches the acceptance of a successor, whether or not the
+// The draft of a certificate above key epoch 0 reaches the acceptance of a successor, whether or not the
 // signer holds an account row, as the frame carried it, and the acceptance
 // it answers is the response. It reaches neither the local half of a
 // certificate check nor the ceremonies' acceptance: no Attempt or Accept
@@ -718,7 +660,7 @@ func TestADraftAboveKeyEpochZeroReachesTheAcceptanceOfASuccessor(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			self := newRestoreHarness(t)
+			self := newHarness(t)
 			sample := newFixture(t)
 			self.accounts.value = nil
 
@@ -746,13 +688,12 @@ func TestADraftAboveKeyEpochZeroReachesTheAcceptanceOfASuccessor(t *testing.T) {
 	}
 }
 
-// A draft at key epoch 0 keeps the ceremonies' path while the build
-// announces share restore: it is accepted there and never reaches the
-// acceptance of a successor.
+// A draft at key epoch 0 keeps the ceremonies' path: it is accepted there
+// and never reaches the acceptance of a successor.
 func TestADraftAtKeyEpochZeroIsAcceptedByTheCeremonies(t *testing.T) {
 	t.Parallel()
 
-	self := newRestoreHarness(t)
+	self := newHarness(t)
 	sample := newFixture(t)
 	self.accounts.value = sample.accountRow(account.StateProvisioning)
 	withAcceptedVault(self, sample)
@@ -781,7 +722,7 @@ func TestTheAnswerToADraftAboveKeyEpochZeroIsTheAcceptancesOutcome(t *testing.T)
 	t.Run("silent", func(t *testing.T) {
 		t.Parallel()
 
-		self := newRestoreHarness(t)
+		self := newHarness(t)
 		sample := newFixture(t)
 		self.transfers.draftOutcome = transfer.Outcome{Silent: transfer.ReasonPredecessorNotYet}
 
@@ -800,7 +741,7 @@ func TestTheAnswerToADraftAboveKeyEpochZeroIsTheAcceptancesOutcome(t *testing.T)
 		t.Run(string(tc.reason), func(t *testing.T) {
 			t.Parallel()
 
-			self := newRestoreHarness(t)
+			self := newHarness(t)
 			sample := newFixture(t)
 			self.transfers.draftOutcome = transfer.Outcome{
 				Refusal: &transfer.Refusal{Expired: tc.code == pairing.ErrorAttemptExpired, Reason: tc.reason},
@@ -876,8 +817,7 @@ func requireTakenOnly(t *testing.T, self *harness, sample *fixture, control pair
 	require.Empty(t, accounts, "a final the switch judged reached the history")
 }
 
-// While the build announces share restore, every complete certificate above
-// key epoch 0 goes to the switch, whether or not the signer holds a row of
+// Every complete certificate above key epoch 0 goes to the switch, whether or not the signer holds a row of
 // the account, and so does a complete certificate at key epoch 0 of an
 // account whose row is above key epoch 0.
 func TestAFinalCertificateOfAMovedAccountIsTakenByTheSwitch(t *testing.T) {
@@ -902,7 +842,7 @@ func TestAFinalCertificateOfAMovedAccountIsTakenByTheSwitch(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			self := newRestoreHarness(t)
+			self := newHarness(t)
 			sample := newFixture(t)
 			self.accounts.value = tc.held(sample)
 			self.switches.answer = transfer.Switched{Outcome: transfer.SwitchOutcomeNotYet}
@@ -915,10 +855,8 @@ func TestAFinalCertificateOfAMovedAccountIsTakenByTheSwitch(t *testing.T) {
 }
 
 // A complete certificate at key epoch 0 of an account at key epoch 0 keeps
-// the path of a key generation's certificate while the build announces
-// share restore: it is accepted, activated and then recorded as a try's
-// base, and the switch never sees it. A build that does not announce share
-// restore takes no certificate to the switch at all.
+// the path of a key generation's certificate: it is accepted, activated and
+// then recorded as a try's base, and the switch never sees it.
 func TestACertificateOfAnAccountThatNeverMovedKeepsItsPath(t *testing.T) {
 	t.Parallel()
 
@@ -926,7 +864,7 @@ func TestACertificateOfAnAccountThatNeverMovedKeepsItsPath(t *testing.T) {
 		t.Parallel()
 
 		sample := newFixture(t)
-		self := newRestoreHarness(t)
+		self := newHarness(t)
 		self.accounts.value = sample.accountRow(account.StateProvisioning)
 		withAcceptedVault(self, sample)
 		withDKGAttempt(t, self, sample, 1)
@@ -945,18 +883,6 @@ func TestACertificateOfAnAccountThatNeverMovedKeepsItsPath(t *testing.T) {
 		require.Len(t, self.transfers.baseCalls(), 1, "the certificate was not recorded as a try's base")
 		require.Empty(t, self.switches.calls(), "a certificate of an account that never moved reached the switch")
 	})
-
-	t.Run("without share restore", func(t *testing.T) {
-		t.Parallel()
-
-		sample := newFixture(t)
-		self := newHarness(t)
-		self.accounts.value = nil
-
-		_, control := finalAt(t, sample, 1)
-		requireRefusal(t, self.announce(t, control), pairing.ErrorStaleAttempt)
-		require.Empty(t, self.switches.calls(), "a build without share restore handed a certificate to the switch")
-	})
 }
 
 // The answer to a final certificate is the switch's outcome: the signer's
@@ -973,7 +899,7 @@ func TestTheAnswerToAFinalCertificateIsTheSwitchsOutcome(t *testing.T) {
 		t.Run(string(outcome), func(t *testing.T) {
 			t.Parallel()
 
-			self := newRestoreHarness(t)
+			self := newHarness(t)
 			sample := newFixture(t)
 			self.switches.answer = transfer.Switched{Outcome: outcome, Acceptance: acceptance.Encode()}
 
@@ -989,7 +915,7 @@ func TestTheAnswerToAFinalCertificateIsTheSwitchsOutcome(t *testing.T) {
 		t.Run(string(outcome), func(t *testing.T) {
 			t.Parallel()
 
-			self := newRestoreHarness(t)
+			self := newHarness(t)
 			sample := newFixture(t)
 			self.switches.answer = transfer.Switched{Outcome: outcome}
 
@@ -1005,7 +931,7 @@ func TestTheAnswerToAFinalCertificateIsTheSwitchsOutcome(t *testing.T) {
 		t.Run(string(reason), func(t *testing.T) {
 			t.Parallel()
 
-			self := newRestoreHarness(t)
+			self := newHarness(t)
 			sample := newFixture(t)
 			self.switches.answer = transfer.Switched{
 				Outcome: transfer.SwitchOutcomeRefused, Refusal: &transfer.Refusal{Reason: reason},
@@ -1043,7 +969,7 @@ func TestAFailedSwitchAnswersNothing(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			self := newRestoreHarness(t)
+			self := newHarness(t)
 			sample := newFixture(t)
 			self.switches.answer, self.switches.err = tc.answer, tc.err
 

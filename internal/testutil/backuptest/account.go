@@ -152,7 +152,7 @@ func CertifiedAccount(
 ) Account {
 	t.Helper()
 
-	return certifiedAt(t, parties, version, chains, 0, "")
+	return certifiedAt(t, parties, version, chains, 0, "", uuid.Must(uuid.NewV7()))
 }
 
 // ContinuingAccount is an account CertifiedAccount makes, certified the way
@@ -171,15 +171,31 @@ func ContinuingAccount(
 	require.Positive(t, keyEpoch, "a continuing certificate is above key epoch zero")
 	require.NotEmpty(t, previous, "a continuing certificate names the certificate it continues")
 
-	return certifiedAt(t, parties, version, chains, keyEpoch, previous)
+	return certifiedAt(t, parties, version, chains, keyEpoch, previous, uuid.Must(uuid.NewV7()))
+}
+
+// ForgedContinuation is a certificate of predecessor's account at keyEpoch,
+// above zero, naming predecessor's certificate as the one it continues,
+// certified as ContinuingAccount certifies one but under a fresh key: every
+// core check of the certificate on its own passes, and it does not continue
+// predecessor's certificate, whose key it does not carry.
+func ForgedContinuation(
+	t *testing.T, parties []Party, version artifacts.VaultManifest, chains chain.Set,
+	keyEpoch uint64, predecessor Account,
+) Account {
+	t.Helper()
+
+	require.Positive(t, keyEpoch, "a continuing certificate is above key epoch zero")
+
+	return certifiedAt(t, parties, version, chains, keyEpoch, predecessor.Certificate.Hash(), predecessor.ID.UUID())
 }
 
 // certifiedAt is CertifiedAccount at keyEpoch, naming previous: the
 // account's first certificate at key epoch 0 with no previous certificate,
-// or a later one.
+// or a later one, of the account accountID.
 func certifiedAt(
 	t *testing.T, parties []Party, version artifacts.VaultManifest, chains chain.Set,
-	keyEpoch uint64, previous string,
+	keyEpoch uint64, previous string, accountID uuid.UUID,
 ) Account {
 	t.Helper()
 
@@ -191,7 +207,7 @@ func certifiedAt(
 
 	manifest := artifacts.AccountManifest{
 		Version:       artifacts.AccountManifestVersion,
-		AccountID:     uuid.Must(uuid.NewV7()),
+		AccountID:     accountID,
 		VaultHash:     version.Hash(),
 		AddressFormat: protocol.AddressFormatEVM,
 		Protocol: artifacts.ProtocolBlock{

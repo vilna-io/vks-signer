@@ -969,7 +969,6 @@ func TestTheSwitchConsumesOnlyTheShareItSealedAgain(t *testing.T) {
 
 		value := store.try(newAccountID(), 1, label, transfer.RoleNew)
 		require.True(t, store.putTry(t, value))
-		store.attest(t, value)
 
 		share := store.restoredShare(value, marker)
 		require.NoError(t, store.putRestored(t, share))

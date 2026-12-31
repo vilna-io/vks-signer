@@ -160,7 +160,7 @@ func TestRepos_UnitBoundMethodsPanicOutsideAUnit(t *testing.T) {
 		},
 		{"VaultRepo.UpdateDecision", func(ctx context.Context) { _, _ = vaults.UpdateDecision(ctx, parent) }},
 	}, versionUnitBound(vaults, versions, parent, now), backupUnitBound(handle, parent.VaultID, now),
-		transferUnitBound(handle, now))
+		transferUnitBound(handle))
 
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -303,10 +303,10 @@ func backupUnitBound(handle postgres.Handle, vaultID ids.VaultID, now time.Time)
 	}
 }
 
-// transferUnitBound lists the transfer methods that lock a try or write one,
-// its answers or a restored share, and the lock and the raise of an
-// acceptance row: each one runs inside the caller's unit.
-func transferUnitBound(handle postgres.Handle, now time.Time) []unitBound {
+// transferUnitBound lists the transfer methods that lock a try or write one
+// or a held share, and the lock and the raise of an acceptance row: each one
+// runs inside the caller's unit.
+func transferUnitBound(handle postgres.Handle) []unitBound {
 	tries := postgres.NewTransferRepo(handle)
 	acceptances := postgres.NewAcceptanceRepo(handle)
 	accountID := ids.AccountID(uuid.Must(uuid.NewV7()))
@@ -319,10 +319,6 @@ func transferUnitBound(handle postgres.Handle, now time.Time) []unitBound {
 		{"TransferRepo.DeleteAborted", func(ctx context.Context) {
 			_, _ = tries.DeleteAborted(ctx, attemptID, accountID, "")
 		}},
-		{"TransferRepo.Attest", func(ctx context.Context) {
-			_, _ = tries.Attest(ctx, accountID, 1, attemptID, transfer.Signed{}, now)
-		}},
-		{"TransferRepo.PutAnswer", func(ctx context.Context) { _, _ = tries.PutAnswer(ctx, transfer.Answer{}) }},
 		{"TransferRepo.LockRestored", func(ctx context.Context) { _, _, _ = tries.LockRestored(ctx, accountID) }},
 		{"TransferRepo.Detach", func(ctx context.Context) { _, _ = tries.Detach(ctx, accountID, attemptID) }},
 		{"TransferRepo.Consume", func(ctx context.Context) { _, _ = tries.Consume(ctx, accountID, "") }},

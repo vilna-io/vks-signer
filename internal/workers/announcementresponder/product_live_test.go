@@ -161,17 +161,14 @@ func (s *liveSigner) OpenEnvelope(
 	return envelope.Open(value, sender, s.encPrivate)
 }
 
-// restoreWorker is the signer's worker as a build that announces share
-// restore composes it, admitting transfers through transfers and taking
-// their final certificates through switches. The signer's own worker
-// announces no share restore, so it reaches neither.
-func (s *liveSigner) restoreWorker(
+// transferWorker is the signer's worker admitting transfers through
+// transfers and taking their final certificates through switches.
+func (s *liveSigner) transferWorker(
 	transfers workersannouncementresponder.Transfers, switches workersannouncementresponder.Switches,
 ) *workersannouncementresponder.Worker {
 	dependencies := s.dependencies
 	dependencies.Transfers = transfers
 	dependencies.Switches = switches
-	dependencies.RestoreAnnounced = true
 
 	return workersannouncementresponder.New(dependencies)
 }

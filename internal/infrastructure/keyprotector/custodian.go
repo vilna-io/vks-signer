@@ -257,7 +257,7 @@ func openSignerWithProtector(protector *Protector, bundle *domainsigner.Bundle) 
 		keys:     keys,
 		material: material,
 		recovery: recovery,
-		restore:  newRestoreCustodian(bundle.SignerID, keys, material, recovery),
+		restore:  newRestoreCustodian(bundle.SignerID, keys, material),
 	}, nil
 }
 

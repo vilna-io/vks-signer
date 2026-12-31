@@ -450,7 +450,7 @@ func conflicted() *transfer.Outcome {
 
 func acceptedWith(acceptance []byte) transfer.Outcome {
 	return transfer.Outcome{
-		Part: nil, Backup: nil, Attestation: nil, KeyAttestation: nil, Refusal: nil, Mark: nil,
+		KeyAttestation: nil, Refusal: nil, Mark: nil,
 		Acceptance: bytes.Clone(acceptance), Silent: "",
 	}
 }

@@ -151,7 +151,7 @@ func ProvideAttemptBindings(
 
 // ProvideTryBindings hands the native executor the reads the self-test of a
 // transfer try runs under: the try a self-test belongs to and the share the
-// node restored for it. The adapter carrying them is tryBindings in
+// node holds for it. The adapter carrying them is tryBindings in
 // bindings.go.
 func ProvideTryBindings(selfTests *postgres.SelfTestRepo, tries *postgres.TransferRepo) mpcattempt.TryBindings {
 	return tryBindings{selfTests: selfTests, tries: tries}
@@ -339,39 +339,32 @@ func ProvideRoundsParams(
 ) backupservice.RoundsParams {
 	return backupservice.RoundsParams{
 		Manager: manager, Vaults: vaults, Versions: versions, Keys: keys,
-		Backups: backups, Copies: backups, Results: backups, Inventory: backups, Accounts: accounts,
+		Backups: backups, Copies: backups, Results: backups, Accounts: accounts,
 		Library: library, Custody: custody, Signer: custodian, Auditor: auditChain, Switches: switches,
 		Chains: chains, Now: now,
 	}
 }
 
 // ProvideBackupPlaneParams composes the backup plane over the recovery keys,
-// the backup rounds, the transfers the hub's aborts of tries reach and the
-// restores the frames of restores of seats reach, with the process clock the
-// budgets of restore requests, restore bundles and inventory requests run
-// on. The plane takes part in share backups because the hello announces
-// them (announcedCapabilities); an announcement without the capability
-// leaves it silent, and one without share restore leaves the try aborts and
-// the restore frames unhandled. Both switches are read from the
-// announcement itself, the one source the hello is signed from.
+// the backup rounds and the transfers the hub's aborts of tries reach. The
+// plane takes part in share backups because the hello announces them
+// (announcedCapabilities); an announcement without the capability leaves it
+// silent. The switch is read from the announcement itself, the one source
+// the hello is signed from.
 func ProvideBackupPlaneParams(
 	rounds *backupservice.Rounds,
 	keys *backupservice.Keys,
 	transfers workersannouncementresponder.Transfers,
-	restores workersannouncementresponder.Restores,
 	announcement pairing.Announcement,
-	now func() time.Time,
 ) workersannouncementresponder.BackupPlaneParams {
 	return workersannouncementresponder.BackupPlaneParams{
-		Announced: announcement.AnnouncesShareBackups(), Restore: ProvideRestoreAnnounced(announcement),
-		Rounds: rounds, Keys: keys, Transfers: transfers, Restores: restores, Now: now,
+		Announced: announcement.AnnouncesShareBackups(), Rounds: rounds, Keys: keys, Transfers: transfers,
 	}
 }
 
 // Transfers of accounts to this node. The history of an account the node
 // holds no state of is kept from the control plane's certificates, under the
-// chain set this process serves, and only while the build announces share
-// restore.
+// chain set this process serves.
 
 // ProvideHistoriesParams composes the history's dependencies.
 func ProvideHistoriesParams(
@@ -395,28 +388,25 @@ func ProvideHistories(histories *transferservice.Histories) workersannouncementr
 }
 
 // ProvideTransferLibrary hands the transfers the graph's one cb-mpc backend,
-// so a restore's library calls take the same process-wide gate as every
-// other. It is one of the two places that may hand the decrypting calls to
-// the transfer service (mise run lint:decrypt).
+// so their library calls take the same process-wide gate as every other.
 func ProvideTransferLibrary(backend *cbmpc.Backend) transferservice.Library { return backend }
 
-// ProvideTransferCustody hands the transfers the signer custodian's restore
+// ProvideTransferCustody hands the transfers the signer custodian's transfer
 // capability itself: it carries every method the port names, so nothing is
-// wrapped or forwarded. It is the other place that may hand a decrypting call
-// to the transfer service (mise run lint:decrypt).
+// wrapped or forwarded.
 func ProvideTransferCustody(custodian *keyprotector.SignerCustodian) transferservice.Custody {
 	return custodian.Restore()
 }
 
-// ProvideTransfersParams composes the transfer admission's and the issuer's
-// dependencies: the history it starts a transfer of an account without state
-// from, the acceptances it reads each account's mark from, the tries and
-// answers it stores, the shares a kept holder reads its own public share from
-// and the cache it keeps it in, the backup copies and recovery keys an
-// issuer's part is made from, the library and the custodian that decrypt and
-// seal it, the settings it counts accounts against, the audit chain a try
-// refused at the account limit and a part issued are recorded on, and the
-// identity and chain families a successor's draft is accepted with.
+// ProvideTransfersParams composes the transfer admission's dependencies: the
+// history it starts a transfer of an account without state from, the
+// acceptances it reads each account's mark from, the tries it stores, the
+// shares a kept holder reads its own public share from and the cache it
+// keeps it in, the backup copies whose seat shares a draft is compared with,
+// the library and the custodian a key attestation is read and signed with,
+// the settings it counts accounts against, the audit chain a try refused at
+// the account limit is recorded on, and the identity and chain families a
+// successor's draft is accepted with.
 func ProvideTransfersParams(
 	manager *postgres.Manager,
 	vaults *postgres.VaultRepo,
@@ -430,7 +420,6 @@ func ProvideTransfersParams(
 	tries *postgres.TransferRepo,
 	shares *postgres.OwnShareRepo,
 	backups *postgres.BackupRepo,
-	keys *postgres.RecoveryKeyRepo,
 	library transferservice.Library,
 	custody transferservice.Custody,
 	settings *postgres.SettingsRepo,
@@ -444,7 +433,7 @@ func ProvideTransfersParams(
 		Manager: manager, Vaults: vaults, Versions: versions, Accounts: accounts, Materials: materials,
 		Certificates: certificates, Acceptances: acceptances, Histories: histories, Recorder: recorder,
 		Tries: tries, OwnShares: shares,
-		Restores: tries, Copies: backups, Keys: keys,
+		Restores: tries, Copies: backups,
 		Library: library, Custody: custody, Settings: settings, Auditor: auditChain, Audits: audits,
 		Signer: custodian, Chains: chains, Now: now,
 	}
@@ -501,15 +490,9 @@ func ProvideSwitches(switches *transferservice.Switches) workersannouncementresp
 	return switches
 }
 
-// ProvideRestores binds the issuer and the restorer to the backup plane's
-// port, through the same adapter as the admission.
-func ProvideRestores(transfers *transferservice.Transfers) workersannouncementresponder.Restores {
-	return transfersAdapter{transfers: transfers}
-}
-
 // ProvideSelfTestsParams composes the self-tests of transfer tries: the try
 // and the vault they run under, the kept holder's base and the new holder's
-// restored share they sign with, the self-tests and their count, the ceremony
+// held share they sign with, the self-tests and their count, the ceremony
 // attempts whose ids a self-test never takes, and the attempts this process
 // runs, which a live self-test is never expired under.
 func ProvideSelfTestsParams(
@@ -555,11 +538,4 @@ func ProvideAdoptedAttempts(
 	ceremonies *accountservice.Ceremonies, selfTests *postgres.SelfTestRepo,
 ) workersannouncementresponder.AdoptedAttempts {
 	return adoptedAttempts{ceremonies: ceremonies, selfTests: selfTests}
-}
-
-// ProvideRestoreAnnounced tells the announcement responder whether the hello
-// announces share restore: a certificate of an account the node never
-// admitted is kept as history only then.
-func ProvideRestoreAnnounced(announcement pairing.Announcement) workersannouncementresponder.RestoreAnnouncement {
-	return workersannouncementresponder.RestoreAnnouncement(announcement.AnnouncesShareRestore())
 }

@@ -12,32 +12,32 @@ import (
 	"github.com/vilna-io/vks-signer/internal/testutil/backuptest"
 )
 
-// doorCase is one admission both doors must judge alike: refused for
-// reason, unanswered for silent, or admitted with role.
+// doorCase is one admission that must be judged alike whether or not it
+// states a base key epoch: refused for reason, unanswered for silent, or
+// admitted with role.
 type doorCase struct {
 	name    string
 	reason  transfer.Reason
-	signed  artifacts.RestoreRefusal
 	silent  transfer.Reason
 	role    transfer.Role
 	prepare func(t *testing.T) scenario
 }
 
-// doorCases are every refusal both doors carry the input of, the silent
+// doorCases are every refusal an admission without a stated base carries
+// the input of, the silent
 // cases, the account limit, both roles a try is admitted with, and the
 // account rows that are not active, which fall through to the history.
 func doorCases() []doorCase {
 	cases := make([]doorCase, 0, len(refusalCases())+9)
 
 	for _, refusal := range refusalCases() {
-		// The base key epoch travels on the manifest door only; the
-		// request carries no such field.
+		// A refusal of the stated base key epoch needs one stated.
 		if refusal.manifestOnly {
 			continue
 		}
 
 		cases = append(cases, doorCase{
-			name: refusal.name, reason: refusal.reason, signed: refusal.signed, silent: "", role: "",
+			name: refusal.name, reason: refusal.reason, silent: "", role: "",
 			prepare: refusal.prepare,
 		})
 	}
@@ -46,7 +46,7 @@ func doorCases() []doorCase {
 
 	return append(cases,
 		doorCase{
-			name: "no base yet", reason: "", signed: "", silent: transfer.ReasonBaseNotYet, role: "",
+			name: "no base yet", reason: "", silent: transfer.ReasonBaseNotYet, role: "",
 			prepare: func(t *testing.T) scenario {
 				t.Helper()
 
@@ -62,7 +62,7 @@ func doorCases() []doorCase {
 			},
 		},
 		doorCase{
-			name: "a target not final yet", reason: "", signed: "", silent: transfer.ReasonVersionNotYet, role: "",
+			name: "a target not final yet", reason: "", silent: transfer.ReasonVersionNotYet, role: "",
 			prepare: func(t *testing.T) scenario {
 				t.Helper()
 
@@ -78,7 +78,7 @@ func doorCases() []doorCase {
 			},
 		},
 		doorCase{
-			name: "the account limit", reason: transfer.ReasonOverLimit, signed: "", silent: "", role: "",
+			name: "the account limit", reason: transfer.ReasonOverLimit, silent: "", role: "",
 			prepare: func(t *testing.T) scenario {
 				t.Helper()
 
@@ -90,7 +90,7 @@ func doorCases() []doorCase {
 			},
 		},
 		doorCase{
-			name: "a kept holder", reason: "", signed: "", silent: "", role: transfer.RoleKept,
+			name: "a kept holder", reason: "", silent: "", role: transfer.RoleKept,
 			prepare: func(t *testing.T) scenario {
 				t.Helper()
 
@@ -100,7 +100,7 @@ func doorCases() []doorCase {
 			},
 		},
 		doorCase{
-			name: "a new holder", reason: "", signed: "", silent: "", role: transfer.RoleNew,
+			name: "a new holder", reason: "", silent: "", role: transfer.RoleNew,
 			prepare: func(t *testing.T) scenario {
 				t.Helper()
 
@@ -123,7 +123,7 @@ func inactiveRowCases() []doorCase {
 	for _, state := range []account.State{account.StateFailed, account.StateProvisioning} {
 		cases = append(cases,
 			doorCase{
-				name: "a " + string(state) + " account row without history, unanswered", reason: "", signed: "",
+				name: "a " + string(state) + " account row without history, unanswered", reason: "",
 				silent: transfer.ReasonBaseNotYet, role: "",
 				prepare: func(t *testing.T) scenario {
 					t.Helper()
@@ -137,7 +137,7 @@ func inactiveRowCases() []doorCase {
 				},
 			},
 			doorCase{
-				name: "a " + string(state) + " account row with history, a new holder", reason: "", signed: "",
+				name: "a " + string(state) + " account row with history, a new holder", reason: "",
 				silent: "", role: transfer.RoleNew,
 				prepare: func(t *testing.T) scenario {
 					t.Helper()
@@ -154,15 +154,14 @@ func inactiveRowCases() []doorCase {
 	return cases
 }
 
-// The manifest door and the request door run one admission: every case
-// gives the same try, the same silence or the same refusal through both,
-// except that the request door signs its refusals of the target version and
-// of the node's seat in it. Both doors judge one prepared node: a refusal
-// and a silence change nothing a judgement reads, and an admitted case runs
-// the request door one key epoch higher, so that it is judged afresh rather
-// than answered as a repeat; its try replaces the manifest door's, which is
+// An admission with a stated base key epoch and one without it run one
+// judgement: every case gives the same try, the same silence or the same
+// refusal either way. Both judge one prepared node: a refusal and a silence
+// change nothing a judgement reads, and an admitted case runs the one
+// without a stated base one key epoch higher, so that it is judged afresh
+// rather than answered as a repeat; its try replaces the first one, which is
 // read before.
-func TestBothDoorsAdmitAndRefuseTheSameTries(t *testing.T) {
+func TestAStatedBaseAndNoneAdmitAndRefuseTheSameTries(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range doorCases() {
@@ -173,7 +172,7 @@ func TestBothDoorsAdmitAndRefuseTheSameTries(t *testing.T) {
 			transfers := prepared.service(t)
 			outcome := admitManifest(t, transfers, prepared.admission)
 
-			request := requestDoor(prepared.admission)
+			request := unstatedBase(prepared.admission)
 
 			var viaManifest *transfer.Try
 
@@ -191,9 +190,6 @@ func TestBothDoorsAdmitAndRefuseTheSameTries(t *testing.T) {
 			require.NoError(t, err)
 
 			switch {
-			case tc.signed != "":
-				requireRefused(t, outcome, tc.reason)
-				require.Equal(t, transferservice.Admitted{Signed: tc.signed}, result)
 			case tc.reason != "":
 				requireRefused(t, outcome, tc.reason)
 				require.Nil(t, result.Try)
@@ -203,8 +199,8 @@ func TestBothDoorsAdmitAndRefuseTheSameTries(t *testing.T) {
 				requireAnswersNothing(t, outcome, tc.silent)
 				require.Equal(t, transferservice.Admitted{Silent: tc.silent}, result)
 			default:
-				// The manifest door answers a kept holder's try with its
-				// key attestation, a new holder's with nothing.
+				// A kept holder's try is answered with its key
+				// attestation, a new holder's with nothing.
 				if tc.role == transfer.RoleKept {
 					require.Nil(t, outcome.Refusal)
 					require.NotNil(t, outcome.KeyAttestation)
@@ -235,10 +231,10 @@ func nextEpoch(t *testing.T, a transferservice.Admission) transferservice.Admiss
 	manifest.KeyEpoch++
 	next := manifestDoor(*manifest, 0)
 
-	return requestDoor(next)
+	return unstatedBase(next)
 }
 
-// tryShape is what two tries the doors admitted from the same facts agree
+// tryShape is what two tries admitted from the same facts agree
 // on: everything but the key epoch, the attempt, the manifest and the
 // instants.
 type tryShape struct {

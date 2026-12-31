@@ -58,7 +58,7 @@ type SelfTestsParams struct {
 	Certificates Certificates
 	Histories    HistoryStore
 	Tries        TryStore
-	// Restores is the share a new holder restored in its try.
+	// Restores is the share a new holder holds for its try.
 	Restores  RestoreStore
 	SelfTests SelfTestStore
 	Lifecycle SelfTestLifecycle
@@ -138,7 +138,7 @@ type SelfTestAdmitted struct {
 // attempt_reused, as is an id a ceremony or a try holds), the try the
 // challenge names (try_not_yet while the node stores none of its manifest),
 // the node's standing in it, the share the self-test would sign with
-// (share_not_yet while a new holder's restore is not stored), the
+// (share_not_yet while a new holder holds no share for the try), the
 // challenge's content, the quorum, the try's self-test of the quorum under
 // another attempt, a live self-test of the try (self_test_busy, unless this
 // process does not run it and its deadline passed) and the count. They run
@@ -547,16 +547,9 @@ func (s *SelfTests) judgeQuorum(
 // the base certificate whose key it holds. A kept holder's account row
 // must be active on the try's base certificate and key epoch, and its share
 // of that epoch active and holding the base's key, else base_moved. A new
-// holder signs with the share restored in its try, or with the share an
-// acceptance attests on the try's seat, whatever its key epoch. Its try is
-// share_not_yet, unanswered, until its restore attestation is stored, or,
-// on an attested share, its key attestation; a refused restore, a try
-// without the key attestation of its share, and a restored share the node
-// holds for another try or none are no_restored_share. A refused restore
-// is no_restored_share even when the node holds an attested share for the
-// seat: a bundle the checks refuse is the try's own failure, and the share
-// an acceptance attests is not what a try's refusal can take away -- it
-// stays as it is, and the next try of the seat signs with it again.
+// holder signs with the share an acceptance attests on the try's seat,
+// whatever its key epoch. Its try is share_not_yet, unanswered, until the
+// node holds such a share and the try holds the key attestation of it.
 func (s *SelfTests) material(
 	ctx context.Context, try transfer.Try,
 ) (*artifacts.AccountCertificate, *SelfTestAdmitted, error) {
@@ -606,57 +599,28 @@ func (s *SelfTests) restoredMaterial(
 ) (*artifacts.AccountCertificate, *SelfTestAdmitted, error) {
 	share, found, err := s.restores.Restored(ctx, try.AccountID)
 	if err != nil {
-		return nil, nil, werr.Wrapf(err, "reading the account's restored share")
+		return nil, nil, werr.Wrapf(err, "reading the account's held share")
 	}
 
 	if !found {
 		share = nil
 	}
 
-	decided, done, err := restoreStanding(try, share)
-	if err != nil || done {
-		return nil, &decided, err
-	}
+	if !standsOnShare(try, share) {
+		notYet := silentTest(transfer.ReasonShareNotYet)
 
-	if share == nil || !share.Serves(try) {
-		none := refusedTest(transfer.ReasonNoRestoredShare)
-
-		return nil, &none, nil
+		return nil, &notYet, nil
 	}
 
 	return s.historyBase(ctx, try)
 }
 
-// restoreStanding judges a new holder's try on its own row and share, the
-// account's restored share or nil: share_not_yet before its restore
-// attestation is stored, and no_restored_share for a refused restore or a
-// try without the key attestation of its restored share. A try without a
-// restore attestation stands on a share an acceptance attests on its seat
-// once it holds its key attestation, which attestHeld signed from that
-// share: the node never replaces an attested share, so no restore is
-// awaited.
-func restoreStanding(try transfer.Try, share *transfer.RestoredShare) (SelfTestAdmitted, bool, error) {
-	var admissible SelfTestAdmitted
-
-	if try.Attestation == nil {
-		if share != nil && share.Attested() && share.Serves(try) && keyAttestsRestore(try) {
-			return admissible, false, nil
-		}
-
-		return silentTest(transfer.ReasonShareNotYet), true, nil
-	}
-
-	attestation, err := artifacts.DecodeShareRestoreAttestation(try.Attestation.Canonical)
-	if err != nil {
-		return SelfTestAdmitted{}, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err),
-			"decoding the stored restore attestation")
-	}
-
-	if attestation.Refusal != "" || !keyAttestsRestore(try) {
-		return refusedTest(transfer.ReasonNoRestoredShare), true, nil
-	}
-
-	return admissible, false, nil
+// standsOnShare reports whether a new holder's try stands on share, the
+// account's share or nil: a share an acceptance attests on the try's seat,
+// once the try holds its key attestation, which attestHeld signed from that
+// share. The node never replaces an attested share.
+func standsOnShare(try transfer.Try, share *transfer.RestoredShare) bool {
+	return share != nil && share.Attested() && share.Serves(try) && keyAttestsRestore(try)
 }
 
 // historyBase is a new holder's base: the history row of the try's base
@@ -684,7 +648,7 @@ func (s *SelfTests) historyBase(
 }
 
 // keyAttestsRestore reports whether the try holds the key attestation of
-// its share, as the restore or attestHeld stored it: of origin restored,
+// its share, as attestHeld stored it: of origin restored,
 // for the try's account, key epoch, attempt and seat.
 func keyAttestsRestore(try transfer.Try) bool {
 	if try.KeyAttestation == nil {

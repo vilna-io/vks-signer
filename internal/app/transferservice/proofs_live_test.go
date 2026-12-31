@@ -2,10 +2,12 @@ package transferservice_test
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -14,13 +16,14 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/app/transferservice"
 	"github.com/vilna-io/vks-signer/internal/domain/account"
+	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 	"github.com/vilna-io/vks-signer/internal/testutil/backuptest"
-	"github.com/vilna-io/vks-signer/internal/testutil/transfertest"
 )
 
 // A hub names proofs of a spent key epoch beside a transfer: acceptances of
@@ -51,12 +54,26 @@ func keptHolderWorldOf(t *testing.T, holders int, rule func([]backuptest.Party) 
 	return world{live: live, holders: seated, first: first, account: made, target: successor}
 }
 
-// proofOf is party's signed acceptance of a certificate of accountID at
-// keyEpoch, as a hub names it a proof of a spent key epoch.
+// proofOf is party's acceptance of a certificate of accountID at keyEpoch,
+// signed with its identity key at run time, as a hub names it a proof of a
+// spent key epoch. The certificate and manifest hashes are the test's own: a
+// proof attests a spent key epoch, not a certificate the node holds.
 func proofOf(t *testing.T, party backuptest.Party, accountID ids.AccountID, keyEpoch uint64) pairing.SignedArtifact {
 	t.Helper()
 
-	return transfertest.SpentEpochProof(t, party, accountID, keyEpoch)
+	acceptance := artifacts.CertificateAcceptance{
+		Version: artifacts.CertificateAcceptanceVersion, SignerID: party.ID.UUID(), AccountID: accountID.UUID(),
+		AccountManifestHash: artifact.Hash([]byte(fmt.Sprintf("manifest of %s at %d", accountID, keyEpoch))),
+		KeyEpoch:            keyEpoch,
+		CertificateHash:     artifact.Hash([]byte(fmt.Sprintf("certificate of %s at %d", accountID, keyEpoch))),
+		CreatedAtUnixMs:     time.Now().UnixMilli(), IdentitySignature: nil,
+	}
+
+	signature, err := party.Custodian.SignCertificateAcceptance(t.Context(),
+		domainsigner.CertificateAcceptanceCanonical(acceptance.Canonical()))
+	require.NoError(t, err)
+
+	return pairing.SignedArtifact{Canonical: acceptance.Canonical(), IdentitySignature: signature}
 }
 
 // withProofs is a under a fresh attempt for manifest, naming proofs.
@@ -157,8 +174,7 @@ func TestAProofThatRaisesNothingIsNoError(t *testing.T) {
 }
 
 // Every proof the node cannot place under its own record of the target
-// version refuses the frame on both doors, proof_invalid, and nothing is
-// stored.
+// version refuses the frame, proof_invalid, and nothing is stored.
 func TestAProofTheNodeCannotPlaceRefusesTheFrame(t *testing.T) {
 	t.Parallel()
 
@@ -212,10 +228,6 @@ func TestAProofTheNodeCannotPlaceRefusesTheFrame(t *testing.T) {
 			before := made.live.tableCounts(t)
 
 			requireRefused(t, admitManifest(t, transfers, admission), transfer.ReasonProofInvalid)
-
-			req := requestWith(made.manifest(1), "urn:vks:seat:"+uuid.NewString(), "sha256:"+hexOf("a"))
-			req.SpentEpochProofs = admission.Proofs
-			requireErrorFrame(t, issue(t, transfers, req, nil), transfer.ReasonProofInvalid)
 
 			require.Equal(t, before, made.live.tableCounts(t), "a refused proof left a row")
 		})
@@ -308,54 +320,25 @@ func TestTheNodesOwnFailureToReadTheVersionKeysIsNotARefusal(t *testing.T) {
 	require.Equal(t, before, made.live.tableCounts(t))
 }
 
-// The request door judges the proofs a request carries as the manifest
-// door does, through Issue as the worker reaches it: an issuer whose mark is
-// at the base issues its part for a request at 17 on another holder's proof
-// at 16, and answers the request without it with the error frame for
-// epoch_refused and no part.
-func TestTheRequestDoorJudgesTheSameProofs(t *testing.T) {
-	t.Parallel()
-
-	made := newIssuing(t, transfertest.LayoutTwo)
-	transfers := made.world.Transfers(t, made.a)
-
-	refused := requestWith(made.world.Manifest(17), made.seat, copyHash(t, made.world, made.a, made.seat))
-	requireErrorFrame(t, issue(t, transfers, refused, made.world.Directory()), transfer.ReasonEpochRefused)
-
-	req := requestWith(made.world.Manifest(17), made.seat, copyHash(t, made.world, made.a, made.seat))
-	req.SpentEpochProofs = []pairing.SignedArtifact{proofOf(t, made.b.Party, made.world.Account.ID, 16)}
-	requirePartFor(t, issue(t, transfers, req, made.world.Directory()), made.a, made.n)
-}
-
 // Once the node signed at the stored try's key epoch, its mark stands at
 // that epoch and the window above the mark does not hold the try; a repeat of
 // the stored try (the same attempt and manifest) is still answered from the
-// try: the manifest with its stored key attestation, a request with its
-// stored part.
+// try, with its stored key attestation.
 func TestARepeatOfTheStoredTryIsAnsweredAfterTheNodeSigned(t *testing.T) {
 	t.Parallel()
 
-	made := newIssuing(t, transfertest.LayoutTwo)
-	transfers := made.world.Transfers(t, made.a)
-	manifest := made.world.Manifest(5)
-	admission := made.world.Admission(manifest, ids.AttemptID(uuid.Must(uuid.NewV7())))
+	made := keptHolderWorld(t)
+	transfers := made.live.transfers(t)
+	admission := manifestDoor(made.manifest(5), 0)
 
 	attested := admitManifest(t, transfers, admission)
 	requireAdmitted(t, attested)
 
-	req := requestWith(manifest, made.seat, copyHash(t, made.world, made.a, made.seat))
-	req.AttemptID = admission.AttemptID
-	issued := issue(t, transfers, req, made.world.Directory())
-	require.NotNil(t, issued.Part, "the request of the try was not answered with a part")
-
-	raiseMarkOn(t, made.a.Worker, made.world.VaultID(), made.world.Account.ID, 5)
+	made.raiseMark(t, 5)
 
 	again := admitManifest(t, transfers, admission)
 	requireAdmitted(t, again)
 	require.Equal(t, attested.KeyAttestation, again.KeyAttestation, "a repeat was not answered from the try")
-
-	reissued := issue(t, transfers, req, made.world.Directory())
-	require.Equal(t, issued.Part, reissued.Part, "a repeated request was not answered from storage")
 }
 
 // Another attempt at the epoch the node signed at is no repeat: the window

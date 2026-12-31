@@ -5,7 +5,6 @@ import (
 
 	relayv1 "github.com/vilna-io/vks-proto/vks/relay/v1"
 
-	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 )
 
@@ -79,93 +78,6 @@ func BackupRoundResultFrame(frame pairing.BackupFrame) *relayv1.HubFrame {
 	wire.SetBackupRoundResult(relayv1.BackupRoundResult_builder{
 		VaultId: vaultID[:], AccountId: accountID[:], RoundId: roundID[:],
 		VaultHash: []byte(frame.VaultHash), KeySetHash: []byte(frame.KeySetHash), Attestations: attestations,
-	}.Build())
-
-	return wire
-}
-
-// BackupInventoryRequestFrame renders a Hub's request for the copies the node
-// holds of one account of one vault, inside the contract's rules.
-func BackupInventoryRequestFrame(vaultID ids.VaultID, accountID ids.AccountID) *relayv1.HubFrame {
-	rawVault, rawAccount := vaultID.UUID(), accountID.UUID()
-
-	wire := &relayv1.HubFrame{}
-	wire.SetBackupInventoryRequest(relayv1.BackupInventoryRequest_builder{
-		VaultId: rawVault[:], AccountId: rawAccount[:],
-	}.Build())
-
-	return wire
-}
-
-// ShareRestoreRequestFrame renders a Hub's request for the node's part of a
-// restore of one seat, with the account certificate when req carries one and
-// the proofs of a spent key epoch it names.
-func ShareRestoreRequestFrame(req pairing.RestoreRequest) *relayv1.HubFrame {
-	accountID, attemptID := req.AccountID.UUID(), req.AttemptID.UUID()
-
-	wire := &relayv1.HubFrame{}
-	wire.SetShareRestoreRequest(relayv1.ShareRestoreRequest_builder{
-		AccountId:             accountID[:],
-		AttemptId:             attemptID[:],
-		ManifestCanonical:     req.Manifest,
-		Seat:                  new(req.Seat),
-		BackupHash:            []byte(req.BackupHash),
-		AttemptDeadlineUnixMs: new(req.DeadlineUnixMs),
-		IncludeBackup:         new(req.IncludeBackup),
-		AccountCertificate:    certificateOf(req.Certificate),
-		SpentEpochProofs:      SpentEpochProofs(req.SpentEpochProofs),
-	}.Build())
-
-	return wire
-}
-
-// SpentEpochProofs renders the proofs of a spent key epoch a transfer frame
-// names, nil for none.
-func SpentEpochProofs(proofs []pairing.SignedArtifact) []*relayv1.CertificateAcceptance {
-	if len(proofs) == 0 {
-		return nil
-	}
-
-	rendered := make([]*relayv1.CertificateAcceptance, 0, len(proofs))
-	for _, proof := range proofs {
-		rendered = append(rendered, relayv1.CertificateAcceptance_builder{
-			Canonical: proof.Canonical, IdentitySignature: proof.IdentitySignature,
-		}.Build())
-	}
-
-	return rendered
-}
-
-// ShareRestoreBundleFrame renders the bundle a Hub hands a seat's new holder.
-func ShareRestoreBundleFrame(bundle pairing.RestoreBundle) *relayv1.HubFrame {
-	accountID, attemptID := bundle.AccountID.UUID(), bundle.AttemptID.UUID()
-
-	parts := make([]*relayv1.ShareRestorePart, 0, len(bundle.Parts))
-	for _, part := range bundle.Parts {
-		parts = append(parts, relayv1.ShareRestorePart_builder{
-			Canonical: part.Canonical, IdentitySignature: part.IdentitySignature,
-		}.Build())
-	}
-
-	keys := make([]*relayv1.RecoveryKeyAnnouncement, 0, len(bundle.RecoveryKeys))
-	for _, key := range bundle.RecoveryKeys {
-		keys = append(keys, relayv1.RecoveryKeyAnnouncement_builder{
-			Canonical: key.Canonical, IdentitySignature: key.IdentitySignature,
-		}.Build())
-	}
-
-	wire := &relayv1.HubFrame{}
-	wire.SetShareRestoreBundle(relayv1.ShareRestoreBundle_builder{
-		AccountId:          accountID[:],
-		AttemptId:          attemptID[:],
-		ManifestCanonical:  bundle.Manifest,
-		AccountCertificate: certificateOf(&bundle.Certificate),
-		Backup: relayv1.ShareBackup_builder{
-			Canonical: bundle.Backup.Canonical, IdentitySignature: bundle.Backup.IdentitySignature,
-		}.Build(),
-		Parts:                 parts,
-		AttemptDeadlineUnixMs: new(bundle.DeadlineUnixMs),
-		RecoveryKeys:          keys,
 	}.Build())
 
 	return wire

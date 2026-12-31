@@ -95,7 +95,7 @@ func (b attemptBindings) Material(
 
 // tryBindings is the adapter behind ProvideTryBindings: it hands the native
 // executor the reads the self-test of a transfer try runs under, the try a
-// self-test belongs to and the share the node restored as a seat's new
+// self-test belongs to and the share the node holds as a seat's new
 // holder. The two are rows of two repositories, joined here because no
 // application service owns them under these shapes.
 type tryBindings struct {
@@ -115,7 +115,7 @@ func (b tryBindings) TryOf(ctx context.Context, attemptID ids.AttemptID) (*trans
 func (b tryBindings) Restored(ctx context.Context, accountID ids.AccountID) (*transfer.RestoredShare, bool, error) {
 	share, found, err := b.tries.Restored(ctx, accountID)
 	if err != nil {
-		return nil, false, werr.Wrapf(err, "reading the share a transfer try restored")
+		return nil, false, werr.Wrapf(err, "reading the share a transfer try holds")
 	}
 
 	return share, found, nil

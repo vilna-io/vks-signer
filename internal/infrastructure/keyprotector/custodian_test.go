@@ -871,18 +871,13 @@ func TestTheAPICustodianHasNoRecoveryCapability(t *testing.T) {
 	require.False(t, ok, "the API custodian signs backup attestations")
 }
 
-// The API process never opens a recovery key or a restore part and never
-// signs a restore artifact: its custodian has none of the restore methods.
+// The API process never seals a share of a transfer: its custodian has
+// neither the transfer capability nor its sealing method.
 func TestTheAPICustodianHasNoRestoreCapability(t *testing.T) {
 	t.Parallel()
 
 	restoreMethods := []string{
 		"Restore",
-		"OpenRecoveryKey",
-		"SealRestorePart",
-		"SignRestoreRefusal",
-		"OpenRestoreParts",
-		"SignShareRestoreAttestation",
 		"SealMaterial",
 	}
 

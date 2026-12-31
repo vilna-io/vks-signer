@@ -194,12 +194,6 @@ func (s *session) admitRelayFrame(frame pairing.HubFrame) {
 	}
 }
 
-// takesRestores reports whether this session takes the frames of transfers
-// on the backup lane -- the hub's aborts of attempts, offered as try aborts,
-// and the frames of restores of seats: it takes backup frames, and its hello
-// announced share restore.
-func (s *session) takesRestores() bool { return s.restoreAnnounced && s.takesBackups() }
-
 // offerTryAbort offers the hub's abort of an attempt to the backup lane as
 // the abort of a transfer try it may name. The MPC strand ends only the live
 // ceremonies it holds and does no database work for any other attempt, so a
@@ -214,7 +208,7 @@ func (s *session) takesRestores() bool { return s.restoreAnnounced && s.takesBac
 // nothing but the shortcut. The line a drop logs is throttled with the
 // lane's budget (backupDrops) and names nothing the hub sent.
 func (s *session) offerTryAbort(abort *pairing.CeremonyAbort) {
-	if abort == nil || !s.takesRestores() || !s.admits() {
+	if abort == nil || !s.takesBackups() || !s.admits() {
 		return
 	}
 
@@ -237,20 +231,14 @@ func (s *session) offerTryAbort(abort *pairing.CeremonyAbort) {
 // A session that does not drops each one without a word.
 func (s *session) takesBackups() bool { return s.backupSessions != nil && s.backupAnnounced }
 
-// admitBackup hands one backup frame to the backup lane. A restore frame is
-// taken only while this session takes restores, and dropped without a word
-// otherwise, like every backup frame before share backups are announced; an
-// inventory request belongs to share backups and is taken with them. A
-// frame the lane cannot take -- it is full, or the work it names is being
+// admitBackup hands one backup frame to the backup lane. Every backup frame
+// is dropped without a word before share backups are announced. A frame the
+// lane cannot take -- it is full, or the work it names is being
 // handled -- is dropped, and the hub repeats what is still due. The log
 // line is throttled with the lane's own budget (backupDrops) and names the
 // class and the round and nothing else the hub sent.
 func (s *session) admitBackup(frame *pairing.BackupFrame) {
 	if frame == nil || !s.takesBackups() || !s.admits() {
-		return
-	}
-
-	if frame.Class.Group() == pairing.BackupGroupRestore && !s.takesRestores() {
 		return
 	}
 

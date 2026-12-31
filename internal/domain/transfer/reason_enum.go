@@ -13,14 +13,10 @@ import (
 const (
 	// ReasonExpired is a Reason of type expired.
 	ReasonExpired Reason = "expired"
-	// ReasonAccountMismatch is a Reason of type account_mismatch.
-	ReasonAccountMismatch Reason = "account_mismatch"
 	// ReasonManifestInvalid is a Reason of type manifest_invalid.
 	ReasonManifestInvalid Reason = "manifest_invalid"
 	// ReasonBaseNotYet is a Reason of type base_not_yet.
 	ReasonBaseNotYet Reason = "base_not_yet"
-	// ReasonBaseInvalid is a Reason of type base_invalid.
-	ReasonBaseInvalid Reason = "base_invalid"
 	// ReasonVersionNotYet is a Reason of type version_not_yet.
 	ReasonVersionNotYet Reason = "version_not_yet"
 	// ReasonVersionNotCurrent is a Reason of type version_not_current.
@@ -41,26 +37,12 @@ const (
 	ReasonAttemptReused Reason = "attempt_reused"
 	// ReasonVersionMoved is a Reason of type version_moved.
 	ReasonVersionMoved Reason = "version_moved"
-	// ReasonCopyChanged is a Reason of type copy_changed.
-	ReasonCopyChanged Reason = "copy_changed"
-	// ReasonOwnSeatRequested is a Reason of type own_seat_requested.
-	ReasonOwnSeatRequested Reason = "own_seat_requested"
 	// ReasonNotMatched is a Reason of type not_matched.
 	ReasonNotMatched Reason = "not_matched"
 	// ReasonTryGone is a Reason of type try_gone.
 	ReasonTryGone Reason = "try_gone"
-	// ReasonNotMember is a Reason of type not_member.
-	ReasonNotMember Reason = "not_member"
-	// ReasonInventoryTooSoon is a Reason of type inventory_too_soon.
-	ReasonInventoryTooSoon Reason = "inventory_too_soon"
-	// ReasonInventoryTooLarge is a Reason of type inventory_too_large.
-	ReasonInventoryTooLarge Reason = "inventory_too_large"
 	// ReasonAccountChanged is a Reason of type account_changed.
 	ReasonAccountChanged Reason = "account_changed"
-	// ReasonRequestTooSoon is a Reason of type request_too_soon.
-	ReasonRequestTooSoon Reason = "request_too_soon"
-	// ReasonBundleTooSoon is a Reason of type bundle_too_soon.
-	ReasonBundleTooSoon Reason = "bundle_too_soon"
 	// ReasonTryNotYet is a Reason of type try_not_yet.
 	ReasonTryNotYet Reason = "try_not_yet"
 	// ReasonShareNotYet is a Reason of type share_not_yet.
@@ -75,8 +57,6 @@ const (
 	ReasonDeadlineMissing Reason = "deadline_missing"
 	// ReasonHolderMismatch is a Reason of type holder_mismatch.
 	ReasonHolderMismatch Reason = "holder_mismatch"
-	// ReasonNoRestoredShare is a Reason of type no_restored_share.
-	ReasonNoRestoredShare Reason = "no_restored_share"
 	// ReasonBaseMoved is a Reason of type base_moved.
 	ReasonBaseMoved Reason = "base_moved"
 	// ReasonChallengeInvalid is a Reason of type challenge_invalid.
@@ -111,10 +91,8 @@ var ErrInvalidReason = errors.New("not a valid Reason")
 func ReasonValues() []Reason {
 	return []Reason{
 		ReasonExpired,
-		ReasonAccountMismatch,
 		ReasonManifestInvalid,
 		ReasonBaseNotYet,
-		ReasonBaseInvalid,
 		ReasonVersionNotYet,
 		ReasonVersionNotCurrent,
 		ReasonNoSeat,
@@ -125,16 +103,9 @@ func ReasonValues() []Reason {
 		ReasonNoSettings,
 		ReasonAttemptReused,
 		ReasonVersionMoved,
-		ReasonCopyChanged,
-		ReasonOwnSeatRequested,
 		ReasonNotMatched,
 		ReasonTryGone,
-		ReasonNotMember,
-		ReasonInventoryTooSoon,
-		ReasonInventoryTooLarge,
 		ReasonAccountChanged,
-		ReasonRequestTooSoon,
-		ReasonBundleTooSoon,
 		ReasonTryNotYet,
 		ReasonShareNotYet,
 		ReasonSelfTestBusy,
@@ -142,7 +113,6 @@ func ReasonValues() []Reason {
 		ReasonAttemptMismatch,
 		ReasonDeadlineMissing,
 		ReasonHolderMismatch,
-		ReasonNoRestoredShare,
 		ReasonBaseMoved,
 		ReasonChallengeInvalid,
 		ReasonQuorumInvalid,
@@ -173,10 +143,8 @@ func (x Reason) IsValid() bool {
 
 var _ReasonValue = map[string]Reason{
 	"expired":              ReasonExpired,
-	"account_mismatch":     ReasonAccountMismatch,
 	"manifest_invalid":     ReasonManifestInvalid,
 	"base_not_yet":         ReasonBaseNotYet,
-	"base_invalid":         ReasonBaseInvalid,
 	"version_not_yet":      ReasonVersionNotYet,
 	"version_not_current":  ReasonVersionNotCurrent,
 	"no_seat":              ReasonNoSeat,
@@ -187,16 +155,9 @@ var _ReasonValue = map[string]Reason{
 	"no_settings":          ReasonNoSettings,
 	"attempt_reused":       ReasonAttemptReused,
 	"version_moved":        ReasonVersionMoved,
-	"copy_changed":         ReasonCopyChanged,
-	"own_seat_requested":   ReasonOwnSeatRequested,
 	"not_matched":          ReasonNotMatched,
 	"try_gone":             ReasonTryGone,
-	"not_member":           ReasonNotMember,
-	"inventory_too_soon":   ReasonInventoryTooSoon,
-	"inventory_too_large":  ReasonInventoryTooLarge,
 	"account_changed":      ReasonAccountChanged,
-	"request_too_soon":     ReasonRequestTooSoon,
-	"bundle_too_soon":      ReasonBundleTooSoon,
 	"try_not_yet":          ReasonTryNotYet,
 	"share_not_yet":        ReasonShareNotYet,
 	"self_test_busy":       ReasonSelfTestBusy,
@@ -204,7 +165,6 @@ var _ReasonValue = map[string]Reason{
 	"attempt_mismatch":     ReasonAttemptMismatch,
 	"deadline_missing":     ReasonDeadlineMissing,
 	"holder_mismatch":      ReasonHolderMismatch,
-	"no_restored_share":    ReasonNoRestoredShare,
 	"base_moved":           ReasonBaseMoved,
 	"challenge_invalid":    ReasonChallengeInvalid,
 	"quorum_invalid":       ReasonQuorumInvalid,

@@ -17,11 +17,10 @@ import (
 )
 
 // TransferRepo keeps the transfer tries the node admitted, one per account
-// whatever its key epoch, its answers to requests for one seat of a try, one
-// per try and seat, and the seat shares it restored as a seat's new holder,
-// one per account. An answer belongs to its try and is deleted with it; so
-// is a restored share, until an acceptance the node signed attests it and
-// the share is detached from every try.
+// whatever its key epoch, and the seat shares it holds as a seat's new
+// holder, one per account. A share belongs to its try and is deleted with
+// it, until an acceptance the node signed attests it and the share is
+// detached from every try.
 //
 // The try lock and every write but the expiry sweep run inside the caller's
 // unit, after the caller locked the try's vault row
@@ -112,8 +111,8 @@ func (r *TransferRepo) PutTry(ctx context.Context, t transfer.Try) (bool, error)
 	return affected == 1, nil
 }
 
-// DeleteTry deletes the try of the account at the key epoch with its
-// answers; nothing when there is none.
+// DeleteTry deletes the try of the account at the key epoch; nothing when
+// there is none.
 func (r *TransferRepo) DeleteTry(ctx context.Context, accountID ids.AccountID, keyEpoch uint64) error {
 	epoch, err := r.encoder.TransferKeyEpoch(keyEpoch)
 	if err != nil {
@@ -130,8 +129,7 @@ func (r *TransferRepo) DeleteTry(ctx context.Context, accountID ids.AccountID, k
 	return nil
 }
 
-// DeleteAborted deletes the try admitted under the attempt with its answers,
-// only when it is the account's and its manifest has the hash, and reports
+// DeleteAborted deletes the try admitted under the attempt, only when it is the account's and its manifest has the hash, and reports
 // whether it did.
 func (r *TransferRepo) DeleteAborted(
 	ctx context.Context, attemptID ids.AttemptID, accountID ids.AccountID, manifestHash string,
@@ -147,7 +145,7 @@ func (r *TransferRepo) DeleteAborted(
 }
 
 // ExpireSweep deletes at most limit tries whose manifest window ended by now,
-// the longest overdue first, with their answers, and reports how many it
+// the longest overdue first, and reports how many it
 // deleted. A try another unit holds is left for the next call; the caller
 // repeats while a batch comes back full.
 func (r *TransferRepo) ExpireSweep(ctx context.Context, now time.Time, limit int32) (int64, error) {
@@ -161,35 +159,10 @@ func (r *TransferRepo) ExpireSweep(ctx context.Context, now time.Time, limit int
 	return affected, nil
 }
 
-// Attest stores the restore attestation of the try of the account at the key
-// epoch and reports whether it did: only on a try of role new admitted under
-// the attempt, and only while it has none.
-func (r *TransferRepo) Attest(
-	ctx context.Context,
-	accountID ids.AccountID,
-	keyEpoch uint64,
-	attemptID ids.AttemptID,
-	attestation transfer.Signed,
-	at time.Time,
-) (bool, error) {
-	params, err := r.encoder.TransferTryAttest(accountID, keyEpoch, attemptID, attestation, at)
-	if err != nil {
-		return false, werr.Wrapf(err, "encoding a transfer attestation")
-	}
-
-	affected, err := r.sql.TransferTryAttest(ctx, r.TxClient(ctx), params)
-	if err != nil {
-		return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "storing a transfer attestation")
-	}
-
-	return affected == 1, nil
-}
-
 // AttestKey stores the key attestation of the try of the account at the
 // key epoch and reports whether it did: only on the try admitted under the
-// attempt, and only while it has none. One on a try of role new that holds
-// no restore attestation, or out of the table's bounds, is a storage
-// failure the table's checks raise; the unit cannot run further statements
+// attempt, and only while it has none. One out of the table's bounds is a
+// storage failure the table's checks raise; the unit cannot run further statements
 // and the caller ends it.
 func (r *TransferRepo) AttestKey(
 	ctx context.Context,
@@ -210,101 +183,6 @@ func (r *TransferRepo) AttestKey(
 	}
 
 	return affected == 1, nil
-}
-
-// PutAnswer stores an answer and reports whether it did: false when the try
-// already has an answer for the seat, which is left as it is. An answer that
-// names an attempt the account's stored try does not hold is
-// transfer.ErrTryGone and stores nothing; the unit cannot run further
-// statements and the caller ends it.
-func (r *TransferRepo) PutAnswer(ctx context.Context, a transfer.Answer) (bool, error) {
-	params, err := r.encoder.TransferAnswerInsert(a)
-	if err != nil {
-		return false, werr.Wrapf(err, "encoding a transfer answer")
-	}
-
-	affected, err := r.sql.TransferAnswerInsert(ctx, r.TxClient(ctx), params)
-	if foreignKeyViolation(err, constraintTransferAnswerTry) {
-		return false, werr.Wrapf(transfer.ErrTryGone, "storing a transfer answer")
-	}
-
-	if err != nil {
-		return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "storing a transfer answer")
-	}
-
-	return affected == 1, nil
-}
-
-// Answer reads the answer for the seat of the try of the account at the key
-// epoch; false when there is none.
-func (r *TransferRepo) Answer(
-	ctx context.Context, accountID ids.AccountID, keyEpoch uint64, seat string,
-) (*transfer.Answer, bool, error) {
-	epoch, err := r.encoder.TransferKeyEpoch(keyEpoch)
-	if err != nil {
-		return nil, false, werr.Wrapf(err, "reading a transfer answer")
-	}
-
-	row, found, err := lookup(r.sql.TransferAnswerFind(ctx, r.Client(ctx), sqlc.TransferAnswerFindParams{
-		AccountID: accountID.UUID(), KeyEpoch: epoch, Seat: seat,
-	}))
-	if err != nil {
-		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading a transfer answer")
-	}
-
-	if !found {
-		return nil, false, nil
-	}
-
-	value, err := r.decoder.TransferAnswer(row)
-	if err != nil {
-		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding a transfer answer")
-	}
-
-	return value, true, nil
-}
-
-// PutRestored stores the account's restored share in place of the one it
-// holds, if any. The share it holds belongs to the account's one try, the
-// try the next share names, so the attestations stand. A share an
-// acceptance attests is never replaced: transfer.ErrShareAttested, and the
-// stored share stays as it is. A share that names an attempt the account's
-// stored try does not hold is transfer.ErrTryGone and stores
-// nothing; the unit cannot run further statements and the caller ends it.
-// It runs inside the caller's unit, after the caller locked the account's
-// try row.
-func (r *TransferRepo) PutRestored(ctx context.Context, share transfer.RestoredShare) error {
-	params, err := r.encoder.RestoredShareInsert(share)
-	if err != nil {
-		return werr.Wrapf(err, "encoding a restored share")
-	}
-
-	previous, found, err := r.Restored(ctx, share.AccountID)
-	if err != nil {
-		return err
-	}
-
-	if found && previous.Attested() {
-		return werr.Wrapf(transfer.ErrShareAttested, "storing a restored share")
-	}
-
-	if found {
-		err = r.deleteAttached(ctx, previous.AccountID)
-		if err != nil {
-			return err
-		}
-	}
-
-	_, err = r.sql.RestoredShareInsert(ctx, r.TxClient(ctx), params)
-	if foreignKeyViolation(err, constraintRestoredShareTry) {
-		return werr.Wrapf(transfer.ErrTryGone, "storing a restored share")
-	}
-
-	if err != nil {
-		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "storing a restored share")
-	}
-
-	return nil
 }
 
 // Restored reads the account's restored share; false when there is none.
@@ -367,22 +245,6 @@ func (r *TransferRepo) Consume(ctx context.Context, accountID ids.AccountID, sea
 	}
 
 	return affected == 1, nil
-}
-
-// deleteAttached deletes the account's restored share while it is attached
-// to a try. The statement deletes no detached share: one detached since the
-// caller's read is attested, stays, and is transfer.ErrShareAttested.
-func (r *TransferRepo) deleteAttached(ctx context.Context, accountID ids.AccountID) error {
-	deleted, err := r.sql.RestoredShareDelete(ctx, r.TxClient(ctx), accountID.UUID())
-	if err != nil {
-		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "deleting a replaced restored share")
-	}
-
-	if deleted == 0 {
-		return werr.Wrapf(transfer.ErrShareAttested, "storing a restored share")
-	}
-
-	return nil
 }
 
 // decodeRestored decodes a restored share that was found.

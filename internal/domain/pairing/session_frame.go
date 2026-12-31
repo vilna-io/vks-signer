@@ -58,15 +58,8 @@ type SignerFrame struct {
 	LineageRequest   *VaultLineageRequest
 	ConflictReport   *VaultConflictReport
 	// Artifact is the signed artifact of a recovery key announcement, a
-	// share backup, a backup attestation, a restore part or a restore
-	// attestation, sent as the node stored it.
+	// share backup or a backup attestation, sent as the node stored it.
 	Artifact *SignedArtifact
-	// Attached is the share backup copy a restore part was made from, sent
-	// beside the part when the request asked for it.
-	Attached *SignedArtifact
-	// Inventory is the list of the copies the node holds of one account,
-	// answering the hub's inventory request.
-	Inventory *InventoryList
 	// Follow is a second frame the session sends after this one, on the
 	// same session and stamped the same way; nil for none. It is never nested: a follower
 	// with a follower of its own is a defect of the node, and the session

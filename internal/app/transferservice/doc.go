@@ -10,22 +10,11 @@
 // abort that names it exactly. As a holder that keeps its seat it answers the try's
 // manifest with its key attestation of origin carried: signed once, from the
 // base's key and address and its own public share, and stored with the try,
-// so every repeat is answered byte for byte. As one of a seat's issuers it
-// answers a request for its part of a restore of the seat: a signed refusal,
-// or its part of its own stored copy of the seat, decrypted with its own
-// recovery key and sealed to the seat's holder in its own current final
-// version. As a seat's new holder it answers the bundle of its try with a
-// signed attestation: the share it rebuilt from a copy and parts it verified
-// against its own facts, held sealed with the try, or why it could not.
-// Beside a rebuilt share it stores, in the same unit, its key attestation
-// of origin restored, which answers the try's next manifest and every
-// repeat byte for byte; a refusal stores none, and nothing clears an
-// attestation from a stored try. A share an acceptance attests is never
-// replaced: a later try of its seat is answered with a key attestation of
-// origin restored signed from it when the try's base records that share for
-// the seat, and is share_attested otherwise; its self-test signs with it,
-// and a bundle of that try stores the restore attestation alone when it
-// rebuilds the same share and is share_attested otherwise. Switches takes a
+// so every repeat is answered byte for byte. As a seat's new holder it
+// holds a share an acceptance attests, which is never replaced: a later try
+// of its seat is answered with a key attestation of origin restored signed
+// from it when the try's base records that share for the seat, and is
+// share_attested otherwise; its self-test signs with it. Switches takes a
 // final certificate of a successor as the account's state: it verifies that
 // the certificate continues one the history holds and carries the node's own
 // acceptance, seals the node's share again under the certificate's key epoch,
@@ -49,7 +38,7 @@
 // meanwhile. A unit takes its locks in one order: the vault row, the
 // settings row, the account row, the account's try row, then the leaf rows
 // of a try -- the self-test count, the cache of the node's own public
-// shares, the self-tests and the account's restored share -- then the
+// shares, the self-tests and the account's held share -- then the
 // account's acceptance row, the account's count of acceptances, the rows
 // of the account's state the switch writes, and the audit chain. Only the
 // acceptance's unit takes the count: after it locks the acceptance row,
@@ -62,10 +51,10 @@
 // own try, the base its history holds and every share it stores of the
 // other seats, signed outside any unit, and stored once per account and key
 // epoch above its mark in a unit that judges again under the vault row, the
-// try row, a new holder's restored share and the acceptance row, and takes
+// try row, a new holder's held share and the acceptance row, and takes
 // the account's count of acceptances: at most
 // account.MaxAcceptancesPerCount within account.AcceptanceCountLifetime. The
-// acceptance detaches a new holder's restored share from its try, so that
+// acceptance detaches a new holder's held share from its try, so that
 // it outlives the try; nothing of the account's state is written. A unit
 // that moves a self-test through its life locks that self-test's row
 // alone. A kept holder's own public share is cached in a unit of its own as

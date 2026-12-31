@@ -45,22 +45,18 @@ import (
 // another own public share than the one pinned for it) and
 // backup_round_confirmed (the node confirmed a backup round of an account
 // under a target it had not recorded for it). No event records the start of a
-// round, a copy or an attestation. The transfer events are restore_part_issued
-// (the node stored a restore part it made from its copy of a seat for the
-// seat's new holder) and share_restored (the node stored a seat's share it
-// restored as the seat's new holder); each is written once per account,
-// target version, seat and copy, however often the hub opens a try of the
-// same facts, at whatever key epoch. transfer_key_attested records a key
-// attestation the node signed for a try, once per account, target version,
-// seat, origin, own public share and base certificate.
+// round, a copy or an attestation. Of the transfer events,
+// transfer_key_attested records a key attestation the node signed for a
+// try, once per account, target version, seat, origin, own public share and
+// base certificate, however often the hub opens a try of the same facts, at
+// whatever key epoch.
 // transfer_certificate_accepted records the node's acceptance of a draft of
 // a certificate that moves an account to a later key epoch, once per
 // account, key epoch and certificate, and account_switched the node's switch
 // of an account to such a certificate, once per account, key epoch and
 // certificate. A try refused at the account limit is
 // recorded with account_refused_max_accounts once per account and target
-// version; no event records a restore refusal, an admitted try, a self-test
-// or an abort.
+// version; no event records an admitted try, a self-test or an abort.
 //
 // ENUM(SignerInitialized=signer_initialized, HubPaired=hub_paired, HubUnpaired=hub_unpaired,
 // RPCSourceReplaced=rpc_source_replaced, RPCSourceDeleted=rpc_source_deleted,
@@ -87,7 +83,6 @@ import (
 // RecoveryKeyConflictRecorded=recovery_key_conflict_recorded,
 // BackupShareMismatchRecorded=backup_share_mismatch_recorded,
 // BackupRoundConfirmed=backup_round_confirmed,
-// RestorePartIssued=restore_part_issued, ShareRestored=share_restored,
 // TransferKeyAttested=transfer_key_attested,
 // TransferCertificateAccepted=transfer_certificate_accepted, AccountSwitched=account_switched)
 //
@@ -100,9 +95,8 @@ type EventType string
 // exactly these types, so a type joins this set together with the index and
 // the statement that find it.
 func RecordedOnceTypes() []EventType {
-	return []EventType{EventTypeRestorePartIssued, EventTypeShareRestored,
-		EventTypeAccountRefusedMaxAccounts, EventTypeTransferKeyAttested, EventTypeTransferCertificateAccepted,
-		EventTypeAccountSwitched}
+	return []EventType{EventTypeAccountRefusedMaxAccounts, EventTypeTransferKeyAttested,
+		EventTypeTransferCertificateAccepted, EventTypeAccountSwitched}
 }
 
 // RecordedOnce reports whether the chain records events of this type once

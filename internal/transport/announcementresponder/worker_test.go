@@ -601,14 +601,13 @@ func TestASelfTestLeavesAControlStrandForSigning(t *testing.T) {
 		t.Cleanup(func() { close(release) })
 
 		worker := workersannouncementresponder.New(workersannouncementresponder.Dependencies{
-			Ceremonies:       unusedPorts{},
-			Transactions:     unusedPorts{},
-			Evidence:         unusedPorts{},
-			Execution:        heldTrySelfTests{running: running, release: release},
-			TrySelfTests:     &adoptingSelfTests{},
-			Relay:            workersannouncementresponder.NewRelay(nil, nil, time.Now),
-			Now:              time.Now,
-			RestoreAnnounced: true,
+			Ceremonies:   unusedPorts{},
+			Transactions: unusedPorts{},
+			Evidence:     unusedPorts{},
+			Execution:    heldTrySelfTests{running: running, release: release},
+			TrySelfTests: &adoptingSelfTests{},
+			Relay:        workersannouncementresponder.NewRelay(nil, nil, time.Now),
+			Now:          time.Now,
 		})
 
 		signing := make(chan time.Time, 1)

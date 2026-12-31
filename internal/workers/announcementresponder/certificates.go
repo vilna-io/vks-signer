@@ -28,13 +28,13 @@ import (
 // is the only thing the Hub is still missing. Round two is the complete
 // certificate: the full verification runs with every participant's
 // acceptance in place, and only then does this signer make the epoch active.
-// Nothing is signed or stored for a certificate that failed any check. While
-// share restore is announced, the draft of a certificate above key epoch 0
-// is a transfer's (successorDraft), and so is a complete certificate above
-// key epoch 0 or of an account the signer holds above it (takeFinal). The
-// rounds exist because a CertificateAcceptance binds the certificate's own
-// hash, which AccountCertificate.Canonical is built to make computable
-// before any acceptance exists (the fixpoint, kept).
+// Nothing is signed or stored for a certificate that failed any check. The
+// draft of a certificate above key epoch 0 is a transfer's (successorDraft),
+// and so is a complete certificate above key epoch 0 or of an account the
+// signer holds above it (takeFinal). The rounds exist because a
+// CertificateAcceptance binds the certificate's own hash, which
+// AccountCertificate.Canonical is built to make computable before any
+// acceptance exists (the fixpoint, kept).
 func (w *Worker) certificate(ctx context.Context, frame announcement) (*pairing.SignerFrame, error) {
 	certificate, err := artifacts.DecodeAccountCertificate(frame.Canonical)
 	if err != nil {
@@ -71,7 +71,7 @@ func (w *Worker) certificate(ctx context.Context, frame announcement) (*pairing.
 		existing = nil
 	}
 
-	if existing != nil && existing.KeyEpoch > 0 && w.completeWhileRestoring(control) {
+	if existing != nil && existing.KeyEpoch > 0 && complete(control) {
 		return w.takeFinal(ctx, accountID, control)
 	}
 
@@ -170,21 +170,19 @@ func (w *Worker) recordHeld(ctx context.Context, accountID ids.AccountID, contro
 		Msg("a certificate was answered but not recorded as a transfer base")
 }
 
-// completeWhileRestoring reports whether the announced certificate is
-// complete, told apart by the acceptances the frame carries, while this
-// build announces share restore.
-func (w *Worker) completeWhileRestoring(control announcement) bool {
-	return w.restoreAnnounced && len(control.Acceptances) > 0
+// complete reports whether the announced certificate is complete, told
+// apart by the acceptances the frame carries.
+func complete(control announcement) bool {
+	return len(control.Acceptances) > 0
 }
 
 // finalOf reports whether the announced certificate is a complete
-// certificate above key epoch 0 while this build announces share restore: a
-// final certificate of a transfer, which takeFinal answers whether or not
+// certificate above key epoch 0: a final certificate of a transfer, which takeFinal answers whether or not
 // the signer holds the account. A complete certificate at key epoch 0 goes
 // there too when the signer's account row is above key epoch 0 (certificate),
 // since the account moved on from it.
-func (w *Worker) finalOf(certificate *artifacts.AccountCertificate, control announcement) bool {
-	return certificate.KeyEpoch > 0 && w.completeWhileRestoring(control)
+func (*Worker) finalOf(certificate *artifacts.AccountCertificate, control announcement) bool {
+	return certificate.KeyEpoch > 0 && complete(control)
 }
 
 // takeFinal hands a final certificate to the switch and answers what the
@@ -223,10 +221,9 @@ func (w *Worker) takeFinal(
 }
 
 // successorDraftOf reports whether the announced certificate is a draft of
-// a certificate above key epoch 0 while this build announces share restore:
-// a draft the acceptance of a successor answers (successorDraft).
-func (w *Worker) successorDraftOf(certificate *artifacts.AccountCertificate, control announcement) bool {
-	return w.restoreAnnounced && len(control.Acceptances) == 0 && certificate.KeyEpoch > 0
+// a certificate above key epoch 0: a draft the acceptance of a successor answers (successorDraft).
+func (*Worker) successorDraftOf(certificate *artifacts.AccountCertificate, control announcement) bool {
+	return len(control.Acceptances) == 0 && certificate.KeyEpoch > 0
 }
 
 // successorDraft hands the draft of a certificate above key epoch 0 to the
@@ -265,21 +262,19 @@ const unknownAccountRefusal = "this signer never admitted the account this certi
 // certificateWithoutState answers the certificate of an account this signer
 // never admitted.
 //
-// While this build announces share restore, the complete certificate at key
-// epoch 0 of such an account is kept as its history (Histories.Record) and
-// answered with no frame: there is nothing to accept for an account this
-// signer holds no share of, and a certificate it cannot judge yet stays due
-// and is sent again. A certificate above key epoch 0 never reaches here
-// while share restore is announced: its draft goes to successorDraft and its
-// complete form to takeFinal. One the history refuses, a draft at key epoch
-// 0, and every such certificate while share restore is not announced, are
-// refused as an account this signer never admitted. An account row that
+// The complete certificate at key epoch 0 of such an account is kept as its
+// history (Histories.Record) and answered with no frame: there is nothing to
+// accept for an account this signer holds no share of, and a certificate it
+// cannot judge yet stays due and is sent again. A certificate above key
+// epoch 0 never reaches here: its draft goes to successorDraft and its
+// complete form to takeFinal. One the history refuses and a draft at key
+// epoch 0 are refused as an account this signer never admitted. An account row that
 // appeared meanwhile leaves the control due, so the next announcement takes
 // the path of an account this signer holds.
 func (w *Worker) certificateWithoutState(
 	ctx context.Context, accountID ids.AccountID, control announcement,
 ) (*pairing.SignerFrame, error) {
-	if !w.restoreAnnounced || len(control.Acceptances) == 0 {
+	if !complete(control) {
 		return refuse(pairing.ErrorStaleAttempt, unknownAccountRefusal, control), nil
 	}
 

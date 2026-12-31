@@ -4,14 +4,11 @@ import (
 	"context"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/vilna-io/vks-core/artifacts"
-	"github.com/vilna-io/vks-core/identity"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
-	"github.com/vilna-io/vks-signer/internal/domain/backup"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
@@ -201,7 +198,7 @@ type Settings interface {
 }
 
 // TryStore keeps the tries the node admitted, one per account whatever its
-// key epoch, and its answers to requests for one seat of a try. AccountTry
+// key epoch. AccountTry
 // reads the account's try without a lock; false when there is none.
 // LockAccountTry and the writes run inside the caller's unit, after the
 // vault lock. PutTry reports false when the account already has a try at the
@@ -216,11 +213,6 @@ type Settings interface {
 // AttestKey stores the key attestation of the try admitted under the attempt,
 // after the try row lock, and reports false when the try has one already or
 // was admitted under another attempt.
-// PutAnswer stores an answer after the try row lock and reports false when
-// the try has an answer for the seat already, which stays as it was stored;
-// transfer.ErrTryGone when no stored try holds the answer's attempt, after
-// which the unit runs no further statement. Answer reads the answer for a
-// seat of the account's try at a key epoch; false when there is none.
 //
 // Implemented by internal/infrastructure/postgres.TransferRepo.
 type TryStore interface {
@@ -240,39 +232,21 @@ type TryStore interface {
 	DeleteAborted(
 		ctx context.Context, attemptID ids.AttemptID, accountID ids.AccountID, manifestHash string,
 	) (bool, error)
-	PutAnswer(ctx context.Context, a transfer.Answer) (bool, error)
-	Answer(ctx context.Context, accountID ids.AccountID, keyEpoch uint64, seat string) (*transfer.Answer, bool, error)
 }
 
-// RestoreStore keeps what the node restored as a seat's new holder: the
-// restore attestation of a try, and the seat share it restored, one per
-// account, which belongs to its try until an acceptance the node signed
-// attests it. The writes and LockRestored run inside the caller's unit,
-// after the vault lock and the account's try row lock. Attest stores the
-// attestation of a try of role new admitted under the attempt and reports
-// false when the try has one already. PutRestored stores the account's
-// restored share in place of the one it holds;
-// transfer.ErrShareAttested when the share it holds is attested, and
-// transfer.ErrTryGone when no stored try holds the share's attempt, after
-// which the unit runs no further statement. Restored reads the account's
-// restored share and LockRestored locks its row as well; false when there is
-// none. Detach detaches the share of the try with the attempt from it and
-// reports false when the account holds no share of that attempt. Consume
-// deletes the account's attested share under the sealed hash, the one the
-// switch sealed again as the account's key material, and reports false when
-// the account holds none under it.
+// RestoreStore keeps the seat share the node holds as a seat's new holder,
+// one per account, which belongs to its try until an acceptance the node
+// signed attests it. LockRestored runs inside the caller's unit, after the
+// vault lock and the account's try row lock. Restored reads the account's
+// share and LockRestored locks its row as well; false when there is none.
+// Detach detaches the share of the try with the attempt from it and reports
+// false when the account holds no share of that attempt. Consume deletes the
+// account's attested share under the sealed hash, the one the switch sealed
+// again as the account's key material, and reports false when the account
+// holds none under it.
 //
 // Implemented by internal/infrastructure/postgres.TransferRepo.
 type RestoreStore interface {
-	Attest(
-		ctx context.Context,
-		accountID ids.AccountID,
-		keyEpoch uint64,
-		attemptID ids.AttemptID,
-		attestation transfer.Signed,
-		at time.Time,
-	) (bool, error)
-	PutRestored(ctx context.Context, share transfer.RestoredShare) error
 	Restored(ctx context.Context, accountID ids.AccountID) (*transfer.RestoredShare, bool, error)
 	LockRestored(ctx context.Context, accountID ids.AccountID) (*transfer.RestoredShare, bool, error)
 	Detach(ctx context.Context, accountID ids.AccountID, attemptID ids.AttemptID) (bool, error)
@@ -291,72 +265,32 @@ type OwnShares interface {
 	Put(ctx context.Context, accountID ids.AccountID, keyEpoch int64, share []byte, at time.Time) error
 }
 
-// CopyStore reads the backup copies the node holds, each of which it
-// verified before it stored it. CopyForRestore reads the copy of a seat of an
-// account by its backup hash, with the round it was stored under; false when
-// there is none. It runs inside a unit or a consistent read. HasCopyOfSeat
-// reports whether the node holds any copy of the seat of the account.
-// SeatShares reads every own public share the node stores for a seat of the
-// account, in its copies and its pins, once each, by seat.
+// CopyStore reads every own public share the node stores for a seat of an
+// account, in its backup copies and its pins, once each, by seat.
 //
 // Implemented by internal/infrastructure/postgres.BackupRepo.
 type CopyStore interface {
-	CopyForRestore(
-		ctx context.Context, accountID ids.AccountID, seat, backupHash string,
-	) (*transfer.StoredCopy, bool, error)
-	HasCopyOfSeat(ctx context.Context, accountID ids.AccountID, seat string) (bool, error)
 	SeatShares(ctx context.Context, accountID ids.AccountID) (map[string][][]byte, error)
 }
 
-// KeyStore reads the node's own recovery key of a vault by its issue, with
-// the private key sealed; false when the node holds none of that issue.
-//
-// Implemented by internal/infrastructure/postgres.RecoveryKeyRepo.
-type KeyStore interface {
-	OwnByIssue(ctx context.Context, vaultID ids.VaultID, issue uint64) (*backup.OwnKey, bool, error)
-}
-
-// Library is the MPC library's restore calls: the check of a share backup's
-// ciphertext, the decryption of this issuer's part of one, the rebuild of a
-// seat's share from the issuers' parts, and the public part of a share the
-// node holds. Every buffer it is given is borrowed and stays the caller's to
-// zero; the buffers it returns belong to the caller, who zeroes them.
-// DecryptRestorePart checks nothing about the ciphertext: the caller passes
-// only a copy it verified with VerifyShare before it stored it, under the
-// same label.
+// Library is the MPC library's call for the public part of a share the node
+// holds. The material it is given is borrowed and stays the caller's to
+// zero; the share it returns belongs to the caller.
 //
 // Implemented by internal/infrastructure/cbmpc.Backend.
 type Library interface {
-	VerifyShare(ctx context.Context, req mpc.VerifyShareRequest) error
-	DecryptRestorePart(ctx context.Context, req mpc.DecryptPartRequest, recoveryKey *secret.Buf) (*secret.Buf, error)
-	RestoreShare(ctx context.Context, req mpc.RestoreShareRequest, partials []*secret.Buf) (mpc.Material, error)
 	OwnPublicShare(ctx context.Context, material mpc.Material) ([]byte, error)
 }
 
-// Custody is the signer custodian's restore capability: it opens the node's
-// recovery private key of a vault, seals its decryption part to a seat's new
-// holder and signs it, signs a refusal, opens the parts sealed to the node,
-// signs the node's restore attestation, seals a restored share, opens a
-// share the node holds under its own binding and signs the node's key
+// Custody is the signer custodian's transfer capability: it seals a share the
+// node holds under its own binding, opens one, and signs the node's key
 // attestation of a try. The buffers it returns belong to the caller, who
 // zeroes them; it retains and zeroes nothing it is given. A refusal of a
 // value the caller should have judged first is errorz.BackendFailure, whose
-// text the caller never logs; a part that does not open is
-// transfer.ErrPartUnopened, with no detail.
+// text the caller never logs.
 //
 // Implemented by internal/infrastructure/keyprotector.RestoreCustodian.
 type Custody interface {
-	OpenRecoveryKey(
-		ctx context.Context, binding domainsigner.RecoveryKeyBinding, sealed secret.Sealed,
-	) (*secret.Buf, error)
-	SealRestorePart(
-		ctx context.Context, part artifacts.ShareRestorePart, seal transfer.RestoreSeal, partial *secret.Buf,
-	) (artifact.Signed, error)
-	SignRestoreRefusal(ctx context.Context, part artifacts.ShareRestorePart) (artifact.Signed, error)
-	OpenRestoreParts(
-		ctx context.Context, parts []artifacts.RestoreLeafPart, issuers map[uuid.UUID]identity.PublicKey,
-	) ([]*secret.Buf, error)
-	SignShareRestoreAttestation(ctx context.Context, value artifacts.ShareRestoreAttestation) (artifact.Signed, error)
 	SealMaterial(
 		ctx context.Context,
 		binding domainsigner.MaterialBinding,
@@ -364,15 +298,6 @@ type Custody interface {
 	) (secret.Sealed, error)
 	OpenMaterial(ctx context.Context, binding domainsigner.MaterialBinding, sealed secret.Sealed) (*secret.Buf, error)
 	SignKeyAttestation(ctx context.Context, value artifacts.KeyAttestation) (artifact.Signed, error)
-}
-
-// Directory resolves signers' public keys through the hub the frame came
-// from. Nothing it answers is trusted: a key is used only once its
-// fingerprint is the one the node's own vault version records.
-//
-// Implemented by the session's link to its hub.
-type Directory interface {
-	ResolveSigners(ctx context.Context, signerIDs []ids.SignerID) ([]pairing.SignerBundle, error)
 }
 
 // Auditor appends an event to the node's audit chain once per fact: unless

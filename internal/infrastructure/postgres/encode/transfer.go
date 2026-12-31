@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/gokern/werr/v2"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/transfer"
@@ -45,31 +44,6 @@ func (e *Encoder) TransferTryInsert(t transfer.Try) (sqlc.TransferTryInsertParam
 	}, nil
 }
 
-// TransferTryAttest carries a try's restore attestation.
-func (e *Encoder) TransferTryAttest(
-	accountID ids.AccountID,
-	keyEpoch uint64,
-	attemptID ids.AttemptID,
-	attestation transfer.Signed,
-	attestedAt time.Time,
-) (sqlc.TransferTryAttestParams, error) {
-	epoch, err := e.TransferKeyEpoch(keyEpoch)
-	if err != nil {
-		return sqlc.TransferTryAttestParams{}, err
-	}
-
-	return sqlc.TransferTryAttestParams{
-		AttestationCanonical: attestation.Canonical,
-		AttestationSignature: attestation.IdentitySignature,
-		AttestedAt: pgconv.Timestamptz(
-			attestedAt,
-		),
-		AccountID: accountID.UUID(),
-		KeyEpoch:  epoch,
-		AttemptID: attemptID.UUID(),
-	}, nil
-}
-
 // TransferTryAttestKey carries a try's key attestation.
 func (e *Encoder) TransferTryAttestKey(
 	accountID ids.AccountID,
@@ -87,25 +61,5 @@ func (e *Encoder) TransferTryAttestKey(
 		KeyAttestationCanonical: attestation.Canonical, KeyAttestationSignature: attestation.IdentitySignature,
 		KeyAttestedAt: pgconv.Timestamptz(attestedAt), AccountID: accountID.UUID(), KeyEpoch: epoch,
 		AttemptID: attemptID.UUID(),
-	}, nil
-}
-
-// TransferAnswerInsert carries one answer; an empty refusal is a part.
-func (e *Encoder) TransferAnswerInsert(a transfer.Answer) (sqlc.TransferAnswerInsertParams, error) {
-	keyEpoch, err := e.TransferKeyEpoch(a.KeyEpoch)
-	if err != nil {
-		return sqlc.TransferAnswerInsertParams{}, err
-	}
-
-	return sqlc.TransferAnswerInsertParams{
-		AccountID:     a.AccountID.UUID(),
-		KeyEpoch:      keyEpoch,
-		AttemptID:     a.AttemptID.UUID(),
-		Seat:          a.Seat,
-		BackupHash:    a.BackupHash,
-		Refusal:       pgtype.Text{String: a.Refusal, Valid: a.Refusal != ""},
-		PartCanonical: a.Part.Canonical,
-		PartSignature: a.Part.IdentitySignature,
-		StoredAt:      pgconv.Timestamptz(a.StoredAt),
 	}, nil
 }

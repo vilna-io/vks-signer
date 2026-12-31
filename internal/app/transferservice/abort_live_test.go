@@ -1,8 +1,6 @@
 package transferservice_test
 
 import (
-	"bytes"
-	"context"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -14,7 +12,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/app/transferservice"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
-	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 )
 
@@ -24,7 +21,7 @@ import (
 // node waits for one.
 
 // admittedTry is a new holder world with a try of its account at key epoch
-// one, the admission it came from and one answer the try stored.
+// one and the admission it came from.
 type admittedTry struct {
 	world
 
@@ -40,7 +37,6 @@ func newAdmittedTry(t *testing.T) admittedTry {
 	admission := manifestDoor(manifest, 0)
 
 	requireAnswersNothing(t, admitManifest(t, made.live.transfers(t), admission), "")
-	made.live.storeAnswer(t, made.vaultID(), made.account.ID, admission.AttemptID, "seat-a")
 
 	return admittedTry{world: made, admission: admission, manifestHash: manifest.Hash()}
 }
@@ -52,55 +48,19 @@ func (a admittedTry) abort() pairing.CeremonyAbort {
 	}
 }
 
-// storeAnswer stores an answer for the seat of the try of the account at
-// key epoch one, standing in as bytes nothing reads.
-func (nd *node) storeAnswer(
-	t *testing.T, vaultID ids.VaultID, accountID ids.AccountID, attemptID ids.AttemptID, seat string,
-) {
-	t.Helper()
-
-	owner := postgres.NewHandle(nd.database.Fixtures(t))
-	nd.inOwnerUnit(t, func(ctx context.Context) {
-		_, _, err := postgres.NewVaultRepo(owner).GetLockByVaultID(ctx, vaultID)
-		require.NoError(t, err)
-
-		stored, err := postgres.NewTransferRepo(owner).PutAnswer(ctx, transfer.Answer{
-			AccountID: accountID, KeyEpoch: 1, Seat: seat, AttemptID: attemptID,
-			BackupHash: "sha256:" + hexOf("1"), Refusal: "", StoredAt: time.Now().UTC(),
-			Part: transfer.Signed{Canonical: []byte("part"), IdentitySignature: bytes.Repeat([]byte{0x01}, 64)},
-		})
-		require.NoError(t, err)
-		require.True(t, stored)
-	})
-}
-
-// answered reports whether the node holds the answer an admitted try
-// stored, for seat-a of the try of the account at key epoch one.
-func (nd *node) answered(t *testing.T, accountID ids.AccountID) bool {
-	t.Helper()
-
-	_, found, err := postgres.NewTransferRepo(nd.worker).Answer(t.Context(), accountID, 1, "seat-a")
-	require.NoError(t, err)
-
-	return found
-}
-
 func TestAnAbortDropsTheTryItNames(t *testing.T) {
 	t.Parallel()
 
 	made := newAdmittedTry(t)
-	require.True(t, made.live.answered(t, made.account.ID))
-
 	require.NoError(t, made.live.transfers(t).Abort(t.Context(), made.abort()))
 
 	_, found := made.live.try(t, made.account.ID, 1)
 	require.False(t, found, "the try the abort named was kept")
-	require.False(t, made.live.answered(t, made.account.ID), "the aborted try's answer outlived it")
 }
 
 // An abort that names the try's attempt but not its account or its
 // manifest, or names an attempt the node holds no try of, is silence: the
-// try and its answers stay, nothing is recorded, and the node opens no unit
+// try stays, nothing is recorded, and the node opens no unit
 // for it.
 func TestAnAbortNamingAnotherAccountOrManifestChangesNothing(t *testing.T) {
 	t.Parallel()
@@ -152,7 +112,6 @@ func TestAnAbortNamingAnotherAccountOrManifestChangesNothing(t *testing.T) {
 			stored, found := made.live.try(t, made.account.ID, 1)
 			require.True(t, found)
 			require.Equal(t, made.admission.AttemptID, stored.AttemptID)
-			require.True(t, made.live.answered(t, made.account.ID))
 		})
 	}
 }
@@ -197,8 +156,7 @@ func TestAnAbortOfAReplacedTryLeavesItsReplacement(t *testing.T) {
 
 // A try needs no abort to end: the next try of the account and key epoch
 // replaces it, whatever became of the hub's deadline for it, and one that
-// nothing replaces is swept with its answers once its manifest's window
-// ended.
+// nothing replaces is swept once its manifest's window ended.
 func TestATryEndsWithoutAnAbort(t *testing.T) {
 	t.Parallel()
 
@@ -213,7 +171,6 @@ func TestATryEndsWithoutAnAbort(t *testing.T) {
 		stored, found := made.live.try(t, made.account.ID, 1)
 		require.True(t, found)
 		require.Equal(t, next.AttemptID, stored.AttemptID)
-		require.False(t, made.live.answered(t, made.account.ID))
 	})
 
 	t.Run("swept at the end of its window", func(t *testing.T) {
@@ -235,6 +192,5 @@ func TestATryEndsWithoutAnAbort(t *testing.T) {
 
 		_, found = made.live.try(t, made.account.ID, 1)
 		require.False(t, found, "a try outlived its manifest's window")
-		require.False(t, made.live.answered(t, made.account.ID))
 	})
 }

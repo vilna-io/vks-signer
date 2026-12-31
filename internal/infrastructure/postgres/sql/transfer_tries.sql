@@ -1,6 +1,5 @@
 -- The transfer tries the node admitted, one per account whatever its key
--- epoch, with their attestations, and its answers to requests for one seat
--- of a try.
+-- epoch, with their key attestations.
 
 -- The account's try, served by transfer_tries_one_per_account_key.
 -- name: TransferTryFindByAccount :one
@@ -56,7 +55,6 @@ INSERT INTO transfer_tries (
 )
 ON CONFLICT (account_id, key_epoch) DO NOTHING;
 
--- Deleting a try takes its answers with it.
 -- name: TransferTryDelete :execrows
 DELETE FROM transfer_tries
 WHERE account_id = sqlc.arg('account_id')
@@ -84,19 +82,6 @@ WHERE (account_id, key_epoch) IN (
     FOR UPDATE SKIP LOCKED
 );
 
--- A try's restore attestation is written once, only on a try of role new
--- admitted under the attempt, and only while it has none.
--- name: TransferTryAttest :execrows
-UPDATE transfer_tries
-SET attestation_canonical = sqlc.arg('attestation_canonical'),
-    attestation_signature = sqlc.arg('attestation_signature'),
-    attested_at = sqlc.arg('attested_at')
-WHERE account_id = sqlc.arg('account_id')
-  AND key_epoch = sqlc.arg('key_epoch')
-  AND attempt_id = sqlc.arg('attempt_id')
-  AND role = 'new'
-  AND attestation_canonical IS NULL;
-
 -- A try's key attestation is written once, only under the attempt the try
 -- was admitted with, and only while it has none.
 -- name: TransferTryAttestKey :execrows
@@ -108,38 +93,3 @@ WHERE account_id = sqlc.arg('account_id')
   AND key_epoch = sqlc.arg('key_epoch')
   AND attempt_id = sqlc.arg('attempt_id')
   AND key_attestation_canonical IS NULL;
-
--- One answer per try and seat; a second insert for the seat stores nothing
--- and leaves the stored answer as it is. An answer names its try's attempt,
--- so one for a try that was replaced or deleted fails on
--- transfer_answers_try_fkey.
--- name: TransferAnswerInsert :execrows
-INSERT INTO transfer_answers (
-    account_id,
-    key_epoch,
-    attempt_id,
-    seat,
-    backup_hash,
-    refusal,
-    part_canonical,
-    part_signature,
-    stored_at
-) VALUES (
-    sqlc.arg('account_id'),
-    sqlc.arg('key_epoch'),
-    sqlc.arg('attempt_id'),
-    sqlc.arg('seat'),
-    sqlc.arg('backup_hash'),
-    sqlc.narg('refusal'),
-    sqlc.arg('part_canonical'),
-    sqlc.arg('part_signature'),
-    sqlc.arg('stored_at')
-)
-ON CONFLICT DO NOTHING;
-
--- name: TransferAnswerFind :one
-SELECT *
-FROM transfer_answers
-WHERE account_id = sqlc.arg('account_id')
-  AND key_epoch = sqlc.arg('key_epoch')
-  AND seat = sqlc.arg('seat');

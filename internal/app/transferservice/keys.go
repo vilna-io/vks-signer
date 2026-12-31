@@ -14,28 +14,11 @@ import (
 // The domain strings of the keys the audit chain records a transfer fact
 // under, one per event, so that keys of two events never agree.
 const (
-	partKeyDomain     = "vks-signer:restore-part-issued:v1"
-	shareKeyDomain    = "vks-signer:share-restored:v1"
 	limitKeyDomain    = "vks-signer:transfer-refused-at-limit:v1"
 	keyAttestedDomain = "vks-signer:transfer-key-attested:v1"
 	acceptedKeyDomain = "vks-signer:transfer-certificate-accepted:v1"
 	switchedKeyDomain = "vks-signer:account-switched:v1"
 )
-
-// PartKey is the key the audit chain records a restore part the node issued
-// under: the account, the target version, the seat and the copy the part was
-// made from. The attempt, the manifest and the key epoch are left out: the
-// hub chooses all three, and a key over them would let it add an event per
-// try of the same facts.
-func PartKey(accountID ids.AccountID, targetHash, seat, backupHash string) string {
-	return restoreKey(partKeyDomain, accountID, targetHash, seat, backupHash)
-}
-
-// ShareKey is the key the audit chain records a share the node restored
-// under, over the same facts as PartKey, for the same reason.
-func ShareKey(accountID ids.AccountID, targetHash, seat, backupHash string) string {
-	return restoreKey(shareKeyDomain, accountID, targetHash, seat, backupHash)
-}
 
 // LimitKey is the key the audit chain records a try refused at the account
 // limit under: the account and the target version. A refusal redelivered,
@@ -108,15 +91,6 @@ func SwitchedKey(accountID ids.AccountID, keyEpoch uint64, certificateHash strin
 	sum := keyWriter{Hash: sha256.New()}
 	sum.facts(switchedKeyDomain, accountID, certificateHash)
 	sum.field(epoch[:])
-
-	return sum.key()
-}
-
-func restoreKey(domain string, accountID ids.AccountID, targetHash, seat, backupHash string) string {
-	sum := keyWriter{Hash: sha256.New()}
-	sum.facts(domain, accountID, targetHash)
-	sum.field([]byte(seat))
-	sum.field([]byte(backupHash))
 
 	return sum.key()
 }

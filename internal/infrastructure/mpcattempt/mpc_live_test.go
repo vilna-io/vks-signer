@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -1063,76 +1062,4 @@ func TestTheAccountSelfTestIsUnchanged(t *testing.T) {
 			require.ErrorIs(t, err, refusal.err)
 		})
 	}
-}
-
-// TestATrySelfTestSignsWithEveryQuorumOfTheTarget checks that every minimal
-// quorum of a try's target version that contains the new holder N runs the
-// try's self-test together, each member on its own node and from its own
-// rows: the kept holders with their shares of the base, N with the share it
-// restored. The quorum's first member receives a signature that verifies
-// under the base certificate's key, and every member's attestation verifies
-// under its own identity key.
-func TestATrySelfTestSignsWithEveryQuorumOfTheTarget(t *testing.T) {
-	t.Parallel()
-
-	trial := newTryWorld(t)
-
-	profile, known := keyprofile.For(trial.world.Account.Manifest.Protocol.Suite)
-	require.True(t, known)
-
-	for _, quorum := range trial.quorumsWithN(t) {
-		challenge, results, failures := trial.selfTest(t, quorum)
-
-		for i, member := range quorum {
-			require.NoErrorf(t, failures[i], "member %d of a quorum failed the try's self-test", i)
-
-			decoded, err := artifacts.DecodeActivationAttestation(results[i].Attestation.Canonical)
-			require.NoError(t, err)
-
-			decoded.IdentitySignature = results[i].Attestation.IdentitySignature
-			require.NoError(t, decoded.Verify(trial.signers[member].party.Identity.IdentityPublicKey))
-			require.Equal(t, member.UUID(), decoded.SignerID)
-			require.Equal(t, challenge.Hash(), decoded.ChallengeHash)
-		}
-
-		require.Empty(t, results[1].QuorumSignature, "a member that is not the result party produced one")
-
-		digest := challenge.Digest()
-		require.NoError(
-			t,
-			profile.Verify(trial.world.Account.Certificate.PublicKey, digest[:], results[0].QuorumSignature),
-			"the quorum's signature does not verify under the base certificate's key",
-		)
-	}
-}
-
-// TestTheTryAttestationNamesTheTrysEpoch checks that a kept holder's
-// attestation of a try's self-test names the try's key epoch and manifest
-// hash, not those of the material it signed with, and that its attempt was
-// bound as a try's at that epoch.
-func TestTheTryAttestationNamesTheTrysEpoch(t *testing.T) {
-	t.Parallel()
-
-	trial := newTryWorld(t)
-	quorum := trial.quorumsWithN(t)[0]
-
-	_, results, failures := trial.selfTest(t, quorum)
-
-	kept := slices.IndexFunc(quorum, func(member ids.SignerID) bool { return member != trial.restoration.New.ID })
-	require.GreaterOrEqual(t, kept, 0)
-	require.NoError(t, failures[kept])
-
-	decoded, err := artifacts.DecodeActivationAttestation(results[kept].Attestation.Canonical)
-	require.NoError(t, err)
-
-	require.Zero(t, trial.world.Account.Certificate.KeyEpoch, "the kept holder's material is not of key epoch 0")
-	require.Equal(t, uint64(1), decoded.KeyEpoch, "the attestation names the material's epoch, not the try's")
-	require.Equal(t, trial.restoration.Manifest.Hash(), decoded.AccountManifestHash)
-	require.NotEqual(t, trial.world.Account.Manifest.Hash(), decoded.AccountManifestHash)
-
-	bindings := trial.signers[quorum[kept]].attempts.taken()
-	require.Len(t, bindings, 1)
-	require.True(t, bindings[0].OfTry)
-	require.Equal(t, uint64(1), bindings[0].KeyEpoch)
-	require.Equal(t, trial.restoration.Manifest.Hash(), bindings[0].AccountManifestHash)
 }

@@ -1,7 +1,6 @@
 // Package transfer owns the vocabulary of a transfer of an existing account's
-// key to a later version of its vault: the tries the node admitted, the parts
-// it issued as a seat's issuer from an encrypted backup, the shares it
-// restored as a seat's new holder, the final certificates it keeps as the
+// key to a later version of its vault: the tries the node admitted, the
+// shares it holds as a seat's new holder, the final certificates it keeps as the
 // history of accounts, held or not, the key attestations it signs for a
 // try, the self-tests it runs for a try with the quorums that may run them,
 // and the outcomes it answers a hub with.
@@ -19,8 +18,8 @@
 // Errors: three classes. Class 1 is a refusal a client sees, carried by a public
 // code sentinel in internal/errorz; class 2 is an outcome or vocabulary a
 // consumer classifies with errors.Is; class 3 is an internal contract violation,
-// never public. Class 2 here: ErrTryGone, ErrAttemptReused and
-// ErrShareAttested (nothing was stored). Class 3 here: the ErrInvalid<Type>
+// never public. Class 2 here: ErrTryGone and ErrAttemptReused (nothing was
+// stored). Class 3 here: the ErrInvalid<Type>
 // parse refusals of the generated enums. A refusal of a hub frame is not an
 // error: it is a Refusal or a silent Reason in an Outcome.
 package transfer

@@ -9,7 +9,6 @@ import (
 	"context"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const restoredShareConsume = `-- name: RestoredShareConsume :execrows
@@ -30,24 +29,6 @@ type RestoredShareConsumeParams struct {
 // attached to its try, or one under another sealed hash, is left as it is.
 func (q *Queries) RestoredShareConsume(ctx context.Context, db DBTX, arg RestoredShareConsumeParams) (int64, error) {
 	result, err := db.Exec(ctx, restoredShareConsume, arg.AccountID, arg.SealedHash)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
-const restoredShareDelete = `-- name: RestoredShareDelete :execrows
-DELETE FROM restored_shares
-WHERE account_id = $1
-  AND attempt_id IS NOT NULL
-`
-
-// A later restore of the account's one try replaces the share that try
-// holds: the unit deletes it before it stores the next. A share detached
-// from its try, which an acceptance attests, is never deleted here,
-// whatever the caller read before; only RestoredShareConsume deletes one.
-func (q *Queries) RestoredShareDelete(ctx context.Context, db DBTX, accountID uuid.UUID) (int64, error) {
-	result, err := db.Exec(ctx, restoredShareDelete, accountID)
 	if err != nil {
 		return 0, err
 	}
@@ -83,7 +64,7 @@ FROM restored_shares
 WHERE account_id = $1
 `
 
-// The seat shares the node restored as a seat's new holder, one per account,
+// The seat shares the node holds as a seat's new holder, one per account,
 // each with the try it belongs to or detached from every try.
 // The share the node holds of an account; one at most.
 func (q *Queries) RestoredShareFind(ctx context.Context, db DBTX, accountID uuid.UUID) (RestoredShare, error) {
@@ -127,65 +108,4 @@ func (q *Queries) RestoredShareGetLock(ctx context.Context, db DBTX, accountID u
 		&i.StoredAt,
 	)
 	return i, err
-}
-
-const restoredShareInsert = `-- name: RestoredShareInsert :execrows
-INSERT INTO restored_shares (
-    account_id,
-    key_epoch,
-    attempt_id,
-    seat,
-    suite,
-    backend_version,
-    sealed_bytes,
-    sealed_hash,
-    own_public_share,
-    stored_at
-) VALUES (
-    $1,
-    $2,
-    $3,
-    $4,
-    $5,
-    $6,
-    $7,
-    $8,
-    $9,
-    $10
-)
-`
-
-type RestoredShareInsertParams struct {
-	AccountID      uuid.UUID          `db:"account_id"`
-	KeyEpoch       int64              `db:"key_epoch"`
-	AttemptID      pgtype.UUID        `db:"attempt_id"`
-	Seat           string             `db:"seat"`
-	Suite          string             `db:"suite"`
-	BackendVersion string             `db:"backend_version"`
-	SealedBytes    []byte             `db:"sealed_bytes"`
-	SealedHash     string             `db:"sealed_hash"`
-	OwnPublicShare []byte             `db:"own_public_share"`
-	StoredAt       pgtype.Timestamptz `db:"stored_at"`
-}
-
-// A share names its try's attempt, so one for a try that was replaced or
-// deleted fails on restored_shares_try_fkey. The unit deleted the account's
-// previous share first, so a conflict on the account is a failure.
-func (q *Queries) RestoredShareInsert(ctx context.Context, db DBTX, arg RestoredShareInsertParams) (int64, error) {
-	result, err := db.Exec(ctx, restoredShareInsert,
-		arg.AccountID,
-		arg.KeyEpoch,
-		arg.AttemptID,
-		arg.Seat,
-		arg.Suite,
-		arg.BackendVersion,
-		arg.SealedBytes,
-		arg.SealedHash,
-		arg.OwnPublicShare,
-		arg.StoredAt,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
 }

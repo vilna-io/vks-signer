@@ -168,10 +168,6 @@ type Switches interface {
 	Take(ctx context.Context, accountID ids.AccountID, frame pairing.CertificateFrame) (transfer.Switched, error)
 }
 
-// RestoreAnnouncement says whether this build announces share restore. It is
-// a type of its own so that the composition root provides it by name.
-type RestoreAnnouncement bool
-
 // Closer applies the Hub's own terminal statement about one account.
 //
 // It is a port beside Ceremonies rather than a method of it because a closure
@@ -253,12 +249,6 @@ type Worker struct {
 	chains         chain.Set
 	now            func() time.Time
 
-	// restoreAnnounced says whether this build announces share restore. Until
-	// it does, a certificate of an account this signer never admitted and an
-	// account manifest above key epoch zero are refused, as they are by a
-	// signer that takes no part in transfers.
-	restoreAnnounced bool
-
 	// vaultFrames counts the vault-version frames not taken as ordinary
 	// work, for the budget of their log lines.
 	vaultFrames atomic.Int64
@@ -297,8 +287,6 @@ type Dependencies struct {
 	Relay          *Relay
 	Chains         chain.Set
 	Now            func() time.Time
-
-	RestoreAnnounced RestoreAnnouncement
 }
 
 func New(deps Dependencies) *Worker {
@@ -321,12 +309,11 @@ func New(deps Dependencies) *Worker {
 		chains:         deps.Chains,
 		now:            deps.Now,
 
-		restoreAnnounced: bool(deps.RestoreAnnounced),
-		vaultFrames:      atomic.Int64{},
-		transferFaults:   atomic.Int64{},
-		selfTestGate:     newSelfTestGate(),
-		selfTestWindow:   newFrameWindow(trySelfTestBudget, trySelfTestInterval),
-		selfTestDrops:    selfTestDrops{seen: atomic.Int64{}, undecodable: atomic.Int64{}},
+		vaultFrames:    atomic.Int64{},
+		transferFaults: atomic.Int64{},
+		selfTestGate:   newSelfTestGate(),
+		selfTestWindow: newFrameWindow(trySelfTestBudget, trySelfTestInterval),
+		selfTestDrops:  selfTestDrops{seen: atomic.Int64{}, undecodable: atomic.Int64{}},
 	}
 }
 

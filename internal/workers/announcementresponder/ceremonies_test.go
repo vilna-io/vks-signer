@@ -665,60 +665,7 @@ func TestAnAccountManifestAnnouncedUnderAnotherKeyEpochIsRefusedBeforeAdmission(
 	require.Empty(t, self.evidence.recorded, "a contradictory announcement recorded a security event")
 }
 
-// Without the restore capability, an account manifest above key epoch zero
-// names a later key of an account this signer takes no part in moving.
-// Whatever the Hub sends -- epoch 1, or one past what any column could store
-// -- for an account the signer does not hold and for one it holds and
-// activated alike, the answer is the stale-attempt refusal naming the
-// announced attempt, and the signer writes nothing: no account, no epoch, no
-// attempt, no share, no audit event and no security evidence, so a known
-// account is not answered as a reused identifier.
-//
-// It runs on the product path over real databases, because "nothing" is a
-// statement about rows.
-func TestWithoutTheRestoreCapabilityAManifestAboveKeyEpochZeroIsRefused(t *testing.T) {
-	t.Parallel()
-
-	live := newLiveVault(t)
-	live.runKeyGeneration(t, ids.AttemptID(uuid.Must(uuid.NewV7())))
-	live.activate(t)
-
-	signer := live.signers[0]
-	before := ceremonyRows(t, signer)
-
-	for name, accountID := range map[string]uuid.UUID{
-		"an unknown account":      uuid.Must(uuid.NewV7()),
-		"a known, active account": live.accountID,
-	} {
-		for _, epoch := range []uint64{1, 1 << 63} {
-			manifest := live.accountM
-			manifest.AccountID = accountID
-			manifest.KeyEpoch = epoch
-			require.NoError(t, manifest.Validate())
-
-			attempt := ids.AttemptID(uuid.Must(uuid.NewV7()))
-			control := live.keyGenerationStart(attempt)
-			control.Canonical = manifest.Canonical()
-			control.AccountID = ids.AccountID(accountID)
-			control.KeyEpoch = epoch
-
-			frame, err := signer.worker.Announce(t.Context(), control, nil)
-			require.NoError(t, err, "%s at key epoch %d", name, epoch)
-
-			refusal := requireRefusal(t, frame, pairing.ErrorStaleAttempt)
-			require.Contains(t, refusal.Message, "cannot be admitted", "%s at key epoch %d", name, epoch)
-			require.Equal(t, attempt, refusal.AttemptID, "%s at key epoch %d", name, epoch)
-			require.Equal(t, ids.AccountID(accountID), refusal.AccountID, "%s at key epoch %d", name, epoch)
-			require.Equal(t, manifest.Hash(), string(refusal.AccountManifestHash), "%s at key epoch %d", name, epoch)
-
-			require.Equal(t, before, ceremonyRows(t, signer),
-				"a refused manifest for %s at key epoch %d wrote a row", name, epoch)
-		}
-	}
-}
-
-// With the restore capability, an account manifest above key epoch zero is
-// a transfer: it goes to the transfer admission with the frame's account and
+// An account manifest above key epoch zero is a transfer: it goes to the transfer admission with the frame's account and
 // attempt, the manifest's bytes, and the base key epoch and the proofs of a
 // spent key epoch it names, and nothing of a key generation runs or is
 // written. An admitted try is answered with no
@@ -732,7 +679,7 @@ func TestAManifestAboveKeyEpochZeroGoesToTheTransfer(t *testing.T) {
 
 	signer := live.signers[0]
 	transfers := new(fakeTransfers)
-	worker := signer.restoreWorker(transfers, new(fakeSwitches))
+	worker := signer.transferWorker(transfers, new(fakeSwitches))
 	before := ceremonyRows(t, signer)
 
 	manifest := live.accountM
@@ -770,7 +717,7 @@ func TestARefusedTransferIsAnsweredWithItsErrorFrame(t *testing.T) {
 		{transfer.Refusal{Expired: false, Reason: transfer.ReasonOverLimit}, pairing.ErrorStaleAttempt},
 		{transfer.Refusal{Expired: true, Reason: transfer.ReasonExpired}, pairing.ErrorAttemptExpired},
 	} {
-		self := newRestoreHarness(t)
+		self := newHarness(t)
 		sample := newFixture(t)
 		self.transfers.outcome = transfer.Outcome{Refusal: &tc.refusal}
 
@@ -795,7 +742,7 @@ func TestARefusedTransferIsAnsweredWithItsErrorFrame(t *testing.T) {
 func TestAFaultBesideATransferRefusalLeavesTheRefusal(t *testing.T) {
 	t.Parallel()
 
-	self := newRestoreHarness(t)
+	self := newHarness(t)
 	sample := newFixture(t)
 	self.transfers.outcome = transfer.Outcome{
 		Refusal: &transfer.Refusal{Expired: false, Reason: transfer.ReasonOverLimit},
@@ -821,7 +768,7 @@ func TestAFaultBesideATransferRefusalLeavesTheRefusal(t *testing.T) {
 func TestAKeyAttestationAnswersTheTransferManifest(t *testing.T) {
 	t.Parallel()
 
-	self := newRestoreHarness(t)
+	self := newHarness(t)
 	sample := newFixture(t)
 	attestation := transfer.Signed{Canonical: []byte("a key attestation"), IdentitySignature: []byte("signed")}
 	self.transfers.outcome = transfer.Outcome{KeyAttestation: &attestation}
@@ -848,7 +795,7 @@ func TestAKeyAttestationAnswersTheTransferManifest(t *testing.T) {
 func TestTheWorkerAnswersAToldMarkBeforeTheRefusal(t *testing.T) {
 	t.Parallel()
 
-	self := newRestoreHarness(t)
+	self := newHarness(t)
 	sample := newFixture(t)
 	told := artifact.Signed{Canonical: []byte("an acceptance"), IdentitySignature: []byte("signed")}
 	self.transfers.outcome = transfer.Outcome{
@@ -875,12 +822,11 @@ func TestTheWorkerAnswersAToldMarkBeforeTheRefusal(t *testing.T) {
 	require.Nil(t, frame.Follow.Follow, "the refusal carries a follower of its own")
 }
 
-// With the restore capability, an account manifest at key epoch zero is
-// still a key generation: the transfer admission is never asked.
+// An account manifest at key epoch zero is still a key generation: the transfer admission is never asked.
 func TestTheForkKeepsKeyGenerationAtEpochZero(t *testing.T) {
 	t.Parallel()
 
-	self := newRestoreHarness(t)
+	self := newHarness(t)
 	sample := newFixture(t)
 	withAcceptedVault(self, sample)
 

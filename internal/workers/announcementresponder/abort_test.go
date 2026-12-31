@@ -283,7 +283,7 @@ func TestALateCeremonyAbortDoesNotOverwriteAnAlreadyRecordedReason(t *testing.T)
 func TestAnUnknownAbortCostsTheMPCStrandNoDatabaseWork(t *testing.T) {
 	t.Parallel()
 
-	h := newRestoreHarness(t)
+	h := newHarness(t)
 
 	for range 1000 {
 		require.NoError(t, h.worker.Abort(t.Context(), pairing.CeremonyAbort{

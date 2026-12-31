@@ -4,8 +4,8 @@ package transfer
 //
 //   - kept: it holds the same seat in the base certificate's version, so it
 //     has the account's state and keeps its share;
-//   - new: the base certificate's version seats another holder on its seat,
-//     so it restores the seat's share from a backup.
+//   - new: the base certificate's version seats another holder on its seat;
+//     the node holds no share of the account for it.
 //
 // ENUM(kept, new)
 //

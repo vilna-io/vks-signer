@@ -45,22 +45,21 @@ func newSwitchStep(t *testing.T, accountID ids.AccountID, held *account.Account)
 	switcher := backupservice.NewMockSwitcher(t)
 
 	rounds, err := backupservice.NewRounds(backupservice.RoundsParams{
-		Manager:   inlineManager{},
-		Vaults:    struct{ backupservice.VaultLocker }{},
-		Versions:  struct{ backupservice.Versions }{},
-		Keys:      struct{ backupservice.KeyStore }{},
-		Backups:   judgedBackups{},
-		Copies:    struct{ backupservice.CopyStore }{},
-		Results:   struct{ backupservice.ResultStore }{},
-		Inventory: struct{ backupservice.InventoryStore }{},
-		Accounts:  heldAccount{held: held},
-		Library:   struct{ backupservice.Library }{},
-		Custody:   struct{ backupservice.Custody }{},
-		Signer:    selfSigner{id: ids.SignerID(uuid.Must(uuid.NewV7()))},
-		Auditor:   struct{ backupservice.Auditor }{},
-		Switches:  switcher,
-		Chains:    chains(),
-		Now:       time.Now,
+		Manager:  inlineManager{},
+		Vaults:   struct{ backupservice.VaultLocker }{},
+		Versions: struct{ backupservice.Versions }{},
+		Keys:     struct{ backupservice.KeyStore }{},
+		Backups:  judgedBackups{},
+		Copies:   struct{ backupservice.CopyStore }{},
+		Results:  struct{ backupservice.ResultStore }{},
+		Accounts: heldAccount{held: held},
+		Library:  struct{ backupservice.Library }{},
+		Custody:  struct{ backupservice.Custody }{},
+		Signer:   selfSigner{id: ids.SignerID(uuid.Must(uuid.NewV7()))},
+		Auditor:  struct{ backupservice.Auditor }{},
+		Switches: switcher,
+		Chains:   chains(),
+		Now:      time.Now,
 	})
 	require.NoError(t, err)
 

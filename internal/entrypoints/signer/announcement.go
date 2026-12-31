@@ -60,7 +60,7 @@ func announcedRelease(version string) support.Release {
 var pastATag = regexp.MustCompile(`-[0-9]+-g[0-9a-f]+$`)
 
 // announcedCapabilities is the capabilities every build implements -- the
-// four ceremonies, later vault versions, share backups and share restore --
+// four ceremonies, later vault versions and share backups --
 // and one family capability for each family of chains that actually serves
 // something.
 //
@@ -68,14 +68,8 @@ var pastATag = regexp.MustCompile(`-[0-9]+-g[0-9a-f]+$`)
 // later versions, notices of where they stand, lineages and the node's own
 // decisions, and include it in replacements; every one of those frames has a
 // handler. Announcing share backups makes a hub send backup round starts,
-// copies, results and inventory requests, and makes the node announce its
-// recovery keys, publish its copies and attestations and list the copies it
-// holds (Announcement.AnnouncesShareBackups). Announcing share restore makes
-// a hub send account manifests of transfers above key epoch zero, restore
-// requests, restore bundles and the aborts of tries, and makes the node keep
-// the certificates of accounts it holds no state of as history, admit
-// transfers, issue restore parts and attest the shares it restores
-// (Announcement.AnnouncesShareRestore).
+// copies and results, and makes the node announce its recovery keys and
+// publish its copies and attestations (Announcement.AnnouncesShareBackups).
 //
 // "Serves" is read from the family itself rather than from a second list of
 // names: a family with no actions accepts no intent, so it can sign nothing
@@ -89,7 +83,6 @@ func announcedCapabilities(chains chain.Set) ([]support.Capability, error) {
 		string(support.TransactionSignV1),
 		string(support.VaultReviseV1),
 		string(support.AccountBackupV1),
-		string(support.AccountRestoreV1),
 	}
 
 	for id, family := range chains {

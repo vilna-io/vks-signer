@@ -154,21 +154,15 @@ func refuse(code pairing.ErrorCode, message string, about announcement) *pairing
 const unnamedTransferRefusal = "this transfer cannot be admitted"
 
 // transferRefusals are the signer's own words for each reason it refuses a
-// transfer for, or leaves a transfer frame or an inventory request
-// unanswered for; a reason that is never answered keeps its words here too,
+// transfer for, or leaves a transfer frame unanswered for; a reason that is never answered keeps its words here too,
 // so every reason has them. They name no value the frame carried.
 func transferRefusals() map[transfer.Reason]string {
 	return map[transfer.Reason]string{
 		transfer.ReasonBaseNotYet:        "this signer holds no base of this transfer yet",
 		transfer.ReasonVersionNotYet:     "this signer does not hold the version this transfer names as final yet",
 		transfer.ReasonNotMatched:        "this signer holds no try this frame belongs to",
-		transfer.ReasonNotMember:         "this signer holds no seat in the vault",
-		transfer.ReasonInventoryTooSoon:  "this signer was asked for more inventories than it answers",
-		transfer.ReasonInventoryTooLarge: "this signer holds more copies than one inventory lists",
 		transfer.ReasonExpired:           "this transfer's window has elapsed",
-		transfer.ReasonAccountMismatch:   "this transfer names another account than its try",
 		transfer.ReasonManifestInvalid:   "this transfer's account manifest cannot be admitted",
-		transfer.ReasonBaseInvalid:       "this transfer's base certificate does not verify",
 		transfer.ReasonVersionNotCurrent: "this transfer names a vault version that is not this signer's current one",
 		transfer.ReasonNoSeat:            "this signer holds no seat in the version this transfer names",
 		transfer.ReasonVersionNotLater:   "this transfer names a vault version that is not later than its base",
@@ -178,20 +172,15 @@ func transferRefusals() map[transfer.Reason]string {
 		transfer.ReasonNoSettings:        "this signer has no settings to count accounts against",
 		transfer.ReasonAttemptReused:     "this attempt names another transfer on this signer",
 		transfer.ReasonVersionMoved:      "the vault version moved while this transfer was admitted",
-		transfer.ReasonCopyChanged:       "this request names another copy than the one this signer answered with",
-		transfer.ReasonOwnSeatRequested:  "this request asks this signer for its own seat",
 		transfer.ReasonTryGone:           "this signer no longer holds this transfer's try",
 		transfer.ReasonAccountChanged:    "this transfer changes the account it starts from",
-		transfer.ReasonRequestTooSoon:    "this signer was sent more restore requests than it answers",
-		transfer.ReasonBundleTooSoon:     "this signer was sent more restore bundles than it answers",
 		transfer.ReasonTryNotYet:         "this signer holds no try this self-test belongs to yet",
-		transfer.ReasonShareNotYet:       "this signer has not restored the share this self-test needs yet",
+		transfer.ReasonShareNotYet:       "this signer holds no share this self-test needs yet",
 		transfer.ReasonSelfTestBusy:      "this signer is running a self-test of this try or as many as it may",
 		transfer.ReasonSelfTestTooSoon:   "this signer was sent more self-test requests than it admits",
 		transfer.ReasonAttemptMismatch:   "this self-test's challenge names another attempt than its request",
 		transfer.ReasonDeadlineMissing:   "this self-test request carries no deadline",
 		transfer.ReasonHolderMismatch:    "this signer is not the holder this transfer's base version names for its seat",
-		transfer.ReasonNoRestoredShare:   "this signer holds no restored share of this try",
 		transfer.ReasonBaseMoved:         "this signer's account is no longer the base of this try",
 		transfer.ReasonChallengeInvalid:  "this self-test's challenge cannot be admitted",
 		transfer.ReasonQuorumInvalid:     "this self-test's quorum is not one this signer may run",

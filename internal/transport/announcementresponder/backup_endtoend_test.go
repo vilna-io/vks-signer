@@ -121,7 +121,6 @@ func backupRoundThroughASession(
 	hello := relay.ReceiveHello(t)
 	require.NoError(t, relaytest.VerifySignerHello(hello, self.Identity.IdentityPublicKey))
 	require.Contains(t, hello.GetCapabilities(), string(support.AccountBackupV1))
-	require.Contains(t, hello.GetCapabilities(), string(support.AccountRestoreV1))
 
 	relay.Send(t, relaytest.HubHelloFrame(session.hub.hello(self.ID, hello.GetHubNonce()).sign(t)))
 	session.awaitStatus(t, announcementresponder.StatusConnected)
@@ -188,27 +187,6 @@ func backupRoundThroughASession(
 	attested := awaitSignerFrame(t, relay, (*relayv1.SignerFrame).HasBackupAttestation).GetBackupAttestation()
 	refs := requireOwnAttestation(t, attested, self, start, keySet, copies)
 
-	// The inventory of the account lists the copies the node attested, each
-	// seat and hash once; another account of the vault is an empty list.
-	relay.Send(t, relaytest.BackupInventoryRequestFrame(vaultID, certified.ID))
-
-	listed := awaitSignerFrame(t, relay, (*relayv1.SignerFrame).HasBackupInventory).GetBackupInventory()
-	require.Equal(t, vaultID.UUID().String(), uuidOf(t, listed.GetVaultId()))
-	require.Equal(t, certified.ID.UUID().String(), uuidOf(t, listed.GetAccountId()))
-
-	held := make([]artifacts.BackupRef, 0, len(listed.GetBackups()))
-	for _, entry := range listed.GetBackups() {
-		held = append(held, artifacts.BackupRef{Seat: entry.GetSeat(), BackupHash: string(entry.GetBackupHash())})
-	}
-
-	require.ElementsMatch(t, refs, held, "the inventory names other copies than the node attested")
-
-	stranger := ids.AccountID(uuid.Must(uuid.NewV7()))
-	relay.Send(t, relaytest.BackupInventoryRequestFrame(vaultID, stranger))
-
-	empty := awaitSignerFrame(t, relay, (*relayv1.SignerFrame).HasBackupInventory).GetBackupInventory()
-	require.Equal(t, stranger.UUID().String(), uuidOf(t, empty.GetAccountId()))
-	require.Empty(t, empty.GetBackups(), "an account the node holds no copy of was listed with copies")
 	requireSameSession(t, relay, session)
 
 	attestations := make([]pairing.SignedBackupAttestation, 0, len(parties))
@@ -284,7 +262,7 @@ type composedNode struct {
 // and to the worker, as the signer process does. The worker is the
 // product's, composed with what a transfer's account manifest and its final
 // certificate reach: the transfers, the switch, an empty registry of live
-// attempts and whether announcement names share restore. A control of another
+// attempts. A control of another
 // class is not this composition's to answer.
 func composedNodeOf(
 	t *testing.T, database *pgtest.Database, self backuptest.Party, announcement pairing.Announcement,
@@ -294,15 +272,14 @@ func composedNodeOf(
 	parts := composedBackups(t, database, self)
 	transfers := composedTransfers(t, parts.handle, self, parts.auditChain, parts.now)
 	plane := workersannouncementresponder.NewBackupPlane(entrypoint.ProvideBackupPlaneParams(parts.rounds, parts.keys,
-		entrypoint.ProvideTransfers(transfers), entrypoint.ProvideRestores(transfers), announcement, parts.now))
+		entrypoint.ProvideTransfers(transfers), announcement))
 
 	worker := workersannouncementresponder.New(workersannouncementresponder.Dependencies{
-		Transfers:        entrypoint.ProvideTransfers(transfers),
-		Switches:         entrypoint.ProvideSwitches(parts.switches),
-		Relay:            workersannouncementresponder.NewRelay(nil, nil, parts.now),
-		Chains:           entrypoint.ProvideChainSet(),
-		Now:              parts.now,
-		RestoreAnnounced: entrypoint.ProvideRestoreAnnounced(announcement),
+		Transfers: entrypoint.ProvideTransfers(transfers),
+		Switches:  entrypoint.ProvideSwitches(parts.switches),
+		Relay:     workersannouncementresponder.NewRelay(nil, nil, parts.now),
+		Chains:    entrypoint.ProvideChainSet(),
+		Now:       parts.now,
 	})
 
 	return composedNode{plane: plane, control: announcementresponder.ProvideControlReactions(worker)}
@@ -385,7 +362,6 @@ func composedTransfers(
 		tries,
 		postgres.NewOwnShareRepo(handle),
 		postgres.NewBackupRepo(handle),
-		postgres.NewRecoveryKeyRepo(handle),
 		entrypoint.ProvideTransferLibrary(self.Backend),
 		entrypoint.ProvideTransferCustody(self.Custodian),
 		postgres.NewSettingsRepo(handle),

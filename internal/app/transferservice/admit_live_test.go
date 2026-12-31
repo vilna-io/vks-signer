@@ -1,11 +1,11 @@
 package transferservice_test
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -29,7 +29,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 	"github.com/vilna-io/vks-signer/internal/testutil/backuptest"
 	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
-	"github.com/vilna-io/vks-signer/internal/testutil/transfertest"
 )
 
 // A transfer is admitted on the node's own stored facts: the base it holds
@@ -98,7 +97,6 @@ func (nd *node) transfersOf(t *testing.T, with seams) *transferservice.Transfers
 		OwnShares:    postgres.NewOwnShareRepo(nd.worker),
 		Restores:     postgres.NewTransferRepo(nd.worker),
 		Copies:       postgres.NewBackupRepo(nd.worker),
-		Keys:         postgres.NewRecoveryKeyRepo(nd.worker),
 		Library:      nd.self.Backend,
 		Custody:      nd.self.Custodian.Restore(),
 		Settings:     with.settings,
@@ -192,20 +190,18 @@ func transferManifest(
 	return manifest
 }
 
-// manifestDoor is what the manifest door hands the service for manifest,
-// under a fresh attempt, naming baseKeyEpoch.
+// manifestDoor is what the announcement responder hands the service for
+// manifest, under a fresh attempt, naming baseKeyEpoch.
 func manifestDoor(manifest artifacts.AccountManifest, baseKeyEpoch uint64) transferservice.Admission {
 	return transferservice.Admission{
 		AccountID: ids.AccountID(manifest.AccountID), AttemptID: ids.AttemptID(uuid.Must(uuid.NewV7())),
-		Manifest: manifest.Canonical(), BaseKeyEpoch: null.From(baseKeyEpoch), Certificate: nil,
+		Manifest: manifest.Canonical(), BaseKeyEpoch: null.From(baseKeyEpoch),
 	}
 }
 
-// requestDoor is what the request door hands the shared admission for the
-// same frame: no base key epoch, and no certificate beside it.
-func requestDoor(a transferservice.Admission) transferservice.Admission {
+// unstatedBase is the same admission naming no base key epoch.
+func unstatedBase(a transferservice.Admission) transferservice.Admission {
 	a.BaseKeyEpoch = null.Null[uint64]{}
-	a.Certificate = nil
 
 	return a
 }
@@ -226,8 +222,7 @@ func requireRefused(t *testing.T, outcome transfer.Outcome, reason transfer.Reas
 	require.NotNil(t, outcome.Refusal, "the frame was not refused")
 	require.Equal(t, reason, outcome.Refusal.Reason)
 	require.Equal(t, reason == transfer.ReasonExpired, outcome.Refusal.Expired)
-	require.Nil(t, outcome.Part)
-	require.Nil(t, outcome.Attestation)
+	require.Nil(t, outcome.KeyAttestation)
 	require.Nil(t, outcome.Acceptance)
 }
 
@@ -372,7 +367,6 @@ func TestAKeptHolderAdmitsATryWithRoleKept(t *testing.T) {
 	require.Equal(t, made.target.Manifest.Hash(), stored.TargetHash)
 	require.Equal(t, made.vaultID(), stored.VaultID)
 	require.True(t, stored.ExpiresAt.Equal(time.UnixMilli(manifest.ExpiresAtUnixMs)), "the try ends with the window")
-	require.Nil(t, stored.Attestation)
 }
 
 // raiseMark raises the node's acceptance of the world's account to keyEpoch
@@ -604,7 +598,7 @@ func TestARepeatedManifestChangesNothing(t *testing.T) {
 }
 
 // A try for the same account and key epoch under another attempt replaces
-// the stored one, and the answers the old try stored go with it.
+// the stored one.
 func TestAnotherAttemptReplacesTheTry(t *testing.T) {
 	t.Parallel()
 
@@ -614,31 +608,12 @@ func TestAnotherAttemptReplacesTheTry(t *testing.T) {
 
 	requireAnswersNothing(t, admitManifest(t, transfers, first), "")
 
-	// An answer the old try stored, standing in as bytes nothing reads.
-	owner := postgres.NewHandle(made.live.database.Fixtures(t))
-	made.live.inOwnerUnit(t, func(ctx context.Context) {
-		_, _, err := postgres.NewVaultRepo(owner).GetLockByVaultID(ctx, made.vaultID())
-		require.NoError(t, err)
-
-		stored, err := postgres.NewTransferRepo(owner).PutAnswer(ctx, transfer.Answer{
-			AccountID: made.account.ID, KeyEpoch: 1, Seat: "seat-a", AttemptID: first.AttemptID,
-			BackupHash: "sha256:" + hexOf("1"), Refusal: "", StoredAt: time.Now().UTC(),
-			Part: transfer.Signed{Canonical: []byte("part"), IdentitySignature: bytes.Repeat([]byte{0x01}, 64)},
-		})
-		require.NoError(t, err)
-		require.True(t, stored)
-	})
-
 	second := manifestDoor(made.manifest(1), 0)
 	requireAnswersNothing(t, admitManifest(t, transfers, second), "")
 
 	stored, found := made.live.try(t, made.account.ID, 1)
 	require.True(t, found)
 	require.Equal(t, second.AttemptID, stored.AttemptID)
-
-	_, answered, err := postgres.NewTransferRepo(made.live.worker).Answer(t.Context(), made.account.ID, 1, "seat-a")
-	require.NoError(t, err)
-	require.False(t, answered, "the old try's answer outlived it")
 }
 
 // refusalCase is one manifest the node refuses with an error frame, on a
@@ -646,10 +621,7 @@ func TestAnotherAttemptReplacesTheTry(t *testing.T) {
 type refusalCase struct {
 	name   string
 	reason transfer.Reason
-	// signed is the refusal the request door signs instead, for the target
-	// version and the node's seat in it.
-	signed artifacts.RestoreRefusal
-	// manifestOnly marks a refusal of what only the manifest door carries.
+	// manifestOnly marks a refusal of the base key epoch the manifest names.
 	manifestOnly bool
 	prepare      func(t *testing.T) scenario
 }
@@ -683,7 +655,6 @@ func refusalCases() []refusalCase {
 	return []refusalCase{
 		{
 			name: "a version the node left", reason: transfer.ReasonVersionNotCurrent,
-			signed: artifacts.RestoreRefusalVersionNotCurrent,
 			prepare: func(t *testing.T) scenario {
 				t.Helper()
 
@@ -697,7 +668,6 @@ func refusalCases() []refusalCase {
 		},
 		{
 			name: "a version the node withdrew", reason: transfer.ReasonVersionNotCurrent,
-			signed: artifacts.RestoreRefusalVersionNotCurrent,
 			prepare: func(t *testing.T) scenario {
 				t.Helper()
 
@@ -720,7 +690,6 @@ func refusalCases() []refusalCase {
 		},
 		{
 			name: "a removed participant in the target", reason: transfer.ReasonVersionNotCurrent,
-			signed: artifacts.RestoreRefusalVersionNotCurrent,
 			prepare: func(t *testing.T) scenario {
 				t.Helper()
 
@@ -736,7 +705,6 @@ func refusalCases() []refusalCase {
 			// The node records itself removed by the version that took its
 			// seat, so the target names a removed participant.
 			name: "a node that gave its seat up", reason: transfer.ReasonVersionNotCurrent,
-			signed: artifacts.RestoreRefusalVersionNotCurrent,
 			prepare: func(t *testing.T) scenario {
 				t.Helper()
 
@@ -962,8 +930,8 @@ func keyEpochOf(t *testing.T, a transferservice.Admission) uint64 {
 }
 
 // A manifest whose account is not the base's is refused even when the frame
-// names the base's account: neither door lets it through, and the shared
-// admission keeps the comparison as its own defence.
+// names the base's account, and whether or not it states a base key epoch:
+// the admission keeps the comparison as its own defence.
 func TestAdmitRefusesAManifestOfAnotherAccountThanItsBase(t *testing.T) {
 	t.Parallel()
 
@@ -974,7 +942,7 @@ func TestAdmitRefusesAManifestOfAnotherAccountThanItsBase(t *testing.T) {
 	admission := manifestDoor(manifest, 0)
 	admission.AccountID = made.account.ID
 
-	result, err := transferservice.Admit(t.Context(), made.live.transfers(t), requestDoor(admission))
+	result, err := transferservice.Admit(t.Context(), made.live.transfers(t), unstatedBase(admission))
 	require.NoError(t, err)
 	require.NotNil(t, result.Refusal)
 	require.Equal(t, transfer.ReasonAccountChanged, result.Refusal.Reason)
@@ -983,7 +951,7 @@ func TestAdmitRefusesAManifestOfAnotherAccountThanItsBase(t *testing.T) {
 // At the account limit a try of an account the node holds no row of is
 // refused, and the refusal is recorded once per account and version however
 // often the hub sends it, under fresh attempts, at other key epochs or
-// through the other door. An account the node counts already is admitted at
+// without a stated base key epoch. An account the node counts already is admitted at
 // the limit.
 func TestATryOverTheLimitIsRefusedAndAuditedOnce(t *testing.T) {
 	t.Parallel()
@@ -1010,7 +978,7 @@ func TestATryOverTheLimitIsRefusedAndAuditedOnce(t *testing.T) {
 		requireRefused(t, admitManifest(t, transfers, refused), transfer.ReasonOverLimit)
 	}
 
-	request, err := transferservice.Admit(t.Context(), transfers, requestDoor(refused))
+	request, err := transferservice.Admit(t.Context(), transfers, unstatedBase(refused))
 	require.NoError(t, err)
 	require.NotNil(t, request.Refusal)
 	require.Equal(t, transfer.ReasonOverLimit, request.Refusal.Reason)
@@ -1230,53 +1198,6 @@ func TestAnAccountRowBeforeTheUnitMovesTheVersion(t *testing.T) {
 	require.False(t, found)
 }
 
-// A manifest under the attempt id of the account's stored try, at another
-// key epoch, names another manifest of the account, so it replaces the
-// stored try as any other try of the account does: on the issuer and kept
-// holder A the try goes with its answer and its self-test, on the new holder
-// N with its self-test and its restored share, which no acceptance attests,
-// and each node stores the try at the later key epoch under the same
-// attempt. An attempt id the node stores for another account is refused
-// with attempt_reused and stores nothing
-// (TestTransferAdmissionRefusals, "an attempt id stored for another account").
-func TestTheSameAttemptAtAnotherKeyEpochReplacesTheTry(t *testing.T) {
-	t.Parallel()
-
-	trial := newSelfTesting(t)
-	accountID := trial.world.Account.ID
-
-	for _, party := range []*transfertest.Party{trial.a, trial.n} {
-		requireAdopted(t, admitTest(t, selfTestsOf(t, party, selfTestSeams{}),
-			trial.requestFor(t, trial.quorums(t, party)[0], nil)))
-		require.Equal(t, 1, selfTestRows(t, party), "party %s adopted no self-test", party.ID)
-	}
-
-	require.Positive(t, count(t, trial.a, "SELECT count(*) FROM transfer_answers"), "A stored no answer")
-
-	_, found := restoredShareOf(t, trial.n, accountID)
-	require.True(t, found, "N holds no restored share")
-
-	later := trial.world.Manifest(2)
-
-	for _, party := range []*transfertest.Party{trial.a, trial.n} {
-		admission := manifestDoor(later, trial.world.Account.Certificate.KeyEpoch)
-		admission.AttemptID = trial.try.attemptID
-		require.Nil(t, admitManifest(t, trial.world.Transfers(t, party), admission).Refusal,
-			"party %s refused the later manifest under the stored attempt", party.ID)
-
-		stored := storedTry(t, party, accountID, 2)
-		require.Equal(t, trial.try.attemptID, stored.AttemptID)
-		require.Equal(t, later.Hash(), stored.ManifestHash)
-		require.Equal(t, 1, tryRows(t, party), "party %s kept the replaced try", party.ID)
-		require.Zero(t, selfTestRows(t, party), "party %s kept the replaced try's self-test", party.ID)
-	}
-
-	require.Zero(t, count(t, trial.a, "SELECT count(*) FROM transfer_answers"), "A kept the replaced try's answer")
-
-	_, found = restoredShareOf(t, trial.n, accountID)
-	require.False(t, found, "N kept the replaced try's restored share")
-}
-
 // versionRule is a node that joined a vault of others at its fourth
 // version, after the account was made on the first, and holds the account's
 // history at key epoch 0 under the first version, 5 under the second and 3
@@ -1367,7 +1288,7 @@ func TestAHistoryRowOffTheChainIsNotABase(t *testing.T) {
 
 	requireAnswersNothing(t, admitManifest(t, transfers, admission), transfer.ReasonBaseNotYet)
 
-	result, err := transferservice.Admit(t.Context(), transfers, requestDoor(admission))
+	result, err := transferservice.Admit(t.Context(), transfers, unstatedBase(admission))
 	require.NoError(t, err)
 	require.Equal(t, transferservice.Admitted{Silent: transfer.ReasonBaseNotYet}, result)
 	require.Equal(t, before, live.tableCounts(t))
@@ -1536,4 +1457,175 @@ func TestAStatedBaseBelowTheNodesIsAMismatch(t *testing.T) {
 	requireRefused(t, admitManifest(t, made.live.transfers(t), manifestDoor(made.manifest(4), 0)),
 		transfer.ReasonBaseEpochMismatch)
 	require.Equal(t, before, made.live.tableCounts(t))
+}
+
+// rebase rewrites the base certificate a kept holder's node holds active by
+// change, as a defect of the node's own storage would, and keeps the
+// account row naming it.
+func (w world) rebase(t *testing.T, change func(*artifacts.AccountCertificate)) {
+	t.Helper()
+
+	owner := w.live.database.Owner
+
+	stored, found, err := postgres.NewCertificateRepo(postgres.NewHandle(owner)).GetByAccountIDAndKeyEpoch(
+		t.Context(), w.account.ID, int64(w.account.Certificate.KeyEpoch))
+	require.NoError(t, err)
+	require.True(t, found)
+
+	certificate, err := artifacts.DecodeAccountCertificate(stored.CertificateBytes)
+	require.NoError(t, err)
+
+	change(certificate)
+
+	var active string
+	require.NoError(t, owner.QueryRow(t.Context(),
+		"SELECT active_certificate_hash FROM accounts WHERE account_id = $1", w.account.ID.UUID()).Scan(&active))
+
+	hash := certificate.Hash()
+	activeHash := hash
+
+	if !strings.HasPrefix(active, "sha256:") {
+		activeHash = strings.TrimPrefix(hash, "sha256:")
+	}
+
+	// One statement, so the account row's reference to its certificate is
+	// checked once both rows changed.
+	_, err = owner.Exec(t.Context(), `
+		WITH certificate AS (
+			UPDATE account_certificates SET certificate_bytes = $2, certificate_hash = $3 WHERE account_id = $1
+		)
+		UPDATE accounts SET active_certificate_hash = $4 WHERE account_id = $1`,
+		w.account.ID.UUID(), certificate.Canonical(), hash, activeHash)
+	require.NoError(t, err)
+}
+
+// A base version that holds the node's seat by the node's signer id under
+// other key fingerprints, or that seats the node on another seat than its
+// seat in the target, is no seat the node keeps and none it is new to:
+// holder_mismatch, and nothing is stored.
+func TestABaseThatHoldsTheNodeOtherwiseIsAHolderMismatch(t *testing.T) {
+	t.Parallel()
+
+	for name, change := range map[string]func(made world) func(*artifacts.AccountCertificate){
+		"the node's seat under other keys": func(made world) func(*artifacts.AccountCertificate) {
+			return func(base *artifacts.AccountCertificate) {
+				for index, participant := range base.VaultManifest.Participants {
+					if participant.SignerID == made.live.self.ID.UUID() {
+						base.VaultManifest.Participants[index].IdentityKeyFingerprint =
+							made.holders[2].Identity.IdentityFingerprint
+					}
+				}
+			}
+		},
+		"the node on another seat": func(made world) func(*artifacts.AccountCertificate) {
+			return func(base *artifacts.AccountCertificate) {
+				var own, other int
+
+				for index, participant := range base.VaultManifest.Participants {
+					if participant.SignerID == made.live.self.ID.UUID() {
+						own = index
+					} else if participant.SignerID == made.holders[2].ID.UUID() {
+						other = index
+					}
+				}
+
+				seats := base.VaultManifest.Participants
+				seats[own].Seat, seats[other].Seat = seats[other].Seat, seats[own].Seat
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			made := keptHolderWorld(t)
+			made.rebase(t, change(made))
+			before := made.live.tableCounts(t)
+
+			requireRefused(t, admitManifest(t, made.live.transfers(t), manifestDoor(made.manifest(1), 0)),
+				transfer.ReasonHolderMismatch)
+
+			_, found := made.live.try(t, made.account.ID, 1)
+			require.False(t, found, "a try was stored for a holder mismatch")
+			require.Equal(t, before, made.live.tableCounts(t))
+		})
+	}
+}
+
+// standing judges the target on the node's memory alone. The memory here is
+// the node's own, read from storage and then changed by hand, so each case
+// judges one fact: the node holds no seat in its current final version when
+// the version does not seat it, or when its membership says it gave the seat
+// up though no removal of it is recorded; a version the node left is not
+// current, and one it does not store is not yet.
+func TestStandingJudgesTheTargetOnTheNodesMemory(t *testing.T) {
+	t.Parallel()
+
+	made := keptHolderWorld(t)
+
+	var memory vault.Memory
+
+	require.NoError(t, postgres.NewManager(made.live.worker).DoConsistentRead(t.Context(),
+		func(ctx context.Context) error {
+			read, err := postgres.NewVaultVersionRepo(made.live.worker).LoadMemory(ctx, made.vaultID())
+			memory = read
+
+			return err
+		}))
+
+	current := made.target.Manifest.Hash()
+	self := made.live.self.ID
+
+	version, silent, refusal := transferservice.JudgeStanding(memory, current, self)
+	require.Equal(t, current, version.VaultHash)
+	require.Empty(t, silent)
+	require.Empty(t, refusal)
+
+	_, silent, refusal = transferservice.JudgeStanding(memory, current, ids.NewSignerID())
+	require.Empty(t, silent)
+	require.Equal(t, transfer.ReasonNoSeat, refusal, "a version that does not seat the node")
+
+	replaced := memory
+	row := *memory.Vault
+	row.Membership = vault.MembershipReplaced
+	replaced.Vault = &row
+
+	_, silent, refusal = transferservice.JudgeStanding(replaced, current, self)
+	require.Empty(t, silent)
+	require.Equal(t, transfer.ReasonNoSeat, refusal, "a membership given up with no removal recorded")
+
+	_, silent, refusal = transferservice.JudgeStanding(memory, made.first.Hash(), self)
+	require.Empty(t, silent)
+	require.Equal(t, transfer.ReasonVersionNotCurrent, refusal, "a version the node left")
+
+	_, silent, refusal = transferservice.JudgeStanding(memory, "sha256:"+hexOf("9"), self)
+	require.Equal(t, transfer.ReasonVersionNotYet, silent)
+	require.Empty(t, refusal)
+}
+
+// An account whose active certificate is no longer the try's base is
+// base_moved at the key attestation: the try stays stored, and nothing is
+// signed.
+func TestTheBaseMovedRefusesAKeyAttestation(t *testing.T) {
+	t.Parallel()
+
+	made := keptHolderWorld(t)
+	admission := manifestDoor(made.manifest(1), 0)
+
+	admitted, err := transferservice.Admit(t.Context(), made.live.transfers(t), admission)
+	require.NoError(t, err)
+	require.NotNil(t, admitted.Try)
+
+	made.rebase(t, func(base *artifacts.AccountCertificate) { base.CreatedAtUnixMs++ })
+
+	requireRefused(t, admitManifest(t, made.live.transfers(t), admission), transfer.ReasonBaseMoved)
+
+	stored, found := made.live.try(t, made.account.ID, 1)
+	require.True(t, found, "a refused key attestation dropped the try")
+	require.Equal(t, admission.AttemptID, stored.AttemptID)
+	require.Nil(t, stored.KeyAttestation, "a key attestation was signed on a base that moved")
+
+	var attested int
+	require.NoError(t, made.live.database.Owner.QueryRow(t.Context(),
+		"SELECT count(*) FROM audit_events WHERE event_type = 'transfer_key_attested'").Scan(&attested))
+	require.Zero(t, attested)
 }

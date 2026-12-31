@@ -33,9 +33,8 @@ type keptBase struct {
 // the stored one, or one signed now and stored: of origin carried for role
 // kept, and of origin restored for a new holder whose account holds a share
 // an acceptance attests on the try's seat (attestHeld). Any other new
-// holder's try without one answers nothing: its key attestation is signed
-// with the share its restore rebuilds, never here. A reason is a refusal the
-// error frame answers; the try stays stored.
+// holder's try without one answers nothing. A reason is a refusal the error
+// frame answers; the try stays stored.
 //
 // For role kept it reads the try back by its attempt, judges the node's
 // standing in it and the base in one consistent read, reads the own public
@@ -67,7 +66,7 @@ func (t *Transfers) keyAttestation(ctx context.Context, try transfer.Try) (*tran
 	return t.attestHeld(ctx, *stored, *share)
 }
 
-// attestedShare is the account's restored share when an acceptance attests
+// attestedShare is the account's held share when an acceptance attests
 // it and it serves try's seat, read with read; false otherwise.
 func (*Transfers) attestedShare(
 	ctx context.Context,
@@ -76,7 +75,7 @@ func (*Transfers) attestedShare(
 ) (*transfer.RestoredShare, bool, error) {
 	share, found, err := read(ctx, try.AccountID)
 	if err != nil {
-		return nil, false, werr.Wrapf(err, "reading the account's restored share")
+		return nil, false, werr.Wrapf(err, "reading the account's held share")
 	}
 
 	if !found || !share.Attested() || !share.Serves(try) {
@@ -90,10 +89,9 @@ func (*Transfers) attestedShare(
 // try, which holds none, from share, the share an acceptance attests on the
 // try's seat, and stores it: of origin restored, with the share's own
 // public share and the key and address of the try's base. The node never
-// replaces an attested share, so a rebuild could only give the same one;
-// the manifest is answered at once, whether or not the hub runs the restore
-// again. Nothing is opened. The try's base can be a later certificate than
-// the one the share was restored under, so before anything is signed the
+// replaces an attested share, so the manifest is answered at once. Nothing
+// is opened. The try's base can be a later certificate than the one the
+// share was attested under, so before anything is signed the
 // share's own public share is compared with the one a second-layout base
 // records for the seat (recordedShare): another one, or none, is
 // share_attested and nothing is signed. A first-layout base records none
@@ -538,6 +536,24 @@ func (t *Transfers) keyAttestationLocked(
 	back, err := t.keyAttestationBack(ctx, try)
 
 	return back, "", err
+}
+
+// recordedShare is the own public share a second-layout base records for
+// the seat, which a held share must have; nil for a first-layout base, which
+// records none. False when a second-layout base records none for the seat.
+func recordedShare(base *artifacts.AccountCertificate, seat string) ([]byte, bool) {
+	if base.Version != artifacts.AccountCertificateVersion2 {
+		return nil, true
+	}
+
+	index := slices.IndexFunc(base.KeyAttestations, func(attestation *artifacts.KeyAttestation) bool {
+		return attestation != nil && attestation.Seat == seat
+	})
+	if index < 0 {
+		return nil, false
+	}
+
+	return bytes.Clone(base.KeyAttestations[index].OwnPublicShare), true
 }
 
 // judgeAttested judges again, in the storing unit, what a key attestation of

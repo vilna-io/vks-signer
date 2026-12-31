@@ -177,12 +177,11 @@ func (e *Execution) keptMaterial(ctx context.Context, try *transfer.Try) (*accou
 }
 
 // restoredShare opens the share a new holder signs with in this try -- the
-// one it restored in the try, or the one an acceptance attests on the try's
+// one it holds for the try, or the one an acceptance attests on the try's
 // seat, whatever key epoch that was sealed under -- under the binding it
 // was sealed with, and reads the account key from the opened share through
 // the library. The key is the suite's the try's manifest declares; the
-// restore compared it with the base's, and the caller compares it with the
-// challenge's.
+// caller compares it with the challenge's.
 //
 // The share is zeroed here on every way this fails, a panic included, and is
 // the caller's only once it is returned.

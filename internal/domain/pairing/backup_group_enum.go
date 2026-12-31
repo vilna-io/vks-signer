@@ -13,12 +13,8 @@ import (
 const (
 	// BackupGroupRound is a BackupGroup of type round.
 	BackupGroupRound BackupGroup = "round"
-	// BackupGroupRestore is a BackupGroup of type restore.
-	BackupGroupRestore BackupGroup = "restore"
 	// BackupGroupTryAbort is a BackupGroup of type try_abort.
 	BackupGroupTryAbort BackupGroup = "try_abort"
-	// BackupGroupInventory is a BackupGroup of type inventory.
-	BackupGroupInventory BackupGroup = "inventory"
 )
 
 var ErrInvalidBackupGroup = errors.New("not a valid BackupGroup")
@@ -27,9 +23,7 @@ var ErrInvalidBackupGroup = errors.New("not a valid BackupGroup")
 func BackupGroupValues() []BackupGroup {
 	return []BackupGroup{
 		BackupGroupRound,
-		BackupGroupRestore,
 		BackupGroupTryAbort,
-		BackupGroupInventory,
 	}
 }
 
@@ -47,9 +41,7 @@ func (x BackupGroup) IsValid() bool {
 
 var _BackupGroupValue = map[string]BackupGroup{
 	"round":     BackupGroupRound,
-	"restore":   BackupGroupRestore,
 	"try_abort": BackupGroupTryAbort,
-	"inventory": BackupGroupInventory,
 }
 
 // ParseBackupGroup attempts to convert a string to a BackupGroup.

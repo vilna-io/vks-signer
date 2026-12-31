@@ -21,7 +21,6 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/app/transferservice"
 	"github.com/vilna-io/vks-signer/internal/domain/account"
-	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
@@ -30,7 +29,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 	"github.com/vilna-io/vks-signer/internal/testutil/backuptest"
 	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
-	"github.com/vilna-io/vks-signer/internal/testutil/transfertest"
 )
 
 // The service runs against a real database under the signer process's own
@@ -812,31 +810,31 @@ func TestAnAccountRowAppearingMeanwhileStoresItsHistory(t *testing.T) {
 
 // A certificate that continues another is kept as history only when it
 // continues its predecessor. A node that holds the predecessor in the
-// account's history checks the certificate against it: one whose key
-// differs from the predecessor's passes every check of its own and is
-// refused, with no row, while the honest final certificate is stored. A
-// node that does not hold the predecessor verifies the certificate on its
-// own and stores it.
+// account's history checks the certificate against it: one of the same
+// account under another key passes every check of its own and is refused,
+// with no row. A node that does not hold the predecessor verifies the
+// certificate on its own and stores it.
 func TestTheHistoryRefusesACertificateThatDoesNotContinueItsPredecessor(t *testing.T) {
 	t.Parallel()
 
 	t.Run("with the predecessor in history", func(t *testing.T) {
 		t.Parallel()
 
-		made := newAccepting(t, transfertest.LayoutTwo)
-		final := made.finalOf(t)
-		forged := made.world.FinalUnderAnotherKey(t, made.draft)
-		base := made.world.Account.Certificate
+		live := newNode(t, currentShape())
+		made := live.joined(t)
+		histories := live.histories(t)
+		require.Equal(t, transfer.RecordedStored,
+			record(t, histories, made.account.ID, frameOf(made.account.Certificate)))
 
-		require.True(t, forged.Verify(transfertest.Chains()).OK(), "vks-core refuses the forged certificate on its own")
-		require.False(t, artifacts.VerifySuccessor(base, forged, transfertest.Chains()).OK(),
-			"the forged certificate continues its base")
+		served := chains(new(atomic.Int32))
+		forged := backuptest.ForgedContinuation(t, []backuptest.Party{made.holders[0], made.holders[1], live.self},
+			made.joining.Manifest, served, 1, made.account)
+		require.True(t, forged.Certificate.Verify(served).OK(), "vks-core refuses the forged certificate on its own")
+		require.False(t, artifacts.VerifySuccessor(made.account.Certificate, forged.Certificate, served).OK(),
+			"the forged certificate continues its predecessor")
 
-		histories := made.world.Histories(t, made.kept)
-		require.Equal(t, transfer.RecordedRefused, record(t, histories, made.world.Account.ID, frameOf(forged)))
-		requireNoHistory(t, made.kept, made.world.Account.ID, forged.Hash())
-
-		require.Equal(t, transfer.RecordedStored, record(t, histories, made.world.Account.ID, frameOf(final)))
+		require.Equal(t, transfer.RecordedRefused, record(t, histories, made.account.ID, frameOf(forged.Certificate)))
+		requireNoHistory(t, live, made.account.ID, forged.Certificate.Hash())
 	})
 
 	t.Run("without the predecessor in history", func(t *testing.T) {
@@ -859,30 +857,12 @@ func TestTheHistoryRefusesACertificateThatDoesNotContinueItsPredecessor(t *testi
 	})
 }
 
-// requireNoHistory fails the test when party's history of accountID holds
+// requireNoHistory fails the test when the node's history of accountID holds
 // the certificate with hash.
-func requireNoHistory(t *testing.T, party *transfertest.Party, accountID ids.AccountID, hash string) {
+func requireNoHistory(t *testing.T, live *node, accountID ids.AccountID, hash string) {
 	t.Helper()
 
-	_, found, err := postgres.NewHistoryRepo(party.Worker).ByHash(t.Context(), accountID, hash)
+	_, found, err := postgres.NewHistoryRepo(live.worker).ByHash(t.Context(), accountID, hash)
 	require.NoError(t, err)
 	require.False(t, found, "the history holds the refused certificate")
-}
-
-// finalOf is the honest final certificate of the draft, assembled by the
-// world from the acceptance every holder of the current version answered
-// the draft with.
-func (a accepting) finalOf(t *testing.T) *artifacts.AccountCertificate {
-	t.Helper()
-
-	complete := a.completeOf(t)
-	acceptances := make([]artifact.Signed, 0, len(complete.Acceptances))
-
-	for _, acceptance := range complete.Acceptances {
-		acceptances = append(acceptances, artifact.Signed{
-			Canonical: acceptance.Canonical(), IdentitySignature: acceptance.IdentitySignature,
-		})
-	}
-
-	return a.world.Final(t, a.draft, acceptances...)
 }

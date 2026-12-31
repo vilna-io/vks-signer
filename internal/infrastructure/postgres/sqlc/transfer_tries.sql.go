@@ -12,134 +12,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const transferAnswerFind = `-- name: TransferAnswerFind :one
-SELECT account_id, key_epoch, attempt_id, seat, backup_hash, refusal, part_canonical, part_signature, stored_at
-FROM transfer_answers
-WHERE account_id = $1
-  AND key_epoch = $2
-  AND seat = $3
-`
-
-type TransferAnswerFindParams struct {
-	AccountID uuid.UUID `db:"account_id"`
-	KeyEpoch  int64     `db:"key_epoch"`
-	Seat      string    `db:"seat"`
-}
-
-func (q *Queries) TransferAnswerFind(ctx context.Context, db DBTX, arg TransferAnswerFindParams) (TransferAnswer, error) {
-	row := db.QueryRow(ctx, transferAnswerFind, arg.AccountID, arg.KeyEpoch, arg.Seat)
-	var i TransferAnswer
-	err := row.Scan(
-		&i.AccountID,
-		&i.KeyEpoch,
-		&i.AttemptID,
-		&i.Seat,
-		&i.BackupHash,
-		&i.Refusal,
-		&i.PartCanonical,
-		&i.PartSignature,
-		&i.StoredAt,
-	)
-	return i, err
-}
-
-const transferAnswerInsert = `-- name: TransferAnswerInsert :execrows
-INSERT INTO transfer_answers (
-    account_id,
-    key_epoch,
-    attempt_id,
-    seat,
-    backup_hash,
-    refusal,
-    part_canonical,
-    part_signature,
-    stored_at
-) VALUES (
-    $1,
-    $2,
-    $3,
-    $4,
-    $5,
-    $6,
-    $7,
-    $8,
-    $9
-)
-ON CONFLICT DO NOTHING
-`
-
-type TransferAnswerInsertParams struct {
-	AccountID     uuid.UUID          `db:"account_id"`
-	KeyEpoch      int64              `db:"key_epoch"`
-	AttemptID     uuid.UUID          `db:"attempt_id"`
-	Seat          string             `db:"seat"`
-	BackupHash    string             `db:"backup_hash"`
-	Refusal       pgtype.Text        `db:"refusal"`
-	PartCanonical []byte             `db:"part_canonical"`
-	PartSignature []byte             `db:"part_signature"`
-	StoredAt      pgtype.Timestamptz `db:"stored_at"`
-}
-
-// One answer per try and seat; a second insert for the seat stores nothing
-// and leaves the stored answer as it is. An answer names its try's attempt,
-// so one for a try that was replaced or deleted fails on
-// transfer_answers_try_fkey.
-func (q *Queries) TransferAnswerInsert(ctx context.Context, db DBTX, arg TransferAnswerInsertParams) (int64, error) {
-	result, err := db.Exec(ctx, transferAnswerInsert,
-		arg.AccountID,
-		arg.KeyEpoch,
-		arg.AttemptID,
-		arg.Seat,
-		arg.BackupHash,
-		arg.Refusal,
-		arg.PartCanonical,
-		arg.PartSignature,
-		arg.StoredAt,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
-const transferTryAttest = `-- name: TransferTryAttest :execrows
-UPDATE transfer_tries
-SET attestation_canonical = $1,
-    attestation_signature = $2,
-    attested_at = $3
-WHERE account_id = $4
-  AND key_epoch = $5
-  AND attempt_id = $6
-  AND role = 'new'
-  AND attestation_canonical IS NULL
-`
-
-type TransferTryAttestParams struct {
-	AttestationCanonical []byte             `db:"attestation_canonical"`
-	AttestationSignature []byte             `db:"attestation_signature"`
-	AttestedAt           pgtype.Timestamptz `db:"attested_at"`
-	AccountID            uuid.UUID          `db:"account_id"`
-	KeyEpoch             int64              `db:"key_epoch"`
-	AttemptID            uuid.UUID          `db:"attempt_id"`
-}
-
-// A try's restore attestation is written once, only on a try of role new
-// admitted under the attempt, and only while it has none.
-func (q *Queries) TransferTryAttest(ctx context.Context, db DBTX, arg TransferTryAttestParams) (int64, error) {
-	result, err := db.Exec(ctx, transferTryAttest,
-		arg.AttestationCanonical,
-		arg.AttestationSignature,
-		arg.AttestedAt,
-		arg.AccountID,
-		arg.KeyEpoch,
-		arg.AttemptID,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
 const transferTryAttestKey = `-- name: TransferTryAttestKey :execrows
 UPDATE transfer_tries
 SET key_attestation_canonical = $1,
@@ -188,7 +60,6 @@ type TransferTryDeleteParams struct {
 	KeyEpoch  int64     `db:"key_epoch"`
 }
 
-// Deleting a try takes its answers with it.
 func (q *Queries) TransferTryDelete(ctx context.Context, db DBTX, arg TransferTryDeleteParams) (int64, error) {
 	result, err := db.Exec(ctx, transferTryDelete, arg.AccountID, arg.KeyEpoch)
 	if err != nil {
@@ -256,8 +127,7 @@ WHERE account_id = $1
 `
 
 // The transfer tries the node admitted, one per account whatever its key
-// epoch, with their attestations, and its answers to requests for one seat
-// of a try.
+// epoch, with their key attestations.
 // The account's try, served by transfer_tries_one_per_account_key.
 func (q *Queries) TransferTryFindByAccount(ctx context.Context, db DBTX, accountID uuid.UUID) (TransferTry, error) {
 	row := db.QueryRow(ctx, transferTryFindByAccount, accountID)

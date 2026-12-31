@@ -11,10 +11,9 @@ import (
 // AccessTreeForTest and KeyBlobForTest are exposed to tests in other packages
 // and to nothing else, as EncodeBlobForTest is.
 //
-// They let a test restore a share backup with cb-mpc's own decrypting calls,
-// which production code makes only through DecryptRestorePart and
-// RestoreShare (restore.go): the tree and leaf names are the ones
-// EncryptShare encrypts to, and the key blob is the one a restored share has
+// They let a test open a share backup with cb-mpc's own decrypting calls,
+// which production code never makes: the tree and leaf names are the ones
+// EncryptShare encrypts to, and the key blob is the one an opened share has
 // to equal. Neither decrypts anything, and neither is part of any consumer's
 // backend interface. A production caller has a Material and a vault version,
 // never these.

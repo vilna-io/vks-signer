@@ -25,10 +25,9 @@ import (
 // Admission owns suite, capacity and vault-exclusivity checks inside its
 // transaction; native computation remains behind the execution interface.
 //
-// While this build announces share restore, a manifest above key epoch zero
-// is a transfer of an existing account and goes to the transfer admission
-// instead (transferManifest); nothing of it reaches key generation. Without
-// the capability it keeps the key generation path, which refuses it.
+// A manifest above key epoch zero is a transfer of an existing account and
+// goes to the transfer admission instead (transferManifest); nothing of it
+// reaches key generation.
 func (w *Worker) accountManifest(
 	ctx context.Context,
 	frame announcement,
@@ -49,7 +48,7 @@ func (w *Worker) accountManifest(
 	// hash the frame has no field for.
 	control := frame.forAccount(manifest.AccountID, manifest.Hash(), manifest.KeyEpoch)
 
-	if manifest.KeyEpoch > 0 && w.restoreAnnounced {
+	if manifest.KeyEpoch > 0 {
 		return w.transferManifest(ctx, control)
 	}
 
@@ -433,12 +432,10 @@ func (w *Worker) runDKGAttempt(
 // invalidate every self-test signature already produced under it, because the
 // challenge's own nonce is what makes it usable once.
 //
-// While this build announces share restore, a challenge above key epoch zero
-// names the state of a transfer try, never an account's own generated key
-// (key generation runs at epoch zero only), and goes to the self-test of the
-// try instead (trySelfTest); nothing of it reads or writes the account's own
-// rows. Without the capability it keeps the account's path, which refuses
-// it.
+// A challenge above key epoch zero names the state of a transfer try, never
+// an account's own generated key (key generation runs at epoch zero only),
+// and goes to the self-test of the try instead (trySelfTest); nothing of it
+// reads or writes the account's own rows.
 //
 // A challenge that does not decode names no account and no epoch to judge
 // or answer it under, on either path: it is left unanswered, like every
@@ -461,7 +458,7 @@ func (w *Worker) activationRequest(
 	// account, the manifest it binds and the epoch it runs under.
 	control := frame.forAccount(challenge.AccountID, challenge.AccountManifestHash, challenge.KeyEpoch)
 
-	if challenge.KeyEpoch > 0 && w.restoreAnnounced {
+	if challenge.KeyEpoch > 0 {
 		return w.trySelfTest(ctx, challenge, control, live)
 	}
 

@@ -26,8 +26,7 @@ import (
 // Transfers admits the tries of transfers of existing accounts to a later
 // version of their vault: one try of the node's own per account, at the
 // key epoch the hub names, without key generation, for an account it holds and for one it
-// holds only the history of. As an issuer it answers a request for its part
-// of a restore of a seat of such a try.
+// holds only the history of.
 //
 // Kind: worker-facing surface.
 type Transfers struct {
@@ -44,7 +43,6 @@ type Transfers struct {
 	shares       OwnShares
 	restores     RestoreStore
 	copies       CopyStore
-	keys         KeyStore
 	library      Library
 	custody      Custody
 	settings     Settings
@@ -77,13 +75,12 @@ type TransfersParams struct {
 	// OwnShares caches the own public share a kept holder's key
 	// attestation names.
 	OwnShares OwnShares
-	// Restores keeps the attestations and the shares the node restored as a
-	// seat's new holder.
+	// Restores keeps the shares the node holds as a seat's new holder.
 	Restores RestoreStore
-	// Copies and Keys are the backup copies and the recovery keys the node
-	// holds; Library and Custody decrypt and seal an issuer's part with them.
-	Copies   CopyStore
-	Keys     KeyStore
+	// Copies are the backup copies the node holds.
+	Copies CopyStore
+	// Library reads the node's own public share of its material, and
+	// Custody opens the material and signs the node's key attestation.
 	Library  Library
 	Custody  Custody
 	Settings Settings
@@ -132,9 +129,8 @@ func NewTransfers(p TransfersParams) (*Transfers, error) {
 		{p.OwnShares == nil, "the own public share cache"},
 		{p.Restores == nil, needsRestoreStore},
 		{p.Copies == nil, "the copy store"},
-		{p.Keys == nil, "the recovery key store"},
 		{p.Library == nil, "the MPC library"},
-		{p.Custody == nil, "the restore custodian"},
+		{p.Custody == nil, "the transfer custodian"},
 		{p.Settings == nil, "the settings"},
 		{p.Auditor == nil, "the audit chain"},
 		{p.Audits == nil, "the audit lookup"},
@@ -161,7 +157,6 @@ func NewTransfers(p TransfersParams) (*Transfers, error) {
 		shares:       p.OwnShares,
 		restores:     p.Restores,
 		copies:       p.Copies,
-		keys:         p.Keys,
 		library:      p.Library,
 		custody:      p.Custody,
 		settings:     p.Settings,
@@ -175,37 +170,36 @@ func NewTransfers(p TransfersParams) (*Transfers, error) {
 
 // Admission is one frame that asks the node to admit a try: the account and
 // attempt the frame names, the manifest it carries and the proofs of a spent
-// key epoch beside it. BaseKeyEpoch is set on the manifest door only, and
-// Certificate, the certificate a request carries, on the request door only.
+// key epoch beside it. BaseKeyEpoch is the base key epoch the manifest
+// names; a stated base other than the one the node takes is judged on it.
 type Admission struct {
 	AccountID    ids.AccountID
 	AttemptID    ids.AttemptID
 	Manifest     []byte
 	BaseKeyEpoch null.Null[uint64]
-	Certificate  *pairing.CertificateFrame
 	// Proofs are the holders' acceptances the hub names as proofs that a key
 	// epoch above the node's floor was spent. Nothing of them is stored.
 	Proofs []pairing.SignedArtifact
 }
 
-// admitted is what admitting a frame came to. Exactly one of try, signed,
-// silent and refusal is set: the try the node stores, a refusal of the
-// target version or of the node's seat in it that the request door answers
-// signed, a reason the frame gets no answer, or the refusal answered with an
-// error frame. target, base, held and memory are what the judgement read,
-// and self is the node, set beside an admitted try.
-// atLimit is set beside a refusal at the account limit.
+// admitted is what admitting a frame came to. Exactly one of try, silent
+// and refusal is set: the try the node stores, a reason the frame gets no
+// answer, or the refusal answered with an error frame. standing marks a
+// refusal of the target version or of the node's seat in it (standing),
+// which the storing unit answers as version_moved. target, base, held and
+// memory are what the judgement read, and self is the node, set beside an
+// admitted try. atLimit is set beside a refusal at the account limit.
 type admitted struct {
-	try     *transfer.Try
-	signed  artifacts.RestoreRefusal
-	silent  transfer.Reason
-	refusal *transfer.Refusal
-	target  vault.Version
-	base    *artifacts.AccountCertificate
-	held    *account.Account
-	memory  vault.Memory
-	atLimit *limitRefusal
-	self    ids.SignerID
+	try      *transfer.Try
+	silent   transfer.Reason
+	refusal  *transfer.Refusal
+	standing bool
+	target   vault.Version
+	base     *artifacts.AccountCertificate
+	held     *account.Account
+	memory   vault.Memory
+	atLimit  *limitRefusal
+	self     ids.SignerID
 }
 
 // limitRefusal is the fact a refusal at the account limit is recorded under
@@ -242,26 +236,14 @@ func silenced(reason transfer.Reason) admitted {
 	return result
 }
 
-func signedRefusal(
-	refusal artifacts.RestoreRefusal,
-	target vault.Version,
-	base *artifacts.AccountCertificate,
-) admitted {
-	var result admitted
-	result.signed, result.target, result.base = refusal, target, base
-
-	return result
-}
-
 // AdmitManifest admits the try an account manifest above key epoch zero
 // asks for. An admitted try is answered with its key attestation: for a
 // holder that keeps its seat, the one signed when the try was first
-// admitted on this door; for a seat's new holder, the one stored with its
-// restored share. A new holder's try without one has nothing set, and the
-// node answers it with no frame. Silent is set when the node cannot judge
-// the manifest yet; every other case is a Refusal, a refusal of the key
-// attestation included, which leaves the try stored. The manifest door
-// answers the refusals the request door signs with the error frame.
+// admitted; for a seat's new holder, the one stored with the share it
+// holds for the try. A new holder's try without one has nothing set, and
+// the node answers it with no frame. Silent is set when the node cannot
+// judge the manifest yet; every other case is a Refusal, a refusal of the
+// key attestation included, which leaves the try stored.
 //
 // A refusal of the key epoch carries the node's stored acceptance of the
 // account as Mark, when it holds one, so that the hub learns the floor the
@@ -289,19 +271,14 @@ func (t *Transfers) AdmitManifest(ctx context.Context, a Admission) (transfer.Ou
 	return outcome, err
 }
 
-// manifestOutcome is the manifest door's answer to what admitting came to:
-// the refusal, the refusal of the version or the seat the request door
-// signs, silence, or the key attestation of an admitted try.
+// manifestOutcome is the answer to what admitting came to: the refusal,
+// silence, or the key attestation of an admitted try.
 func (t *Transfers) manifestOutcome(ctx context.Context, result admitted) (transfer.Outcome, error) {
 	var outcome transfer.Outcome
 
 	switch {
 	case result.refusal != nil:
 		outcome.Refusal = result.refusal
-	case result.signed == artifacts.RestoreRefusalNoSeat:
-		outcome.Refusal = &transfer.Refusal{Expired: false, Reason: transfer.ReasonNoSeat}
-	case result.signed != "":
-		outcome.Refusal = &transfer.Refusal{Expired: false, Reason: transfer.ReasonVersionNotCurrent}
 	case result.try == nil:
 		outcome.Silent = result.silent
 	default:
@@ -341,11 +318,10 @@ func (t *Transfers) toldMark(
 	return outcome, nil
 }
 
-// admit judges a and stores the try it asks for, for both doors, in this
-// order: the manifest; the base the try starts from; the vault and the
+// admit judges a and stores the try it asks for, in this order: the manifest; the base the try starts from; the vault and the
 // account the base names; the target version; the node's seat in it; that
-// the target is later than the base; on the manifest door the base key
-// epoch the manifest names; the proofs of a spent key epoch the frame
+// the target is later than the base; the base key epoch the manifest
+// names; the proofs of a spent key epoch the frame
 // names; the key epoch, unless the frame repeats the account's stored try;
 // the node's role; and the account limit.
 //
@@ -371,7 +347,7 @@ func (t *Transfers) admit(ctx context.Context, a Admission) (admitted, error) {
 		return admitted{}, werr.Wrapf(err, "reading the node's identity")
 	}
 
-	first, err := t.firstLook(ctx, a, *manifest, self)
+	first, err := t.look(ctx, a, *manifest, self)
 	if err != nil {
 		return admitted{}, err
 	}
@@ -388,35 +364,6 @@ func (t *Transfers) admit(ctx context.Context, a Admission) (admitted, error) {
 	result.self = self.SignerID
 
 	return result, t.recordLimitRefusal(ctx, result.atLimit)
-}
-
-// firstLook is the first judgement. On the request door, a request for an
-// account the node holds no base of keeps the certificate it carries as the
-// account's history, and is judged again on it: a certificate refused is an
-// error frame, and one the node cannot judge yet leaves the request silent.
-func (t *Transfers) firstLook(
-	ctx context.Context, a Admission, manifest artifacts.AccountManifest, self domainsigner.Identity,
-) (admitted, error) {
-	first, err := t.look(ctx, a, manifest, self)
-	if err != nil || first.silent != transfer.ReasonBaseNotYet || a.Certificate == nil {
-		return first, err
-	}
-
-	recorded, err := t.recorder.Record(ctx, a.AccountID, *a.Certificate)
-	if err != nil {
-		return admitted{}, werr.Wrapf(err, "keeping the request's certificate as history")
-	}
-
-	switch recorded {
-	case transfer.RecordedRefused:
-		return refused(transfer.ReasonBaseInvalid), nil
-	case transfer.RecordedNotYet:
-		return silenced(transfer.ReasonBaseNotYet), nil
-	case transfer.RecordedStored, transfer.RecordedRepeated:
-		return t.look(ctx, a, manifest, self)
-	default:
-		return admitted{}, werr.Wrapf(errorz.BackendFailure, "keeping a certificate came to %q", recorded)
-	}
 }
 
 // look judges a in one consistent read, on the account row and the
@@ -654,18 +601,16 @@ func (t *Transfers) judgeTarget(
 	rows underLocks,
 	found grounds,
 ) (admitted, error) {
-	current, silent, signed := standing(found.memory, manifest.VaultHash, self.SignerID)
+	current, silent, reason := standing(found.memory, manifest.VaultHash, self.SignerID)
 	if silent != "" {
 		return silenced(silent), nil
 	}
 
-	if signed != "" {
-		var target vault.Version
-		if found.target != nil {
-			target = *found.target
-		}
+	if reason != "" {
+		result := refused(reason)
+		result.standing = true
 
-		return signedRefusal(signed, target, found.base), nil
+		return result, nil
 	}
 
 	reason, err := t.checkEpochs(ctx, a, manifest, epochGrounds{
@@ -896,11 +841,13 @@ func checkAccount(
 // standing judges the target version on the node's memory of the vault, and
 // is the node's current final version when that is the target and the node
 // holds a seat in it. A target the node cannot judge yet is silent; one it
-// left or can no longer take, and one it holds no seat in, are the refusals
-// the request door signs.
+// left or can no longer take is version_not_current, and one it holds no
+// seat in is no_seat.
+//
+//nolint:revive // the current final version, the reason it is silent, and its refusal.
 func standing(
 	memory vault.Memory, targetHash string, self ids.SignerID,
-) (vault.Version, transfer.Reason, artifacts.RestoreRefusal) {
+) (vault.Version, transfer.Reason, transfer.Reason) {
 	var none vault.Version
 
 	state := memory.TargetState(targetHash)
@@ -909,20 +856,59 @@ func standing(
 	}
 
 	if state != vault.TargetStateCurrent {
-		return none, "", artifacts.RestoreRefusalVersionNotCurrent
+		return none, "", transfer.ReasonVersionNotCurrent
 	}
 
 	current, _ := memory.CurrentFinal()
 
 	if memory.Vault.Membership != vault.MembershipMember {
-		return none, "", artifacts.RestoreRefusalNoSeat
+		return none, "", transfer.ReasonNoSeat
 	}
 
 	if _, seated := current.Manifest.SeatOf(self.UUID()); !seated {
-		return none, "", artifacts.RestoreRefusalNoSeat
+		return none, "", transfer.ReasonNoSeat
 	}
 
 	return current, "", ""
+}
+
+// tryStanding judges, on the node's memory of the try's vault at now,
+// whether the node may still act in the try, and is the try's target when
+// it may: version_moved for a target that is no longer the node's current
+// final version or a seat of the node's that is no longer the try's; expired
+// once the try's own window has ended. Each is the error frame: the node
+// does not act, and the frame is not to blame. A storing unit judges it
+// again on what it reads under its locks.
+func tryStanding(
+	memory vault.Memory, try transfer.Try, self ids.SignerID, now time.Time,
+) (vault.Version, transfer.Reason) {
+	var none vault.Version
+
+	target, current := currentTarget(memory, try, self)
+	if !current {
+		return none, transfer.ReasonVersionMoved
+	}
+
+	if !now.Before(try.ExpiresAt) {
+		return none, transfer.ReasonExpired
+	}
+
+	return target, ""
+}
+
+// currentTarget is the try's target when it is still the node's current
+// final version and seats the node on the try's own seat.
+func currentTarget(memory vault.Memory, try transfer.Try, self ids.SignerID) (vault.Version, bool) {
+	current, silent, refusal := standing(memory, try.TargetHash, self)
+	if silent != "" || refusal != "" || current.VaultHash != try.TargetHash {
+		var none vault.Version
+
+		return none, false
+	}
+
+	seat, seated := current.Manifest.SeatOf(self.UUID())
+
+	return current, seated && seat == try.OwnSeat
 }
 
 // epochGrounds are what the epochs of a frame are judged on: the base, the
@@ -944,8 +930,8 @@ func repeatsTry(stored *transfer.Try, attemptID ids.AttemptID, manifestHash stri
 }
 
 // checkEpochs, in this order, refuses a target that is not later on the
-// node's chain than the base; on the manifest door, judges the base key
-// epoch the manifest names (statedBase); judges the proofs of a spent key
+// node's chain than the base; judges the base key epoch the manifest names
+// (statedBase); judges the proofs of a spent key
 // epoch the frame names (spentEpochs); and, unless the frame repeats the
 // stored try, refuses a key epoch outside the epochs the node admits above
 // the base and its mark, the floor raised by the proofs under the target's
@@ -1057,10 +1043,10 @@ func (t *Transfers) mark(ctx context.Context, accountID ids.AccountID) (null.Nul
 }
 
 // tryOf is the try the judgement admits. The node keeps its seat's share
-// when the base's version holds that seat by the node itself, the same
-// holder by signer id and both key fingerprints as the target records, and
-// restores it as the seat's new holder when the base's version seats the
-// node nowhere. holder_mismatch refuses the two states between: the seat's
+// (role kept) when the base's version holds that seat by the node itself,
+// the same holder by signer id and both key fingerprints as the target
+// records, and is the seat's new holder (role new) when the base's version
+// seats the node nowhere. holder_mismatch refuses the two states between: the seat's
 // holder in the base has the node's signer id under other fingerprints, or
 // the node holds another seat in the base. A final version never leads to
 // either, so the refusal only keeps a key attestation from being signed for
@@ -1093,7 +1079,7 @@ func (t *Transfers) tryOf(
 		AttemptID: a.AttemptID, Manifest: manifest.Canonical(), ManifestHash: manifest.Hash(),
 		TargetHash: manifest.VaultHash, BaseCertificateHash: base.Hash(), BaseKeyEpoch: base.KeyEpoch,
 		Role: role, OwnSeat: seat, ExpiresAt: time.UnixMilli(manifest.ExpiresAtUnixMs).UTC(), AdmittedAt: t.now(),
-		Attestation: nil, KeyAttestation: nil,
+		KeyAttestation: nil,
 	}, ""
 }
 
@@ -1262,7 +1248,7 @@ func (t *Transfers) lockRows(
 // version_moved when the target version, the node's seat in it, the base or
 // the role moved. Nil when the two agree.
 func movedSince(first, again admitted) *admitted {
-	if again.refusal != nil {
+	if again.refusal != nil && !again.standing {
 		return &again
 	}
 
