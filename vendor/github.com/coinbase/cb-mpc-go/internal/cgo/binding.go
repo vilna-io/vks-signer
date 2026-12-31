@@ -1932,6 +1932,61 @@ func ECDSAMPRefreshAC(ctx context.Context, job JobMP, sidIn []byte, acKeyBlob []
 	return cmemToBytesAndFree(sidOut), cmemToBytesAndFree(outNewACKeyBlob), nil
 }
 
+// changeACCall invokes one scheme's cbmpc_*_mp_change_ac. It receives the
+// compiled structures, not their C structs, so that the call expression can
+// take &compiled.cStruct itself: cgo then checks only that field, not the Go
+// wrapper around it that holds Go pointers.
+type changeACCall func(jobPtr *C.cbmpc_mp_job_t, oldACKeyBlob C.cmem_t, oldAccess, newAccess *compiledAccessStructure, quorum **C.char, quorumCount C.int, outNewACKeyBlob, outSID *C.cmem_t) C.cbmpc_error_t
+
+func changeAC(ctx context.Context, op string, job JobMP, oldACKeyBlob []byte, oldAccess, newAccess *AccessStructure, quorumPartyNames []string, call changeACCall) ([]byte, []byte, error) {
+	if err := validateJobMP(job); err != nil {
+		return nil, nil, err
+	}
+	if err := validatePartyNameSubset("quorumPartyNames", quorumPartyNames, job.PartyNames); err != nil {
+		return nil, nil, err
+	}
+	compiledOld, err := compileAccessStructure(oldAccess)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer compiledOld.free()
+	compiledNew, err := compileAccessStructure(newAccess)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer compiledNew.free()
+
+	quorumArray, quorumCStrings, err := createCStringArray(quorumPartyNames)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer freeCStringArray(quorumArray, quorumCStrings)
+
+	oldACKeyBlobMem, oldACKeyBlobCleanup, err := bytesToOwnedCmem(oldACKeyBlob)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer oldACKeyBlobCleanup()
+	var outNewACKeyBlob C.cmem_t
+	var outSID C.cmem_t
+	err = withMPJob(ctx, job, func(jobPtr *C.cbmpc_mp_job_t) error {
+		return codeError(op, call(jobPtr, oldACKeyBlobMem, compiledOld, compiledNew, (**C.char)(quorumArray), C.int(len(quorumPartyNames)), &outNewACKeyBlob, &outSID))
+	})
+	if err != nil {
+		freeCmem(outNewACKeyBlob)
+		freeCmem(outSID)
+		return nil, nil, err
+	}
+	return cmemToBytesAndFree(outNewACKeyBlob), cmemToBytesAndFree(outSID), nil
+}
+
+func ECDSAMPChangeAC(ctx context.Context, job JobMP, curve CurveID, oldACKeyBlob []byte, oldAccess, newAccess *AccessStructure, quorumPartyNames []string) ([]byte, []byte, error) {
+	return changeAC(ctx, "cbmpc_ecdsa_mp_change_ac", job, oldACKeyBlob, oldAccess, newAccess, quorumPartyNames,
+		func(jobPtr *C.cbmpc_mp_job_t, oldACKeyBlob C.cmem_t, oldAccess, newAccess *compiledAccessStructure, quorum **C.char, quorumCount C.int, outNewACKeyBlob, outSID *C.cmem_t) C.cbmpc_error_t {
+			return C.cbmpc_ecdsa_mp_change_ac(jobPtr, C.cbmpc_curve_id_t(curve), oldACKeyBlob, &oldAccess.cStruct, &newAccess.cStruct, quorum, quorumCount, outNewACKeyBlob, outSID)
+		})
+}
+
 func ECDSAMPSignAdditive(ctx context.Context, job JobMP, keyBlob []byte, msgHash []byte, sigReceiver int) ([]byte, error) {
 	if err := validateJobMP(job); err != nil {
 		return nil, err
@@ -2275,6 +2330,13 @@ func EdDSAMPRefreshAC(ctx context.Context, job JobMP, sidIn []byte, acKeyBlob []
 		return nil, nil, err
 	}
 	return cmemToBytesAndFree(sidOut), cmemToBytesAndFree(outNewACKeyBlob), nil
+}
+
+func EdDSAMPChangeAC(ctx context.Context, job JobMP, curve CurveID, oldACKeyBlob []byte, oldAccess, newAccess *AccessStructure, quorumPartyNames []string) ([]byte, []byte, error) {
+	return changeAC(ctx, "cbmpc_eddsa_mp_change_ac", job, oldACKeyBlob, oldAccess, newAccess, quorumPartyNames,
+		func(jobPtr *C.cbmpc_mp_job_t, oldACKeyBlob C.cmem_t, oldAccess, newAccess *compiledAccessStructure, quorum **C.char, quorumCount C.int, outNewACKeyBlob, outSID *C.cmem_t) C.cbmpc_error_t {
+			return C.cbmpc_eddsa_mp_change_ac(jobPtr, C.cbmpc_curve_id_t(curve), oldACKeyBlob, &oldAccess.cStruct, &newAccess.cStruct, quorum, quorumCount, outNewACKeyBlob, outSID)
+		})
 }
 
 func EdDSAMPSignAdditive(ctx context.Context, job JobMP, keyBlob []byte, msg []byte, sigReceiver int) ([]byte, error) {

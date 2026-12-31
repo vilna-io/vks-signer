@@ -189,3 +189,46 @@ func ECDSAMPAttachPrivateScalar(publicKeyBlob []byte, privateScalarFixed []byte,
 	keyBlob, err := cinterop.ECDSAMPAttachPrivateScalar(publicKeyBlob, privateScalarFixed, publicShareCompressed)
 	return wrapResult1("ECDSAMPAttachPrivateScalar", keyBlob, err)
 }
+
+// ECDSAMPChangeAC moves a multi-party ECDSA key to a new access structure
+// without changing its public key, returning this party's new AC key blob and
+// the session ID produced by the library.
+//
+// job.PartyNames must be exactly the union of quorumPartyNames and the leaves
+// of newAccess. quorumPartyNames must satisfy oldAccess. A party that is a leaf
+// of oldAccess passes its oldACKeyBlob; a party that is only a leaf of
+// newAccess passes nil. Every leaf of newAccess receives a new AC key blob; an
+// active party that is not a leaf of newAccess receives a nil blob on success.
+//
+// Supported curves: CurveP256 and CurveSecp256k1.
+func ECDSAMPChangeAC(ctx context.Context, job JobMP, curve Curve, oldACKeyBlob []byte, oldAccess, newAccess *AccessStructure, quorumPartyNames []string) (newACKeyBlob []byte, sidOut []byte, err error) {
+	return changeAC(ctx, "ECDSAMPChangeAC", cinterop.ECDSAMPChangeAC, job, curve, oldACKeyBlob, oldAccess, newAccess, quorumPartyNames)
+}
+
+type changeACFunc func(ctx context.Context, job cinterop.JobMP, curve cinterop.CurveID, oldACKeyBlob []byte, oldAccess, newAccess *cinterop.AccessStructure, quorumPartyNames []string) ([]byte, []byte, error)
+
+// changeAC converts and validates the arguments shared by ECDSAMPChangeAC and
+// EdDSAMPChangeAC and runs the scheme's binding.
+func changeAC(ctx context.Context, op string, call changeACFunc, job JobMP, curve Curve, oldACKeyBlob []byte, oldAccess, newAccess *AccessStructure, quorumPartyNames []string) ([]byte, []byte, error) {
+	cgoJob, err := toCGOJobMP(job)
+	if err != nil {
+		return nil, nil, wrapPublicError(op, err)
+	}
+	if err := validatePartyNameSubset("quorumPartyNames", job.PartyNames, quorumPartyNames); err != nil {
+		return nil, nil, wrapPublicError(op, err)
+	}
+	cgoCurve, err := toCGOCurve(curve)
+	if err != nil {
+		return nil, nil, wrapPublicError(op, err)
+	}
+	cgoOldAccess, err := toCGOAccessStructure(oldAccess)
+	if err != nil {
+		return nil, nil, wrapPublicError(op, err)
+	}
+	cgoNewAccess, err := toCGOAccessStructure(newAccess)
+	if err != nil {
+		return nil, nil, wrapPublicError(op, err)
+	}
+	newACKeyBlob, sidOut, err := call(ctx, cgoJob, cgoCurve, oldACKeyBlob, cgoOldAccess, cgoNewAccess, quorumPartyNames)
+	return wrapResult2(op, newACKeyBlob, sidOut, err)
+}

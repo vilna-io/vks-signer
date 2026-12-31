@@ -75,9 +75,9 @@ ARG BUILD_TIME="unknown"
 # The Linux OpenSSL recipe installs libraries under lib64.
 ARG TARGETARCH
 ENV CGO_ENABLED=1 \
-    CGO_CFLAGS="-I/src/build/.work/native-v0.2.2/install/public/Linux-${TARGETARCH}/include" \
-    CGO_CXXFLAGS="-I/src/build/.work/native-v0.2.2/install/public/Linux-${TARGETARCH}/include" \
-    CGO_LDFLAGS="-L/src/build/.work/native-v0.2.2/install/public/Linux-${TARGETARCH}/lib -L/src/build/.work/native-v0.2.2/openssl/Linux-${TARGETARCH}/lib64" \
+    CGO_CFLAGS="-I/src/build/.work/native-v0.3.0/install/public/Linux-${TARGETARCH}/include" \
+    CGO_CXXFLAGS="-I/src/build/.work/native-v0.3.0/install/public/Linux-${TARGETARCH}/include" \
+    CGO_LDFLAGS="-L/src/build/.work/native-v0.3.0/install/public/Linux-${TARGETARCH}/lib -L/src/build/.work/native-v0.3.0/openssl/Linux-${TARGETARCH}/lib64" \
     GOFLAGS="-tags=gofuzz"
 
 # Use the same gofuzz tag as mise to prevent duplicate native secp256k1 symbols.

@@ -275,7 +275,7 @@ func TestAWaitingLibraryCallHoldsNoCustodyGate(t *testing.T) {
 		AccountID:      ids.AccountID(uuid.Must(uuid.NewV7())),
 		KeyEpoch:       1,
 		Suite:          builtSuite,
-		BackendVersion: cbmpc.BackendVersion,
+		BackendVersion: cbmpc.BuildDescription,
 	}
 
 	sealed, err := custody.Seal(t.Context(), binding, secret.WrapBuf([]byte("a share this signer holds")))

@@ -128,7 +128,7 @@ github.com/cenkalti/backoff/v7
 # github.com/cespare/xxhash/v2 v2.3.0
 ## explicit; go 1.11
 github.com/cespare/xxhash/v2
-# github.com/coinbase/cb-mpc-go v0.0.0-20261202162923-7b3bccd6eb4c => github.com/vilna-io/cb-mpc-go v0.0.0-20261202162923-7b3bccd6eb4c
+# github.com/coinbase/cb-mpc-go v0.0.0-20261231055615-bc89a8a2446c => github.com/vilna-io/cb-mpc-go v0.0.0-20261231055615-bc89a8a2446c
 ## explicit; go 1.25.8
 github.com/coinbase/cb-mpc-go/internal/cgo
 github.com/coinbase/cb-mpc-go/pkg/mpc
@@ -1023,4 +1023,4 @@ google.golang.org/protobuf/types/known/fieldmaskpb
 google.golang.org/protobuf/types/known/structpb
 google.golang.org/protobuf/types/known/timestamppb
 google.golang.org/protobuf/types/known/wrapperspb
-# github.com/coinbase/cb-mpc-go => github.com/vilna-io/cb-mpc-go v0.0.0-20261202162923-7b3bccd6eb4c
+# github.com/coinbase/cb-mpc-go => github.com/vilna-io/cb-mpc-go v0.0.0-20261231055615-bc89a8a2446c

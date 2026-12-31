@@ -136,6 +136,22 @@ func EdDSAMPRefreshAC(ctx context.Context, job JobMP, sidIn []byte, acKeyBlob []
 	return wrapResult2("EdDSAMPRefreshAC", sidOut, refreshedKeyBlob, err)
 }
 
+// EdDSAMPChangeAC moves a multi-party EdDSA key to a new access structure
+// without changing its public key, returning this party's new AC key blob and
+// the session ID produced by the library.
+//
+// The contract is the one of ECDSAMPChangeAC: job.PartyNames must be exactly
+// the union of quorumPartyNames and the leaves of newAccess, quorumPartyNames
+// must satisfy oldAccess, leaves of oldAccess pass their oldACKeyBlob and
+// parties that are only leaves of newAccess pass nil. Every leaf of newAccess
+// receives a new AC key blob; an active party that is not a leaf of newAccess
+// receives a nil blob on success.
+//
+// Supported curve: CurveEd25519.
+func EdDSAMPChangeAC(ctx context.Context, job JobMP, curve Curve, oldACKeyBlob []byte, oldAccess, newAccess *AccessStructure, quorumPartyNames []string) (newACKeyBlob []byte, sidOut []byte, err error) {
+	return changeAC(ctx, "EdDSAMPChangeAC", cinterop.EdDSAMPChangeAC, job, curve, oldACKeyBlob, oldAccess, newAccess, quorumPartyNames)
+}
+
 // EdDSAMPSignAdditive produces a multi-party EdDSA signature with additive shares; only sigReceiver gets the result.
 //
 // sigReceiver is interpreted as an index into job.PartyNames.

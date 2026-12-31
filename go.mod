@@ -8,7 +8,7 @@ require (
 	github.com/alexedwards/argon2id v1.0.0
 	github.com/btcsuite/btcd/wire/v2 v2.0.2
 	github.com/caarlos0/env/v11 v11.4.2
-	github.com/coinbase/cb-mpc-go v0.0.0-20261202162923-7b3bccd6eb4c
+	github.com/coinbase/cb-mpc-go v0.0.0-20261231055615-bc89a8a2446c
 	github.com/decred/dcrd/dcrec/secp256k1/v4 v4.4.1
 	github.com/ethereum/go-ethereum v1.17.11
 	github.com/getsentry/sentry-go v0.50.0
@@ -191,4 +191,4 @@ tool (
 	github.com/google/wire/cmd/wire
 )
 
-replace github.com/coinbase/cb-mpc-go => github.com/vilna-io/cb-mpc-go v0.0.0-20261202162923-7b3bccd6eb4c
+replace github.com/coinbase/cb-mpc-go => github.com/vilna-io/cb-mpc-go v0.0.0-20261231055615-bc89a8a2446c

@@ -209,7 +209,7 @@ func TestDescriptorsListsExactlyTheBuiltSuites(t *testing.T) {
 		Scheme:  protocol.SchemeECDSAMPC,
 		Curve:   protocol.CurveSecp256k1,
 		Backend: "cb-mpc-go",
-		Version: cbmpc.BackendVersion,
+		Version: cbmpc.BuildDescription,
 	}}
 
 	got := cbmpc.New().Descriptors()

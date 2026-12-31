@@ -45,23 +45,11 @@ elif [ -z "$source_root" ]; then
 fi
 source_root="$(cd "$source_root" && pwd)"
 [ "$(git -C "$source_root" rev-parse HEAD)" = "$CBMPC_GO_COMMIT" ] || { echo 'Wrapper revision differs' >&2; exit 1; }
-# Only the bounded BN patch may modify the native gitlink worktree.
 [ -z "$(git -C "$source_root" status --porcelain --untracked-files=all --ignore-submodules=all)" ] || { echo 'Wrapper source modified' >&2; exit 1; }
 [ "$(awk '/^module / {print $2}' "$source_root/go.mod")" = "$CBMPC_GO_MODULE" ] || exit 1
 [ "$(git -C "$source_root/cb-mpc" rev-parse HEAD)" = "$CBMPC_COMMIT" ] || exit 1
-patch="$source_root/scripts/openssl/bn-openssl-$OPENSSL_VERSION.patch"
-if [ -n "$(git -C "$source_root/cb-mpc" status --porcelain --untracked-files=all)" ]; then
-  index="$(mktemp)"
-  trap 'rm -f "$index"' EXIT
-  rm "$index"
-  GIT_INDEX_FILE="$index" git -C "$source_root/cb-mpc" read-tree HEAD
-  GIT_INDEX_FILE="$index" git -C "$source_root/cb-mpc" apply --cached "$patch"
-  expected_tree="$(GIT_INDEX_FILE="$index" git -C "$source_root/cb-mpc" write-tree)"
-  git -C "$source_root/cb-mpc" diff --exit-code "$expected_tree" -- .
-  [ -z "$(git -C "$source_root/cb-mpc" ls-files --others --exclude-standard)" ] || exit 1
-  rm "$index"
-  trap - EXIT
-fi
+# The native gitlink worktree stays exactly as committed; its build output is ignored.
+[ -z "$(git -C "$source_root/cb-mpc" status --porcelain --untracked-files=all)" ] || { echo 'Native source modified' >&2; exit 1; }
 script="$source_root/scripts/openssl/build-static-openssl-$recipe.sh"
 grep -qF "$OPENSSL_VERSION" "$script"
 grep -qF "$OPENSSL_SHA256" "$script"
@@ -92,7 +80,6 @@ fi
 # Never bless a preexisting archive based on file existence alone.
 # The owning recipe verifies its source tarball before rebuilding OpenSSL.
 bash "$script"
-bash "$source_root/scripts/prepare_native.sh"
 cmake --fresh -S "$source_root/cb-mpc" -B "$source_root/cb-mpc/build/$CBMPC_BUILD_TYPE" \
   -DCMAKE_BUILD_TYPE="$CBMPC_BUILD_TYPE" -DENABLE_VALIDATION:BOOL=ON -DBUILD_TESTS:BOOL=OFF \
   -DCBMPC_OPENSSL_ROOT="$CBMPC_OPENSSL_ROOT" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON

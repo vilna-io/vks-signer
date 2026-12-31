@@ -9,8 +9,7 @@ import (
 )
 
 // backendName comes from vks-core because it is encoded in canonical account
-// manifests and their hashes. BackendVersion separately identifies the account
-// compatibility contract, not the linked wrapper revision.
+// manifests and their hashes.
 const backendName = "cb-mpc-go"
 
 // ecdsaMessageLen is the message length cb-mpc's ECDSA protocol signs: a
@@ -37,9 +36,8 @@ const ecdsaMessageLen = 32
 // signature encoding and the SEC1 public key encoding, so a change to any of
 // those needs a new suite string.
 //
-// Version is the stable compatibility identity from version.go. Exact matching
-// still gates account execution; compatible build updates retain that identity.
-// build/versions.env and native provenance identify the actual linked build.
+// Version is the build description from version.go: the native library and
+// wrapper this build links, as build/versions.env pins them.
 //
 // Scheme names the signature scheme each Suite actually runs -- the same value
 // an account manifest's own ProtocolBlock.Scheme carries.
@@ -53,7 +51,7 @@ func builtDescriptors() []mpc.Descriptor {
 		Scheme:  protocol.SchemeECDSAMPC,
 		Curve:   protocol.CurveSecp256k1,
 		Backend: backendName,
-		Version: BackendVersion,
+		Version: BuildDescription,
 	}}
 }
 
