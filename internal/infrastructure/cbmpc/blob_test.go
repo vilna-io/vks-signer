@@ -107,11 +107,11 @@ func TestBlobDoesNotLeakThroughFormattingOrJSON(t *testing.T) {
 // layout rests on, and it is a test rather than a runtime check on purpose.
 //
 // No runtime check validates a party name against the reserved set, because a
-// name is not a free string an operator types: it is the seat a signer holds in
-// a vault version the backend validated first, and a valid seat is one of two
-// fixed prefixes followed by a canonical UUID -- "urn:vks:signer:", the form
-// of a signer's party name (ids.PartyName), or "urn:vks:seat:". The
-// reserved characters are unreachable by construction -- and a runtime check
+// name is not a free string an operator types: it is artifacts.PartyName of a
+// participant of a vault version the backend validated first, the fixed prefix
+// "urn:vks:signer:" followed by a canonical UUID; a seat, which a header
+// rewritten on disk could carry instead, has the same shape under
+// "urn:vks:seat:". The reserved characters are unreachable by construction -- and a runtime check
 // nothing can trip is worse than no check at all, since it is counted as
 // protection while never running. What is left to prove is the construction,
 // which is what this asserts for both forms.

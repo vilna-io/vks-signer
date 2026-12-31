@@ -6,7 +6,6 @@ import (
 	"slices"
 
 	cbmpc "github.com/coinbase/cb-mpc-go/pkg/mpc"
-	secp256k1 "github.com/decred/dcrd/dcrec/secp256k1/v4"
 	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/accessrule"
 	"github.com/vilna-io/vks-core/artifacts"
@@ -52,22 +51,22 @@ func New() *Backend {
 //
 // Every member of the roster must run it concurrently, and every member must
 // pass the same roster IN THE SAME ORDER: cb-mpc addresses parties by their
-// position in it. The name each party is told is the seat its signer holds in
-// the vault version, and the access tree's leaves are those same seats,
-// because cb-mpc requires the two to agree. The share is bound to the seat,
-// which is what lets a later holder of the seat sign with it.
+// position in it, and the order is ascending by signer id bytes. The name each
+// party is told is artifacts.PartyName of its signer id, and the access
+// tree's leaves are those same names, because cb-mpc requires the two to
+// agree. The share is bound to its holder.
 //
 // The suite is checked FIRST, before the version, the roster or the
 // transport: this build either implements the protocol the account manifest
 // names or it does not, and a signer that discovered that after opening a job
 // would have its peers waiting for messages that are never coming.
 //
-// The version is then validated before any seat is read from it, and its rule
+// The version is then validated before anything is read from it, and its rule
 // is checked twice more. mpc.ValidateSignable refuses a rule whose smallest
 // authorized quorum is a single signer, which vks-core accepts and which would
 // otherwise complete a DKG and fail at the first signature -- leaving an
 // account key that exists and can never be used. After every roster member
-// has been given its seat, vks-core checks the rule against the roster, so a
+// has been given its name, vks-core checks the rule against the roster, so a
 // roster that leaves out a party of the version fails here rather than inside
 // the protocol.
 //
@@ -83,7 +82,7 @@ func (b *Backend) CreateShare(
 ) (CreateShareResult, error) {
 	empty := CreateShareResult{Material: nil, PublicKey: nil, LibrarySessionID: nil}
 
-	_, err := descriptorFor(req.Suite)
+	_, scheme, err := descriptorFor(req.Suite)
 	if err != nil {
 		return empty, werr.Wrapf(err, "keygen")
 	}
@@ -134,7 +133,7 @@ func (b *Backend) CreateShare(
 
 	// The DKG quorum is the whole roster: every party contributes randomness to
 	// the joint secret, so no proper subset of the parties ever knew it.
-	keyBlob, sessionID, err := cbmpc.ECDSAMPDKGAC(ctx, job, cbmpc.CurveSecp256k1, nil, tree, job.PartyNames)
+	generated, err := scheme.dkg(ctx, job, tree, job.PartyNames)
 	if err != nil {
 		return empty, backendError(opKeygen, err)
 	}
@@ -142,9 +141,9 @@ func (b *Backend) CreateShare(
 	// cb-mpc's own buffer, zeroized however this returns: encodeBlob COPIES it
 	// into the framed material, and the public key is derived from it before
 	// that. What the caller ends up owning is the copy.
-	defer cbmpc.Zeroize(keyBlob)
+	defer cbmpc.Zeroize(generated.keyBlob)
 
-	return keyGenerated(req.Suite, access, keyBlob, sessionID)
+	return keyGenerated(req.Suite, scheme, access, generated)
 }
 
 // keyGenerated is what a finished key generation hands the caller: the framed
@@ -152,20 +151,20 @@ func (b *Backend) CreateShare(
 // suite's profile, and a copy of the session id the library returned. The key
 // blob stays the caller's to zeroize.
 func keyGenerated(
-	suite protocol.Suite, access accessStructure, keyBlob, sessionID []byte,
+	suite protocol.Suite, scheme scheme, access accessStructure, generated sessionShare,
 ) (CreateShareResult, error) {
-	session, err := librarySessionID(sessionID)
+	session, err := librarySessionID(opKeygen, generated.sessionID)
 	if err != nil {
 		return CreateShareResult{Material: nil, PublicKey: nil, LibrarySessionID: nil}, err
 	}
 
-	key, err := publicKeyOfSuite(suite, keyBlob)
+	key, err := publicKeyOfSuite(suite, scheme, generated.keyBlob)
 	if err != nil {
 		return CreateShareResult{Material: nil, PublicKey: nil, LibrarySessionID: nil}, err
 	}
 
 	return CreateShareResult{
-		Material:         secret.WrapBuf(encodeBlob(access, keyBlob)),
+		Material:         secret.WrapBuf(encodeBlob(access, generated.keyBlob)),
 		PublicKey:        key,
 		LibrarySessionID: session,
 	}, nil
@@ -179,8 +178,9 @@ func keyGenerated(
 // cb-mpc enforces the key material's access structure cryptographically. This
 // adapter checks that the material belongs to the accepted manifests before
 // sending any protocol message:
-//   - The framing's untrusted access header must match the seat rule of
-//     req.Version, the signed vault version the account's key belongs to.
+//   - The framing's untrusted access header must match the access rule of
+//     req.Version, the signed vault version the account's key belongs to,
+//     over the party names of its participants.
 //   - req.MaterialSuite, authenticated in the sealed material's AAD, must match
 //     req.Suite from the account manifest. Framing carries no suite field.
 //
@@ -189,8 +189,9 @@ func keyGenerated(
 // header field. Material is borrowed, never retained or zeroed here.
 //
 // The quorum is used in the order given, not sorted: every member is handed
-// the same list by the Hub, and each party's position in it is its index in
-// the protocol. Each member is named by the seat it holds in req.Version.
+// the same list by the Hub, ascending by signer id bytes, and each party's
+// position in it is its index in the protocol. Each member is named by
+// artifacts.PartyName of its signer id.
 //
 // It holds the library gate as CreateShare does: while it computes, not
 // while it waits for a peer.
@@ -200,7 +201,7 @@ func (b *Backend) SignDigests(
 	material Material,
 	transport Transport,
 ) ([]chain.Signature, error) {
-	descriptor, err := descriptorFor(req.Suite)
+	descriptor, scheme, err := descriptorFor(req.Suite)
 	if err != nil {
 		return nil, werr.Wrapf(err, "sign")
 	}
@@ -248,7 +249,7 @@ func (b *Backend) SignDigests(
 	}
 	defer release()
 
-	return runSigning(ctx, job, keyBlob, tree, req.Requests)
+	return runSigning(ctx, scheme, job, keyBlob, tree, req.Requests)
 }
 
 // ceremonyEnded classifies a ceremony whose context ended while it waited for
@@ -283,9 +284,9 @@ func sameSuite(material, declared protocol.Suite) error {
 }
 
 // ceremonyOf reads borrowed material and checks it belongs to version: its
-// header must name the version's seat rule. It returns that access structure
-// and the key blob, which aliases the material (decodeBlob's note). Its errors
-// carry no operation label: the caller names its own.
+// header must name the version's access rule by party names. It returns that
+// access structure and the key blob, which aliases the material (decodeBlob's
+// note). Its errors carry no operation label: the caller names its own.
 func ceremonyOf(material Material, version artifacts.VaultManifest) (accessStructure, []byte, error) {
 	none := accessStructure{required: nil, optional: nil, threshold: 0}
 
@@ -348,6 +349,7 @@ func sameCeremony(header, want accessStructure) error {
 // input perfectly correctly.
 func runSigning(
 	ctx context.Context,
+	scheme scheme,
 	job cbmpc.JobMP,
 	keyBlob []byte,
 	tree *cbmpc.AccessStructure,
@@ -356,7 +358,7 @@ func runSigning(
 	signatures := make([]chain.Signature, 0, len(requests))
 
 	for _, request := range requests {
-		sig, err := cbmpc.ECDSAMPSignAC(ctx, job, keyBlob, tree, request.Message, signatureReceiver)
+		sig, err := scheme.sign(ctx, job, keyBlob, tree, request.Message)
 		if err != nil {
 			return nil, backendError(opSign, err)
 		}
@@ -415,7 +417,7 @@ func runSigning(
 // The material is borrowed: it is neither zeroed nor retained here. It holds
 // the library gate for the library calls, after its own checks.
 func (b *Backend) PublicKey(ctx context.Context, suite protocol.Suite, material Material) ([]byte, error) {
-	_, err := descriptorFor(suite)
+	_, scheme, err := descriptorFor(suite)
 	if err != nil {
 		return nil, werr.Wrapf(err, "public key")
 	}
@@ -441,7 +443,7 @@ func (b *Backend) PublicKey(ctx context.Context, suite protocol.Suite, material 
 	}
 	defer release()
 
-	return publicKeyOfSuite(suite, keyBlob)
+	return publicKeyOfSuite(suite, scheme, keyBlob)
 }
 
 // ownPublicShareLen is the length of a share's own public part: a SEC1
@@ -449,17 +451,18 @@ func (b *Backend) PublicKey(ctx context.Context, suite protocol.Suite, material 
 const ownPublicShareLen = 33
 
 // librarySessionIDLen is the length of the session id the library returns for
-// a key generation: a SHA-256 value.
+// a key generation and for a change of access: a SHA-256 value.
 const librarySessionIDLen = 32
 
-// librarySessionID checks the session id a key generation returned and copies
-// it. The id is the library's output, the same at every party of the run; a
-// key attestation carries it, and one of another length names no run a
-// verifier accepts.
-func librarySessionID(sessionID []byte) ([]byte, error) {
+// librarySessionID checks the session id a key generation or a change of
+// access returned and copies it. The id is the library's output, the same at
+// every party of the run; a key attestation carries it, and one of another
+// length names no run a verifier accepts.
+func librarySessionID(operation mpcOperation, sessionID []byte) ([]byte, error) {
 	if len(sessionID) != librarySessionIDLen {
 		return nil, werr.Wrapf(ErrBackendUnclassified,
-			"keygen: the library returned a session id of %d bytes, want %d", len(sessionID), librarySessionIDLen)
+			"%s: the library returned a session id of %d bytes, want %d",
+			operation, len(sessionID), librarySessionIDLen)
 	}
 
 	return slices.Clone(sessionID), nil
@@ -467,6 +470,9 @@ func librarySessionID(sessionID []byte) ([]byte, error) {
 
 // OwnPublicShare returns the public part of this signer's own share: a
 // 33-byte compressed point. The material is borrowed, never zeroed.
+//
+// It takes no suite, so it reads the share as the one scheme this build links
+// does.
 func (b *Backend) OwnPublicShare(ctx context.Context, material Material) ([]byte, error) {
 	_, keyBlob, err := decodeBlob(material.Bytes())
 	if err != nil {
@@ -474,12 +480,7 @@ func (b *Backend) OwnPublicShare(ctx context.Context, material Material) ([]byte
 	}
 
 	share, err := heldCall(ctx, b, func() ([]byte, error) {
-		share, callErr := cbmpc.ECDSAMPGetPublicShareCompressed(keyBlob)
-		if callErr != nil {
-			return nil, backendError(opOwnPublicShare, callErr)
-		}
-
-		return share, nil
+		return ecdsaSecp256k1{}.ownPublicShare(keyBlob)
 	})
 	if err != nil {
 		return nil, werr.Wrapf(err, "own public share")
@@ -501,19 +502,15 @@ func (b *Backend) OwnPublicShare(ctx context.Context, material Material) ([]byte
 // cb-mpc entry point happened to be called. A key that fails it is a key no
 // verifier of this account could use, and returning it would put an
 // underivable address in a signed attestation.
-func publicKeyOfSuite(suite protocol.Suite, keyBlob []byte) ([]byte, error) {
-	key, err := publicKeySEC1(keyBlob)
+func publicKeyOfSuite(suite protocol.Suite, scheme scheme, keyBlob []byte) ([]byte, error) {
+	key, err := scheme.publicKey(keyBlob)
 	if err != nil {
 		return nil, err
 	}
 
-	profile, ok := keyprofile.For(suite)
-	if !ok {
-		// Unreachable through either caller -- both resolve the suite through
-		// descriptorFor first -- and refused rather than skipped so that a
-		// suite this build links but vks-core has no profile for cannot
-		// silently produce an unchecked key.
-		return nil, werr.Wrapf(mpc.ErrSuiteUnsupported, "public key: suite %q has no key profile", suite)
+	profile, err := profileOf(suite)
+	if err != nil {
+		return nil, werr.Wrapf(err, "public key")
 	}
 
 	err = profile.ValidatePublicKey(key)
@@ -528,32 +525,26 @@ func publicKeyOfSuite(suite protocol.Suite, keyBlob []byte) ([]byte, error) {
 	return key, nil
 }
 
-// publicKeySEC1 reads the account's public key out of cb-mpc's own key blob.
-func publicKeySEC1(keyBlob []byte) ([]byte, error) {
-	compressed, err := cbmpc.ECDSAMPGetPublicKeyCompressed(keyBlob)
-	if err != nil {
-		return nil, backendError(opPublicKey, err)
+// profileOf is the key profile of a suite descriptorFor resolved.
+func profileOf(suite protocol.Suite) (keyprofile.Profile, error) {
+	profile, ok := keyprofile.For(suite)
+	if !ok {
+		// Unreachable through every caller -- each resolves the suite through
+		// descriptorFor first -- and refused rather than skipped so that a
+		// suite this build links but vks-core has no profile for cannot
+		// silently produce an unchecked key.
+		return nil, werr.Wrapf(mpc.ErrSuiteUnsupported, "suite %q has no key profile", suite)
 	}
 
-	// cb-mpc only exposes the compressed encoding. Decompressing needs the
-	// curve equation, so it goes through a secp256k1 implementation rather
-	// than hand-rolled field arithmetic; ParsePubKey also rejects a point that
-	// is not on the curve.
-	point, err := secp256k1.ParsePubKey(compressed)
-	if err != nil {
-		return nil, werr.Wrapf(errors.Join(ErrInvalidBlob, err), "public key: not a point on secp256k1")
-	}
-
-	return point.SerializeUncompressed(), nil
+	return profile, nil
 }
 
 // newJob maps a roster of signer ids onto cb-mpc's index-addressed job, and
-// is where a signer id becomes a party name: the seat it holds in version.
+// is where a signer id becomes a party name: artifacts.PartyName of the id.
 //
-// The version is validated before a seat is read from it, and a roster member
-// the version does not seat is refused rather than given a name of its own:
-// the shares of this vault are bound to its seats, and a party called
-// anything else is a party no share belongs to.
+// The version is validated before the roster is read against it, and a
+// roster member that is no participant of the version is refused rather than
+// given a name: no share under the version's rule belongs to it.
 func (b *Backend) newJob(
 	self ids.SignerID, roster []ids.SignerID, version artifacts.VaultManifest, transport Transport,
 ) (cbmpc.JobMP, error) {
@@ -580,13 +571,14 @@ func (b *Backend) newJob(
 
 	names := make([]string, len(roster))
 
+	participants := version.ParticipantIDs()
+
 	for i, party := range roster {
-		seat, seated := version.SeatOf(party.UUID())
-		if !seated {
-			return empty, werr.Wrapf(ErrInvalidRoster, "signer %s holds no seat in this vault version", party)
+		if !slices.Contains(participants, party.UUID()) {
+			return empty, werr.Wrapf(ErrInvalidRoster, "signer %s is not a participant of this vault version", party)
 		}
 
-		names[i] = seat
+		names[i] = artifacts.PartyName(party.UUID())
 	}
 
 	return cbmpc.JobMP{
@@ -622,8 +614,7 @@ func validateRoster(roster []ids.SignerID) error {
 }
 
 // validateQuorum checks that every quorum member is a participant of the
-// vault version, and so holds one of its seats: a valid version covers every
-// participant by its rule and seats every one of them. Authorization to sign
+// vault version: a valid version covers every participant by its rule. Authorization to sign
 // remains cb-mpc's cryptographic decision, not an adapter policy check.
 func validateQuorum(quorum []ids.SignerID, version artifacts.VaultManifest) error {
 	participants := version.ParticipantIDs()

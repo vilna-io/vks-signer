@@ -42,9 +42,10 @@ func TestBackendErrorMapsEveryCategoryCbMpcGoDeclares(t *testing.T) {
 		"an invalid signature":       {opSign, cbmpc.ErrInvalidSignature, unclassified, nil},
 		"a category nobody declared": {opSign, foreign, unclassified, nil},
 
-		// The three rows the operation decides. Signing and public-key
-		// extraction both hand cb-mpc a key blob, so an invalid parameter there
-		// is about the blob; the DKG hands it none, so the same category there
+		// The rows the operation decides. Signing, public-key extraction
+		// and a change of access hand cb-mpc a key blob, so an invalid
+		// parameter there is about the blob; the DKG hands it none, so the
+		// same category there
 		// must NOT claim to be about key material a ceremony creating a key
 		// does not yet have.
 		"an invalid parameter while signing": {
@@ -52,6 +53,12 @@ func TestBackendErrorMapsEveryCategoryCbMpcGoDeclares(t *testing.T) {
 		},
 		"an invalid parameter reading a key": {
 			opPublicKey, badParam, mismatch, mpc.ErrPublicKeyMismatch,
+		},
+		"an invalid parameter changing access": {
+			opChangeAccess, badParam, mismatch, mpc.ErrPublicKeyMismatch,
+		},
+		"a protocol failure changing access": {
+			opChangeAccess, cbmpc.ErrProtocolFailure, ErrRefusedByBackend, mpc.ErrForbiddenQuorum,
 		},
 		"an invalid parameter with no blob passed": {opKeygen, badParam, unclassified, nil},
 	}

@@ -2,6 +2,7 @@ package mpcattempt_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,27 +19,31 @@ import (
 	"github.com/vilna-io/vks-signer/internal/testutil/factories/fakevault"
 )
 
-// TestKeyGenerationRosterIsOrderedBySeat pins the party order every
-// participant of a key generation derives on its own. cb-mpc addresses
-// parties by position, so two nodes that ordered one roster differently would
-// fail the protocol with no diagnosable cause.
+// TestTheRosterIsOrderedBySignerID pins the party order every participant of
+// a key generation derives on its own. cb-mpc addresses parties by position,
+// so two nodes that ordered one roster differently would fail the protocol
+// with no diagnosable cause.
 //
-// The order is by seat, not by signer id.
-func TestKeyGenerationRosterIsOrderedBySeat(t *testing.T) {
+// The order is by signer id bytes, whatever order the seats sort in.
+func TestTheRosterIsOrderedBySignerID(t *testing.T) {
 	t.Parallel()
 
-	t.Run("the order is by seat, not by signer id", func(t *testing.T) {
+	t.Run("the order is by signer id, not by seat", func(t *testing.T) {
 		t.Parallel()
 
 		version := seatedVersion()
 		require.NoError(t, version.Validate())
 
-		// The seats run opposite to the ids, so the seat order is the
-		// reverse of the participants' own order.
+		// The seats run opposite to the ids, and the participants are in id
+		// order, as Validate demands.
 		want := make([]ids.SignerID, 0, len(version.Participants))
-		for _, participant := range slices.Backward(version.Participants) {
+		for _, participant := range version.Participants {
 			want = append(want, ids.SignerID(participant.SignerID))
 		}
+
+		require.False(t, slices.IsSortedFunc(version.Participants, func(left, right artifacts.Participant) int {
+			return strings.Compare(left.Seat, right.Seat)
+		}), "the seats sort as the ids do, so the case shows nothing")
 
 		got, err := mpcattempt.KeyGenerationRoster(version)
 		require.NoError(t, err)
@@ -85,7 +90,7 @@ func TestKeyGenerationRosterIsOrderedBySeat(t *testing.T) {
 }
 
 // TestSigningKeepsTheHubsQuorumOrder checks that a signing quorum reaches the
-// backend in the order the Hub named it, not sorted by seat: every member of
+// backend in the order the Hub named it, not sorted here: every member of
 // the quorum is given the same list, and a node that reordered it would
 // disagree with the peers that did not.
 func TestSigningKeepsTheHubsQuorumOrder(t *testing.T) {
@@ -111,7 +116,7 @@ func TestSigningKeepsTheHubsQuorumOrder(t *testing.T) {
 	live.parties[0].bindings.material = generated.Material
 	live.parties[0].bindings.material.State = account.MaterialStateActive
 
-	// Party 2 first: the reverse of the seat order of these two.
+	// Party 2 first: the reverse of the id order of these two.
 	quorum := live.quorum(2, 0)
 
 	_, _, err = execution.RunSigning(t.Context(), mpc.SigningRequest{

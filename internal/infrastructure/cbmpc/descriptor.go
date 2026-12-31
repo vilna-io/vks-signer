@@ -27,9 +27,10 @@ const ecdsaMessageLen = 32
 // declared, and a build that could report only one suite would have to lie
 // about the others rather than omit them.
 //
-// The elements are what CreateShare and SignDigests actually call. For the one
-// suite here that is cb-mpc's ECDSA multi-party protocol in its
-// access-structure variant (cbmpc_ecdsa_mp_dkg_ac / cbmpc_ecdsa_mp_sign_ac).
+// The elements are what CreateShare, SignDigests and ChangeAccess actually
+// call. For the one suite here that is cb-mpc's ECDSA multi-party protocol in
+// its access-structure variant (cbmpc_ecdsa_mp_dkg_ac, cbmpc_ecdsa_mp_sign_ac,
+// cbmpc_ecdsa_mp_change_ac).
 // The suite string's trailing /v1 is this project's own suite version, not an
 // upstream identifier; it covers the key blob framing in blob.go, the DER
 // signature encoding and the SEC1 public key encoding, so a change to any of
@@ -42,36 +43,60 @@ const ecdsaMessageLen = 32
 // protocol.SchemeOf answers for the suite an account manifest names.
 func (*Backend) Descriptors() []mpc.Descriptor { return builtDescriptors() }
 
-// builtDescriptors is the list Descriptors reports. It needs no backend: which
+// linkedSuite is one suite this build links: what the hello reports of it, and
+// the library calls that run it.
+type linkedSuite struct {
+	descriptor mpc.Descriptor
+	scheme     scheme
+}
+
+// linkedSuites is every suite this build links. It needs no backend: which
 // suites a build links is a property of the binary, not of a library gate.
-func builtDescriptors() []mpc.Descriptor {
-	return []mpc.Descriptor{{
-		Suite:   protocol.SuiteCBMPCEcdsaMPACv1,
-		Scheme:  protocol.SchemeECDSAMPC,
-		Curve:   protocol.CurveSecp256k1,
-		Backend: backendName,
-		Version: BuildDescription,
+func linkedSuites() []linkedSuite {
+	return []linkedSuite{{
+		descriptor: mpc.Descriptor{
+			Suite:   protocol.SuiteCBMPCEcdsaMPACv1,
+			Scheme:  protocol.SchemeECDSAMPC,
+			Curve:   protocol.CurveSecp256k1,
+			Backend: backendName,
+			Version: BuildDescription,
+		},
+		scheme: ecdsaSecp256k1{},
 	}}
 }
 
-// descriptorFor resolves one suite against what this build links.
+// builtDescriptors is the list Descriptors reports.
+func builtDescriptors() []mpc.Descriptor {
+	suites := linkedSuites()
+
+	descriptors := make([]mpc.Descriptor, len(suites))
+	for index, suite := range suites {
+		descriptors[index] = suite.descriptor
+	}
+
+	return descriptors
+}
+
+// descriptorFor resolves one suite against what this build links, to its
+// descriptor and the scheme whose library calls run it.
 //
-// It is the ONE gate every entry point passes through before anything else
-// happens, and its refusal is mpc.ErrSuiteUnsupported rather than an
-// adapter-local sentinel: the classification a caller needs is "this build
-// cannot do that at all", which is the same answer whichever package asks, and
-// workers/announcementresponder reads it without importing this package.
-func descriptorFor(suite protocol.Suite) (mpc.Descriptor, error) {
-	for _, descriptor := range builtDescriptors() {
-		if descriptor.Suite == suite {
-			return descriptor, nil
+// It is the ONE gate every entry point that names a suite passes through
+// before anything else happens, and its refusal is mpc.ErrSuiteUnsupported
+// rather than an adapter-local sentinel: the classification a caller needs is
+// "this build cannot do that at all", which is the same answer whichever
+// package asks, and workers/announcementresponder reads it without importing
+// this package.
+func descriptorFor(suite protocol.Suite) (mpc.Descriptor, scheme, error) {
+	for _, built := range linkedSuites() {
+		if built.descriptor.Suite == suite {
+			return built.descriptor, built.scheme, nil
 		}
 	}
 
 	// The suite is echoed and nothing else is: it is a protocol constant a
 	// caller supplied, not key material, and an operator reading the log needs
 	// to know which value was refused.
-	return mpc.Descriptor{}, werr.Wrapf(mpc.ErrSuiteUnsupported, "suite %q", suite)
+	return mpc.Descriptor{}, nil, werr.Wrapf(mpc.ErrSuiteUnsupported, "suite %q", suite)
 }
 
 // checkSigningRequests is every rule a signing request list must satisfy

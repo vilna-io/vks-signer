@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"strings"
 
 	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/artifacts"
@@ -260,7 +259,7 @@ func expectedParticipants(
 }
 
 // rosterOrder is the party order every participant of a key generation derives
-// independently: sorted by the seat each signer holds in the vault version.
+// independently: the version's participants, ascending by signer id bytes.
 //
 // cb-mpc addresses parties by their position, so the order is part of the
 // protocol rather than a presentation choice. Deriving it from the version
@@ -268,15 +267,13 @@ func expectedParticipants(
 // derivable: two nodes decoding the same bytes agree, and a node that ever
 // built its list from somewhere else still agrees with them.
 //
-// Seats rather than signer ids, because a seat is what a share is bound to and
-// it keeps its name when its holder changes.
-//
 // Only key generation is ordered here. A signing or activation quorum keeps
-// the order the Hub named it in, which every member of it was given.
+// the order the Hub named it in, which every member of it was given and which
+// the node required to be strictly ascending before it adopted the attempt.
 //
-// The version is validated before a seat is read from it; a version that
-// fails is MANIFEST_MISMATCH, like every other way the committed vault can
-// fail to be one this signer may run a ceremony under.
+// The version is validated first; a version that fails is MANIFEST_MISMATCH,
+// like every other way the committed vault can fail to be one this signer may
+// run a ceremony under.
 func rosterOrder(version artifacts.VaultManifest) ([]ids.SignerID, error) {
 	err := version.Validate()
 	if err != nil {
@@ -286,33 +283,12 @@ func rosterOrder(version artifacts.VaultManifest) ([]ids.SignerID, error) {
 		)
 	}
 
-	type seated struct {
-		signer ids.SignerID
-		seat   string
-	}
-
-	parties := make([]seated, len(version.Participants))
-
+	roster := make([]ids.SignerID, len(version.Participants))
 	for index, participant := range version.Participants {
-		seat, ok := version.SeatOf(participant.SignerID)
-		if !ok {
-			// Unreachable for a version that passed Validate, which seats
-			// every participant; refused rather than given an empty name.
-			return nil, werr.Wrapf(
-				mpc.ErrManifestMismatch, "participant %s holds no seat in this vault version", participant.SignerID)
-		}
-
-		parties[index] = seated{signer: ids.SignerID(participant.SignerID), seat: seat}
+		roster[index] = ids.SignerID(participant.SignerID)
 	}
 
-	slices.SortFunc(parties, func(left, right seated) int {
-		return strings.Compare(left.seat, right.seat)
-	})
-
-	roster := make([]ids.SignerID, len(parties))
-	for index, party := range parties {
-		roster[index] = party.signer
-	}
+	slices.SortFunc(roster, ids.SignerID.Compare)
 
 	return roster, nil
 }

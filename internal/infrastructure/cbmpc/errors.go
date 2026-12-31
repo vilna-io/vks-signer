@@ -35,7 +35,10 @@ import (
 var (
 	// ErrInvalidRoster means the party list or the job around it is malformed:
 	// empty, duplicated, carrying the nil signer id, missing self, naming a
-	// signer the vault version gives no seat, or missing a transport.
+	// signer that is no participant of the vault version, or missing a
+	// transport; for a change of access also a roster other than the new
+	// version's participants in ascending order, or a quorum that is empty or
+	// not strictly ascending.
 	//
 	// Not a "caller sent a bad argument" refusal: by the time a roster reaches
 	// this package it was built from a manifest this signer already validated,
@@ -43,8 +46,9 @@ var (
 	// anything a peer sent.
 	ErrInvalidRoster = errors.New("cbmpc: invalid party roster")
 
-	// ErrNotAParty means a signer in the signing quorum is not a participant
-	// of the vault version, and so holds none of its seats. Same family as ErrInvalidRoster and
+	// ErrNotAParty means a signer in the signing quorum, or in the quorum of a
+	// change of access, is not a participant of the vault version (of both
+	// versions, for a change). Same family as ErrInvalidRoster and
 	// for the same reason: the set of parties this node was handed does not
 	// describe the vault it was asked to act in.
 	ErrNotAParty = errors.New("cbmpc: signer is not a party of this access rule")
@@ -55,7 +59,9 @@ var (
 	// for any signing session to run.
 	//
 	// An invalid vault version is refused with this sentinel joined to
-	// vks-core's own error, before any seat is read from the version.
+	// vks-core's own error, before anything else is read from the version. A
+	// change of access whose quorum the old version's rule does not authorise
+	// is refused with it too.
 	//
 	// Of its other two paths, on the first -- Backend.PublicKey's coherence guard,
 	// always wrapped inside ErrInvalidBlob -- no access rule was supplied by
@@ -193,6 +199,7 @@ const (
 	opSign           mpcOperation = "sign"
 	opPublicKey      mpcOperation = "public key"
 	opOwnPublicShare mpcOperation = "own public share"
+	opChangeAccess   mpcOperation = "change of access"
 )
 
 // passesKeyMaterial reports whether this call hands cb-mpc a key blob, which is
@@ -202,16 +209,18 @@ const (
 // It is a whitelist rather than a test against opKeygen, so that an operation
 // added later defaults to the weaker, true claim: a new call site has to say
 // that it passes a blob before its refusals can be labelled as being about one.
+// A change of access passes the old key blob of every holder of the old
+// version, so its refusals are labelled as signing's are.
 func (o mpcOperation) passesKeyMaterial() bool {
-	return o == opSign || o == opPublicKey
+	return o == opSign || o == opPublicKey || o == opChangeAccess
 }
 
 // runsUnderARule reports whether a protocol failure of this call may be the
 // access structure refusing a quorum (mpc.ErrForbiddenQuorum). The read of a
 // share's own public part runs no quorum, so its protocol failure carries no
-// such tag.
+// such tag; a change of access runs its quorum under the old version's rule.
 func (o mpcOperation) runsUnderARule() bool {
-	return o == opKeygen || o == opSign || o == opPublicKey
+	return o == opKeygen || o == opSign || o == opPublicKey || o == opChangeAccess
 }
 
 // backendError maps cb-mpc's error categories onto this package's sentinels.

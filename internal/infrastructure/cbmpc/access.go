@@ -6,6 +6,7 @@ import (
 
 	cbmpc "github.com/coinbase/cb-mpc-go/pkg/mpc"
 	"github.com/gokern/werr/v2"
+	"github.com/google/uuid"
 	"github.com/vilna-io/vks-core/artifacts"
 )
 
@@ -14,9 +15,10 @@ import (
 // authorization state to the name and requires the access tree's leaves to be
 // the job's party names exactly.
 //
-// The names are vault seats. A seat is the position a share of the key is
-// bound to, and it outlives the signer holding it: when a vault version hands
-// a seat to a new signer, the share made for that seat is still named by it.
+// The names are artifacts.PartyName of the holders' signer ids. A share is
+// bound to its holder: a signer that takes over a seat in a later version gets
+// a share of its own through a change of access, under its own name, and the
+// share of the signer it replaced names a party no later version has.
 //
 // It is unexported and it stays that way. The vault manifest is what this
 // signer's ceremonies are described in -- it is what managers accept, what
@@ -30,29 +32,34 @@ type accessStructure struct {
 }
 
 // accessFrom translates a vault version's access rule into canonical cb-mpc
-// access entries named by seat.
+// access entries: the rule's own shape over signer ids, every id named by
+// artifacts.PartyName.
 //
 // The version is validated first, and nothing is read from it before that
-// succeeds: a seat is only meaningful in a version that passed Validate, and
-// an invalid one can give two parties one seat or carry a seat its hash does
-// not cover.
+// succeeds: an invalid version can name a signer its rule does not cover, or
+// carry a rule its hash does not.
 func accessFrom(version artifacts.VaultManifest) (accessStructure, error) {
 	err := validVersion(version)
 	if err != nil {
 		return accessStructure{required: nil, optional: nil, threshold: 0}, err
 	}
 
-	rule, err := version.SeatRule()
-	if err != nil {
-		return accessStructure{required: nil, optional: nil, threshold: 0},
-			werr.Wrapf(errors.Join(ErrInvalidAccess, err), "translating the vault version's rule to seats")
+	return canonicalAccess(accessStructure{
+		required:  partyNames(version.AccessRule.Required),
+		optional:  partyNames(version.AccessRule.Optional),
+		threshold: version.AccessRule.Threshold,
+	}), nil
+}
+
+// partyNames names every signer id as the library knows it, in the order
+// given.
+func partyNames(members []uuid.UUID) []string {
+	names := make([]string, len(members))
+	for index, member := range members {
+		names[index] = artifacts.PartyName(member)
 	}
 
-	return canonicalAccess(accessStructure{
-		required:  rule.Required,
-		optional:  rule.Optional,
-		threshold: rule.Threshold,
-	}), nil
+	return names
 }
 
 // validVersion refuses a vault version that does not pass vks-core's own
@@ -67,9 +74,11 @@ func validVersion(version artifacts.VaultManifest) error {
 }
 
 // canonicalAccess sorts both lists so that every party builds the same tree
-// out of the same membership, whatever order the caller listed them in. The
-// backend names its internal nodes by traversal order, and those names have to
-// agree across parties and between the DKG and every later signature.
+// out of the same membership, whatever order the caller listed them in. A
+// party name is a fixed prefix and the canonical text of a signer id, so the
+// names sort as the ids' bytes do. The backend names its internal nodes by
+// traversal order, and those names have to agree across parties and between
+// the DKG and every later signature.
 //
 // It is also what makes the comparison in Backend.SignDigests a comparison of
 // STRUCTURES rather than of orderings.

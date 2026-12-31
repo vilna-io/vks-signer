@@ -27,7 +27,7 @@ func NewObserved(o Observer) *Backend {
 func (b *Backend) HoldForTest(ctx context.Context) (func(), error) { return b.hold(ctx) }
 
 // CeremonyOfForTest reads material as a ceremony under version reads it: its
-// framing must name the version's seat rule.
+// framing must name the version's access rule by party names.
 func CeremonyOfForTest(material Material, version artifacts.VaultManifest) error {
 	_, _, err := ceremonyOf(material, version)
 

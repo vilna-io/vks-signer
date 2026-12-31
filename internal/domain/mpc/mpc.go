@@ -59,10 +59,10 @@ type Material = *secret.Buf
 // which protocol actually runs.
 //
 // Version is the whole vault manifest rather than its access rule, because the
-// backend names every party by the seat it holds in that version, and a seat
-// is a property of the version, not of the rule: in a vault whose holders
-// changed, a seat keeps the name its shares were made under while the signer
-// on it is new. Roster lists signer ids; each must hold a seat in Version.
+// backend validates the version before it reads the rule, and refuses a
+// roster member the version does not name. Roster lists signer ids in
+// ascending order of their bytes; each must be a participant of Version, and
+// the backend names it artifacts.PartyName of its id.
 //
 // Suite is mandatory. It is not derived from the backend's own build, because
 // a build that links more than one suite has no single answer to derive, and a
@@ -102,8 +102,9 @@ type SignDigestsRequest struct {
 	Self   ids.SignerID
 	Quorum []ids.SignerID
 	// Version is the vault version the account's key belongs to. Its access
-	// rule is what the material's header is compared against, and its seats
-	// are the names the quorum's parties take in the protocol.
+	// rule, over the party names of its participants, is what the material's
+	// header is compared against, and a quorum member takes the party name of
+	// its own id.
 	Version artifacts.VaultManifest
 	// Suite is what the signed ACCOUNT MANIFEST declares this account's key
 	// was generated under.
@@ -118,6 +119,40 @@ type SignDigestsRequest struct {
 	// suite with the material row's authenticated suite and refuse a mismatch.
 	MaterialSuite protocol.Suite
 	Requests      []chain.SigningRequest
+}
+
+// ChangeAccessRequest is one signer's side of a change of access: the share
+// of an account key moves from the parties of OldVersion to those of
+// NewVersion, and the account keeps its public key.
+//
+// Every field comes from the node's own verified records except Quorum, the
+// set T the hub named. OldVersion is the vault version of the account's base
+// certificate, NewVersion the node's current final version; between them may
+// lie any number of versions. Roster is NewVersion's participants in
+// ascending order of their id bytes, and every one of them is a party of the
+// run. Quorum is strictly ascending, made of participants of both versions,
+// and authorised by OldVersion's rule: its members re-share their old shares.
+type ChangeAccessRequest struct {
+	Self       ids.SignerID
+	Roster     []ids.SignerID
+	Quorum     []ids.SignerID
+	OldVersion artifacts.VaultManifest
+	NewVersion artifacts.VaultManifest
+	Suite      protocol.Suite
+}
+
+// ChangeAccessResult is what a completed change of access leaves this signer
+// holding: its new share under the new version, the account's public key, the
+// public part of the new share and the session id the library returned.
+//
+// PublicKey is in the encoding of the suite's key profile and OwnPublicShare
+// passed the profile's share check. LibrarySessionID is 32 bytes, equal at
+// every party of one run; the key attestation of the new share carries it.
+type ChangeAccessResult struct {
+	Material         Material
+	PublicKey        []byte
+	OwnPublicShare   []byte
+	LibrarySessionID []byte
 }
 
 // AttemptBinding is everything an inbound envelope must agree with to belong

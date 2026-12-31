@@ -168,19 +168,20 @@ func fingerprintOf(id uuid.UUID, role string) identity.Fingerprint {
 	return identity.Fingerprint("sha256:" + hex.EncodeToString(digest[:]))
 }
 
-// framedUnder frames keyBlob under a header naming rule's signers by the
-// seats a version versionOf builds gives them, which is how this adapter
-// frames the material of a key generated under that version. The rule need
-// not be valid: a header no vault could have is one of the things these
-// tests feed the backend.
+// framedUnder frames keyBlob under a header naming rule's signers by their
+// party names, which is how this adapter frames the material of a key
+// generated under a version with that rule. The rule need not be valid: a
+// header no vault could have is one of the things these tests feed the
+// backend.
 func framedUnder(rule accessrule.Rule, keyBlob []byte) cbmpc.Blob {
-	return cbmpc.EncodeBlobForTest(seatsOf(rule.Required), seatsOf(rule.Optional), rule.Threshold, keyBlob)
+	return cbmpc.EncodeBlobForTest(namesOf(rule.Required), namesOf(rule.Optional), rule.Threshold, keyBlob)
 }
 
-func seatsOf(members []uuid.UUID) []string {
+// namesOf is the party name of every member, in the order given.
+func namesOf(members []uuid.UUID) []string {
 	names := make([]string, len(members))
 	for i, id := range members {
-		names[i] = seatOf(id)
+		names[i] = artifacts.PartyName(id)
 	}
 
 	return names
@@ -310,24 +311,19 @@ func TestKeyGenerationReturnsA32ByteLibrarySessionID(t *testing.T) {
 	}
 }
 
-// A real DKG must bind material to each roster member's protocol party name,
-// not a vault-local role label. cb-mpc requires access-tree leaves to match job
-// party names, so the resulting header exposes the names used by the ceremony.
-//
-// This checks the adapter's mapping from roster members. Party-name syntax is
-// covered by domain tests and the framing golden, not independently asserted
-// through two calls to the same derivation here.
-func TestCreateShareBindsTheMaterialToTheManifestPartyNames(t *testing.T) {
+// A key generation names every party by its holder: the material's header
+// carries artifacts.PartyName of each participant's id and nothing of its
+// seat, in a version whose seats sort opposite to the ids, and the roster is
+// ordered by id bytes. The account's key is one, and a quorum signs with it.
+func TestKeyGenerationNamesPartiesByHolder(t *testing.T) {
 	t.Parallel()
 
-	roster := demoRoster()
-	shares := runDKG(t, roster, demoRule())
+	version, roster := createdVersion()
+	require.NoError(t, version.Validate())
 
-	want := make([]string, 0, len(roster))
-	for _, id := range roster {
-		want = append(want, seatOf(id.UUID()))
-	}
+	shares := runDKGUnder(t, roster, version)
 
+	want := namesOf(version.ParticipantIDs())
 	slices.Sort(want)
 
 	for _, id := range roster {
@@ -337,17 +333,74 @@ func TestCreateShareBindsTheMaterialToTheManifestPartyNames(t *testing.T) {
 		// signer's disk, where the threat model puts an attacker, and a
 		// failure message is a channel out of the process. What is printed is
 		// what this test expected and how many names it found instead.
-		missing := slices.DeleteFunc(slices.Clone(want), func(name string) bool {
-			return slices.Contains(got, name)
-		})
-
-		if len(missing) > 0 || len(got) != len(want) {
-			require.Fail(t, "assertion failed", "party %s: its material's header names %d parties and is missing %v "+
-				"(the header's own strings are withheld)", id, len(got), missing)
+		if !slices.Equal(got, want) {
+			require.Fail(t, "assertion failed", "party %s: its material's header names %d parties, want %v "+
+				"(the header's own strings are withheld)", id, len(got), want)
 		}
 	}
 
 	assertOnePublicKey(t, roster, shares)
+	assertQuorumSigns(t, shares, roster[:2], version, shares[roster[0]].PublicKey)
+}
+
+// A signature names every party by its holder too. A share whose header
+// names the version's seats is no share of the version, and the share of a
+// holder that left is no share of the signer that took its seat: a newcomer
+// gets a share of its own through a change of access. Both are refused before
+// the wire.
+func TestSigningNamesPartiesByHolder(t *testing.T) {
+	t.Parallel()
+
+	t.Run("a header naming the version's seats", func(t *testing.T) {
+		t.Parallel()
+
+		version, roster := createdVersion()
+		rule := version.AccessRule
+
+		seats := func(members []uuid.UUID) []string {
+			names := make([]string, len(members))
+			for i, member := range members {
+				names[i], _ = version.SeatOf(member)
+			}
+
+			return names
+		}
+
+		material := secret.WrapBuf(cbmpc.EncodeBlobForTest(
+			seats(rule.Required), seats(rule.Optional), rule.Threshold, []byte("KEYBLOB")))
+		defer material.Zero()
+
+		_, err := cbmpc.New().SignDigests(t.Context(), cbmpc.SignDigestsRequest{
+			Self:          roster[0],
+			Quorum:        roster[:2],
+			Version:       version,
+			Suite:         builtSuite,
+			MaterialSuite: builtSuite,
+			Requests:      probeRequests(),
+		}, material, refusingTransport{t: t})
+
+		require.ErrorIs(t, err, mpc.ErrManifestMismatch)
+		require.ErrorContains(t, err, headerCheckMessage)
+	})
+
+	t.Run("a newcomer with the share of the holder it replaced", func(t *testing.T) {
+		t.Parallel()
+
+		roster := demoRoster()
+		old := runDKG(t, roster, demoRule())
+
+		_, err := cbmpc.New().SignDigests(t.Context(), cbmpc.SignDigestsRequest{
+			Self:          newcomer(),
+			Quorum:        []ids.SignerID{roster[limits], newcomer()},
+			Version:       replacementVersion(),
+			Suite:         builtSuite,
+			MaterialSuite: builtSuite,
+			Requests:      probeRequests(),
+		}, old[roster[owner]].Material, refusingTransport{t: t})
+
+		require.ErrorIs(t, err, mpc.ErrManifestMismatch)
+		require.ErrorContains(t, err, headerCheckMessage)
+	})
 }
 
 // TestSignDigestsAnswersEveryRequestByIndex covers the three properties the
@@ -1251,7 +1304,7 @@ func assertQuorumSigns(
 ) {
 	t.Helper()
 
-	digest := digestOf("seat naming probe")
+	digest := digestOf("quorum probe")
 
 	run := runSignUnder(t, shares, quorum, version, []chain.SigningRequest{
 		{Index: 0, Message: digest[:], Label: "transaction"},
@@ -1299,76 +1352,8 @@ func replacementVersion() artifacts.VaultManifest {
 	}
 }
 
-// TestAVersionNamesPartiesBySeat covers the two ways a version
-// names a party by its seat rather than its signer id.
-//
-// A newcomer on an inherited seat signs with the share made for that seat,
-// under the seat's name: the header check compares the seat rule, the tree's
-// leaves are seats, and the job calls the newcomer by the seat, or cb-mpc
-// would refuse the share. A created vault names its parties by
-// "urn:vks:seat:" seats, which need not sort as the signer ids do.
-func TestAVersionNamesPartiesBySeat(t *testing.T) {
-	t.Parallel()
-
-	t.Run("a newcomer on an inherited seat", func(t *testing.T) {
-		t.Parallel()
-
-		roster := demoRoster()
-		version := replacementVersion()
-		require.NoError(t, version.Validate())
-
-		seatRule, err := version.SeatRule()
-		require.NoError(t, err)
-
-		first, err := demoVersion().SeatRule()
-		require.NoError(t, err)
-		require.True(t, seatRule.Equal(first), "the replacement does not keep the first version's seat rule")
-
-		// The owner's share, made under the owner's seat, now held by the
-		// newcomer.
-		old := runDKG(t, roster, demoRule())
-		publicKey := old[roster[owner]].PublicKey
-		shares := map[ids.SignerID]cbmpc.CreateShareResult{
-			newcomer():      old[roster[owner]],
-			roster[limits]:  old[roster[limits]],
-			roster[manager]: old[roster[manager]],
-		}
-
-		assertQuorumSigns(t, shares, []ids.SignerID{newcomer(), roster[limits]}, version, publicKey)
-		assertQuorumSigns(t, shares, []ids.SignerID{roster[manager], newcomer()}, version, publicKey)
-	})
-
-	t.Run("a vault created with seats of its own", func(t *testing.T) {
-		t.Parallel()
-
-		version, roster := createdVersion()
-		require.NoError(t, version.Validate())
-
-		shares := runDKGUnder(t, roster, version)
-
-		want := make([]string, 0, len(version.Participants))
-		for _, participant := range version.Participants {
-			want = append(want, participant.Seat)
-		}
-
-		slices.Sort(want)
-
-		for _, id := range roster {
-			require.Truef(t, slices.Equal(headerNames(t, shares[id].Material), want),
-				"%s: the material's header does not name the version's seats", id)
-		}
-
-		assertOnePublicKey(t, roster, shares)
-
-		quorum := []ids.SignerID{
-			ids.SignerID(version.AccessRule.Required[0]), ids.SignerID(version.AccessRule.Optional[0]),
-		}
-		assertQuorumSigns(t, shares, quorum, version, shares[roster[0]].PublicKey)
-	})
-}
-
 // createdVersion is a created first version whose seats are in the
-// opposite order to its signer ids, and the roster in seat order.
+// opposite order to its signer ids, and its roster, ascending by id bytes.
 func createdVersion() (artifacts.VaultManifest, []ids.SignerID) {
 	first := uuid.MustParse("00000000-0000-7000-8000-000000000011")
 	second := uuid.MustParse("00000000-0000-7000-8000-000000000012")
@@ -1394,14 +1379,15 @@ func createdVersion() (artifacts.VaultManifest, []ids.SignerID) {
 		ExpiresAtUnixMs: versionExpiresAtUnixMs,
 	}
 
-	return version, []ids.SignerID{ids.SignerID(third), ids.SignerID(second), ids.SignerID(first)}
+	return version, []ids.SignerID{ids.SignerID(first), ids.SignerID(second), ids.SignerID(third)}
 }
 
-// TestARosterMemberWithoutASeatIsRefused checks that a signer the version
-// does not seat is never given a name: a key generation refuses it as a
-// roster mistake and a signature as a signer outside the rule, both before a
-// single frame. The replaced holder is the case that matters: it was a party
-// of the vault, still has a share, and holds no seat in the new version.
+// TestARosterMemberWithoutASeatIsRefused checks that a signer that is no
+// participant of the version is never given a name: a key generation refuses
+// it as a roster mistake and a signature as a signer outside the rule, both
+// before a single frame. The replaced holder is the case that matters: it was
+// a party of the vault, still has a share, and holds no seat in the new
+// version.
 func TestARosterMemberWithoutASeatIsRefused(t *testing.T) {
 	t.Parallel()
 
@@ -1440,7 +1426,7 @@ func TestARosterMemberWithoutASeatIsRefused(t *testing.T) {
 	t.Run("sign: the replaced holder in the quorum of the replacement", func(t *testing.T) {
 		t.Parallel()
 
-		material := secret.WrapBuf(framedUnder(demoRule(), []byte("KEYBLOB")))
+		material := secret.WrapBuf(framedUnder(replacementVersion().AccessRule, []byte("KEYBLOB")))
 		defer material.Zero()
 
 		_, err := cbmpc.New().SignDigests(t.Context(), cbmpc.SignDigestsRequest{

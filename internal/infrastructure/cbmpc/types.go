@@ -24,6 +24,11 @@ type (
 	CreateShareResult = mpc.CreateShareResult
 	// SignDigestsRequest is one signer's side of a signing ceremony.
 	SignDigestsRequest = mpc.SignDigestsRequest
+	// ChangeAccessRequest is one signer's side of a change of access.
+	ChangeAccessRequest = mpc.ChangeAccessRequest
+	// ChangeAccessResult is what a completed change of access leaves this
+	// signer holding.
+	ChangeAccessResult = mpc.ChangeAccessResult
 )
 
 // Transport carries protocol messages between parties.
