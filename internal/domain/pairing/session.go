@@ -111,7 +111,7 @@ type UpdateRequired struct {
 //lint:wire-enum protobuf mirror: SignerNameUnspecified is never a valid state
 type SignerNameStatus uint32
 
-// The V1 values, in the contract's own order.
+// The values, in the contract's own order.
 const (
 	// SignerNameUnspecified is what a Hub that said nothing about the name
 	// answers with -- including one speaking a contract older than the field.
@@ -280,11 +280,11 @@ type RelayReceipt struct {
 	AttemptID ids.AttemptID
 }
 
-// BackendDescriptor is this signer's self-reported MPC backend, as the V1
-// hello carries it: unsigned diagnostic data beside the signed body, never
-// part of it.
+// BackendDescriptor is this signer's self-reported MPC backend, as the hello
+// carries it: unsigned diagnostic data beside the signed body, never part of
+// it.
 //
-// The V1 hello carries a LIST of them, because one build can support more
+// The hello carries a LIST of them, because one build can support more
 // than one address format's backend at once. The Hub replaces whatever it
 // held for this signer with the whole array on every hello, and refuses to
 // create an account whose address format no participant announced a backend

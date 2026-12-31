@@ -6,18 +6,21 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
-// selfTestDropLogBudget is how many activation requests whose challenge does
-// not decode one process describes in full; past it, every
-// selfTestDropLogInterval-th is.
+// selfTestDropLogBudget is how many frames of one kind the hub can send as
+// often as it likes -- an activation request whose challenge does not decode,
+// an intent the decode gate refuses -- one process describes in full; past
+// it, every selfTestDropLogInterval-th is.
 const (
 	selfTestDropLogBudget   = 8
 	selfTestDropLogInterval = 1024
 )
 
 // selfTestDrops counts, for the budget of their log lines, the activation
-// requests whose challenge does not decode.
+// requests whose challenge does not decode and the intents the decode gate
+// refuses.
 type selfTestDrops struct {
 	undecodable atomic.Int64
+	intents     atomic.Int64
 }
 
 // undecodableChallenge logs, within the budget, an activation request whose

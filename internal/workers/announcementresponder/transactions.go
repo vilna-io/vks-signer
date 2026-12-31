@@ -31,7 +31,7 @@ func (w *Worker) transactionDecision(
 ) (*pairing.SignerFrame, error) {
 	intent, err := decodeIntent(frame.Canonical)
 	if err != nil {
-		return refuseDecodeGate(err, frame, frame.forIntent), nil
+		return w.refuseDecodeGate(err, frame, frame.forIntent), nil
 	}
 
 	// A decision request carries nothing outside its intent: the answer names
@@ -80,7 +80,7 @@ func (w *Worker) signingAttempt(
 ) (*pairing.SignerFrame, error) {
 	intent, err := decodeIntent(frame.Canonical)
 	if err != nil {
-		return refuseDecodeGate(err, frame, func(intent *artifacts.TransactionIntent) announcement {
+		return w.refuseDecodeGate(err, frame, func(intent *artifacts.TransactionIntent) announcement {
 			return frame.forAttempt(intent.AccountID)
 		}), nil
 	}
@@ -487,26 +487,32 @@ func (e *intentValidationError) Unwrap() error { return e.cause }
 
 // refuseDecodeGate answers an intent the gate refused. Bytes that do not
 // parse name no account and no intent, so nothing can be answered about them:
-// the frame is dropped and logged. A parsed but invalid intent names its
-// subject -- the intent for a decision request, the session for a signing
-// attempt, as named calls it -- and is refused check_failed.
-func refuseDecodeGate(
+// the frame is dropped and logged within a budget, since a hub can send such
+// bytes as often as it likes. A parsed but invalid intent names its subject --
+// the intent for a decision request, the session for a signing attempt, as
+// named calls it -- and is refused check_failed, an answer a function of the
+// bytes alone.
+func (w *Worker) refuseDecodeGate(
 	err error, frame announcement, named func(*artifacts.TransactionIntent) announcement,
 ) *pairing.SignerFrame {
 	invalid, ok := errors.AsType[*intentValidationError](err)
 
-	log.Warn().
-		Str("attempt_id", frame.AttemptID.String()).
-		Str("refusal", intentDecodeClass(err)).
-		Int("canonical_bytes", len(frame.Canonical)).
-		Bool("parsed", ok).
-		Msg("an announced intent does not decode or does not validate")
+	count, speak := within(&w.selfTestDrops.intents)
+	if speak {
+		log.Warn().
+			Str("attempt_id", frame.AttemptID.String()).
+			Str("refusal", intentDecodeClass(err)).
+			Int("canonical_bytes", len(frame.Canonical)).
+			Bool("parsed", ok).
+			Int64("seen_so_far", count).
+			Msg("an announced intent does not decode or does not validate")
+	}
 
 	if !ok {
 		return nil
 	}
 
-	return refuseIntent(intentInvalid, "this intent is invalid for the account it names", named(invalid.intent))
+	return refuseIntent(intentMalformed, "this intent fails its own validation", named(invalid.intent))
 }
 
 // decodeIntent reads the exact intent an announcement carries and checks it

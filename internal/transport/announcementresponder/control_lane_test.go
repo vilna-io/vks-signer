@@ -585,7 +585,8 @@ func TestTheHeldDeadlineForOneAttemptIsTheLatestTheLaneHolds(t *testing.T) {
 }
 
 // Undecodable frames retain bounded correlation for logging and receive a
-// reply only where the protocol defines one. They must not terminate the
+// reply only where the protocol defines one: an envelope its stream error, a
+// control check_failed about the subject it still names. They must not terminate the
 // process. Exercise every inbound class so newly added classes cannot bypass
 // this failure handling.
 func TestUndecodableFrameIsLoggedNotFatal(t *testing.T) {
@@ -597,8 +598,8 @@ func TestUndecodableFrameIsLoggedNotFatal(t *testing.T) {
 
 	cases := map[string]struct {
 		frame pairing.HubFrame
-		// answered says whether the closed V1 vocabulary has an
-		// attempt-scoped code for this class. Only the relay envelope does.
+		// answered says whether the frame earns an answer: the relay envelope
+		// its stream error, a control that still names a subject its refusal.
 		answered bool
 		// named is what the log line must carry for the drop to be findable.
 		named []string
@@ -619,7 +620,8 @@ func TestUndecodableFrameIsLoggedNotFatal(t *testing.T) {
 					AttemptID: attemptID, KeyEpoch: 3,
 				},
 			},
-			named: []string{"account_manifest", accountID.String(), attemptID.String(), "\"key_epoch\":3"},
+			answered: true,
+			named:    []string{"account_manifest", accountID.String(), attemptID.String(), "\"key_epoch\":3"},
 		},
 		"envelope": {
 			frame: pairing.HubFrame{
@@ -689,6 +691,15 @@ func TestUndecodableFrameIsLoggedNotFatal(t *testing.T) {
 			require.Len(t, sess.outbound, 1)
 
 			answer := (<-sess.outbound).frame
+			if tc.frame.Kind == pairing.HubFrameControl {
+				require.Equal(t, pairing.SignerFrameAnswer, answer.Kind)
+				require.Equal(t, pairing.Refused(pairing.RefusalReasonCheckFailed), answer.Answer.Verdict)
+				require.Equal(t, accountID, answer.Answer.Subject.AccountID)
+				require.Equal(t, attemptID, answer.Answer.Subject.AttemptID)
+
+				return
+			}
+
 			require.Equal(t, pairing.SignerFrameError, answer.Kind)
 			require.Equal(t, pairing.ErrorInvalidEnvelope, answer.Error.Code)
 			require.True(t, answer.Error.AttemptID.IsZero(),
@@ -697,6 +708,41 @@ func TestUndecodableFrameIsLoggedNotFatal(t *testing.T) {
 			require.NotNil(t, answer.Error.SessionGeneration, "the session did not stamp its generation")
 		})
 	}
+}
+
+// A control that breaks the relay schema is refused check_failed about the
+// subject its class-preserving decode kept, and dropped only when it names
+// none: a closure names its account, a vault lineage carries nothing past its
+// class.
+func TestASchemaBrokenControlIsRefusedAboutItsSubjectOrDropped(t *testing.T) {
+	t.Parallel()
+
+	accountID := ids.AccountID(uuid.New())
+
+	closure := pairing.HubFrame{
+		Kind:    pairing.HubFrameControl,
+		Control: &pairing.Control{Class: pairing.ControlAccountClosed, AccountID: accountID},
+	}
+
+	sess := newTestSession(4, 4, 4)
+	sess.refuseFrame(t.Context(), closure, undecodableCause())
+	require.Len(t, sess.outbound, 1)
+
+	answer := (<-sess.outbound).frame
+	require.Equal(t, pairing.SignerFrameAnswer, answer.Kind)
+	require.Equal(t, pairing.Refused(pairing.RefusalReasonCheckFailed), answer.Answer.Verdict)
+	require.Equal(t, pairing.AnswerSubjectKindAccount, answer.Answer.Subject.Kind)
+	require.Equal(t, accountID, answer.Answer.Subject.AccountID)
+
+	lineage := pairing.HubFrame{
+		Kind:    pairing.HubFrameControl,
+		Control: &pairing.Control{Class: pairing.ControlVaultLineage},
+	}
+
+	sess = newTestSession(4, 4, 4)
+	sess.refuseFrame(t.Context(), lineage, undecodableCause())
+	require.Empty(t, sess.outbound, "a control naming no subject was answered")
+	require.True(t, sess.admits())
 }
 
 // undecodableCause is the shape the adapter produces for a field it could not

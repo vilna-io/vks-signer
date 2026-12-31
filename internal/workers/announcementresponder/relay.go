@@ -143,32 +143,48 @@ const (
 	// process is NOT running. It is a report about work already over, and it
 	// is what stops the Hub redelivering.
 	relayRow
-	// relayLive answers authenticated input for a running attempt. Its
-	// stream errors end that attempt.
+	// relayLive answers input for a running attempt: authenticated input,
+	// or the attempt's own deadline passing by this node's clock. Whether an
+	// answer ends the attempt is the answer's own property (liveEnd).
 	relayLive
 )
 
 // relayAnswer is what the relay plane produced for one inbound envelope: the
 // frame to send, and which path produced it.
 //
-// It is built through the three constructors below and nowhere else. The two
-// fields are independently assignable, and the whole safety of the plane rests
-// on them agreeing.
+// It is built through the constructors below and nowhere else. The fields are
+// independently assignable, and the whole safety of the plane rests on them
+// agreeing: only the live path carries an end.
 type relayAnswer struct {
 	Frame *pairing.SignerFrame
 	Path  relayPath
+	// End is set when the answer ends the live attempt it is about; nil
+	// leaves the attempt running.
+	End *liveEnd
+}
+
+// liveEnd is how one answer of the live path ends its attempt: the attempt,
+// named from the registry entry's own binding and never from the envelope,
+// the outcome the row records, and, when the answer is the row's own verdict
+// rather than the envelope's stream error, the subject it names.
+type liveEnd struct {
+	attemptID ids.AttemptID
+	outcome   terminalOutcome
+	// fromRow, when set, is the subject of the answer the row earns once it
+	// is written; the envelope's own frame is then not sent.
+	fromRow *pairing.AnswerSubject
 }
 
 // shapeAnswer is a refusal of bytes this signer could not authenticate.
 func shapeAnswer(frame *pairing.SignerFrame) relayAnswer {
-	return relayAnswer{Frame: frame, Path: relayShape}
+	return relayAnswer{Frame: frame, Path: relayShape, End: nil}
 }
 
 // rowAnswer is what the durable row of an attempt this process is not running
 // earns. The frame may be nil: an attempt that has not begun here yet is
 // answered with silence.
 func rowAnswer(frame *pairing.SignerFrame) relayAnswer {
-	return relayAnswer{Frame: frame, Path: relayRow}
+	return relayAnswer{Frame: frame, Path: relayRow, End: nil}
 }
 
 // liveAnswer is what the attempt this process is running answered about an
@@ -176,7 +192,12 @@ func rowAnswer(frame *pairing.SignerFrame) relayAnswer {
 // in the sender's sequence and an attempt closed underneath the delivery are
 // all answered with silence.
 func liveAnswer(frame *pairing.SignerFrame) relayAnswer {
-	return relayAnswer{Frame: frame, Path: relayLive}
+	return relayAnswer{Frame: frame, Path: relayLive, End: nil}
+}
+
+// liveEnding is a live answer that ends its attempt.
+func liveEnding(frame *pairing.SignerFrame, end liveEnd) relayAnswer {
+	return relayAnswer{Frame: frame, Path: relayLive, End: &end}
 }
 
 // Stored releases the retained copy of an envelope the Hub confirms it holds.
@@ -533,7 +554,10 @@ func (r *Relay) live() []*liveAttempt {
 // answerForUnknownAttempt uses durable state, not absence from memory, to
 // answer an envelope of an attempt this process is not running: a terminal
 // row earns the verdict it records (attemptVerdict), about the attempt the
-// signed header names.
+// signed header names -- but only when that row is of the account the header
+// names. A row of another account under the same attempt id is not a run this
+// node holds for that account, and the envelope gets the silence of an
+// attempt the node has not admitted.
 //
 // Missing, pending, or running rows receive no acknowledgement: envelopes may
 // arrive before local control admission, and redelivery must remain possible.
@@ -549,8 +573,8 @@ func (r *Relay) answerForUnknownAttempt(
 		return nil, werr.Wrapf(err, "reading the attempt a relay envelope names")
 	}
 
-	if !present {
-		r.logEarlyEnvelope(about, "no attempt row")
+	if !present || adopted.AccountID != about.AccountID {
+		r.logEarlyEnvelope(about, "no attempt row of the account the header names")
 
 		return nil, nil //nolint:nilnil // the attempt has not started here yet; the Hub redelivers.
 	}
@@ -568,7 +592,7 @@ func (r *Relay) answerForUnknownAttempt(
 		return nil, nil //nolint:nilerr,nilnil // a header that names no session earns no answer.
 	}
 
-	return answerFrame(subject, attemptVerdict(adopted)), nil
+	return answerFrame(subject, attemptVerdict(adopted, frameEnvelope)), nil
 }
 
 // earlyEnvelopeBudget is how many unmatched envelopes one process describes in

@@ -238,7 +238,7 @@ func New(deps Dependencies) *Worker {
 		now:            deps.Now,
 
 		vaultFrames:   atomic.Int64{},
-		selfTestDrops: selfTestDrops{undecodable: atomic.Int64{}},
+		selfTestDrops: selfTestDrops{undecodable: atomic.Int64{}, intents: atomic.Int64{}},
 	}
 }
 
@@ -429,7 +429,7 @@ func settle(
 		return nil, true, nil
 
 	default:
-		return answerFrame(control.subject, attemptVerdict(attempt)), false, nil
+		return answerFrame(control.subject, attemptVerdict(attempt, frameOf(attempt))), false, nil
 	}
 }
 

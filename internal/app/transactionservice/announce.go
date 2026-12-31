@@ -350,7 +350,7 @@ func (a *Announcements) BeginSigning(ctx context.Context, attemptID ids.AttemptI
 // repointed from is ended alone.
 //
 // Each terminal state carries its own reason, and the mapping is the domain's
-// own (Attempt.Terminate): Expire pins attempt_expired -- the SAME command
+// own (Attempt.Terminate): Expire pins deadline_passed -- the SAME command
 // the lazy expiry uses, so the two paths that record a locally overdue
 // attempt cannot record it differently -- LoseNativeState pins its own, and
 // anything else is a failure under the code it was given.

@@ -166,6 +166,8 @@ func TestAnIntentTheGateRefusesIsDroppedOrRefusedAboutItsSubject(t *testing.T) {
 					answer := frame.Answer
 					require.NotNil(t, answer)
 					require.Equal(t, pairing.Refused(pairing.RefusalReasonCheckFailed), answer.Verdict)
+					require.True(t, answer.FromBytesAlone,
+						"an intent that fails its own validation was not marked the bytes' own")
 					require.Equal(t, ids.AccountID(hostileCase.intent.AccountID), answer.Subject.AccountID,
 						"the refusal named the wrong account")
 

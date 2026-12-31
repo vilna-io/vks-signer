@@ -184,11 +184,16 @@ type Answer struct {
 	Subject AnswerSubject
 	Verdict Verdict
 	Stored  *SignedArtifact
+	// FromBytesAlone marks a verdict that is a function of the frame's bytes
+	// alone: a repeat of the same bytes earns it again, whatever this node
+	// holds. It never travels on the wire; it tells the session that it may
+	// answer a repeat from memory.
+	FromBytesAlone bool
 }
 
 // NewAnswer builds the verdict answer about one subject.
 func NewAnswer(subject AnswerSubject, verdict Verdict) (*Answer, error) {
-	answer := &Answer{Subject: subject, Verdict: verdict, Stored: nil}
+	answer := &Answer{Subject: subject, Verdict: verdict, Stored: nil, FromBytesAlone: false}
 
 	err := answer.Validate()
 	if err != nil {
@@ -201,7 +206,12 @@ func NewAnswer(subject AnswerSubject, verdict Verdict) (*Answer, error) {
 // NewStoredAnswer builds the answer that carries this node's signed statement
 // that it verified and stored the final certificate the subject names.
 func NewStoredAnswer(subject AnswerSubject, stored SignedArtifact) (*Answer, error) {
-	answer := &Answer{Subject: subject, Verdict: Verdict{NotYet: "", Refused: ""}, Stored: &stored}
+	answer := &Answer{
+		Subject:        subject,
+		Verdict:        Verdict{NotYet: "", Refused: ""},
+		Stored:         &stored,
+		FromBytesAlone: false,
+	}
 
 	err := answer.Validate()
 	if err != nil {

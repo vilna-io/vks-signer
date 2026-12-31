@@ -12,6 +12,7 @@ import (
 	"github.com/vilna-io/vks-core/canonical"
 	"github.com/vilna-io/vks-core/envelope"
 
+	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
@@ -431,9 +432,13 @@ func (a *liveAttempt) recordMismatchOnce() bool {
 // signature does not prove that its header belongs to this attempt.
 //
 // The local deadline is checked first because its expiry cancels the decryption
-// context. It still produces a shape refusal about the message alone:
-// unauthenticated input cannot drive a terminal transition, even when the
-// local deadline has elapsed.
+// context. A passed deadline is this node's own fact, judged by its own clock
+// and not by anything the envelope says: the attempt ends deadline_passed and
+// the envelope is answered with the verdict its row then earns, about the
+// session the registry entry's own binding names.
+//
+// Whether an answer ends the attempt is stated by the answer itself (liveEnd),
+// never inferred from what it names.
 //
 // Advance sequence state only after queue admission so dropped messages remain
 // eligible for redelivery.
@@ -443,9 +448,7 @@ func (a *liveAttempt) admit(
 	about := signedCorrelation(header)
 
 	if deadline := a.deadline(); deadline > 0 && deadline <= now.UnixMilli() {
-		// Name the message, but not the attempt before authentication, and do
-		// not let this answer end its execution.
-		return shapeAnswer(refuseShape("this attempt's deadline has passed", about.MessageID))
+		return liveEnding(nil, a.endedFromRow())
 	}
 
 	peer, member := a.roster[ids.SignerID(header.SenderSignerID)]
@@ -479,38 +482,72 @@ func (a *liveAttempt) admit(
 			"the relay envelope did not verify or did not decrypt", about.MessageID))
 	}
 
-	refusal := a.agrees(header, about, now)
+	return a.judge(env, header, plaintext, about, now)
+}
+
+// judge answers an AUTHENTICATED envelope: refused against the attempt's
+// binding and timing, or placed in its queue.
+func (a *liveAttempt) judge(
+	env pairing.Envelope, header envelope.Header, plaintext []byte, about relayAbout, now time.Time,
+) relayAnswer {
+	refusal, ends := a.agrees(header, about, now)
 	if refusal != nil {
+		if ends {
+			return liveEnding(refusal, a.endedContradicted())
+		}
+
 		return liveAnswer(refusal)
 	}
 
 	outcome, refusal := a.place(env, header, plaintext, about)
 	if outcome == admittedNot {
-		// Either a named refusal or the deliberate silence of a saturated
-		// queue. Both leave the Hub free to redeliver.
+		// Either a refusal, which ends the attempt, or the deliberate silence
+		// of a saturated queue or a hole, which leaves the Hub free to
+		// redeliver.
+		if refusal != nil {
+			return liveEnding(refusal, a.endedContradicted())
+		}
 
-		return liveAnswer(refusal)
+		return liveAnswer(nil)
 	}
 
 	return liveAnswer(acceptRelay(about.MessageID, about.AttemptID))
 }
 
 // agrees checks the AUTHENTICATED header against this live attempt, and
-// answers the first thing that does not hold. Every check reads the header,
-// never the routing projections beside it — and every one of them now judges
-// bytes the sender signed, which is what makes their refusals attempt-terminal
-
+// answers the first thing that does not hold, with whether that refusal ends
+// the attempt. Every check reads the header, never the routing projections
+// beside it, and so judges bytes the sender signed.
 func (a *liveAttempt) agrees(
 	header envelope.Header,
 	about relayAbout,
 	now time.Time,
-) *pairing.SignerFrame {
+) (*pairing.SignerFrame, bool) {
 	refusal := a.bound(header, about)
 	if refusal != nil {
-		return refusal
+		return refusal, true
 	}
 
 	return current(header, about, now)
+}
+
+// endedContradicted ends this attempt over an authenticated envelope that
+// contradicts it: its live state is destroyed, and no redelivery repairs it.
+func (a *liveAttempt) endedContradicted() liveEnd {
+	return liveEnd{attemptID: a.binding.AttemptID, outcome: nativeStateLost(), fromRow: nil}
+}
+
+// endedFromRow ends this attempt because its own deadline passed by this
+// node's clock. The answer is the verdict the row then earns, about the
+// session the registry entry's binding names.
+func (a *liveAttempt) endedFromRow() liveEnd {
+	subject := attemptSubject(a.binding.AccountID.UUID(), a.binding.AttemptID)
+
+	return liveEnd{
+		attemptID: a.binding.AttemptID,
+		outcome:   terminalOutcome{state: account.AttemptStateExpired, failure: account.AttemptFailureDeadlinePassed},
+		fromRow:   &subject,
+	}
 }
 
 // bound checks authenticated account, manifest, epoch, suite, and recipient
@@ -556,9 +593,10 @@ func (a *liveAttempt) bound(header envelope.Header, about relayAbout) *pairing.S
 	return nil
 }
 
-// current is the timing half: an envelope signed with an impossible window
-// ends its attempt, while one whose own window has merely closed is refused
-// alone -- a late delivery says nothing against the attempt.
+// current is the timing half, answering with whether its refusal ends the
+// attempt: an envelope signed with an impossible window ends it, while one
+// whose own window has merely closed is refused alone -- a late delivery says
+// nothing against the attempt.
 //
 // A free function, not a method: it reads nothing of the attempt's own. The
 // attempt's own deadline is judged by admit before OpenEnvelope, ahead of
@@ -567,24 +605,24 @@ func (a *liveAttempt) bound(header envelope.Header, about relayAbout) *pairing.S
 // attempt's multi-second lease granularity does not try to close.
 func current(
 	header envelope.Header, about relayAbout, now time.Time,
-) *pairing.SignerFrame {
+) (*pairing.SignerFrame, bool) {
 	if header.CreatedAtUnixMs >= header.ExpiresAtUnixMs {
 		return refuseRelay(pairing.ErrorInvalidEnvelope,
-			"the relay envelope expires no later than it was issued", about)
+			"the relay envelope expires no later than it was issued", about), true
 	}
 
 	if header.CreatedAtUnixMs > now.Add(issuedAtSkew).UnixMilli() {
 		return refuseRelay(pairing.ErrorInvalidEnvelope,
-			"the relay envelope was issued outside this signer's clock skew", about)
+			"the relay envelope was issued outside this signer's clock skew", about), true
 	}
 
 	if header.ExpiresAtUnixMs <= now.UnixMilli() {
-		// The envelope's own window, not the attempt's: the message is refused
-		// and the attempt is neither named nor ended over it.
-		return refuseShape("the relay envelope's own window has closed", about.MessageID)
+		// The envelope's own window, not the attempt's: the message is
+		// refused and the attempt goes on.
+		return refuseRelay(pairing.ErrorInvalidEnvelope, "the relay envelope's own window has closed", about), false
 	}
 
-	return nil
+	return nil, false
 }
 
 // place is the ordering and dedupe half, under one lock: what is already here,
@@ -628,9 +666,8 @@ func (a *liveAttempt) place(
 		// nothing recorded, nothing advanced -- and the Hub redelivers this
 		// sender's page in order until the missing one is admitted.
 		//
-		// Refusing it instead would be attempt-terminal for a condition this
-		// signer inflicted on itself, under a code the Hub may not mint a
-		// replacement from.
+		// Refusing it instead would end the attempt over a condition this
+		// signer inflicted on itself.
 		return admittedNot, nil
 	}
 

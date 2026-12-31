@@ -28,9 +28,12 @@ type AttemptState string
 // AttemptFailure is why an attempt ended without a result, in this node's own
 // words: the only spellings an attempt row records as its error code.
 //
-//   - replaced: the hub declared the session over (a ceremony abort), so that
-//     a new run can take its place.
-//   - superseded: the account the attempt ran for was closed under it.
+//   - replaced: another run takes this run's place: the hub declared the
+//     session over (a ceremony abort), or a new run of the account was
+//     admitted in its stead.
+//   - superseded: the account moved on without this run: it was closed, it
+//     switched to another state, or the base the run started from is no
+//     longer its latest.
 //   - version_left: the node left the vault version the attempt ran under for
 //     a later final one.
 //   - public_key_mismatch: a key the run produced or read disagrees with the

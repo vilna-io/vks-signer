@@ -1,6 +1,9 @@
 package announcementresponder
 
 import (
+	"sync/atomic"
+
+	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/rs/zerolog/log"
 	"github.com/vilna-io/vks-core/artifacts"
@@ -24,20 +27,39 @@ import (
 
 // answerFrame builds the verdict answer about one subject. A subject that is
 // not complete -- the frame named nothing this node could decode far enough
-// to name -- earns no answer: the frame is dropped and logged, and the hub
-// delivers it again.
+// to name -- earns no answer: the frame is dropped and logged within a
+// budget, and the hub delivers it again.
 func answerFrame(subject pairing.AnswerSubject, verdict pairing.Verdict) *pairing.SignerFrame {
+	return buildAnswer(subject, verdict, false)
+}
+
+// buildAnswer builds the verdict answer and marks it when its verdict is a
+// function of the frame's bytes alone: the one kind of answer a session may
+// replay for the same bytes without asking the reaction again.
+func buildAnswer(subject pairing.AnswerSubject, verdict pairing.Verdict, fromBytesAlone bool) *pairing.SignerFrame {
 	answer, err := pairing.NewAnswer(subject, verdict)
 	if err != nil {
-		log.Warn().Err(err).Str("verdict", verdict.String()).
-			Msg("a frame names no subject this node can answer, dropping it")
+		count, speak := within(&incompleteSubjects)
+		if speak {
+			log.Warn().Err(err).Str("verdict", verdict.String()).Int64("seen_so_far", count).
+				Msg("a frame names no subject this node can answer, dropping it")
+		}
 
 		return nil
 	}
 
+	answer.FromBytesAlone = fromBytesAlone
+
 	//nolint:exhaustruct_v5 // a tagged union: the kind names the one arm that is set.
 	return &pairing.SignerFrame{Kind: pairing.SignerFrameAnswer, Answer: answer}
 }
+
+// incompleteSubjects counts, for the budget of their log lines, the answers
+// dropped because the frame named no complete subject. A hub can send such
+// frames as often as it likes.
+//
+//nolint:gochecknoglobals // a process-wide log budget, like every other of this package.
+var incompleteSubjects atomic.Int64
 
 // storedFrame builds the answer that carries this node's signed statement that
 // it verified and stored the final certificate the subject names.
@@ -62,11 +84,61 @@ func refuse(reason pairing.RefusalReason, why string, about announcement) *pairi
 	return answerFrame(about.subject, pairing.Refused(reason))
 }
 
+// attemptFrame names the kind of hub frame an attempt's verdict answers. The
+// contract's table lists VERSION_LEFT for some of them only, so the verdict
+// of one recorded failure depends on which frame asks.
+type attemptFrame int
+
+const (
+	// frameKeyGeneration: an account manifest at key epoch zero.
+	frameKeyGeneration attemptFrame = iota
+	// frameChange: an account manifest above key epoch zero.
+	frameChange
+	// frameSelfTest: an activation request.
+	frameSelfTest
+	// frameSigning: a signing attempt request.
+	frameSigning
+	// frameEnvelope: a relay envelope of the attempt.
+	frameEnvelope
+)
+
+// versionLeftAnswered is, for each frame kind, whether its row of the
+// contract's table lists VERSION_LEFT. Where it does not, a run ended because
+// the node left its vault version is a run that ended without a result.
+//
+//nolint:gochecknoglobals // an immutable table over a closed set.
+var versionLeftAnswered = map[attemptFrame]bool{
+	frameKeyGeneration: false,
+	frameChange:        true,
+	frameSelfTest:      true,
+	frameSigning:       false,
+	frameEnvelope:      false,
+}
+
+// frameOf is the kind of control frame that runs an attempt of the row's kind
+// and key epoch.
+func frameOf(attempt *account.Attempt) attemptFrame {
+	switch attempt.Kind {
+	case account.AttemptKindActivation:
+		return frameSelfTest
+	case account.AttemptKindSigning:
+		return frameSigning
+	case account.AttemptKindDKG:
+		if attempt.KeyEpoch > 0 {
+			return frameChange
+		}
+
+		return frameKeyGeneration
+	default:
+		return frameKeyGeneration
+	}
+}
+
 // attemptStateVerdicts is the verdict each terminal attempt state earns that
 // records no failure of its own: the run's deadline passed, or its live state
 // was lost. A failed attempt earns the verdict of its failure
-// (attemptFailureVerdicts); pending and running attempts earn none, they are
-// answered by their run.
+// (failureVerdict); pending and running attempts earn none, they are answered
+// by their run.
 //
 //nolint:gochecknoglobals,exhaustive // an immutable table; live, succeeded and failed states have no row here.
 var attemptStateVerdicts = map[account.AttemptState]pairing.Verdict{
@@ -74,9 +146,10 @@ var attemptStateVerdicts = map[account.AttemptState]pairing.Verdict{
 	account.AttemptStateNativeStateLost: pairing.Refused(pairing.RefusalReasonAttemptFailed),
 }
 
-// attemptFailureVerdicts is the verdict each recorded attempt failure earns.
-// Only a run ended because the node left its vault version says so; every
-// other run ended without a result, and a new run is needed.
+// attemptFailureVerdicts is the verdict each recorded attempt failure earns
+// where the frame's row lists every reason. Only a run ended because the node
+// left its vault version says so; every other run ended without a result, and
+// a new run is needed.
 //
 //nolint:gochecknoglobals // an immutable table from one closed set to another.
 var attemptFailureVerdicts = map[account.AttemptFailure]pairing.Verdict{
@@ -90,22 +163,24 @@ var attemptFailureVerdicts = map[account.AttemptFailure]pairing.Verdict{
 	account.AttemptFailureNativeStateLost:   pairing.Refused(pairing.RefusalReasonAttemptFailed),
 }
 
-// failureVerdict is the verdict one recorded failure earns. A code the node
-// cannot read as a failure is still a run that ended without a result.
-func failureVerdict(failure account.AttemptFailure) pairing.Verdict {
+// failureVerdict is the verdict one recorded failure earns on a frame of the
+// given kind. A code the node cannot read as a failure is still a run that
+// ended without a result, and so is VERSION_LEFT on a frame whose row does not
+// list it.
+func failureVerdict(failure account.AttemptFailure, frame attemptFrame) pairing.Verdict {
 	verdict, known := attemptFailureVerdicts[failure]
-	if !known {
+	if !known || (verdict.Refused == pairing.RefusalReasonVersionLeft && !versionLeftAnswered[frame]) {
 		return pairing.Refused(pairing.RefusalReasonAttemptFailed)
 	}
 
 	return verdict
 }
 
-// attemptVerdict is the verdict a terminal attempt row earns, from what the
-// row records and nothing else.
-func attemptVerdict(attempt *account.Attempt) pairing.Verdict {
+// attemptVerdict is the verdict a terminal attempt row earns on a frame of the
+// given kind, from what the row records and nothing else.
+func attemptVerdict(attempt *account.Attempt, frame attemptFrame) pairing.Verdict {
 	if attempt.State == account.AttemptStateFailed {
-		return failureVerdict(account.AttemptFailure(attempt.ErrorCode.Val))
+		return failureVerdict(account.AttemptFailure(attempt.ErrorCode.Val), frame)
 	}
 
 	verdict, known := attemptStateVerdicts[attempt.State]
@@ -116,14 +191,16 @@ func attemptVerdict(attempt *account.Attempt) pairing.Verdict {
 	return verdict
 }
 
-// intentVerdicts is the verdict each refusal of a transaction intent earns,
-// in the order the causes are asked. Only a check the intent's own bytes fail
-// is check_failed, and that one answer is the one the transport remembers
-// for the same bytes; a refusal that rests on the node's own state, which can
-// still move, says the node does not take part in the subject yet.
+// intentVerdicts is the verdict each refusal of a transaction intent, or of a
+// signing attempt of one, earns. A refusal that rests on the node's own state,
+// which can still move, says the node does not take part in the subject yet;
+// every other is a check the subject failed, or a run that ended. Only
+// intentMalformed is a function of the frame's bytes alone, and only its
+// answer is marked to be replayed for the same bytes (intentFromBytesAlone).
 //
 //nolint:gochecknoglobals // an immutable table from the node's refusals to the contract's.
 var intentVerdicts = map[intentRefusal]pairing.Verdict{
+	intentMalformed:     pairing.Refused(pairing.RefusalReasonCheckFailed),
 	intentInvalid:       pairing.Refused(pairing.RefusalReasonCheckFailed),
 	intentConflicting:   pairing.Refused(pairing.RefusalReasonCheckFailed),
 	intentOutOfWindow:   pairing.Refused(pairing.RefusalReasonCheckFailed),
@@ -133,13 +210,21 @@ var intentVerdicts = map[intentRefusal]pairing.Verdict{
 	intentSignerExpired: pairing.Refused(pairing.RefusalReasonAttemptFailed),
 }
 
+// intentFromBytesAlone is the one intent refusal a repeat of the same bytes
+// always earns again, whatever this node holds: the intent fails its own
+// validation.
+const intentFromBytesAlone = intentMalformed
+
 // intentRefusal names why the node refused a transaction intent or a signing
 // attempt of one.
 type intentRefusal int
 
 const (
-	// intentInvalid: the intent is invalid for the account it names.
-	intentInvalid intentRefusal = iota
+	// intentMalformed: the intent decoded and fails its own validation.
+	intentMalformed intentRefusal = iota
+	// intentInvalid: the intent is invalid for the account it names, or its
+	// family refuses it, or it names a network outside the account's own.
+	intentInvalid
 	// intentConflicting: the intent id was received before with other bytes,
 	// or the attempt names other axes than the stored intent.
 	intentConflicting
@@ -166,48 +251,102 @@ func refuseIntent(refusal intentRefusal, why string, about announcement) *pairin
 	log.Debug().Str("subject", string(about.subject.Kind)).Str("verdict", verdict.String()).
 		Str("why", why).Msg("refusing the subject of a hub frame")
 
-	return answerFrame(about.subject, verdict)
+	return buildAnswer(about.subject, verdict, refusal == intentFromBytesAlone)
 }
 
-// ConflictAnswer is the answer to a control whose bytes differ from the ones
-// already queued under its key: check_failed, about the subject the arriving
-// frame names. A frame that names no subject this node can decode earns none.
-//
-// It is the one answer the transport sends on its own, because it is judged
-// before any reaction runs: the lane that holds the first frame finds the
-// second.
-func ConflictAnswer(control pairing.Control) *pairing.SignerFrame {
-	return answerFrame(conflictSubject(control), pairing.Refused(pairing.RefusalReasonCheckFailed))
-}
-
-// conflictSubject is the subject of an attempt-bearing control, read from
-// the frame's own attempt id and the account its artifact names. A control
-// without an attempt is keyed by its own bytes and never conflicts.
-//
-//nolint:exhaustive // only the attempt-bearing classes can conflict under one key.
-func conflictSubject(control pairing.Control) pairing.AnswerSubject {
-	var accountID ids.AccountID
-
-	switch control.Class {
-	case pairing.ControlAccountManifest:
-		accountID = control.AccountID
-	case pairing.ControlActivationRequest:
-		challenge, err := artifacts.DecodeActivationChallenge(control.Canonical)
-		if err == nil {
-			accountID = ids.AccountID(challenge.AccountID)
-		}
-	case pairing.ControlSigningAttempt:
-		intent, err := artifacts.DecodeTransactionIntent(control.Canonical)
-		if err == nil {
-			accountID = ids.AccountID(intent.AccountID)
-		}
-	default:
+// CheckFailedAnswer is the answer to a control the transport refuses before
+// any reaction runs: a frame that breaks the relay schema, or one whose bytes
+// differ from the ones already queued under its key. It is check_failed about
+// the subject the frame names -- its own fields first, the rest from its own
+// artifact. A frame that names no subject this node can decode earns none, and
+// nothing is logged here for it: the transport logs the drop.
+func CheckFailedAnswer(control pairing.Control) *pairing.SignerFrame {
+	subject := frameSubject(control)
+	if subject.Kind == "" {
+		return nil
 	}
 
-	// An incomplete subject is left empty: an answer about it is dropped.
-	subject, _ := pairing.AttemptSubject(accountID, control.AttemptID)
+	return answerFrame(subject, pairing.Refused(pairing.RefusalReasonCheckFailed))
+}
+
+// frameSubject is the subject a control names, read from the frame's own
+// fields and, for what the frame leaves to its artifact, from the artifact it
+// carries. Nothing here verifies the artifact: it only names what the frame is
+// about. An incomplete subject, and the subject of a class that keeps nothing
+// once refused (the vault revision classes), is empty.
+func frameSubject(control pairing.Control) pairing.AnswerSubject {
+	read, named := subjectReaders[control.Class]
+	if !named {
+		var none pairing.AnswerSubject
+
+		return none
+	}
+
+	subject, err := read(control)
+	if err != nil {
+		var none pairing.AnswerSubject
+
+		return none
+	}
 
 	return subject
+}
+
+// subjectReaders reads, per control class, the subject a frame of that class
+// names.
+//
+//nolint:gochecknoglobals,exhaustive // an immutable table; the vault revision classes name no subject once refused.
+var subjectReaders = map[pairing.ControlClass]func(pairing.Control) (pairing.AnswerSubject, error){
+	pairing.ControlAccountManifest: func(control pairing.Control) (pairing.AnswerSubject, error) {
+		return pairing.AttemptSubject(control.AccountID, control.AttemptID)
+	},
+	pairing.ControlAccountClosed: func(control pairing.Control) (pairing.AnswerSubject, error) {
+		return pairing.AccountSubject(control.AccountID)
+	},
+	pairing.ControlActivationRequest: func(control pairing.Control) (pairing.AnswerSubject, error) {
+		challenge, err := artifacts.DecodeActivationChallenge(control.Canonical)
+		if err != nil {
+			return pairing.AnswerSubject{}, werr.Wrap(err)
+		}
+
+		return pairing.AttemptSubject(ids.AccountID(challenge.AccountID), control.AttemptID)
+	},
+	pairing.ControlSigningAttempt: func(control pairing.Control) (pairing.AnswerSubject, error) {
+		intent, err := artifacts.DecodeTransactionIntent(control.Canonical)
+		if err != nil {
+			return pairing.AnswerSubject{}, werr.Wrap(err)
+		}
+
+		return pairing.AttemptSubject(ids.AccountID(intent.AccountID), control.AttemptID)
+	},
+	pairing.ControlTransactionDecision: func(control pairing.Control) (pairing.AnswerSubject, error) {
+		intent, err := artifacts.DecodeTransactionIntent(control.Canonical)
+		if err != nil {
+			return pairing.AnswerSubject{}, werr.Wrap(err)
+		}
+
+		return pairing.IntentSubject(ids.AccountID(intent.AccountID), ids.IntentID(intent.IntentID))
+	},
+	pairing.ControlAccountCertificate: func(control pairing.Control) (pairing.AnswerSubject, error) {
+		certificate, err := artifacts.DecodeAccountCertificate(control.Canonical)
+		if err != nil {
+			return pairing.AnswerSubject{}, werr.Wrap(err)
+		}
+
+		return pairing.CertificateSubject(
+			ids.AccountID(certificate.AccountID),
+			certificate.KeyEpoch,
+			certificate.Hash(),
+		)
+	},
+	pairing.ControlVaultInvitation: func(control pairing.Control) (pairing.AnswerSubject, error) {
+		manifest, err := artifacts.DecodeVaultManifest(control.Canonical)
+		if err != nil {
+			return pairing.AnswerSubject{}, werr.Wrap(err)
+		}
+
+		return pairing.VaultVersionSubject(ids.VaultID(manifest.VaultID), manifest.Hash())
+	},
 }
 
 // attemptSubject names a session by the account an artifact names and the

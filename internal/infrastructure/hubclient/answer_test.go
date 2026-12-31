@@ -2,6 +2,7 @@
 package hubclient
 
 import (
+	"strings"
 	"testing"
 
 	"buf.build/go/protovalidate"
@@ -32,6 +33,16 @@ func TestEveryReasonHasOneWireValue(t *testing.T) {
 	for _, reason := range pairing.RefusalReasonValues() {
 		_, err := encodeRefusalReason(reason)
 		require.NoError(t, err, "refusal reason %s has no wire value", reason)
+	}
+
+	// Each pair names one reason on both sides: a swap of two wire values
+	// would leave every count above intact and say the wrong reason.
+	for _, pair := range notYetReasons {
+		require.Equal(t, "NOT_YET_REASON_"+strings.ToUpper(pair.product.String()), pair.wire.String())
+	}
+
+	for _, pair := range refusalReasons {
+		require.Equal(t, "REFUSAL_REASON_"+strings.ToUpper(pair.product.String()), pair.wire.String())
 	}
 
 	seenNotYet := make(map[relayv1.NotYetReason]int)

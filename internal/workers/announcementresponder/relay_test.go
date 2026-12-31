@@ -596,25 +596,6 @@ func TestEveryHostileEnvelopeIsRefusedByItsOwnCode(t *testing.T) {
 			},
 		},
 		{
-			name:   "an envelope arriving after its attempt's own deadline",
-			reason: "this attempt's deadline has passed",
-			code:   pairing.ErrorInvalidEnvelope,
-			// Local expiry precedes authentication, so it must not become an
-			// attempt-terminal response to unauthenticated input.
-			path: relayShape,
-			bend: func(t *testing.T, fixture *relayFixture) pairing.Envelope {
-				t.Helper()
-
-				// The envelope's OWN window is wide open; what has closed is
-				// the attempt's, which is a different refusal with a different
-				// meaning to the Hub. deadlineUnixMs, not binding.ExpiresAtUnixMs:
-				// current() judges the one extend can move.
-				fixture.live.deadlineUnixMs = fixture.now.Add(-time.Minute).UnixMilli()
-
-				return fixture.sealed(t, fixture.header(1), []byte("after the deadline"))
-			},
-		},
-		{
 			name:   "an envelope whose header does not decode at all",
 			reason: "header did not decode",
 			code:   pairing.ErrorInvalidEnvelope,
@@ -821,9 +802,9 @@ func TestAnEnvelopeForARestartedAttemptIsRefusedAttemptFailed(t *testing.T) {
 	t.Parallel()
 
 	lost := ids.AttemptID(uuid.New())
-	fixture := newRelayFixtureWith(t, storedAttempts{row: &account.Attempt{
-		AttemptID: lost, State: account.AttemptStateNativeStateLost,
-	}})
+	row := &account.Attempt{AttemptID: lost, State: account.AttemptStateNativeStateLost}
+	fixture := newRelayFixtureWith(t, storedAttempts{row: row})
+	row.AccountID = fixture.binding.AccountID
 
 	header := fixture.header(1)
 	header.AttemptID = lost.UUID()
@@ -833,6 +814,27 @@ func TestAnEnvelopeForARestartedAttemptIsRefusedAttemptFailed(t *testing.T) {
 	require.Equal(t, pairing.Refused(pairing.RefusalReasonAttemptFailed), answer.Answer.Verdict)
 	require.Equal(t, lost, answer.Answer.Subject.AttemptID)
 	require.Equal(t, ids.AccountID(header.AccountID), answer.Answer.Subject.AccountID)
+}
+
+// A row of the attempt id the header names, but of another account than the
+// header names, is no run this node holds for that account: the envelope gets
+// the silence of an attempt the node has not admitted, never an answer that
+// would say a run of that account failed here.
+func TestAnEnvelopeNamingAnotherAccountThanItsRowIsAnsweredWithSilence(t *testing.T) {
+	t.Parallel()
+
+	lost := ids.AttemptID(uuid.New())
+	row := &account.Attempt{
+		AttemptID: lost, AccountID: ids.AccountID(uuid.New()), State: account.AttemptStateNativeStateLost,
+	}
+	fixture := newRelayFixtureWith(t, storedAttempts{row: row})
+	require.NotEqual(t, fixture.binding.AccountID, row.AccountID)
+
+	header := fixture.header(1)
+	header.AttemptID = lost.UUID()
+
+	require.Nil(t, fixture.fromRow(t, fixture.sealed(t, header, []byte("another account's attempt"))),
+		"an envelope was answered about a run of an account its row does not name")
 }
 
 // hash32 is a canonical hash string over one repeated byte.
@@ -960,6 +962,9 @@ func TestWhatAnUnknownAttemptIsAnsweredComesFromItsRow(t *testing.T) {
 			}
 
 			fixture := newRelayFixtureWith(t, storedAttempts{row: row})
+			if row != nil {
+				row.AccountID = fixture.binding.AccountID
+			}
 
 			header := fixture.header(1)
 			header.AttemptID = elsewhere.UUID()

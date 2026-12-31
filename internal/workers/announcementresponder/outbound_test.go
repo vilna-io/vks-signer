@@ -1,4 +1,4 @@
-//nolint:testpackage // exercises the unexported outbound relay path (relayAnswer, wireEnvelope, endLocally, failNative) over collecting sessions.
+//nolint:testpackage // exercises the unexported outbound relay path (relayAnswer, wireEnvelope, endAttempt, failNative) over collecting sessions.
 package announcementresponder
 
 import (
@@ -185,6 +185,7 @@ func TestAbortingEndsEveryLiveAttemptAndNamesIt(t *testing.T) {
 	lost := &account.Attempt{State: account.AttemptStateNativeStateLost}
 	fixture := newRelayFixtureWith(t, storedAttempts{row: lost})
 	lost.AttemptID = fixture.binding.AttemptID
+	lost.AccountID = fixture.binding.AccountID
 
 	waiting := make(chan error, 1)
 
@@ -654,6 +655,66 @@ func TestTheOutboundOrdinalRefusesToPassTheCounterCeiling(t *testing.T) {
 	require.Len(t, session.sent(), 1, "an envelope was sealed under an unencodable ordinal")
 }
 
+// An envelope that finds a live attempt past its own deadline by this node's
+// clock ends that attempt deadline_passed, and is answered with the verdict
+// the row then records, about the session the registry entry's binding names
+// -- never the account the header names. It is no stream error: nothing is
+// wrong with the envelope.
+func TestAnEnvelopePastTheAttemptsDeadlineEndsItAndIsAnsweredFromTheRow(t *testing.T) {
+	t.Parallel()
+
+	running := &account.Attempt{State: account.AttemptStateRunning}
+	fixture := newRelayFixtureWith(t, storedAttempts{row: running})
+	running.AttemptID = fixture.binding.AttemptID
+	running.AccountID = fixture.binding.AccountID
+
+	worker := New(Dependencies{
+		Ceremonies:   rowWritingCeremonies{row: running},
+		Transactions: nil,
+		Relay:        fixture.relay,
+		Now:          func() time.Time { return fixture.now },
+	})
+
+	fixture.live.deadlineUnixMs = fixture.now.Add(-time.Minute).UnixMilli()
+
+	// The header names another account than the attempt's own binding.
+	header := fixture.header(1)
+	header.AccountID = uuid.New()
+
+	answer, err := worker.Deliver(t.Context(), fixture.sealed(t, header, []byte("after the deadline")))
+	require.NoError(t, err)
+
+	require.Equal(t, account.AttemptStateExpired, running.State)
+	require.Equal(t, account.AttemptFailureDeadlinePassed.String(), running.ErrorCode.Val)
+
+	require.NotNil(t, answer, "an envelope past the attempt's deadline was not answered")
+	require.Equal(t, pairing.SignerFrameAnswer, answer.Kind)
+	require.Equal(t, pairing.Refused(pairing.RefusalReasonAttemptFailed), answer.Answer.Verdict)
+	require.Equal(t, fixture.binding.AccountID, answer.Answer.Subject.AccountID,
+		"the answer named the account of the header rather than the attempt's own")
+	require.Equal(t, fixture.binding.AttemptID, answer.Answer.Subject.AttemptID)
+
+	_, live := fixture.relay.attemptFor(fixture.binding.AttemptID)
+	require.False(t, live, "the attempt past its deadline is still running")
+}
+
+// rowWritingCeremonies writes the terminal transition into the one stored
+// row, as the real service does, so the relay plane reads back what it wrote.
+type rowWritingCeremonies struct {
+	Ceremonies
+
+	row *account.Attempt
+}
+
+func (c rowWritingCeremonies) Fail(
+	_ context.Context, _ ids.AttemptID, state account.AttemptState, failure account.AttemptFailure,
+) (bool, error) {
+	c.row.State = state
+	c.row.ErrorCode = null.From(failure.String())
+
+	return true, nil
+}
+
 // The envelope's own error goes out whoever ended the attempt: it is about the
 // envelope, not about the attempt, and the attempt's end is answered from its
 // row on the next delivery.
@@ -765,6 +826,7 @@ func TestALocalRefusalWhoseAttemptTheNativeFailureAlreadyEndedWritesNothingMore(
 
 	answer := answered.Frame
 	require.Equal(t, pairing.ErrorInvalidEnvelope, answer.Error.Code)
+	require.NotNil(t, answered.End, "an authenticated contradiction did not end its attempt")
 
 	// The native failure gets there first: it aborts the attempt and records
 	// the row, which is exactly what the execution path does.
@@ -778,7 +840,7 @@ func TestALocalRefusalWhoseAttemptTheNativeFailureAlreadyEndedWritesNothingMore(
 	require.True(t, recorded, "the native failure did not record the terminal transition")
 
 	// And only now does the worker half of the local refusal run.
-	require.NoError(t, worker.endLocally(t.Context(), bent, answer.Error))
+	require.NoError(t, worker.endAttempt(t.Context(), answered.End.attemptID, answered.End.outcome))
 
 	// One attempt, one terminal row.
 	require.Len(t, written.ceremonies, 1)
@@ -788,7 +850,9 @@ func TestALocalRefusalWhoseAttemptTheNativeFailureAlreadyEndedWritesNothingMore(
 // An envelope for an attempt this process is not running is answered from the
 // DURABLE ROW (relay.go, answerForUnknownAttempt) with the verdict the row
 // earns, about the session the signed header names, and that answer is the
-// only thing that stops the hub redelivering. The live attempt's own rule --
+// only thing that stops the hub redelivering. The relay row of the contract
+// lists ATTEMPT_FAILED only, so a run ended because the node left its vault
+// version is answered attempt_failed here too. The live attempt's own rule --
 // a stream error ends the attempt -- never touches it.
 func TestARowDerivedAnswerIsTheVerdictTheRowEarns(t *testing.T) {
 	t.Parallel()
@@ -821,7 +885,7 @@ func TestARowDerivedAnswerIsTheVerdictTheRowEarns(t *testing.T) {
 			name:    "an attempt under a vault version the node left",
 			state:   account.AttemptStateFailed,
 			failure: account.AttemptFailureVersionLeft,
-			verdict: pairing.Refused(pairing.RefusalReasonVersionLeft),
+			verdict: pairing.Refused(pairing.RefusalReasonAttemptFailed),
 		},
 	}
 
@@ -832,6 +896,7 @@ func TestARowDerivedAnswerIsTheVerdictTheRowEarns(t *testing.T) {
 			row := &account.Attempt{State: tc.state, ErrorCode: null.From(tc.failure.String())}
 			fixture := newUnopenedFixtureWith(t, storedAttempts{row: row}, nil)
 			row.AttemptID = fixture.binding.AttemptID
+			row.AccountID = fixture.binding.AccountID
 
 			written := &terminalAttempts{ceremonies: nil, signings: nil}
 

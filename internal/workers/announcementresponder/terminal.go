@@ -245,5 +245,5 @@ func (w *Worker) refuseExecution(
 		return nil, nil //nolint:nilnil // already terminal, already answered.
 	}
 
-	return answerFrame(control.subject, failureVerdict(outcome.failure)), nil
+	return answerFrame(control.subject, failureVerdict(outcome.failure, frameOf(attempt))), nil
 }

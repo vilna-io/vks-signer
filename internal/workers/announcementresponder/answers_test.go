@@ -14,78 +14,126 @@ import (
 	"github.com/vilna-io/vks-signer/internal/testutil/factories/faketransaction"
 )
 
-// Every terminal attempt state earns exactly one verdict from the tables: a
-// failed attempt the verdict of its failure, every other terminal state its
-// own row. A state added to the set without a row here would be answered by
-// the fallback rather than by a decision.
+// allAttemptFrames is every frame kind an attempt's verdict answers.
+func allAttemptFrames() []attemptFrame {
+	return []attemptFrame{frameKeyGeneration, frameChange, frameSelfTest, frameSigning, frameEnvelope}
+}
+
+// Every terminal attempt state earns the verdict it must, on every frame: a
+// run that ended without a result is refused attempt_failed. A live or
+// succeeded run has no row of its own, and a failed run is answered by its
+// failure.
 func TestEveryTerminalAttemptStateHasOneVerdict(t *testing.T) {
 	t.Parallel()
 
 	for _, state := range account.AttemptStateValues() {
-		_, own := attemptStateVerdicts[state]
+		verdict, own := attemptStateVerdicts[state]
 
-		switch {
-		case !state.Terminal(), state == account.AttemptStateSucceeded:
+		switch state {
+		case account.AttemptStatePending, account.AttemptStateRunning, account.AttemptStateSucceeded:
 			require.False(t, own, "%s has a verdict, but a run that is live or succeeded is not refused", state)
-		case state == account.AttemptStateFailed:
+		case account.AttemptStateFailed:
 			require.False(t, own, "a failed attempt is answered by its failure, not by its state")
-		default:
+		case account.AttemptStateExpired, account.AttemptStateNativeStateLost:
 			require.True(t, own, "terminal state %s has no verdict", state)
+			require.Equal(t, pairing.Refused(pairing.RefusalReasonAttemptFailed), verdict, "state %s", state)
+
+			for _, frame := range allAttemptFrames() {
+				require.Equal(t, verdict, attemptVerdict(&account.Attempt{State: state}, frame),
+					"state %s on frame %d", state, frame)
+			}
+		default:
+			t.Fatalf("attempt state %s has no case here", state)
 		}
 	}
 
 	require.Len(t, attemptStateVerdicts, 2, "a verdict names a state the set does not declare")
 }
 
-// Every recorded failure earns exactly one verdict, and only leaving the
-// vault version says so: every other failure is a run that ended without a
-// result.
-func TestEveryAttemptFailureHasOneVerdict(t *testing.T) {
+// Every frame kind says whether its row of the contract's table lists
+// VERSION_LEFT, and every recorded failure earns exactly one verdict on every
+// frame: version_left only where the row lists it, attempt_failed everywhere
+// else.
+func TestEveryAttemptFailureHasOneVerdictOnEveryFrame(t *testing.T) {
 	t.Parallel()
 
+	require.Len(t, versionLeftAnswered, len(allAttemptFrames()), "a frame kind has no row")
 	require.Len(t, attemptFailureVerdicts, len(account.AttemptFailureValues()))
 
-	for _, failure := range account.AttemptFailureValues() {
-		verdict, known := attemptFailureVerdicts[failure]
-		require.True(t, known, "failure %s has no verdict", failure)
-		require.NoError(t, verdict.Validate())
+	listsVersionLeft := map[attemptFrame]bool{
+		frameKeyGeneration: false, frameChange: true, frameSelfTest: true, frameSigning: false, frameEnvelope: false,
+	}
 
-		want := pairing.Refused(pairing.RefusalReasonAttemptFailed)
-		if failure == account.AttemptFailureVersionLeft {
-			want = pairing.Refused(pairing.RefusalReasonVersionLeft)
+	for _, frame := range allAttemptFrames() {
+		allowed, known := versionLeftAnswered[frame]
+		require.True(t, known, "frame %d has no row", frame)
+		require.Equal(t, listsVersionLeft[frame], allowed, "frame %d", frame)
+
+		for _, failure := range account.AttemptFailureValues() {
+			want := pairing.Refused(pairing.RefusalReasonAttemptFailed)
+			if failure == account.AttemptFailureVersionLeft && listsVersionLeft[frame] {
+				want = pairing.Refused(pairing.RefusalReasonVersionLeft)
+			}
+
+			require.Equal(t, want, failureVerdict(failure, frame), "failure %s on frame %d", failure, frame)
+
+			row := &account.Attempt{State: account.AttemptStateFailed, ErrorCode: null.From(failure.String())}
+			require.Equal(t, want, attemptVerdict(row, frame), "a failed row of %s on frame %d", failure, frame)
 		}
-
-		require.Equal(t, want, verdict, "failure %s", failure)
-
-		row := &account.Attempt{State: account.AttemptStateFailed, ErrorCode: null.From(failure.String())}
-		require.Equal(t, want, attemptVerdict(row), "a failed row of %s is answered otherwise", failure)
 	}
 
 	unreadable := &account.Attempt{State: account.AttemptStateFailed, ErrorCode: null.From("UNREADABLE")}
-	require.Equal(t, pairing.Refused(pairing.RefusalReasonAttemptFailed), attemptVerdict(unreadable),
+	require.Equal(t, pairing.Refused(pairing.RefusalReasonAttemptFailed), attemptVerdict(unreadable, frameChange),
 		"a failure the node cannot read is still a run that ended without a result")
 }
 
-// Every refusal of an intent earns a verdict, and only a check the intent's
-// own bytes fail is check_failed: that answer is the one the transport
-// remembers for the same bytes.
+// An attempt row names the frame kind that runs it.
+func TestEveryAttemptKindNamesTheFrameThatRunsIt(t *testing.T) {
+	t.Parallel()
+
+	require.Equal(t, frameKeyGeneration, frameOf(&account.Attempt{Kind: account.AttemptKindDKG, KeyEpoch: 0}))
+	require.Equal(t, frameChange, frameOf(&account.Attempt{Kind: account.AttemptKindDKG, KeyEpoch: 2}))
+	require.Equal(t, frameSelfTest, frameOf(&account.Attempt{Kind: account.AttemptKindActivation}))
+	require.Equal(t, frameSigning, frameOf(&account.Attempt{Kind: account.AttemptKindSigning}))
+}
+
+// Every refusal of an intent earns the verdict it must, and only the refusal
+// a function of the bytes alone is the one marked to be replayed.
 func TestEveryIntentRefusalHasOneVerdict(t *testing.T) {
 	t.Parallel()
 
-	for refusal := intentInvalid; refusal <= intentSignerExpired; refusal++ {
-		verdict, known := intentVerdicts[refusal]
-		require.True(t, known, "intent refusal %d has no verdict", refusal)
-		require.NoError(t, verdict.Validate())
+	checkFailed := pairing.Refused(pairing.RefusalReasonCheckFailed)
+	want := map[intentRefusal]pairing.Verdict{
+		intentMalformed:     checkFailed,
+		intentInvalid:       checkFailed,
+		intentConflicting:   checkFailed,
+		intentOutOfWindow:   checkFailed,
+		intentUnknownState:  pairing.Refused(pairing.RefusalReasonNotParticipant),
+		intentNotApproved:   checkFailed,
+		intentAttemptReused: checkFailed,
+		intentSignerExpired: pairing.Refused(pairing.RefusalReasonAttemptFailed),
 	}
 
-	require.Len(t, intentVerdicts, int(intentSignerExpired)+1)
-	require.Equal(t, pairing.Refused(pairing.RefusalReasonNotParticipant), intentVerdicts[intentUnknownState],
-		"a refusal resting on the node's own state was answered as a fault of the bytes")
+	require.Equal(t, want, intentVerdicts)
+	require.Equal(t, intentMalformed, intentFromBytesAlone)
+
+	subject, err := pairing.IntentSubject(ids.AccountID(uuid.New()), ids.IntentID(uuid.New()))
+	require.NoError(t, err)
+
+	about := announcement{Control: pairing.Control{Class: pairing.ControlTransactionDecision}, subject: subject}
+
+	for refusal := range want {
+		frame := refuseIntent(refusal, "a test", about)
+		require.NotNil(t, frame)
+		require.Equal(t, refusal == intentMalformed, frame.Answer.FromBytesAlone,
+			"intent refusal %d: the mark that the bytes alone decide drifted", refusal)
+	}
 }
 
 // The answer frame is built from a complete subject or not at all: a subject
 // the node could not decode far enough to name is dropped, never sent naming
-// half of one. A stored statement answers only a certificate.
+// half of one. A stored statement answers only a certificate. No answer is
+// marked as the bytes' own unless its builder says so.
 func TestAnAnswerFrameNamesACompleteSubjectOrNothing(t *testing.T) {
 	t.Parallel()
 
@@ -98,6 +146,7 @@ func TestAnAnswerFrameNamesACompleteSubjectOrNothing(t *testing.T) {
 	require.NotNil(t, frame)
 	require.Equal(t, pairing.SignerFrameAnswer, frame.Kind)
 	require.Equal(t, subject, frame.Answer.Subject)
+	require.False(t, frame.Answer.FromBytesAlone)
 
 	require.Nil(t, answerFrame(pairing.AnswerSubject{}, pairing.Refused(pairing.RefusalReasonCheckFailed)),
 		"an answer naming no subject was built")
@@ -114,47 +163,65 @@ func TestAnAnswerFrameNamesACompleteSubjectOrNothing(t *testing.T) {
 	require.Equal(t, &stored, frame.Answer.Stored)
 }
 
-// A control conflicting with the one queued under its key is refused
-// check_failed about the session the ARRIVING frame names: its own attempt and
-// the account its own artifact names. A frame whose artifact names no account
-// is dropped.
-func TestAConflictingControlIsRefusedAboutTheSubjectItNames(t *testing.T) {
+// A control the transport refuses before any reaction runs is refused
+// check_failed about the subject the frame names: its own fields for a
+// manifest and a closure, its own artifact for the rest. A frame that names no
+// subject earns no answer.
+func TestACheckFailedControlIsRefusedAboutTheSubjectItNames(t *testing.T) {
 	t.Parallel()
 
 	attemptID := ids.AttemptID(uuid.New())
 	intent := faketransaction.Intent()
+	accountID := ids.AccountID(intent.AccountID)
+
+	attempt, err := pairing.AttemptSubject(accountID, attemptID)
+	require.NoError(t, err)
+
+	closed, err := pairing.AccountSubject(accountID)
+	require.NoError(t, err)
+
+	decided, err := pairing.IntentSubject(accountID, ids.IntentID(intent.IntentID))
+	require.NoError(t, err)
 
 	cases := map[string]struct {
-		control   pairing.Control
-		accountID ids.AccountID
+		control pairing.Control
+		subject pairing.AnswerSubject
 	}{
 		"an account manifest": {
-			control: pairing.Control{
-				Class:     pairing.ControlAccountManifest,
-				AccountID: ids.AccountID(intent.AccountID),
-				AttemptID: attemptID,
-			},
-			accountID: ids.AccountID(intent.AccountID),
+			control: pairing.Control{Class: pairing.ControlAccountManifest, AccountID: accountID, AttemptID: attemptID},
+			subject: attempt,
+		},
+		"an account closure": {
+			control: pairing.Control{Class: pairing.ControlAccountClosed, AccountID: accountID},
+			subject: closed,
 		},
 		"a signing attempt": {
 			control: pairing.Control{
-				Class:     pairing.ControlSigningAttempt,
-				Canonical: intent.Canonical(),
-				AttemptID: attemptID,
+				Class: pairing.ControlSigningAttempt, Canonical: intent.Canonical(), AttemptID: attemptID,
 			},
-			accountID: ids.AccountID(intent.AccountID),
+			subject: attempt,
+		},
+		"a decision request": {
+			control: pairing.Control{Class: pairing.ControlTransactionDecision, Canonical: intent.Canonical()},
+			subject: decided,
 		},
 	}
 
 	for name, tc := range cases {
-		frame := ConflictAnswer(tc.control)
+		frame := CheckFailedAnswer(tc.control)
 		require.NotNil(t, frame, name)
 		require.Equal(t, pairing.Refused(pairing.RefusalReasonCheckFailed), frame.Answer.Verdict, name)
-		require.Equal(t, tc.accountID, frame.Answer.Subject.AccountID, name)
-		require.Equal(t, attemptID, frame.Answer.Subject.AttemptID, name)
+		require.Equal(t, tc.subject, frame.Answer.Subject, name)
+		require.False(t, frame.Answer.FromBytesAlone, name)
 	}
 
-	require.Nil(t, ConflictAnswer(pairing.Control{
-		Class: pairing.ControlSigningAttempt, Canonical: []byte("not an intent"), AttemptID: attemptID,
-	}), "a conflict naming no account was answered")
+	for name, control := range map[string]pairing.Control{
+		"a signing attempt whose intent does not decode": {
+			Class: pairing.ControlSigningAttempt, Canonical: []byte("not an intent"), AttemptID: attemptID,
+		},
+		"a manifest naming no account":   {Class: pairing.ControlAccountManifest, AttemptID: attemptID},
+		"a vault lineage, kept as class": {Class: pairing.ControlVaultLineage},
+	} {
+		require.Nil(t, CheckFailedAnswer(control), name)
+	}
 }

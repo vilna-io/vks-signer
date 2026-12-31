@@ -1171,3 +1171,41 @@ func TestAnAccountNamingAVersionOffTheChainAuthorisesNothing(t *testing.T) {
 
 // fingerprintHash is a well-formed hash no fixture stores.
 func fingerprintHash(seed byte) string { return string(fingerprint(seed)) }
+
+// A control the transport refuses for breaking the relay schema, but whose
+// artifact still names its subject, is refused check_failed about that
+// subject: a self-test about the challenge's account and the frame's attempt,
+// a certificate about its account, key epoch and hash, an invitation about
+// its vault version.
+func TestASchemaBrokenControlIsRefusedAboutTheSubjectItsArtifactNames(t *testing.T) {
+	t.Parallel()
+
+	sample := newFixture(t)
+	attempt := attemptID(t)
+	certificate := sample.certificate(t)
+
+	version, err := pairing.VaultVersionSubject(ids.VaultID(sample.vaultID), sample.vaultManifest.Hash())
+	require.NoError(t, err)
+
+	cases := map[string]struct {
+		control pairing.Control
+		subject pairing.AnswerSubject
+	}{
+		"an activation request": {
+			control: sample.activationControl(attempt),
+			subject: attemptSubjectOf(t, sample.accountID, attempt),
+		},
+		"an account certificate": {
+			control: sample.certificateControl(certificate, nil),
+			subject: certificateSubjectOf(t, certificate),
+		},
+		"a vault invitation": {control: sample.vaultControl(), subject: version},
+	}
+
+	for name, tc := range cases {
+		frame := workersannouncementresponder.CheckFailedAnswer(tc.control)
+		refusal := requireRefused(t, frame, pairing.RefusalReasonCheckFailed)
+		requireSubject(t, refusal, tc.subject)
+		require.False(t, refusal.FromBytesAlone, name)
+	}
+}

@@ -67,12 +67,12 @@ func TestRefusalMemoryFailsOpenAtCapacity(t *testing.T) {
 		"the ceiling said so more than once")
 }
 
-// The allow-list must stay exactly the allow-list: of every answer and every
-// stream error, only check_failed about an intent is remembered. The sets are
-// closed and enumerated, so the predicate is pinned over all of them: a second
-// answer joining the remembered set is caught by name, and so is the predicate
-// loosening into a deny-list.
-func TestOnlyAnInvalidIntentAnswerIsRemembered(t *testing.T) {
+// Only an answer the worker marked as the bytes' own is remembered, and the
+// session never infers the mark: an unmarked check_failed about an intent --
+// conflicting bytes under a stored intent id, a closed window, a refused
+// intent, an unsupported network -- is not remembered, and neither is any
+// stream error or any other unmarked answer.
+func TestOnlyAnAnswerMarkedAsTheBytesOwnIsRemembered(t *testing.T) {
 	t.Parallel()
 
 	for _, code := range pairing.ErrorCodes() {
@@ -88,18 +88,17 @@ func TestOnlyAnInvalidIntentAnswerIsRemembered(t *testing.T) {
 		subject := pairing.AnswerSubject{Kind: kind}
 
 		for _, reason := range pairing.RefusalReasonValues() {
-			frame := answerFrameFor(subject, pairing.Refused(reason))
-			want := kind == pairing.AnswerSubjectKindIntent && reason == pairing.RefusalReasonCheckFailed
-
-			require.Equal(t, want, isRememberedRefusal(frame),
-				"refused %s about a %s: remembered-set membership drifted from the allow-list", reason, kind)
+			require.False(t, isRememberedRefusal(answerFrameFor(subject, pairing.Refused(reason))),
+				"unmarked refused %s about a %s was remembered", reason, kind)
 		}
 
 		for _, reason := range pairing.NotYetReasonValues() {
 			require.False(t, isRememberedRefusal(answerFrameFor(subject, pairing.NotYet(reason))),
-				"not yet %s about a %s was remembered", reason, kind)
+				"unmarked not yet %s about a %s was remembered", reason, kind)
 		}
 	}
+
+	require.True(t, isRememberedRefusal(invalidIntentAnswer(t)), "the marked answer was not remembered")
 }
 
 // answerFrameFor is an answer frame about subject, as the worker builds it.
@@ -110,15 +109,19 @@ func answerFrameFor(subject pairing.AnswerSubject, verdict pairing.Verdict) pair
 	}
 }
 
-// invalidIntentAnswer is the one answer the memory keeps: check_failed about
-// an intent.
+// invalidIntentAnswer is the kind of answer the memory keeps: check_failed
+// about an intent that fails its own validation, marked by the worker as the
+// bytes' own.
 func invalidIntentAnswer(t *testing.T) pairing.SignerFrame {
 	t.Helper()
 
 	subject, err := pairing.IntentSubject(ids.AccountID(uuid.New()), ids.IntentID(uuid.New()))
 	require.NoError(t, err)
 
-	return answerFrameFor(subject, pairing.Refused(pairing.RefusalReasonCheckFailed))
+	frame := answerFrameFor(subject, pairing.Refused(pairing.RefusalReasonCheckFailed))
+	frame.Answer.FromBytesAlone = true
+
+	return frame
 }
 
 // The memory key is the lane key PLUS the identity digest. The lane key for an

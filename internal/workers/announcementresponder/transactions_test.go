@@ -146,6 +146,7 @@ func TestExpiredIntentIsRefusedAtReceiveAndCheckFailed(t *testing.T) {
 	refusal := requireRefused(t, frame, pairing.RefusalReasonCheckFailed)
 	require.NoError(t, err)
 	requireSubject(t, refusal, intentSubjectOf(t, sample.accountID, expired.IntentID))
+	require.False(t, refusal.FromBytesAlone, "a closed window was marked the bytes' own")
 	// No Announce expectation is armed: an unexpected call fails the test by
 	// name — "an expired intent reached the service".
 }
@@ -267,6 +268,7 @@ func TestReusingARefusedIntentIdentifierWithUnusableBytesIsStillAConflict(t *tes
 	conflict := requireRefused(t,
 		self.announce(t, self.sample.decisionControlFor(reused)), pairing.RefusalReasonCheckFailed)
 	requireSubject(t, conflict, intentSubjectOf(t, self.sample.accountID, reused.IntentID))
+	require.False(t, conflict.FromBytesAlone, "a conflict with a stored intent was marked the bytes' own")
 
 	require.Equal(t, []audit.EventType{audit.EventTypeMismatchDetected}, self.evidence.recorded,
 		"a consumed identifier was reused without a conflict in the evidence chain")
@@ -296,6 +298,7 @@ func TestReusingARefusedIntentIdentifierWithOtherBytesIsAConflict(t *testing.T) 
 	conflict := requireRefused(t,
 		self.announce(t, self.sample.decisionControlFor(reused)), pairing.RefusalReasonCheckFailed)
 	requireSubject(t, conflict, intentSubjectOf(t, self.sample.accountID, reused.IntentID))
+	require.False(t, conflict.FromBytesAlone, "a conflict with a stored intent was marked the bytes' own")
 
 	require.Equal(t, transactiondomain.StateFailed, self.store.txn.State,
 		"the reused identifier overwrote the refusal it was recorded under")
@@ -327,6 +330,7 @@ func TestTransactionOutsideFormatNetworksIsRefused(t *testing.T) {
 	// here comes from the intent the announcement carried — and it names no
 	// attempt, because a decision request has none to name.
 	requireSubject(t, refusal, intentSubjectOf(t, sample.accountID, sample.intent().IntentID))
+	require.False(t, refusal.FromBytesAlone, "a refusal resting on the account's networks was marked the bytes' own")
 }
 
 // The same TERMINAL mapping for the sibling describe refusal: a payload the
@@ -346,6 +350,7 @@ func TestTransactionIntentRefusalIsTerminalNotLeftDue(t *testing.T) {
 	require.Empty(t, self.evidence.recorded)
 
 	requireSubject(t, refusal, intentSubjectOf(t, sample.accountID, sample.intent().IntentID))
+	require.False(t, refusal.FromBytesAlone, "a refused intent was marked the bytes' own")
 }
 
 // Foreign inputs fail Prepare and persist INTENT_INVALID. Redelivery must

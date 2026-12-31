@@ -88,27 +88,18 @@ func (m *refusalMemory) remember(control pairing.Control, frame pairing.SignerFr
 	}
 }
 
-// isRememberedRefusal names which answers may be replayed from memory. The
-// rule is conjunctive, and both halves are about the BYTES:
+// isRememberedRefusal names which answers may be replayed from memory: an
+// answer the worker marked as a function of the frame's bytes alone
+// (pairing.Answer.FromBytesAlone). Only the worker can tell, at the place it
+// builds the answer, whether a verdict rests on the bytes or on this signer's
+// own state, which can still move; the session never infers it from a reason
+// or a subject. Both halves of the rule are about the BYTES: the mark says the
+// same bytes earn the same answer, and the key the answer lives under includes
+// the bytes' digest (memoryKey), which is what makes "same key" mean "same
+// bytes" at all.
 //
-//   - the answer names a PERMANENT property of the announced bytes. That is an
-//     ALLOW-LIST, not a deny-list, because most answers describe this signer's
-//     local, mutable state -- an account not yet admitted or activated, a
-//     manager who has not approved, an attempt still finishing, a window still
-//     open -- and an answer of that kind must stay retryable: the state moves,
-//     and every redelivery has to reach the reaction again. Exactly one answer
-//     qualifies, check_failed about an intent: the intent is invalid for the
-//     account it names, conflicts with the bytes stored under its id, or has a
-//     closed window, and no redelivery of the same bytes can ever be answered
-//     differently.
-//   - the key the answer would live under includes the bytes' digest
-//     (memoryKey), which is what makes "same key" mean "same bytes" at all.
-//
-// A stream error is the standing example the allow-list refuses:
-// CONTROL_OVERLOAD asks the peer to RETRY, so a later redelivery must reach
-// the reaction.
+// A stream error is never remembered: CONTROL_OVERLOAD asks the peer to RETRY,
+// so a later redelivery must reach the reaction.
 func isRememberedRefusal(frame pairing.SignerFrame) bool {
-	return frame.Kind == pairing.SignerFrameAnswer && frame.Answer != nil &&
-		frame.Answer.Subject.Kind == pairing.AnswerSubjectKindIntent &&
-		frame.Answer.Verdict.Refused == pairing.RefusalReasonCheckFailed
+	return frame.Kind == pairing.SignerFrameAnswer && frame.Answer != nil && frame.Answer.FromBytesAlone
 }

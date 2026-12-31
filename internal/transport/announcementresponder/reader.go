@@ -59,14 +59,20 @@ func refusedByContract(err error) bool {
 //
 // An envelope is answered with the stream error INVALID_ENVELOPE, naming the
 // message by its routing label and no attempt: nothing of it was read under a
-// signature. A control announcement that did not decode names no subject an
-// answer could be about, so it is dropped instead:
-// nothing local is mutated, and the Hub's next reconciliation pass
-// re-announces whatever is still due, which is exactly what an unanswered
-// control already means.
+// signature. A control announcement is refused check_failed about the subject
+// the class-preserving decode kept (CheckFailedAnswer). Only a control that
+// names no subject is dropped: nothing local is mutated, and the Hub's next
+// reconciliation pass re-announces whatever is still due, which is exactly
+// what an unanswered control already means.
 func (s *session) refuseFrame(ctx context.Context, frame pairing.HubFrame, cause error) {
 	if frame.Kind == pairing.HubFrameUnknown || frame.Kind == "" {
 		s.refuseUnknown(ctx, frame.Kind)
+
+		return
+	}
+
+	if frame.Kind == pairing.HubFrameControl && frame.Control != nil {
+		s.refuseControl(ctx, *frame.Control, frame, cause)
 
 		return
 	}
@@ -434,6 +440,29 @@ func (s *session) offerLeaseExtension(attemptID ids.AttemptID) {
 	s.admitMPC(mpcItem{envelope: nil, receipt: nil, extend: extend, abort: nil}, "lease_extension")
 }
 
+// refuseControl answers a control that breaks the relay schema with
+// check_failed about the subject it names, or drops it, logged, when it names
+// none. Both lines share the session's budget for controls the hub cannot
+// get right.
+func (s *session) refuseControl(ctx context.Context, control pairing.Control, frame pairing.HubFrame, cause error) {
+	refused := workersannouncementresponder.CheckFailedAnswer(control)
+	if refused == nil {
+		s.logDroppedControl(frame, cause)
+
+		return
+	}
+
+	throttled(&s.controlRefusals, func() {
+		log.Warn().Err(cause).Str("control", control.String()).
+			Msg("the Hub sent a control that breaks the relay schema, refusing it")
+	}, func(count int64) {
+		log.Warn().Int64("refused_so_far", count).
+			Msg("the Hub keeps sending controls that break the relay schema")
+	})
+
+	s.answer(ctx, s.stamped(*refused))
+}
+
 // refuseConflict answers changed bytes under one semantic key with a
 // check_failed refusal of the subject the arriving frame names, without
 // mutating local state. Attempt-less announcements are keyed by their own
@@ -443,7 +472,7 @@ func (s *session) refuseConflict(ctx context.Context, control pairing.Control) {
 	log.Error().Str("control", control.String()).
 		Msg("the Hub announced conflicting bytes under one control key")
 
-	refused := workersannouncementresponder.ConflictAnswer(control)
+	refused := workersannouncementresponder.CheckFailedAnswer(control)
 	if refused == nil {
 		return
 	}

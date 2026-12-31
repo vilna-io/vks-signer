@@ -33,16 +33,19 @@ func refusedWith(reason pairing.RefusalReason) frameMatch {
 	}
 }
 
-// intentRefusal is a worker's answer refusing an intent for the given reason.
-func intentRefusal(reason pairing.RefusalReason) *pairing.SignerFrame {
+// intentRefusal is a worker's answer refusing an intent for the given reason,
+// marked as the bytes' own when fromBytesAlone.
+func intentRefusal(reason pairing.RefusalReason, fromBytesAlone bool) *pairing.SignerFrame {
 	subject, err := pairing.IntentSubject(ids.AccountID(uuid.New()), ids.IntentID(uuid.New()))
 	if err != nil {
 		panic(err)
 	}
 
 	return &pairing.SignerFrame{
-		Kind:   pairing.SignerFrameAnswer,
-		Answer: &pairing.Answer{Subject: subject, Verdict: pairing.Refused(reason), Stored: nil},
+		Kind: pairing.SignerFrameAnswer,
+		Answer: &pairing.Answer{
+			Subject: subject, Verdict: pairing.Refused(reason), Stored: nil, FromBytesAlone: fromBytesAlone,
+		},
 	}
 }
 
@@ -118,7 +121,7 @@ func TestARedeliveredControlIsAnsweredFromMemory(t *testing.T) {
 		self.pairings.appear()
 		self.expectMaybeSessions(t)
 
-		self.controls.reply = intentRefusal(pairing.RefusalReasonCheckFailed)
+		self.controls.reply = intentRefusal(pairing.RefusalReasonCheckFailed, true)
 
 		self.start(t)
 
@@ -213,7 +216,7 @@ func TestAStateDependentRefusalReachesTheReactionAgainOnceTheStateMoved(t *testi
 		self.pairings.appear()
 		self.expectMaybeSessions(t)
 
-		self.controls.reply = intentRefusal(pairing.RefusalReasonNotParticipant)
+		self.controls.reply = intentRefusal(pairing.RefusalReasonNotParticipant, false)
 
 		self.start(t)
 

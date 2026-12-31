@@ -5,7 +5,6 @@ import (
 
 	"github.com/gokern/werr/v2"
 	"github.com/rs/zerolog/log"
-	"github.com/vilna-io/vks-core/envelope"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
@@ -21,12 +20,12 @@ import (
 
 // Deliver admits one inbound envelope and answers what the outcome earns.
 //
-// A stream error about an AUTHENTICATED envelope of a live attempt also ends
-// that attempt here: a participant signed bytes that contradict the attempt
-// they belong to, and no redelivery repairs that. Without this second half
-// this node would go on computing an attempt whose rounds it can no longer
-// trust. The envelope's error goes out either way: it is about the envelope,
-// and the attempt's end is answered from its row on the next delivery.
+// An answer of the live path may end the attempt it is about, and says so
+// itself (liveEnd): an authenticated envelope that contradicts its attempt
+// ends it native_state_lost and is answered with its own stream error; an
+// envelope that finds the attempt's own deadline passed by this node's clock
+// ends it deadline_passed and is answered with the verdict the row then earns.
+// Nothing else ends an attempt here, whatever it names.
 func (w *Worker) Deliver(ctx context.Context, value pairing.Envelope) (*pairing.SignerFrame, error) {
 	answered, err := w.relay.deliver(ctx, value)
 	if err != nil {
@@ -55,23 +54,52 @@ func (w *Worker) Deliver(ctx context.Context, value pairing.Envelope) (*pairing.
 		)
 	}
 
-	answer := answered.Frame
-	if answered.Path != relayLive || answer == nil || answer.Kind != pairing.SignerFrameError {
-		// Not a stream error this node produced about its own live work, so
-		// the rule above does not govern it: a ROW answer is the verdict of an
-		// attempt already over, and a SHAPE answer names no attempt at all.
-		return answer, nil
+	if answered.Path != relayLive || answered.End == nil {
+		// Only the live path may end an attempt: a ROW answer is the verdict
+		// of an attempt already over, and a SHAPE answer names no attempt.
+		return answered.Frame, nil
 	}
 
-	err = w.endLocally(ctx, value, answer.Error)
+	end := answered.End
+
+	log.Warn().Str("attempt_id", end.attemptID.String()).Str("failure", end.outcome.failure.String()).
+		Msg("a relay envelope ends a live attempt of this signer's")
+
+	err = w.endAttempt(ctx, end.attemptID, end.outcome)
 	if err != nil {
 		// No frame at all. The envelope stays unacknowledged, which the hub
 		// already knows how to retry, and the row is not left claiming a run
 		// this node has stopped trusting.
-		return nil, werr.Wrapf(err, "recording the attempt this signer refused an envelope for")
+		return nil, werr.Wrapf(err, "recording the attempt a relay envelope ended")
 	}
 
-	return answer, nil
+	if end.fromRow == nil {
+		return answered.Frame, nil
+	}
+
+	return w.endedRowAnswer(ctx, end.attemptID, *end.fromRow)
+}
+
+// endedRowAnswer is the verdict the row of an attempt just ended earns, about
+// the session the registry entry's binding named. A row that is not terminal
+// -- its write was lost to a racing path that left it live -- earns no answer.
+func (w *Worker) endedRowAnswer(
+	ctx context.Context, attemptID ids.AttemptID, subject pairing.AnswerSubject,
+) (*pairing.SignerFrame, error) {
+	row, present, err := w.relay.adopted.Attempt(ctx, attemptID)
+	if err != nil {
+		return nil, werr.Wrapf(err, "reading the attempt a relay envelope ended")
+	}
+
+	if !present {
+		return nil, nil //nolint:nilnil // nothing ended to answer about.
+	}
+
+	if row.State == account.AttemptStateSucceeded || !row.State.Terminal() {
+		return nil, nil //nolint:nilnil // nothing ended to answer about.
+	}
+
+	return answerFrame(subject, attemptVerdict(row, frameEnvelope)), nil
 }
 
 // Stored releases the retained copy of an envelope the Hub confirms it holds.
@@ -143,29 +171,4 @@ func (w *Worker) Abort(ctx context.Context, abort pairing.CeremonyAbort) error {
 	}
 
 	return nil
-}
-
-// endLocally ends the live attempt an authenticated envelope's stream error
-// names.
-//
-// It ends only work the SENDER named. The routing projections beside an
-// envelope are labels the sender never signed, so the header is decoded again
-// here, and an error that does not name the attempt the signed header names
-// ends nothing. The run's live state is destroyed with it, which is what the
-// row records: native_state_lost, one of the failures a replacement attempt
-// may follow.
-func (w *Worker) endLocally(ctx context.Context, value pairing.Envelope, refusal *pairing.ProtocolError) error {
-	if refusal == nil || refusal.AttemptID.IsZero() {
-		return nil
-	}
-
-	signed, err := envelope.DecodeHeader(value.HeaderCanonical)
-	if err != nil || ids.AttemptID(signed.AttemptID) != refusal.AttemptID {
-		return nil //nolint:nilerr // an unsigned label names nothing this signer may end.
-	}
-
-	log.Warn().Str("attempt_id", refusal.AttemptID.String()).Str("refused", refusal.Code.String()).
-		Msg("a refused relay envelope ends a live attempt of this signer's")
-
-	return w.endAttempt(ctx, refusal.AttemptID, nativeStateLost())
 }

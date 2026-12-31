@@ -340,7 +340,7 @@ func (a *Attempt) Expire(now time.Time) error {
 
 // LoseNativeState records that the computation this attempt was running is
 // gone in a way no process can resume. The reason it records is the one
-// Attempt.Remintable matches beside attempt_expired, so saying exactly this
+// Attempt.Remintable reads beside deadline_passed, so saying exactly this
 // is what lets the Hub mint a replacement while the immutable parent is
 // still valid.
 //
