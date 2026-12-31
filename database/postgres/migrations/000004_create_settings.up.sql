@@ -3,9 +3,9 @@ SET LOCAL statement_timeout = '60s';
 
 -- The settings singleton, written by both processes through their own
 -- columns. The API inserts the row on the first name it is given, naming only
--- the columns it holds INSERT on; the Hub-owned half of a fresh row and its
--- account limit come from the defaults below, so that role never writes the
--- Hub's half.
+-- the columns it holds INSERT on, the account limit among them; the Hub-owned
+-- half of a fresh row comes from the defaults below, so that role never
+-- writes the Hub's half.
 CREATE TABLE public.settings (
     singleton boolean NOT NULL,
     name text NOT NULL,
@@ -13,12 +13,11 @@ CREATE TABLE public.settings (
     hub_name text DEFAULT ''::text NOT NULL,
     -- lint:default-ok SettingsUpsertName names only the API role's columns, which exclude this one
     hub_name_status text DEFAULT 'unknown'::text NOT NULL,
-    -- lint:default-ok SettingsUpsertName does not name it: a fresh row starts at the default limit
-    max_accounts integer DEFAULT 1000 NOT NULL,
+    max_accounts integer NOT NULL,
     created_at timestamp with time zone NOT NULL,
     updated_at timestamp with time zone NOT NULL,
     CONSTRAINT settings_hub_name_status_check CHECK ((hub_name_status = ANY (ARRAY['unknown'::text, 'accepted'::text, 'conflict'::text]))),
-    CONSTRAINT settings_max_accounts_check CHECK (((max_accounts >= 1) AND (max_accounts <= 100000))),
+    CONSTRAINT settings_max_accounts_check CHECK (((max_accounts >= 1) AND (max_accounts <= 1000000))),
     CONSTRAINT settings_name_length_check CHECK (((char_length(name) >= 1) AND (char_length(name) <= 64))),
     CONSTRAINT settings_singleton_check CHECK (singleton)
 );

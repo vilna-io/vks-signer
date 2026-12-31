@@ -2,18 +2,21 @@
 -- own columns (the column grants on settings).
 
 -- name: SettingsUpsertName :exec
--- Creates the row on the first name PUT and renames in place afterwards. The
--- statement names only the columns the api role holds INSERT privilege on;
--- the Hub-owned half of a fresh row comes from the schema's own defaults,
+-- Creates the row on the first name PUT, with the account limit a fresh row
+-- carries, and renames in place afterwards, leaving the limit as it stands.
+-- The statement names only the columns the api role holds INSERT privilege
+-- on; the Hub-owned half of a fresh row comes from the schema's own defaults,
 -- which is what keeps this role from ever writing it.
 INSERT INTO settings (
     singleton,
     name,
+    max_accounts,
     created_at,
     updated_at
 ) VALUES (
     true,
     sqlc.arg('name'),
+    sqlc.arg('max_accounts'),
     sqlc.arg('now'),
     sqlc.arg('now')
 )

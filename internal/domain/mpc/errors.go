@@ -46,3 +46,9 @@ var ErrSuiteUnsupported = errors.New("mpc: this build does not implement the req
 // ErrManifestMismatch is: no retry repairs a share that is the wrong shape
 // for the work asked of it.
 var ErrMaterialUnusable = errors.New("mpc: the key material may not be used by this kind of attempt")
+
+// ErrPublicKeyMismatch marks a key that disagrees with the one it must equal:
+// key material the backend refused as not belonging to the ceremony, or an
+// activation challenge naming a public key other than the one this signer
+// generated. It is attempt-terminal: no retry makes two keys equal.
+var ErrPublicKeyMismatch = errors.New("mpc: a public key disagrees with the one it must equal")

@@ -742,7 +742,9 @@ func (s *AccountResponse) UnmarshalJSON(data []byte) error {
 
 // Encode encodes AccountState as json.
 func (s AccountState) Encode(e *jx.Encoder) {
-	e.Str(string(s))
+	unwrapped := string(s)
+
+	e.Str(unwrapped)
 }
 
 // Decode decodes AccountState from json.
@@ -750,22 +752,18 @@ func (s *AccountState) Decode(d *jx.Decoder) error {
 	if s == nil {
 		return errors.New("invalid: unable to decode AccountState to nil")
 	}
-	v, err := d.StrBytes()
-	if err != nil {
-		return err
+	var unwrapped string
+	if err := func() error {
+		v, err := d.Str()
+		unwrapped = string(v)
+		if err != nil {
+			return err
+		}
+		return nil
+	}(); err != nil {
+		return errors.Wrap(err, "alias")
 	}
-	// Try to use constant string.
-	switch AccountState(v) {
-	case AccountStateProvisioning:
-		*s = AccountStateProvisioning
-	case AccountStateActive:
-		*s = AccountStateActive
-	case AccountStateFailed:
-		*s = AccountStateFailed
-	default:
-		*s = AccountState(v)
-	}
-
+	*s = AccountState(unwrapped)
 	return nil
 }
 
@@ -1204,7 +1202,9 @@ func (s *ActivationTOTP) UnmarshalJSON(data []byte) error {
 
 // Encode encodes AddressFormat as json.
 func (s AddressFormat) Encode(e *jx.Encoder) {
-	e.Str(string(s))
+	unwrapped := string(s)
+
+	e.Str(unwrapped)
 }
 
 // Decode decodes AddressFormat from json.
@@ -1212,42 +1212,18 @@ func (s *AddressFormat) Decode(d *jx.Decoder) error {
 	if s == nil {
 		return errors.New("invalid: unable to decode AddressFormat to nil")
 	}
-	v, err := d.StrBytes()
-	if err != nil {
-		return err
+	var unwrapped string
+	if err := func() error {
+		v, err := d.Str()
+		unwrapped = string(v)
+		if err != nil {
+			return err
+		}
+		return nil
+	}(); err != nil {
+		return errors.Wrap(err, "alias")
 	}
-	// Try to use constant string.
-	switch AddressFormat(v) {
-	case AddressFormatEvm:
-		*s = AddressFormatEvm
-	case AddressFormatSolana:
-		*s = AddressFormatSolana
-	case AddressFormatTron:
-		*s = AddressFormatTron
-	case AddressFormatP2pkh:
-		*s = AddressFormatP2pkh
-	case AddressFormatP2sh:
-		*s = AddressFormatP2sh
-	case AddressFormatP2wpkh:
-		*s = AddressFormatP2wpkh
-	case AddressFormatP2wsh:
-		*s = AddressFormatP2wsh
-	case AddressFormatP2tr:
-		*s = AddressFormatP2tr
-	case AddressFormatP2pkhTestnet:
-		*s = AddressFormatP2pkhTestnet
-	case AddressFormatP2shTestnet:
-		*s = AddressFormatP2shTestnet
-	case AddressFormatP2wpkhTestnet:
-		*s = AddressFormatP2wpkhTestnet
-	case AddressFormatP2wshTestnet:
-		*s = AddressFormatP2wshTestnet
-	case AddressFormatP2trTestnet:
-		*s = AddressFormatP2trTestnet
-	default:
-		*s = AddressFormat(v)
-	}
-
+	*s = AddressFormat(unwrapped)
 	return nil
 }
 
@@ -1290,9 +1266,6 @@ func (s AuditActor) encodeFields(e *jx.Encoder) {
 	case SystemAuditActorAuditActor:
 		e.FieldStart("kind")
 		e.Str("system")
-	case HistoricalUnknownAuditActorAuditActor:
-		e.FieldStart("kind")
-		e.Str("historical_unknown")
 	}
 }
 
@@ -1325,9 +1298,6 @@ func (s *AuditActor) Decode(d *jx.Decoder) error {
 				case "system":
 					s.Type = SystemAuditActorAuditActor
 					found = true
-				case "historical_unknown":
-					s.Type = HistoricalUnknownAuditActorAuditActor
-					found = true
 				default:
 					return errors.Errorf("unknown type %s", typ)
 				}
@@ -1348,10 +1318,6 @@ func (s *AuditActor) Decode(d *jx.Decoder) error {
 		}
 	case SystemAuditActorAuditActor:
 		if err := s.SystemAuditActor.Decode(d); err != nil {
-			return err
-		}
-	case HistoricalUnknownAuditActorAuditActor:
-		if err := s.HistoricalUnknownAuditActor.Decode(d); err != nil {
 			return err
 		}
 	default:
@@ -3830,7 +3796,9 @@ func (s *Capability) UnmarshalJSON(data []byte) error {
 
 // Encode encodes ChainFamily as json.
 func (s ChainFamily) Encode(e *jx.Encoder) {
-	e.Str(string(s))
+	unwrapped := string(s)
+
+	e.Str(unwrapped)
 }
 
 // Decode decodes ChainFamily from json.
@@ -3838,24 +3806,18 @@ func (s *ChainFamily) Decode(d *jx.Decoder) error {
 	if s == nil {
 		return errors.New("invalid: unable to decode ChainFamily to nil")
 	}
-	v, err := d.StrBytes()
-	if err != nil {
-		return err
+	var unwrapped string
+	if err := func() error {
+		v, err := d.Str()
+		unwrapped = string(v)
+		if err != nil {
+			return err
+		}
+		return nil
+	}(); err != nil {
+		return errors.Wrap(err, "alias")
 	}
-	// Try to use constant string.
-	switch ChainFamily(v) {
-	case ChainFamilyEvm:
-		*s = ChainFamilyEvm
-	case ChainFamilyBitcoin:
-		*s = ChainFamilyBitcoin
-	case ChainFamilyTron:
-		*s = ChainFamilyTron
-	case ChainFamilySolana:
-		*s = ChainFamilySolana
-	default:
-		*s = ChainFamily(v)
-	}
-
+	*s = ChainFamily(unwrapped)
 	return nil
 }
 
@@ -9057,138 +9019,6 @@ func (s *Hash) UnmarshalJSON(data []byte) error {
 	return s.Decode(d)
 }
 
-// Encode implements json.Marshaler.
-func (s *HistoricalUnknownAuditActor) Encode(e *jx.Encoder) {
-	e.ObjStart()
-	s.encodeFields(e)
-	e.ObjEnd()
-}
-
-// encodeFields encodes fields.
-func (s *HistoricalUnknownAuditActor) encodeFields(e *jx.Encoder) {
-	{
-		e.FieldStart("kind")
-		s.Kind.Encode(e)
-	}
-}
-
-var jsonFieldsNameOfHistoricalUnknownAuditActor = [1]string{
-	0: "kind",
-}
-
-// Decode decodes HistoricalUnknownAuditActor from json.
-func (s *HistoricalUnknownAuditActor) Decode(d *jx.Decoder) error {
-	if s == nil {
-		return errors.New("invalid: unable to decode HistoricalUnknownAuditActor to nil")
-	}
-	var requiredBitSet [1]uint8
-
-	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
-		switch string(k) {
-		case "kind":
-			requiredBitSet[0] |= 1 << 0
-			if err := func() error {
-				if err := s.Kind.Decode(d); err != nil {
-					return err
-				}
-				return nil
-			}(); err != nil {
-				return errors.Wrap(err, "decode field \"kind\"")
-			}
-		default:
-			return d.Skip()
-		}
-		return nil
-	}); err != nil {
-		return errors.Wrap(err, "decode HistoricalUnknownAuditActor")
-	}
-	// Validate required fields.
-	var failures []validate.FieldError
-	for i, mask := range [1]uint8{
-		0b00000001,
-	} {
-		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
-			// Mask only required fields and check equality to mask using XOR.
-			//
-			// If XOR result is not zero, result is not equal to expected, so some fields are missed.
-			// Bits of fields which would be set are actually bits of missed fields.
-			missed := bits.OnesCount8(result)
-			for bitN := 0; bitN < missed; bitN++ {
-				bitIdx := bits.TrailingZeros8(result)
-				fieldIdx := i*8 + bitIdx
-				var name string
-				if fieldIdx < len(jsonFieldsNameOfHistoricalUnknownAuditActor) {
-					name = jsonFieldsNameOfHistoricalUnknownAuditActor[fieldIdx]
-				} else {
-					name = strconv.Itoa(fieldIdx)
-				}
-				failures = append(failures, validate.FieldError{
-					Name:  name,
-					Error: validate.ErrFieldRequired,
-				})
-				// Reset bit.
-				result &^= 1 << bitIdx
-			}
-		}
-	}
-	if len(failures) > 0 {
-		return &validate.Error{Fields: failures}
-	}
-
-	return nil
-}
-
-// MarshalJSON implements stdjson.Marshaler.
-func (s *HistoricalUnknownAuditActor) MarshalJSON() ([]byte, error) {
-	e := jx.Encoder{}
-	s.Encode(&e)
-	return e.Bytes(), nil
-}
-
-// UnmarshalJSON implements stdjson.Unmarshaler.
-func (s *HistoricalUnknownAuditActor) UnmarshalJSON(data []byte) error {
-	d := jx.DecodeBytes(data)
-	return s.Decode(d)
-}
-
-// Encode encodes HistoricalUnknownAuditActorKind as json.
-func (s HistoricalUnknownAuditActorKind) Encode(e *jx.Encoder) {
-	e.Str(string(s))
-}
-
-// Decode decodes HistoricalUnknownAuditActorKind from json.
-func (s *HistoricalUnknownAuditActorKind) Decode(d *jx.Decoder) error {
-	if s == nil {
-		return errors.New("invalid: unable to decode HistoricalUnknownAuditActorKind to nil")
-	}
-	v, err := d.StrBytes()
-	if err != nil {
-		return err
-	}
-	// Try to use constant string.
-	switch HistoricalUnknownAuditActorKind(v) {
-	case HistoricalUnknownAuditActorKindHistoricalUnknown:
-		*s = HistoricalUnknownAuditActorKindHistoricalUnknown
-	default:
-		*s = HistoricalUnknownAuditActorKind(v)
-	}
-
-	return nil
-}
-
-// MarshalJSON implements stdjson.Marshaler.
-func (s HistoricalUnknownAuditActorKind) MarshalJSON() ([]byte, error) {
-	e := jx.Encoder{}
-	s.Encode(&e)
-	return e.Bytes(), nil
-}
-
-// UnmarshalJSON implements stdjson.Unmarshaler.
-func (s *HistoricalUnknownAuditActorKind) UnmarshalJSON(data []byte) error {
-	d := jx.DecodeBytes(data)
-	return s.Decode(d)
-}
-
 // Encode encodes HubNameStatus as json.
 func (s HubNameStatus) Encode(e *jx.Encoder) {
 	e.Str(string(s))
@@ -10662,14 +10492,14 @@ func (s *Invitation) encodeFields(e *jx.Encoder) {
 		e.ArrEnd()
 	}
 	{
-		e.FieldStart("accounts_losing_signing_count")
-		e.Int64(s.AccountsLosingSigningCount)
+		e.FieldStart("accounts_at_risk_count")
+		e.Int64(s.AccountsAtRiskCount)
 	}
 	{
-		if s.AccountsLosingSigning != nil {
-			e.FieldStart("accounts_losing_signing")
+		if s.AccountsAtRisk != nil {
+			e.FieldStart("accounts_at_risk")
 			e.ArrStart()
-			for _, elem := range s.AccountsLosingSigning {
+			for _, elem := range s.AccountsAtRisk {
 				json.EncodeUUID(e, elem)
 			}
 			e.ArrEnd()
@@ -10734,8 +10564,8 @@ var jsonFieldsNameOfInvitation = [21]string{
 	7:  "seats",
 	8:  "removed_participants",
 	9:  "warnings",
-	10: "accounts_losing_signing_count",
-	11: "accounts_losing_signing",
+	10: "accounts_at_risk_count",
+	11: "accounts_at_risk",
 	12: "accounts_at_risk_hash",
 	13: "access_rule",
 	14: "received_at",
@@ -10890,21 +10720,21 @@ func (s *Invitation) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"warnings\"")
 			}
-		case "accounts_losing_signing_count":
+		case "accounts_at_risk_count":
 			requiredBitSet[1] |= 1 << 2
 			if err := func() error {
 				v, err := d.Int64()
-				s.AccountsLosingSigningCount = int64(v)
+				s.AccountsAtRiskCount = int64(v)
 				if err != nil {
 					return err
 				}
 				return nil
 			}(); err != nil {
-				return errors.Wrap(err, "decode field \"accounts_losing_signing_count\"")
+				return errors.Wrap(err, "decode field \"accounts_at_risk_count\"")
 			}
-		case "accounts_losing_signing":
+		case "accounts_at_risk":
 			if err := func() error {
-				s.AccountsLosingSigning = make([]uuid.UUID, 0)
+				s.AccountsAtRisk = make([]uuid.UUID, 0)
 				if err := d.Arr(func(d *jx.Decoder) error {
 					var elem uuid.UUID
 					v, err := json.DecodeUUID(d)
@@ -10912,14 +10742,14 @@ func (s *Invitation) Decode(d *jx.Decoder) error {
 					if err != nil {
 						return err
 					}
-					s.AccountsLosingSigning = append(s.AccountsLosingSigning, elem)
+					s.AccountsAtRisk = append(s.AccountsAtRisk, elem)
 					return nil
 				}); err != nil {
 					return err
 				}
 				return nil
 			}(); err != nil {
-				return errors.Wrap(err, "decode field \"accounts_losing_signing\"")
+				return errors.Wrap(err, "decode field \"accounts_at_risk\"")
 			}
 		case "accounts_at_risk_hash":
 			requiredBitSet[1] |= 1 << 4
@@ -22487,6 +22317,10 @@ func (s *Vault) encodeFields(e *jx.Encoder) {
 		s.VaultHash.Encode(e)
 	}
 	{
+		e.FieldStart("sequence")
+		e.Int64(s.Sequence)
+	}
+	{
 		e.FieldStart("participants")
 		e.ArrStart()
 		for _, elem := range s.Participants {
@@ -22499,36 +22333,16 @@ func (s *Vault) encodeFields(e *jx.Encoder) {
 		s.AccessRule.Encode(e)
 	}
 	{
-		e.FieldStart("received_at")
-		json.EncodeDateTime(e, s.ReceivedAt)
-	}
-	{
-		e.FieldStart("expires_at")
-		json.EncodeDateTime(e, s.ExpiresAt)
-	}
-	{
-		if s.DecidedAt.Set {
-			e.FieldStart("decided_at")
-			s.DecidedAt.Encode(e, json.EncodeDateTime)
-		}
-	}
-	{
-		e.FieldStart("sequence")
-		e.Int64(s.Sequence)
-	}
-	{
-		if s.CurrentVaultHash.Set {
-			e.FieldStart("current_vault_hash")
-			s.CurrentVaultHash.Encode(e)
-		}
-	}
-	{
 		e.FieldStart("own_seat")
 		e.Str(s.OwnSeat)
 	}
 	{
 		e.FieldStart("membership")
 		e.Str(s.Membership)
+	}
+	{
+		e.FieldStart("received_at")
+		json.EncodeDateTime(e, s.ReceivedAt)
 	}
 	{
 		e.FieldStart("replacement_in_progress")
@@ -22554,23 +22368,20 @@ func (s *Vault) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfVault = [16]string{
+var jsonFieldsNameOfVault = [13]string{
 	0:  "vault_id",
 	1:  "state",
 	2:  "vault_hash",
-	3:  "participants",
-	4:  "access_rule",
-	5:  "received_at",
-	6:  "expires_at",
-	7:  "decided_at",
-	8:  "sequence",
-	9:  "current_vault_hash",
-	10: "own_seat",
-	11: "membership",
-	12: "replacement_in_progress",
-	13: "version_conflict",
-	14: "removal_record",
-	15: "removal_offers",
+	3:  "sequence",
+	4:  "participants",
+	5:  "access_rule",
+	6:  "own_seat",
+	7:  "membership",
+	8:  "received_at",
+	9:  "replacement_in_progress",
+	10: "version_conflict",
+	11: "removal_record",
+	12: "removal_offers",
 }
 
 // Decode decodes Vault from json.
@@ -22614,8 +22425,20 @@ func (s *Vault) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"vault_hash\"")
 			}
-		case "participants":
+		case "sequence":
 			requiredBitSet[0] |= 1 << 3
+			if err := func() error {
+				v, err := d.Int64()
+				s.Sequence = int64(v)
+				if err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"sequence\"")
+			}
+		case "participants":
+			requiredBitSet[0] |= 1 << 4
 			if err := func() error {
 				s.Participants = make([]VaultParticipant, 0)
 				if err := d.Arr(func(d *jx.Decoder) error {
@@ -22633,7 +22456,7 @@ func (s *Vault) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"participants\"")
 			}
 		case "access_rule":
-			requiredBitSet[0] |= 1 << 4
+			requiredBitSet[0] |= 1 << 5
 			if err := func() error {
 				if err := s.AccessRule.Decode(d); err != nil {
 					return err
@@ -22642,64 +22465,8 @@ func (s *Vault) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"access_rule\"")
 			}
-		case "received_at":
-			requiredBitSet[0] |= 1 << 5
-			if err := func() error {
-				v, err := json.DecodeDateTime(d)
-				s.ReceivedAt = v
-				if err != nil {
-					return err
-				}
-				return nil
-			}(); err != nil {
-				return errors.Wrap(err, "decode field \"received_at\"")
-			}
-		case "expires_at":
-			requiredBitSet[0] |= 1 << 6
-			if err := func() error {
-				v, err := json.DecodeDateTime(d)
-				s.ExpiresAt = v
-				if err != nil {
-					return err
-				}
-				return nil
-			}(); err != nil {
-				return errors.Wrap(err, "decode field \"expires_at\"")
-			}
-		case "decided_at":
-			if err := func() error {
-				s.DecidedAt.Reset()
-				if err := s.DecidedAt.Decode(d, json.DecodeDateTime); err != nil {
-					return err
-				}
-				return nil
-			}(); err != nil {
-				return errors.Wrap(err, "decode field \"decided_at\"")
-			}
-		case "sequence":
-			requiredBitSet[1] |= 1 << 0
-			if err := func() error {
-				v, err := d.Int64()
-				s.Sequence = int64(v)
-				if err != nil {
-					return err
-				}
-				return nil
-			}(); err != nil {
-				return errors.Wrap(err, "decode field \"sequence\"")
-			}
-		case "current_vault_hash":
-			if err := func() error {
-				s.CurrentVaultHash.Reset()
-				if err := s.CurrentVaultHash.Decode(d); err != nil {
-					return err
-				}
-				return nil
-			}(); err != nil {
-				return errors.Wrap(err, "decode field \"current_vault_hash\"")
-			}
 		case "own_seat":
-			requiredBitSet[1] |= 1 << 2
+			requiredBitSet[0] |= 1 << 6
 			if err := func() error {
 				v, err := d.Str()
 				s.OwnSeat = string(v)
@@ -22711,7 +22478,7 @@ func (s *Vault) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"own_seat\"")
 			}
 		case "membership":
-			requiredBitSet[1] |= 1 << 3
+			requiredBitSet[0] |= 1 << 7
 			if err := func() error {
 				v, err := d.Str()
 				s.Membership = string(v)
@@ -22722,8 +22489,20 @@ func (s *Vault) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"membership\"")
 			}
+		case "received_at":
+			requiredBitSet[1] |= 1 << 0
+			if err := func() error {
+				v, err := json.DecodeDateTime(d)
+				s.ReceivedAt = v
+				if err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"received_at\"")
+			}
 		case "replacement_in_progress":
-			requiredBitSet[1] |= 1 << 4
+			requiredBitSet[1] |= 1 << 1
 			if err := func() error {
 				v, err := d.Bool()
 				s.ReplacementInProgress = bool(v)
@@ -22735,7 +22514,7 @@ func (s *Vault) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"replacement_in_progress\"")
 			}
 		case "version_conflict":
-			requiredBitSet[1] |= 1 << 5
+			requiredBitSet[1] |= 1 << 2
 			if err := func() error {
 				v, err := d.Bool()
 				s.VersionConflict = bool(v)
@@ -22757,7 +22536,7 @@ func (s *Vault) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"removal_record\"")
 			}
 		case "removal_offers":
-			requiredBitSet[1] |= 1 << 7
+			requiredBitSet[1] |= 1 << 4
 			if err := func() error {
 				s.RemovalOffers = make([]RemovalOffer, 0)
 				if err := d.Arr(func(d *jx.Decoder) error {
@@ -22784,8 +22563,8 @@ func (s *Vault) Decode(d *jx.Decoder) error {
 	// Validate required fields.
 	var failures []validate.FieldError
 	for i, mask := range [2]uint8{
-		0b01111111,
-		0b10111101,
+		0b11111111,
+		0b00010111,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.
@@ -23087,7 +22866,9 @@ func (s *VaultResponse) UnmarshalJSON(data []byte) error {
 
 // Encode encodes VaultState as json.
 func (s VaultState) Encode(e *jx.Encoder) {
-	e.Str(string(s))
+	unwrapped := string(s)
+
+	e.Str(unwrapped)
 }
 
 // Decode decodes VaultState from json.
@@ -23095,24 +22876,18 @@ func (s *VaultState) Decode(d *jx.Decoder) error {
 	if s == nil {
 		return errors.New("invalid: unable to decode VaultState to nil")
 	}
-	v, err := d.StrBytes()
-	if err != nil {
-		return err
+	var unwrapped string
+	if err := func() error {
+		v, err := d.Str()
+		unwrapped = string(v)
+		if err != nil {
+			return err
+		}
+		return nil
+	}(); err != nil {
+		return errors.Wrap(err, "alias")
 	}
-	// Try to use constant string.
-	switch VaultState(v) {
-	case VaultStateInvited:
-		*s = VaultStateInvited
-	case VaultStateAccepted:
-		*s = VaultStateAccepted
-	case VaultStateRejected:
-		*s = VaultStateRejected
-	case VaultStateExpired:
-		*s = VaultStateExpired
-	default:
-		*s = VaultState(v)
-	}
-
+	*s = VaultState(unwrapped)
 	return nil
 }
 

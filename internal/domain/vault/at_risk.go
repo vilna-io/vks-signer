@@ -24,8 +24,10 @@ type AccountVersion struct {
 	Version   artifacts.VaultManifest
 }
 
-// AccountsLosingSigning names the accounts that could no longer be signed if
-// proposed became the vault's final version. It is computed from what the
+// AccountsAtRisk names the accounts that could not be brought to proposed:
+// the holders that keep their seats there would not satisfy the access rule
+// of the account's own version. Such an account keeps signing only with the
+// signers of its own version. It is computed from what the
 // node holds: each account's own version, the proposal and the participants
 // the node knows were removed from the vault.
 //
@@ -52,7 +54,7 @@ type AccountVersion struct {
 // otherwise, naming the account and nothing of its roster). The function
 // judges no succession: whether proposed may follow the node's current final
 // version is for the caller to have checked.
-func AccountsLosingSigning(
+func AccountsAtRisk(
 	accounts []AccountVersion, proposed artifacts.VaultManifest, removed []RemovedParticipant,
 ) ([]ids.AccountID, error) {
 	if proposed.Validate() != nil {
@@ -60,7 +62,7 @@ func AccountsLosingSigning(
 	}
 
 	seen := make(map[ids.AccountID]struct{}, len(accounts))
-	losing := make([]ids.AccountID, 0, len(accounts))
+	atRisk := make([]ids.AccountID, 0, len(accounts))
 	valid := []artifacts.VaultManifest{proposed}
 
 	for _, held := range accounts {
@@ -81,13 +83,13 @@ func AccountsLosingSigning(
 		}
 
 		if !held.Version.AccessRule.Authorizes(keptHolders(held.Version, proposed, removed)) {
-			losing = append(losing, held.AccountID)
+			atRisk = append(atRisk, held.AccountID)
 		}
 	}
 
-	slices.SortFunc(losing, ids.AccountID.Compare)
+	slices.SortFunc(atRisk, ids.AccountID.Compare)
 
-	return losing, nil
+	return atRisk, nil
 }
 
 // maxValidVersions bounds the versions validates remembers.
@@ -146,7 +148,7 @@ func keptHolders(own, proposed artifacts.VaultManifest, removed []RemovedPartici
 }
 
 // AtRisk is one account of the at-risk list an operator confirms before
-// accepting a version, with what the account would lose.
+// accepting a version, with the reason it is listed.
 type AtRisk struct {
 	AccountID ids.AccountID
 	Reason    AtRiskReason
@@ -155,11 +157,11 @@ type AtRisk struct {
 // atRiskListTag opens the text AtRiskHash hashes and names its encoding.
 const atRiskListTag = "vks-accounts-at-risk-v1"
 
-// AccountsAtRisk builds the at-risk list from the accounts that would lose
-// signing (AccountsLosingSigning), ascending by account id. An account given
+// AtRiskList builds the at-risk list from the accounts that could not be
+// brought to a version (AccountsAtRisk), ascending by account id. An account given
 // twice is listed once. The list is empty, never nil, when nothing is at
 // risk. The input is not modified.
-func AccountsAtRisk(signing []ids.AccountID) []AtRisk {
+func AtRiskList(signing []ids.AccountID) []AtRisk {
 	sorted := slices.Clone(signing)
 	slices.SortFunc(sorted, ids.AccountID.Compare)
 	sorted = slices.Compact(sorted)
@@ -176,12 +178,12 @@ func AccountsAtRisk(signing []ids.AccountID) []AtRisk {
 // "sha256:" and the lowercase hex SHA-256 of the line
 // "vks-accounts-at-risk-v1" followed by one line "<account id> <reason>" per
 // entry, the id in its lowercase hyphenated form, every line ended by "\n".
-// The reason of every entry AccountsAtRisk builds is signing. The entries are
+// The reason of every entry AtRiskList builds is signing. The entries are
 // hashed ascending by account id, the signing entries first and an entry with
 // a reason outside the enum after them (reasonRank). The hash puts a copy of
 // list in that order itself, so one list has one hash whatever order it is
 // given in; the list itself is not modified, and an entry it holds twice is
-// hashed twice (AccountsAtRisk builds a list without such entries). The empty
+// hashed twice (AtRiskList builds a list without such entries). The empty
 // list hashes the first line alone.
 func AtRiskHash(list []AtRisk) string {
 	ordered := slices.Clone(list)

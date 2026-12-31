@@ -20,7 +20,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
 	"github.com/vilna-io/vks-signer/internal/domain/secret"
-	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/cbmpc"
 )
 
@@ -41,12 +40,12 @@ func TestAnAuthorizationRefusalIsDistinguishableFromAKeyConsistencyFailure(t *te
 			forbidden, mpc.ErrForbiddenQuorum)
 	}
 
-	if !errors.Is(inconsistent, errorz.CeremonyPublicKeyMismatch) {
+	if !errors.Is(inconsistent, mpc.ErrPublicKeyMismatch) {
 		require.Fail(t, "assertion failed", "key consistency failure = %v, want it to carry %v",
-			inconsistent, errorz.CeremonyPublicKeyMismatch)
+			inconsistent, mpc.ErrPublicKeyMismatch)
 	}
 
-	if errors.Is(forbidden, errorz.CeremonyPublicKeyMismatch) || errors.Is(inconsistent, mpc.ErrForbiddenQuorum) {
+	if errors.Is(forbidden, mpc.ErrPublicKeyMismatch) || errors.Is(inconsistent, mpc.ErrForbiddenQuorum) {
 		require.FailNow(t, "assertion failed", "both refusals carry the same classification; the distinction is lost")
 	}
 

@@ -86,6 +86,36 @@ func TestSettingsRepo_FreshRowCarriesTheNeutralHubHalf(t *testing.T) {
 	require.Equal(t, domainsettings.HubNameStatusUnknown, found.HubNameStatus)
 }
 
+// The account limit of a fresh row is the one the API's insert names: the
+// column has no default of its own, so no row can carry a limit nobody wrote,
+// and a later rename leaves the limit the managers set.
+func TestAFreshSettingsRowNamesItsAccountLimit(t *testing.T) {
+	t.Parallel()
+
+	testDB := newTestDatabase(t)
+	repo := postgres.NewSettingsRepo(postgres.NewHandle(testDB.owner))
+
+	require.NoError(t, repo.SetName(t.Context(), "signer-01", repositoryTestTime()))
+
+	found, _, err := repo.Get(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, domainsettings.DefaultMaxAccounts, found.MaxAccounts)
+
+	var hasDefault bool
+	require.NoError(t, testDB.owner.QueryRow(t.Context(), `
+		SELECT column_default IS NOT NULL
+		FROM information_schema.columns
+		WHERE table_schema = 'public' AND table_name = 'settings' AND column_name = 'max_accounts'`,
+	).Scan(&hasDefault))
+	require.False(t, hasDefault, "max_accounts has a column default")
+
+	require.NoError(t, repo.SetMaxAccounts(t.Context(), 5, repositoryTestTime()))
+	require.NoError(t, repo.SetName(t.Context(), "renamed-02", repositoryTestTime()))
+	found, _, err = repo.Get(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, 5, found.MaxAccounts, "a rename reset the account limit")
+}
+
 // No row means the manager never named this signer, which no paired session
 // can be. The update matches nothing, succeeds, and mints nothing — the
 // signer process's role holds no INSERT privilege on this table.
@@ -147,7 +177,7 @@ func TestSettingsRepo_SetMaxAccountsMovesTheCeiling(t *testing.T) {
 }
 
 // The row's own CHECK backs the seam the service checks in front of: a value
-// outside [1, 100000] that reached the statement anyway is refused by the
+// outside [1, 1000000] that reached the statement anyway is refused by the
 // constraint, not written clamped.
 func TestSettingsRepo_SetMaxAccountsCheckBacksTheSeam(t *testing.T) {
 	t.Parallel()

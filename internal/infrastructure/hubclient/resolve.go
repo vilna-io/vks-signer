@@ -78,7 +78,7 @@ func directoryUnavailable() error {
 }
 func directoryRefused() error {
 	return werr.Wrapf(
-		errors.Join(pairing.ErrRosterUntrusted, errorz.CeremonyPublicKeyMismatch),
+		pairing.ErrRosterUntrusted,
 		"the authenticated Hub directory answer cannot be used",
 	)
 }
@@ -120,12 +120,12 @@ func decodeBundles(wire []*relayv1.SignerBundle) ([]pairing.SignerBundle, error)
 	for _, bundle := range wire {
 		signerID, err := decodeSignerID(bundle.GetSignerId(), "signer_id")
 		if err != nil {
-			// pairing.ErrRosterUntrusted plus errorz.CeremonyPublicKeyMismatch:
-			// the same classification VerifyRoster's own refusals carry,
+			// pairing.ErrRosterUntrusted: the same classification
+			// VerifyRoster's own refusals carry,
 			// because this signer cannot use a resolve answer it cannot even
 			// parse any more than one that failed a fingerprint check.
 			return nil, werr.Wrapf(
-				errors.Join(pairing.ErrRosterUntrusted, errorz.CeremonyPublicKeyMismatch, err),
+				errors.Join(pairing.ErrRosterUntrusted, err),
 				"the Hub answered a resolve request with a malformed signer id",
 			)
 		}

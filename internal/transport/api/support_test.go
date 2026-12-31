@@ -388,11 +388,13 @@ func fixtureVault(t *testing.T, vaultID uuid.UUID) *vault.Vault {
 		Participants: []artifacts.Participant{
 			{
 				SignerID:                 owner,
+				Seat:                     artifacts.NewSeat(owner),
 				IdentityKeyFingerprint:   fixtureFingerprint(t, 1),
 				EncryptionKeyFingerprint: fixtureFingerprint(t, 2),
 			},
 			{
 				SignerID:                 optional,
+				Seat:                     artifacts.NewSeat(optional),
 				IdentityKeyFingerprint:   fixtureFingerprint(t, 3),
 				EncryptionKeyFingerprint: fixtureFingerprint(t, 4),
 			},
@@ -447,6 +449,7 @@ func fixtureAuditEvent(t *testing.T, eventID uuid.UUID) *audit.Event {
 	signerID := ids.SignerID(uuid.MustParse(testSignerID))
 
 	return &audit.Event{
+		ActorKind:         audit.ActorKindSystem,
 		EventID:           ids.EventID(eventID),
 		SignerID:          signerID,
 		Sequence:          0,
@@ -827,7 +830,7 @@ func vaultViewOf(value *vault.Vault) view.VaultView {
 
 	return view.ToVaultView(view.VaultStandingInput{
 		Memory:          vault.Memory{Vault: value, Chain: []vault.Version{zero}},
-		OwnSeat:         artifacts.PartyName(value.Manifest.Participants[0].SignerID),
+		OwnSeat:         artifacts.NewSeat(value.Manifest.Participants[0].SignerID),
 		ReplacementOpen: false,
 	})
 }

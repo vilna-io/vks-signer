@@ -1091,7 +1091,7 @@ func TestTheAccountSelfTestAttestsItsAccount(t *testing.T) {
 		"another account":   {func(c *artifacts.ActivationChallenge) { c.AccountID = uuid.New() }, errorz.CeremonyAttestationInvalid},
 		"another manifest":  {func(c *artifacts.ActivationChallenge) { c.AccountManifestHash = driftedHash }, errorz.CeremonyAttestationInvalid},
 		"another key epoch": {func(c *artifacts.ActivationChallenge) { c.KeyEpoch = 1 }, errorz.CeremonyAttestationInvalid},
-		"another key":       {func(c *artifacts.ActivationChallenge) { c.PublicKey = otherKey(t) }, errorz.CeremonyPublicKeyMismatch},
+		"another key":       {func(c *artifacts.ActivationChallenge) { c.PublicKey = otherKey(t) }, mpc.ErrPublicKeyMismatch},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

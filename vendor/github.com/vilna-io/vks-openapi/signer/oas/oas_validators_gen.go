@@ -130,28 +130,6 @@ func (s *Account) Validate() error {
 
 	var failures []validate.FieldError
 	if err := func() error {
-		if err := s.AddressFormat.Validate(); err != nil {
-			return err
-		}
-		return nil
-	}(); err != nil {
-		failures = append(failures, validate.FieldError{
-			Name:  "address_format",
-			Error: err,
-		})
-	}
-	if err := func() error {
-		if err := s.ChainFamily.Validate(); err != nil {
-			return err
-		}
-		return nil
-	}(); err != nil {
-		failures = append(failures, validate.FieldError{
-			Name:  "chain_family",
-			Error: err,
-		})
-	}
-	if err := func() error {
 		if err := (validate.String{
 			MinLength:     1,
 			MinLengthSet:  true,
@@ -192,17 +170,6 @@ func (s *Account) Validate() error {
 	}(); err != nil {
 		failures = append(failures, validate.FieldError{
 			Name:  "key_epoch",
-			Error: err,
-		})
-	}
-	if err := func() error {
-		if err := s.State.Validate(); err != nil {
-			return err
-		}
-		return nil
-	}(); err != nil {
-		failures = append(failures, validate.FieldError{
-			Name:  "state",
 			Error: err,
 		})
 	}
@@ -358,19 +325,6 @@ func (s AccountSort) Validate() error {
 	}
 }
 
-func (s AccountState) Validate() error {
-	switch s {
-	case "provisioning":
-		return nil
-	case "active":
-		return nil
-	case "failed":
-		return nil
-	default:
-		return errors.Errorf("invalid value: %v", s)
-	}
-}
-
 func (s *ActivateCurrentSessionRequest) Validate() error {
 	if s == nil {
 		return validate.ErrNilPointer
@@ -496,39 +450,6 @@ func (s *ActivationTOTP) Validate() error {
 	return nil
 }
 
-func (s AddressFormat) Validate() error {
-	switch s {
-	case "evm":
-		return nil
-	case "solana":
-		return nil
-	case "tron":
-		return nil
-	case "p2pkh":
-		return nil
-	case "p2sh":
-		return nil
-	case "p2wpkh":
-		return nil
-	case "p2wsh":
-		return nil
-	case "p2tr":
-		return nil
-	case "p2pkh-testnet":
-		return nil
-	case "p2sh-testnet":
-		return nil
-	case "p2wpkh-testnet":
-		return nil
-	case "p2wsh-testnet":
-		return nil
-	case "p2tr-testnet":
-		return nil
-	default:
-		return errors.Errorf("invalid value: %v", s)
-	}
-}
-
 func (s AuditActor) Validate() error {
 	switch s.Type {
 	case HumanAuditActorAuditActor:
@@ -538,11 +459,6 @@ func (s AuditActor) Validate() error {
 		return nil
 	case SystemAuditActorAuditActor:
 		if err := s.SystemAuditActor.Validate(); err != nil {
-			return err
-		}
-		return nil
-	case HistoricalUnknownAuditActorAuditActor:
-		if err := s.HistoricalUnknownAuditActor.Validate(); err != nil {
 			return err
 		}
 		return nil
@@ -1656,21 +1572,6 @@ func (s Capability) Validate() error {
 		return errors.Wrap(err, "string")
 	}
 	return nil
-}
-
-func (s ChainFamily) Validate() error {
-	switch s {
-	case "evm":
-		return nil
-	case "bitcoin":
-		return nil
-	case "tron":
-		return nil
-	case "solana":
-		return nil
-	default:
-		return errors.Errorf("invalid value: %v", s)
-	}
 }
 
 func (s *ChangeMePasswordRequest) Validate() error {
@@ -3869,38 +3770,6 @@ func (s Hash) Validate() error {
 	return nil
 }
 
-func (s *HistoricalUnknownAuditActor) Validate() error {
-	if s == nil {
-		return validate.ErrNilPointer
-	}
-
-	var failures []validate.FieldError
-	if err := func() error {
-		if err := s.Kind.Validate(); err != nil {
-			return err
-		}
-		return nil
-	}(); err != nil {
-		failures = append(failures, validate.FieldError{
-			Name:  "kind",
-			Error: err,
-		})
-	}
-	if len(failures) > 0 {
-		return &validate.Error{Fields: failures}
-	}
-	return nil
-}
-
-func (s HistoricalUnknownAuditActorKind) Validate() error {
-	switch s {
-	case "historical_unknown":
-		return nil
-	default:
-		return errors.Errorf("invalid value: %v", s)
-	}
-}
-
 func (s HubNameStatus) Validate() error {
 	switch s {
 	case "unknown":
@@ -4519,6 +4388,14 @@ func (s *Invitation) Validate() error {
 		if s.RemovedParticipants == nil {
 			return errors.New("nil is invalid value")
 		}
+		if err := (validate.Array{
+			MinLength:    0,
+			MinLengthSet: false,
+			MaxLength:    4,
+			MaxLengthSet: true,
+		}).ValidateLength(len(s.RemovedParticipants)); err != nil {
+			return errors.Wrap(err, "array")
+		}
 		return nil
 	}(); err != nil {
 		failures = append(failures, validate.FieldError{
@@ -4542,19 +4419,38 @@ func (s *Invitation) Validate() error {
 			MinSet:        true,
 			Min:           0,
 			MaxSet:        true,
-			Max:           100000,
+			Max:           1000000,
 			MinExclusive:  false,
 			MaxExclusive:  false,
 			MultipleOfSet: false,
 			MultipleOf:    0,
 			Pattern:       nil,
-		}).Validate(int64(s.AccountsLosingSigningCount)); err != nil {
+		}).Validate(int64(s.AccountsAtRiskCount)); err != nil {
 			return errors.Wrap(err, "int")
 		}
 		return nil
 	}(); err != nil {
 		failures = append(failures, validate.FieldError{
-			Name:  "accounts_losing_signing_count",
+			Name:  "accounts_at_risk_count",
+			Error: err,
+		})
+	}
+	if err := func() error {
+		if s.AccountsAtRisk == nil {
+			return nil // optional
+		}
+		if err := (validate.Array{
+			MinLength:    0,
+			MinLengthSet: false,
+			MaxLength:    1000000,
+			MaxLengthSet: true,
+		}).ValidateLength(len(s.AccountsAtRisk)); err != nil {
+			return errors.Wrap(err, "array")
+		}
+		return nil
+	}(); err != nil {
+		failures = append(failures, validate.FieldError{
+			Name:  "accounts_at_risk",
 			Error: err,
 		})
 	}
@@ -4633,6 +4529,29 @@ func (s *InvitationSeat) Validate() error {
 	}
 
 	var failures []validate.FieldError
+	if err := func() error {
+		if err := (validate.String{
+			MinLength:     0,
+			MinLengthSet:  false,
+			MaxLength:     0,
+			MaxLengthSet:  false,
+			Email:         false,
+			Hostname:      false,
+			Regex:         regexMap["^urn:vks:seat:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"],
+			MinNumeric:    0,
+			MinNumericSet: false,
+			MaxNumeric:    0,
+			MaxNumericSet: false,
+		}).Validate(string(s.Seat)); err != nil {
+			return errors.Wrap(err, "string")
+		}
+		return nil
+	}(); err != nil {
+		failures = append(failures, validate.FieldError{
+			Name:  "seat",
+			Error: err,
+		})
+	}
 	if err := func() error {
 		if err := s.Holder.Validate(); err != nil {
 			return err
@@ -5909,7 +5828,7 @@ func (s *Settings) Validate() error {
 			MinSet:        true,
 			Min:           1,
 			MaxSet:        true,
-			Max:           100000,
+			Max:           1000000,
 			MinExclusive:  false,
 			MaxExclusive:  false,
 			MultipleOfSet: false,
@@ -7983,7 +7902,7 @@ func (s *UpdateSettingsRequest) Validate() error {
 					MinSet:        true,
 					Min:           1,
 					MaxSet:        true,
-					Max:           100000,
+					Max:           1000000,
 					MinExclusive:  false,
 					MaxExclusive:  false,
 					MultipleOfSet: false,
@@ -8204,17 +8123,6 @@ func (s *Vault) Validate() error {
 
 	var failures []validate.FieldError
 	if err := func() error {
-		if err := s.State.Validate(); err != nil {
-			return err
-		}
-		return nil
-	}(); err != nil {
-		failures = append(failures, validate.FieldError{
-			Name:  "state",
-			Error: err,
-		})
-	}
-	if err := func() error {
 		if err := s.VaultHash.Validate(); err != nil {
 			return err
 		}
@@ -8226,8 +8134,37 @@ func (s *Vault) Validate() error {
 		})
 	}
 	if err := func() error {
+		if err := (validate.Int{
+			MinSet:        true,
+			Min:           0,
+			MaxSet:        true,
+			Max:           63,
+			MinExclusive:  false,
+			MaxExclusive:  false,
+			MultipleOfSet: false,
+			MultipleOf:    0,
+			Pattern:       nil,
+		}).Validate(int64(s.Sequence)); err != nil {
+			return errors.Wrap(err, "int")
+		}
+		return nil
+	}(); err != nil {
+		failures = append(failures, validate.FieldError{
+			Name:  "sequence",
+			Error: err,
+		})
+	}
+	if err := func() error {
 		if s.Participants == nil {
 			return errors.New("nil is invalid value")
+		}
+		if err := (validate.Array{
+			MinLength:    0,
+			MinLengthSet: false,
+			MaxLength:    5,
+			MaxLengthSet: true,
+		}).ValidateLength(len(s.Participants)); err != nil {
+			return errors.Wrap(err, "array")
 		}
 		var failures []validate.FieldError
 		for i, elem := range s.Participants {
@@ -8261,45 +8198,6 @@ func (s *Vault) Validate() error {
 	}(); err != nil {
 		failures = append(failures, validate.FieldError{
 			Name:  "access_rule",
-			Error: err,
-		})
-	}
-	if err := func() error {
-		if err := (validate.Int{
-			MinSet:        true,
-			Min:           0,
-			MaxSet:        true,
-			Max:           63,
-			MinExclusive:  false,
-			MaxExclusive:  false,
-			MultipleOfSet: false,
-			MultipleOf:    0,
-			Pattern:       nil,
-		}).Validate(int64(s.Sequence)); err != nil {
-			return errors.Wrap(err, "int")
-		}
-		return nil
-	}(); err != nil {
-		failures = append(failures, validate.FieldError{
-			Name:  "sequence",
-			Error: err,
-		})
-	}
-	if err := func() error {
-		if value, ok := s.CurrentVaultHash.Get(); ok {
-			if err := func() error {
-				if err := value.Validate(); err != nil {
-					return err
-				}
-				return nil
-			}(); err != nil {
-				return err
-			}
-		}
-		return nil
-	}(); err != nil {
-		failures = append(failures, validate.FieldError{
-			Name:  "current_vault_hash",
 			Error: err,
 		})
 	}
@@ -8427,7 +8325,7 @@ func (s VaultSort) Validate() error {
 	}
 }
 
-func (s VaultState) Validate() error {
+func (s VaultStatesItem) Validate() error {
 	switch s {
 	case "invited":
 		return nil

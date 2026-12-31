@@ -66,9 +66,9 @@ A node not yet in the vault judges a proposal that would bring it in on the vaul
 
 ### Accepting and rejecting
 
-The invitation shows the version hash, the previous version's hash, every seat with its holder and previous holder, the participants the version removes, the accounts at risk and warnings, such as a version that keeps a participant a version accepted by these managers removed. The accounts at risk are `accounts_losing_signing`: the accounts of the vault the node holds whose holders that keep their seats no longer satisfy the access rule of the account's own version ([what the at-risk list counts](#what-the-at-risk-list-counts)).
+The invitation shows the version hash, the previous version's hash, every seat with its holder and previous holder, the participants the version removes, the accounts at risk and warnings, such as a version that keeps a participant a version accepted by these managers removed. The accounts at risk are `accounts_at_risk`: the accounts of the vault the node holds that could not be brought to the version, because their holders that keep their seats would not satisfy the access rule of the account's own version; such an account keeps signing only with the signers of its own version ([what the at-risk list counts](#what-the-at-risk-list-counts)).
 
-`accounts_at_risk_hash` is the hash of that list. The list view carries the count (`accounts_losing_signing_count`) and the hash, not the ids. An acceptance carries four confirmations, each compared with what the node computes at that moment:
+`accounts_at_risk_hash` is the hash of that list. The list view carries the count (`accounts_at_risk_count`) and the hash, not the ids. An acceptance carries four confirmations, each compared with what the node computes at that moment:
 
 - `version_hash_confirmed`: the version hash. Compare it with the administrators of every other participant: nodes that show the same hash decide on the same version, and the hash covers the whole chain of versions before it;
 - `new_holders_confirmed`: the fingerprints of every new holder are the ones those nodes show to their own administrators. The Hub chooses which keys a proposal names; only the new holders' administrators can say whether those keys are theirs;

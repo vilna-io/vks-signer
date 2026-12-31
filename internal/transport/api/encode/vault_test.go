@@ -25,33 +25,48 @@ func TestAJoinedVaultIsShownAsAccepted(t *testing.T) {
 	item, err := encode.ToVault(view.VaultView{State: string(vault.StateJoined)})
 
 	require.NoError(t, err)
-	require.Equal(t, oas.VaultStateAccepted, item.State)
+	require.Equal(t, oas.VaultState("accepted"), item.State)
 }
 
-// A vault this node is still joining, or a state the domain does not declare,
-// is never written as a vault: the whole page is refused rather than carry a
-// value outside the contract.
-func TestAVaultTheContractDoesNotShowIsRefused(t *testing.T) {
+// A vault this node is still joining is never written as a vault: the whole
+// page is refused rather than show a vault the managers have no part in yet.
+func TestAJoiningVaultIsRefused(t *testing.T) {
 	t.Parallel()
 
-	for _, state := range []string{string(vault.StateJoining), "bogus"} {
-		t.Run(state, func(t *testing.T) {
-			t.Parallel()
+	_, err := encode.ToVaultState(string(vault.StateJoining))
+	require.ErrorIs(t, err, errorz.BackendFailure)
 
-			_, err := encode.ToVaultState(state)
-			require.ErrorIs(t, err, errorz.BackendFailure)
+	page := []view.VaultView{{State: string(vault.StateInvited)}, {State: string(vault.StateJoining)}}
 
-			page := []view.VaultView{{State: string(vault.StateInvited)}, {State: state}}
+	list, err := encode.ToVaultList(page, nil, len(page))
+	require.ErrorIs(t, err, errorz.BackendFailure)
+	require.Nil(t, list)
 
-			list, err := encode.ToVaultList(page, nil, len(page))
-			require.ErrorIs(t, err, errorz.BackendFailure)
-			require.Nil(t, list)
+	response, err := encode.ToVaultResponse(view.VaultView{State: string(vault.StateJoining)})
+	require.ErrorIs(t, err, errorz.BackendFailure)
+	require.Nil(t, response)
+}
 
-			response, err := encode.ToVaultResponse(view.VaultView{State: state})
-			require.ErrorIs(t, err, errorz.BackendFailure)
-			require.Nil(t, response)
-		})
-	}
+// The contract's states and vocabularies are open strings: a value it does not
+// list is written as it is, for a client to show as unknown, rather than
+// refuse the page it stands on.
+func TestAnUnknownStateDecodes(t *testing.T) {
+	t.Parallel()
+
+	item, err := encode.ToVault(view.VaultView{State: "archived"})
+	require.NoError(t, err)
+	require.Equal(t, oas.VaultState("archived"), item.State)
+
+	account := encode.ToAccount(view.AccountView{
+		State: "frozen", ChainFamily: "cosmos", AddressFormat: "bech32",
+	})
+	require.Equal(t, oas.AccountState("frozen"), account.State)
+	require.Equal(t, oas.ChainFamily("cosmos"), account.ChainFamily)
+	require.Equal(t, oas.AddressFormat("bech32"), account.AddressFormat)
+
+	body, err := account.MarshalJSON()
+	require.NoError(t, err)
+	require.Contains(t, string(body), `"state":"frozen"`)
 }
 
 // A depth the node could never store is refused rather than written, for a
@@ -106,8 +121,8 @@ func TestAnInvitationLeavesOutWhatDidNotHappen(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(body), `"removed_participants":[]`)
 	require.Contains(t, string(body), `"warnings":[]`)
-	require.Contains(t, string(body), `"accounts_losing_signing":[]`, "one invitation lists its accounts, none here")
-	require.Contains(t, string(body), `"accounts_losing_signing_count":0`)
+	require.Contains(t, string(body), `"accounts_at_risk":[]`, "one invitation lists its accounts, none here")
+	require.Contains(t, string(body), `"accounts_at_risk_count":0`)
 	require.Contains(t, string(body), `"accounts_at_risk_hash":"`+emptyAtRiskHash+`"`)
 	require.Contains(t, string(body), `"accepted_by":[]`)
 }
@@ -115,26 +130,31 @@ func TestAnInvitationLeavesOutWhatDidNotHappen(t *testing.T) {
 // emptyAtRiskHash is the hash of the empty at-risk list.
 const emptyAtRiskHash = "sha256:600e751dd64f1f3fb86ae9bd0d54e3a6a1762af31d15567898830b4adbe60b4b"
 
-// One invitation carries the ids of the accounts that would lose signing, with
-// their count and the hash of the at-risk list; a line of the list carries the
-// count and the hash alone, so a page's size does not grow with a vault's
-// accounts. A count past the most the contract counts, and a hash of another
-// shape, are refused.
-func TestTheListCarriesTheCountsOfAccountsAtRiskAndOneInvitationTheirIDs(t *testing.T) {
+// One invitation shows the accounts at risk: their ids beside their count and
+// the hash of the at-risk list; a line of the list carries the count and the
+// hash alone, so a page's size does not grow with a vault's accounts. A count
+// past the most the contract counts, and a hash of another shape, are
+// refused.
+func TestAnInvitationShowsTheAccountsAtRisk(t *testing.T) {
 	t.Parallel()
 
-	signing := []uuid.UUID{uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())}
+	atRisk := []uuid.UUID{uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())}
 	hash := "sha256:" + strings.Repeat("5e", 32)
 	value := view.InvitationView{
-		Kind: "replacement", State: "pending", Sequence: 1, AccountsLosingSigning: signing,
+		Kind: "replacement", State: "pending", Sequence: 1, AccountsAtRisk: atRisk,
 		AccountsAtRiskHash: hash,
 	}
 
 	one, err := encode.ToInvitationResponse(value)
 	require.NoError(t, err)
-	require.Equal(t, signing, one.Item.AccountsLosingSigning)
-	require.Equal(t, int64(2), one.Item.AccountsLosingSigningCount)
+	require.Equal(t, atRisk, one.Item.AccountsAtRisk)
+	require.Equal(t, int64(2), one.Item.AccountsAtRiskCount)
 	require.Equal(t, oas.Hash(hash), one.Item.AccountsAtRiskHash)
+
+	body, err := one.Item.MarshalJSON()
+	require.NoError(t, err)
+	require.Contains(t, string(body), `"accounts_at_risk":["`+atRisk[0].String()+`","`+atRisk[1].String()+`"]`)
+	require.Contains(t, string(body), `"accounts_at_risk_count":2`)
 
 	items := []view.InvitationView{value, value}
 	pager, err := (vaultservice.Pagination{}).Build()
@@ -145,17 +165,17 @@ func TestTheListCarriesTheCountsOfAccountsAtRiskAndOneInvitationTheirIDs(t *test
 	require.Len(t, page.Items, len(items))
 
 	for _, line := range page.Items {
-		body, marshalErr := line.MarshalJSON()
+		lineBody, marshalErr := line.MarshalJSON()
 		require.NoError(t, marshalErr)
-		require.NotContains(t, string(body), `"accounts_losing_signing":`, "a line of the list carries no ids")
-		require.Contains(t, string(body), `"accounts_losing_signing_count":2`)
-		require.Contains(t, string(body), `"accounts_at_risk_hash":"`+hash+`"`)
+		require.NotContains(t, string(lineBody), `"accounts_at_risk":`, "a line of the list carries no ids")
+		require.Contains(t, string(lineBody), `"accounts_at_risk_count":2`)
+		require.Contains(t, string(lineBody), `"accounts_at_risk_hash":"`+hash+`"`)
 	}
 
 	for name, refused := range map[string]view.InvitationView{
-		"too many losing signing": withSigning(value, make([]uuid.UUID, settings.MaxMaxAccounts+1)),
-		"no hash":                 withHash(value, ""),
-		"a hash of another shape": withHash(value, "sha256:"+strings.Repeat("5E", 32)),
+		"more at risk than a signer holds": withAtRisk(value, make([]uuid.UUID, settings.MaxMaxAccounts+1)),
+		"no hash":                          withHash(value, ""),
+		"a hash of another shape":          withHash(value, "sha256:"+strings.Repeat("5E", 32)),
 	} {
 		_, err = encode.ToInvitation(refused)
 		require.ErrorIs(t, err, errorz.BackendFailure, name)
@@ -165,8 +185,8 @@ func TestTheListCarriesTheCountsOfAccountsAtRiskAndOneInvitationTheirIDs(t *test
 	}
 }
 
-func withSigning(value view.InvitationView, ids []uuid.UUID) view.InvitationView {
-	value.AccountsLosingSigning = ids
+func withAtRisk(value view.InvitationView, ids []uuid.UUID) view.InvitationView {
+	value.AccountsAtRisk = ids
 
 	return value
 }

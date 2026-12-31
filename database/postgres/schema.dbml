@@ -80,7 +80,7 @@ Table "settings" {
   "name" text [not null, check: `(char_length(name) >= 1) AND (char_length(name) <= 64)`]
   "hub_name" text [not null, default: '']
   "hub_name_status" text [not null, check: `hub_name_status = ANY (ARRAY['unknown'::text, 'accepted'::text, 'conflict'::text])`, default: 'unknown']
-  "max_accounts" int4 [not null, check: `(max_accounts >= 1) AND (max_accounts <= 100000)`, default: 1000]
+  "max_accounts" int4 [not null, check: `(max_accounts >= 1) AND (max_accounts <= 1000000)`]
   "created_at" timestamptz [not null]
   "updated_at" timestamptz [not null]
   Note: 'Singleton manager-owned settings: the display name announced in SignerHello, what the Hub last answered about it, and the account admission limit'
@@ -506,7 +506,7 @@ Table "audit_events" {
 
   Checks {
     `((sequence = 0) AND (previous_event_hash IS NULL)) OR ((sequence > 0) AND (previous_event_hash IS NOT NULL))` [name: 'audit_events_chain_origin_check']
-    `((actor_kind = 'human'::text) AND (actor_user_id IS NOT NULL) AND (actor_login_snapshot IS NOT NULL) AND (actor_login_snapshot <> ''::text)) OR ((actor_kind = ANY (ARRAY['system'::text, 'historical_unknown'::text])) AND (actor_user_id IS NULL) AND (actor_login_snapshot IS NULL))` [name: 'audit_events_actor_shape']
+    `((actor_kind = 'human'::text) AND (actor_user_id IS NOT NULL) AND (actor_login_snapshot IS NOT NULL) AND (actor_login_snapshot <> ''::text)) OR ((actor_kind = 'system'::text) AND (actor_user_id IS NULL) AND (actor_login_snapshot IS NULL))` [name: 'audit_events_actor_shape']
   }
 
   Indexes {

@@ -29,7 +29,7 @@ CREATE TABLE public.audit_events (
     CONSTRAINT audit_events_identity_signature_check CHECK ((octet_length(identity_signature) > 0)),
     CONSTRAINT audit_events_previous_event_hash_check CHECK (((previous_event_hash IS NULL) OR ((char_length(previous_event_hash) = 71) AND ("left"(previous_event_hash, 7) = 'sha256:'::text)))),
     CONSTRAINT audit_events_sequence_check CHECK ((sequence >= 0)),
-    CONSTRAINT audit_events_actor_shape CHECK ((((actor_kind = 'human'::text) AND (actor_user_id IS NOT NULL) AND (actor_login_snapshot IS NOT NULL) AND (actor_login_snapshot <> ''::text)) OR ((actor_kind = ANY (ARRAY['system'::text, 'historical_unknown'::text])) AND (actor_user_id IS NULL) AND (actor_login_snapshot IS NULL))))
+    CONSTRAINT audit_events_actor_shape CHECK ((((actor_kind = 'human'::text) AND (actor_user_id IS NOT NULL) AND (actor_login_snapshot IS NOT NULL) AND (actor_login_snapshot <> ''::text)) OR ((actor_kind = 'system'::text) AND (actor_user_id IS NULL) AND (actor_login_snapshot IS NULL))))
 );
 
 ALTER TABLE ONLY public.audit_events

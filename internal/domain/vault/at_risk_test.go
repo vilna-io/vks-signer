@@ -179,7 +179,7 @@ func accountIDs(values ...string) []ids.AccountID {
 	return out
 }
 
-func TestAccountsLosingSigning(t *testing.T) {
+func TestAccountsAtRisk(t *testing.T) {
 	t.Parallel()
 
 	first := firstVersion(t, twoOfThree())
@@ -334,7 +334,7 @@ func TestAccountsLosingSigning(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			got, err := vault.AccountsLosingSigning(tc.accounts, tc.proposed, tc.removed)
+			got, err := vault.AccountsAtRisk(tc.accounts, tc.proposed, tc.removed)
 			require.NoError(t, err)
 			require.NotNil(t, got, "the answer is an empty list, never nil")
 			require.Equal(t, tc.want, got)
@@ -345,7 +345,7 @@ func TestAccountsLosingSigning(t *testing.T) {
 // The account's own seat rule decides. Under the proposal's rule (any two of
 // the three holders) the two kept holders would still sign; the account was
 // created under a rule that requires the replaced seat's holder.
-func TestAccountsLosingSigningJudgesByTheAccountsOwnRule(t *testing.T) {
+func TestAccountsAtRiskJudgesByTheAccountsOwnRule(t *testing.T) {
 	t.Parallel()
 
 	required := firstVersion(t, requiredAAndOneOfTwo())
@@ -358,7 +358,7 @@ func TestAccountsLosingSigningJudgesByTheAccountsOwnRule(t *testing.T) {
 	}
 	require.NoError(t, loosened.Validate())
 
-	got, err := vault.AccountsLosingSigning(
+	got, err := vault.AccountsAtRisk(
 		[]vault.AccountVersion{accountOn(accountOne, required)}, loosened, nil)
 	require.NoError(t, err)
 	require.Equal(t, accountIDs(accountOne), got)
@@ -375,12 +375,12 @@ func TestAccountsLosingSigningJudgesByTheAccountsOwnRule(t *testing.T) {
 	}
 	require.NoError(t, tightened.Validate())
 
-	got, err = vault.AccountsLosingSigning([]vault.AccountVersion{accountOn(accountOne, first)}, tightened, nil)
+	got, err = vault.AccountsAtRisk([]vault.AccountVersion{accountOn(accountOne, first)}, tightened, nil)
 	require.NoError(t, err)
 	require.Equal(t, []ids.AccountID{}, got)
 }
 
-func TestAccountsLosingSigningRefusesInputItCannotJudge(t *testing.T) {
+func TestAccountsAtRiskRefusesInputItCannotJudge(t *testing.T) {
 	t.Parallel()
 
 	first := firstVersion(t, twoOfThree())
@@ -444,7 +444,7 @@ func TestAccountsLosingSigningRefusesInputItCannotJudge(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			got, err := vault.AccountsLosingSigning(tc.accounts, tc.proposed, nil)
+			got, err := vault.AccountsAtRisk(tc.accounts, tc.proposed, nil)
 			require.ErrorIs(t, err, tc.want)
 			require.Nil(t, got)
 
@@ -482,7 +482,7 @@ func TestAtRiskHashVectors(t *testing.T) {
 		atRisk(vectorThree),
 	}
 	require.Equal(t, "sha256:6cb8583a8debda754543a6dbadda120dbdbe78b2de5f997821595384f5af61c2",
-		vault.AtRiskHash(listed), "three accounts losing signing, ascending by id")
+		vault.AtRiskHash(listed), "three accounts at risk, ascending by id")
 
 	// The same entries in another order are the same list: the hash orders
 	// them itself and never hashes them in the order given.
@@ -498,7 +498,7 @@ func TestAtRiskHashVectors(t *testing.T) {
 	require.Equal(t, before, given, "the input is not modified")
 }
 
-func TestAccountsAtRisk(t *testing.T) {
+func TestAtRiskList(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {
@@ -532,7 +532,7 @@ func TestAccountsAtRisk(t *testing.T) {
 
 			signing := slices.Clone(tc.signing)
 
-			got := vault.AccountsAtRisk(tc.signing)
+			got := vault.AtRiskList(tc.signing)
 			require.NotNil(t, got, "the list is empty, never nil")
 			require.Equal(t, tc.want, got)
 			require.Equal(t, signing, tc.signing, "the input is not modified")
@@ -546,9 +546,9 @@ func TestAccountsAtRisk(t *testing.T) {
 func TestTheShapeOfAnAtRiskHash(t *testing.T) {
 	t.Parallel()
 
-	empty := vault.AtRiskHash(vault.AccountsAtRisk(nil))
+	empty := vault.AtRiskHash(vault.AtRiskList(nil))
 	require.True(t, vault.WellFormedAtRiskHash(empty))
-	require.True(t, vault.WellFormedAtRiskHash(vault.AtRiskHash(vault.AccountsAtRisk(
+	require.True(t, vault.WellFormedAtRiskHash(vault.AtRiskHash(vault.AtRiskList(
 		[]ids.AccountID{ids.AccountID(uuid.MustParse("0190a0b1-0000-7000-8000-000000000002"))}))))
 
 	for _, refused := range []string{

@@ -15,8 +15,6 @@ const (
 	ActorKindHuman ActorKind = "human"
 	// ActorKindSystem is a ActorKind of type System.
 	ActorKindSystem ActorKind = "system"
-	// ActorKindHistoricalUnknown is a ActorKind of type HistoricalUnknown.
-	ActorKindHistoricalUnknown ActorKind = "historical_unknown"
 )
 
 var ErrInvalidActorKind = errors.New("not a valid ActorKind")
@@ -26,7 +24,6 @@ func ActorKindValues() []ActorKind {
 	return []ActorKind{
 		ActorKindHuman,
 		ActorKindSystem,
-		ActorKindHistoricalUnknown,
 	}
 }
 
@@ -43,9 +40,8 @@ func (x ActorKind) IsValid() bool {
 }
 
 var _ActorKindValue = map[string]ActorKind{
-	"human":              ActorKindHuman,
-	"system":             ActorKindSystem,
-	"historical_unknown": ActorKindHistoricalUnknown,
+	"human":  ActorKindHuman,
+	"system": ActorKindSystem,
 }
 
 // ParseActorKind attempts to convert a string to a ActorKind.

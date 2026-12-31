@@ -50,7 +50,7 @@ func TestGetVaultMapsTheVaultIDAndPublishesTheRoster(t *testing.T) {
 	require.Equal(t, ids.VaultID(vaultID), vaults.vaultID,
 		"the resource vault_id must be mapped onto the domain VaultID")
 	require.Equal(t, vaultID, got.Item.VaultID)
-	require.Equal(t, oas.VaultStateInvited, got.Item.State)
+	require.Equal(t, oas.VaultState("invited"), got.Item.State)
 	require.Equal(t, oas.Hash(value.VaultHash), got.Item.VaultHash)
 
 	require.Len(t, got.Item.Participants, 2)
@@ -65,7 +65,6 @@ func TestGetVaultMapsTheVaultIDAndPublishesTheRoster(t *testing.T) {
 	require.Equal(t, []uuid.UUID{value.Manifest.Participants[1].SignerID},
 		got.Item.AccessRule.AdditionalSignerIds)
 	require.Equal(t, int64(1), got.Item.AccessRule.ThresholdK)
-	require.False(t, got.Item.DecidedAt.Set, "an invited vault has no decision time")
 
 	raw := do(t, server, http.MethodGet, "/v1/vaults/"+vaultID.String(), "", "")
 	requireNoStorageBytes(t, raw.body)
@@ -191,7 +190,7 @@ func TestGetAccountMapsTheAccountID(t *testing.T) {
 
 	require.Equal(t, ids.AccountID(accountID), accounts.accountID)
 	require.Equal(t, accountID, got.Item.AccountID)
-	require.Equal(t, oas.AccountStateActive, got.Item.State)
+	require.Equal(t, oas.AccountState("active"), got.Item.State)
 	require.Equal(t, "evm", string(got.Item.AddressFormat))
 	require.Equal(t, "evm", string(got.Item.ChainFamily))
 	require.Equal(t, "cb-mpc/ecdsa-mp-ac/v1", got.Item.Suite)
@@ -226,7 +225,7 @@ func TestGetAccountLeavesUnprovisionedAxesAbsent(t *testing.T) {
 	got, ok := answer.(*oas.AccountResponse)
 	require.True(t, ok, "unexpected response %T", answer)
 
-	require.Equal(t, oas.AccountStateProvisioning, got.Item.State)
+	require.Equal(t, oas.AccountState("provisioning"), got.Item.State)
 	require.Equal(t, "evm", string(got.Item.AddressFormat))
 	require.Equal(t, "evm", string(got.Item.ChainFamily))
 	require.Equal(t, protocol.SuiteCBMPCEcdsaMPACv1, protocol.Suite(got.Item.Suite))
@@ -663,7 +662,7 @@ func TestAnInvitationIDOfTheWrongShapeIsRefusedBeforeTheService(t *testing.T) {
 }
 
 // A page of the invitation list carries, for every line, how many accounts
-// would lose signing and not which: its size does not grow with a vault's
+// are at risk and not which: its size does not grow with a vault's
 // accounts. Reading one invitation carries the ids with a matching count, the
 // list accepting it confirms. A read that fails answers a server error for
 // either, never a zero.
@@ -679,7 +678,7 @@ func TestTheListCountsTheAccountsAtRiskAndOneInvitationNamesThem(t *testing.T) {
 			InvitationID: uuid.Must(uuid.NewV7()), Kind: "replacement",
 			VaultID: uuid.MustParse("01993c3c-0000-7000-8000-0000000000e9"), Sequence: 1,
 			VaultHash: "sha256:" + strings.Repeat(string("0123456789abcdef"[seed%16]), 64),
-			State:     "pending", AccountsLosingSigning: atRisk,
+			State:     "pending", AccountsAtRisk: atRisk,
 			AccountsAtRiskHash: "sha256:" + strings.Repeat("7a", 32),
 		}
 	}
@@ -707,9 +706,9 @@ func TestTheListCountsTheAccountsAtRiskAndOneInvitationNamesThem(t *testing.T) {
 	require.Len(t, listed.Items, 3)
 
 	for _, item := range listed.Items {
-		_, named := item["accounts_losing_signing"]
+		_, named := item["accounts_at_risk"]
 		require.False(t, named, "a line of the list names the accounts at risk")
-		require.InDelta(t, 2, item["accounts_losing_signing_count"], 0)
+		require.InDelta(t, 2, item["accounts_at_risk_count"], 0)
 	}
 
 	one := do(t, server, http.MethodGet, "/v1/invitations/"+single.InvitationID.String(), "", "")
@@ -726,7 +725,7 @@ func TestTheListCountsTheAccountsAtRiskAndOneInvitationNamesThem(t *testing.T) {
 	for _, path := range []string{"/v1/invitations", "/v1/invitations/" + single.InvitationID.String()} {
 		refused := do(t, failing, http.MethodGet, path, "", "")
 		require.Equal(t, http.StatusInternalServerError, refused.status, path)
-		require.NotContains(t, refused.body, "accounts_losing_signing", path)
+		require.NotContains(t, refused.body, "accounts_at_risk", path)
 	}
 }
 
@@ -737,8 +736,8 @@ type accountsAtRiskWire struct {
 }
 
 type accountsAtRiskItem struct {
-	Count int         `json:"accounts_losing_signing_count"`
-	IDs   []uuid.UUID `json:"accounts_losing_signing"`
+	Count int         `json:"accounts_at_risk_count"`
+	IDs   []uuid.UUID `json:"accounts_at_risk"`
 }
 
 // ── helpers ───────────────────────────────────────────────────────────────

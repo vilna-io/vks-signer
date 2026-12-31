@@ -7,7 +7,6 @@ import (
 	"github.com/gokern/werr/v2"
 
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
-	"github.com/vilna-io/vks-signer/internal/errorz"
 )
 
 // Errors this package reports.
@@ -28,7 +27,7 @@ import (
 // Two of these ALSO carry a second identity, at the one construction site in
 // backendError below rather than on the var itself: ErrRefusedByBackend
 // additionally wraps mpc.ErrForbiddenQuorum, and ErrKeyMaterialMismatch
-// additionally wraps errorz.CeremonyPublicKeyMismatch. Both are the shared,
+// additionally wraps mpc.ErrPublicKeyMismatch. Both are the shared,
 // cross-package tags workers/announcementresponder's classifyExecution reads without
 // importing this package at all -- the architecture boundary this package's
 // own .go-arch-lint.yml component draws (workers may not depend on
@@ -245,7 +244,7 @@ func backendError(operation mpcOperation, err error) error {
 		return werr.Wrapf(errors.Join(ErrRefusedByBackend, err), "%s", operation)
 	case errors.Is(err, cbmpc.ErrInvalidParameter) && operation.passesKeyMaterial():
 		return werr.Wrapf(
-			errors.Join(ErrKeyMaterialMismatch, errorz.CeremonyPublicKeyMismatch, err),
+			errors.Join(ErrKeyMaterialMismatch, mpc.ErrPublicKeyMismatch, err),
 			"%s",
 			operation,
 		)

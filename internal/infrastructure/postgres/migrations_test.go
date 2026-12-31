@@ -415,7 +415,7 @@ func TestFreshSchema(t *testing.T) {
 	// exceptions are the Hub-owned columns of settings (whose defaults ARE the
 	// privilege boundary -- the api role's INSERT names only its own columns,
 	// so the Hub-owned half of a fresh row must come from somewhere the api
-	// role cannot write), the manager's admission ceiling, and the two vault
+	// role cannot write), and the two vault
 	// columns the signer's insert does not name: the defaults are what it
 	// means by a vault it stores, a first version with this node as a member.
 	var defaults int
@@ -425,7 +425,7 @@ func TestFreshSchema(t *testing.T) {
 		WHERE table_schema = 'public'
 		  AND table_name = ANY($1::text[])
 		  AND column_default IS NOT NULL
-		  AND NOT (table_name = 'settings' AND column_name IN ('hub_name', 'hub_name_status', 'max_accounts'))
+		  AND NOT (table_name = 'settings' AND column_name IN ('hub_name', 'hub_name_status'))
 		  AND NOT (table_name = 'vaults' AND column_name IN ('final_sequence', 'membership'))`,
 		append(productTables(), vaultVersionTables()...)).Scan(&defaults)
 	require.NoError(t, err)
@@ -433,7 +433,6 @@ func TestFreshSchema(t *testing.T) {
 
 	require.Equal(t, "''::text", columnDefault(t, testDB.owner, "settings", "hub_name"))
 	require.Equal(t, "'unknown'::text", columnDefault(t, testDB.owner, "settings", "hub_name_status"))
-	require.Equal(t, "1000", columnDefault(t, testDB.owner, "settings", "max_accounts"))
 	require.Equal(t, "0", columnDefault(t, testDB.owner, "vaults", "final_sequence"))
 	require.Equal(t, "'member'::text", columnDefault(t, testDB.owner, "vaults", "membership"))
 
@@ -2157,8 +2156,8 @@ func assertSettingsPrivilegeBoundary(t *testing.T, api, signer *pgx.Conn) {
 
 	upsert := func(name string, at time.Time) error {
 		_, err := api.Exec(t.Context(), `
-			INSERT INTO settings (singleton, name, created_at, updated_at)
-			VALUES (true, $1, $2, $2)
+			INSERT INTO settings (singleton, name, max_accounts, created_at, updated_at)
+			VALUES (true, $1, 1000, $2, $2)
 			ON CONFLICT (singleton) DO UPDATE SET name = EXCLUDED.name, updated_at = EXCLUDED.updated_at`,
 			name, at)
 
@@ -2176,7 +2175,7 @@ func assertSettingsPrivilegeBoundary(t *testing.T, api, signer *pgx.Conn) {
 			Scan(&hubName, &hubNameStatus, &maxAccounts))
 		require.Empty(t, hubName)
 		require.Equal(t, "unknown", hubNameStatus)
-		require.Equal(t, 1000, maxAccounts, "the admission ceiling starts at its documented default")
+		require.Equal(t, 1000, maxAccounts, "the admission ceiling is the one the api role's insert named")
 	})
 
 	t.Run("the api role cannot write the Hub half", func(t *testing.T) {
@@ -2205,7 +2204,7 @@ func assertSettingsPrivilegeBoundary(t *testing.T, api, signer *pgx.Conn) {
 			"UPDATE settings SET name = 'hijacked' WHERE singleton")
 		require.Equal(t, "42501", postgresCode(t, err))
 		_, err = signer.Exec(t.Context(),
-			"UPDATE settings SET max_accounts = 100000 WHERE singleton")
+			"UPDATE settings SET max_accounts = 1000000 WHERE singleton")
 		require.Equal(t, "42501", postgresCode(t, err))
 	})
 }

@@ -70,12 +70,9 @@ func declared() map[string]errorz.Kind {
 		"invitation.accounts_unconfirmed":   errorz.Precondition,
 		"invitation.revocation_not_allowed": errorz.Precondition,
 
-		"ceremony.stale_attempt":        errorz.Conflict,
 		"ceremony.expired":              errorz.Precondition,
 		"ceremony.envelope_replay":      errorz.Conflict,
 		"ceremony.invalid_envelope":     errorz.InvalidArgument,
-		"ceremony.native_state_lost":    errorz.Conflict,
-		"ceremony.public_key_mismatch":  errorz.Conflict,
 		"ceremony.attestation_invalid":  errorz.InvalidArgument,
 		"ceremony.identity_mismatch":    errorz.Conflict,
 		"ceremony.unsupported_protocol": errorz.Precondition,

@@ -12,7 +12,6 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
-	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/cbmpc"
 )
 
@@ -95,7 +94,7 @@ func TestAccessRuleShapesAreEnforcedByTheBackend(t *testing.T) {
 				{
 					quorum:         []int{0},
 					want:           cbmpc.ErrKeyMaterialMismatch,
-					classification: errorz.CeremonyPublicKeyMismatch,
+					classification: mpc.ErrPublicKeyMismatch,
 				},
 			},
 		},
@@ -107,7 +106,7 @@ func TestAccessRuleShapesAreEnforcedByTheBackend(t *testing.T) {
 				{
 					quorum:         []int{0},
 					want:           cbmpc.ErrKeyMaterialMismatch,
-					classification: errorz.CeremonyPublicKeyMismatch,
+					classification: mpc.ErrPublicKeyMismatch,
 				},
 			},
 		},

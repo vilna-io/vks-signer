@@ -29,7 +29,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/secret"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
-	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/cbmpc"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/mpcattempt"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
@@ -317,7 +316,6 @@ func TestARemovedParticipantIsRefusedUnderAConflict(t *testing.T) {
 
 	err := live.selfTest(t, 0, 2)
 	require.ErrorIs(t, err, pairing.ErrRosterUntrusted)
-	require.ErrorIs(t, err, errorz.CeremonyPublicKeyMismatch)
 	require.Zero(t, live.lookups.Load(), "the directory was asked before the session was refused")
 	require.Zero(t, live.steps.Load(), "a refused session was registered or computed")
 

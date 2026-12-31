@@ -43,14 +43,22 @@ func TestOptionalAuditSubjectsAppearOnlyWhenSet(t *testing.T) {
 
 	vaultID := uuid.MustParse("01993c3c-0000-7000-8000-000000000001")
 
-	absent := marshal(t, encode.ToAuditEvent(view.AuditEventView{}))
+	system := view.AuditActorView{Kind: "system"}
+
+	absentEvent, err := encode.ToAuditEvent(view.AuditEventView{Actor: system})
+	require.NoError(t, err)
+
+	absent := marshal(t, absentEvent)
 
 	var keys map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(absent, &keys))
 	require.NotContains(t, keys, "vault_id")
 	require.NotContains(t, keys, "account_id")
 
-	present := marshal(t, encode.ToAuditEvent(view.AuditEventView{VaultID: null.From(vaultID)}))
+	presentEvent, err := encode.ToAuditEvent(view.AuditEventView{Actor: system, VaultID: null.From(vaultID)})
+	require.NoError(t, err)
+
+	present := marshal(t, presentEvent)
 
 	keys = nil
 	require.NoError(t, json.Unmarshal(present, &keys))

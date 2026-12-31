@@ -56,7 +56,12 @@ func (r *AuditEventRepo) LockChain(ctx context.Context) error {
 
 // Insert appends a new audit event; database uniqueness prevents chain rewrites.
 func (r *AuditEventRepo) Insert(ctx context.Context, value *audit.Event) error {
-	_, err := r.sql.AuditEventInsert(ctx, r.Client(ctx), r.encoder.AuditInsert(value))
+	params, err := r.encoder.AuditInsert(value)
+	if err != nil {
+		return werr.Wrapf(err, "encoding audit event")
+	}
+
+	_, err = r.sql.AuditEventInsert(ctx, r.Client(ctx), params)
 	if err != nil {
 		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "appending audit event")
 	}

@@ -171,7 +171,6 @@ func (g *guardedVault) requireRefused(t *testing.T, quorum ...chainHolder) {
 
 	looked, err := g.session(t, quorum...)
 	require.ErrorIs(t, err, pairing.ErrRosterUntrusted)
-	require.ErrorIs(t, err, errorz.CeremonyPublicKeyMismatch)
 	require.False(t, looked, "the directory was asked before the session was refused")
 	require.Zero(t, g.steps.Load(), "a refused session was registered or computed")
 }

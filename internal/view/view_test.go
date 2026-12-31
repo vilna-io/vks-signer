@@ -66,7 +66,6 @@ func TestVaultMirrorsTheManifestRosterAndRule(t *testing.T) {
 	require.Equal(t, []uuid.UUID{value.Manifest.Participants[0].SignerID}, got.AccessRule.RequiredSignerIDs)
 	require.Equal(t, []uuid.UUID{value.Manifest.Participants[1].SignerID}, got.AccessRule.AdditionalSignerIDs)
 	require.Equal(t, 1, got.AccessRule.ThresholdK)
-	require.False(t, got.DecidedAt.IsZero())
 }
 
 // The exact signed decision artifact is storage, not a projection: the
@@ -80,22 +79,6 @@ func TestVaultProjectionCarriesNoDecisionArtifactBytes(t *testing.T) {
 	value.Acceptance.ArtifactBytes = []byte("DECISION-ARTIFACT-BYTES-MUST-NOT-BE-PROJECTED")
 
 	requireNoBytes(t, view.ToVaultView(standing(value)), value.Acceptance.ArtifactBytes)
-}
-
-// An invited vault has no decision time at all, rather than a zero a client
-// would have to tell apart from a real one.
-func TestVaultLeavesTheDecisionTimeEmptyWhileInvited(t *testing.T) {
-	t.Parallel()
-
-	value := testVault(t)
-	value.State = vault.StateInvited
-	value.DecidedAt = null.Null[time.Time]{}
-	value.Acceptance = nil
-
-	got := view.ToVaultView(standing(value))
-
-	require.Equal(t, "invited", got.State)
-	require.True(t, got.DecidedAt.IsZero())
 }
 
 // An account's public identifier is its AccountID; the provisioning axes stay
@@ -544,8 +527,6 @@ func walkSequence(v reflect.Value, builder *strings.Builder, walk func(reflect.V
 func TestAuditActorProjectionIsLocalToAudit(t *testing.T) {
 	t.Parallel()
 	event := testAuditEvent(t)
-	event.ActorKind = audit.ActorKindHistoricalUnknown
-	require.Equal(t, view.AuditActorView{Kind: "historical_unknown"}, view.ToAuditEventView(event).Actor)
 	event.ActorKind = audit.ActorKindSystem
 	require.Equal(t, view.AuditActorView{Kind: "system"}, view.ToAuditEventView(event).Actor)
 	event.ActorKind = audit.ActorKindHuman
@@ -659,7 +640,7 @@ func TestInvitationShowsSeatsTheirPreviousHoldersAndTheRemovedParticipants(t *te
 
 	cast := newVersionCast(t)
 	atRisk := uuid.Must(uuid.NewV7())
-	list := vault.AccountsAtRisk([]ids.AccountID{ids.AccountID(atRisk)})
+	list := vault.AtRiskList([]ids.AccountID{ids.AccountID(atRisk)})
 
 	got := view.ToInvitationView(cast.laterDetail(vault.ShownStatePending), view.InvitationFactsInput{
 		AccountsAtRisk:       list,
@@ -673,7 +654,7 @@ func TestInvitationShowsSeatsTheirPreviousHoldersAndTheRemovedParticipants(t *te
 	require.Equal(t, cast.first.Hash(), got.PreviousVaultHash)
 	require.Equal(t, "pending", got.State)
 	require.Equal(t, []uuid.UUID{cast.b.SignerID}, got.RemovedParticipants)
-	require.Equal(t, []uuid.UUID{atRisk}, got.AccountsLosingSigning)
+	require.Equal(t, []uuid.UUID{atRisk}, got.AccountsAtRisk)
 	require.Equal(t, vault.AtRiskHash(list), got.AccountsAtRiskHash)
 	require.Empty(t, got.Warnings)
 	require.NotNil(t, got.Warnings)
@@ -817,8 +798,8 @@ func TestTheFirstVersionInvitationIsTheVaultsOwn(t *testing.T) {
 	require.Empty(t, got.PreviousVaultHash)
 	require.NotNil(t, got.RemovedParticipants)
 	require.Empty(t, got.RemovedParticipants)
-	require.NotNil(t, got.AccountsLosingSigning)
-	require.Empty(t, got.AccountsLosingSigning)
+	require.NotNil(t, got.AccountsAtRisk)
+	require.Empty(t, got.AccountsAtRisk)
 	require.Equal(t, "sha256:600e751dd64f1f3fb86ae9bd0d54e3a6a1762af31d15567898830b4adbe60b4b", got.AccountsAtRiskHash)
 	require.False(t, got.RevocableFrom.Valid, "a first version is never revoked")
 	require.Equal(t, "accepted", got.Decision)
@@ -864,7 +845,6 @@ func TestTheVaultShowsWhereItStandsNow(t *testing.T) {
 	require.Equal(t, cast.first.Hash(), got.VaultHash)
 	require.Len(t, got.Participants, 3, "the first version's participants")
 	require.Equal(t, uint64(1), got.Sequence)
-	require.Equal(t, cast.next.Hash(), got.CurrentVaultHash)
 	require.Equal(t, artifacts.NewSeat(cast.b.SignerID), got.OwnSeat)
 	require.Equal(t, "replaced", got.Membership)
 	require.True(t, got.VersionConflict)
@@ -912,7 +892,6 @@ func TestTheVaultShowsItsRemovalOffers(t *testing.T) {
 	require.Equal(t, received, shown.ReceivedAt)
 	require.Len(t, shown.Seats, 3)
 	require.True(t, got.ReplacementInProgress, "an offer is a later version in progress")
-	require.Equal(t, cast.first.Hash(), got.CurrentVaultHash)
 	require.Equal(t, uint64(0), got.Sequence)
 	require.False(t, got.RemovalRecord.Valid)
 }

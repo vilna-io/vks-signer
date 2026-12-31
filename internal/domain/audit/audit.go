@@ -138,7 +138,7 @@ func AccountInVault(vaultID ids.VaultID, accountID ids.AccountID) Subject {
 
 // ActorKind describes unsigned local attribution; it is never part of the signed artifact.
 //
-// ENUM(Human=human, System=system, HistoricalUnknown=historical_unknown)
+// ENUM(Human=human, System=system)
 //
 //go:generate go tool go-enum --values
 type ActorKind string
@@ -155,8 +155,8 @@ type Actor struct {
 // decision is about a vault and no account, a ceremony is about both.
 //
 // ActorKind says who the unsigned attribution names: a human carries the
-// Actor beside it, the system and an event written before attribution existed
-// carry none. NewEvent is the one place that pairs them.
+// Actor beside it, the system carries none. NewEvent is the one place that
+// pairs them.
 type Event struct {
 	ActorKind         ActorKind
 	Actor             *Actor

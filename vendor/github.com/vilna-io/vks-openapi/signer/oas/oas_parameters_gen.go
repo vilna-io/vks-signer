@@ -4622,7 +4622,7 @@ type ListVaultsParams struct {
 	// Filter by signer-local state. Repeated values use OR semantics; duplicates do not duplicate rows. An
 	// absent or empty array imposes no state restriction. An empty string or unknown state value is
 	// invalid. Filtering applies before pagination, and pager totals describe the filtered collection.
-	State []VaultState `json:",omitempty"`
+	State []VaultStatesItem `json:",omitempty"`
 }
 
 func unpackListVaultsParams(packed middleware.Parameters) (params ListVaultsParams) {
@@ -4668,7 +4668,7 @@ func unpackListVaultsParams(packed middleware.Parameters) (params ListVaultsPara
 			In:   "query",
 		}
 		if v, ok := packed[key]; ok {
-			params.State = v.([]VaultState)
+			params.State = v.([]VaultStatesItem)
 		}
 	}
 	return params
@@ -4946,7 +4946,7 @@ func decodeListVaultsParams(args [0]string, argsEscaped bool, r *http.Request) (
 			if err := q.DecodeParam(cfg, func(d uri.Decoder) error {
 				params.State = nil
 				return d.DecodeArray(func(d uri.Decoder) error {
-					var paramsDotStateVal VaultState
+					var paramsDotStateVal VaultStatesItem
 					if err := func() error {
 						val, err := d.DecodeValue()
 						if err != nil {
@@ -4958,7 +4958,7 @@ func decodeListVaultsParams(args [0]string, argsEscaped bool, r *http.Request) (
 							return err
 						}
 
-						paramsDotStateVal = VaultState(c)
+						paramsDotStateVal = VaultStatesItem(c)
 						return nil
 					}(); err != nil {
 						return err

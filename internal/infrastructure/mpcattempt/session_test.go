@@ -21,7 +21,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/secret"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
-	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/mpcattempt"
 )
 
@@ -180,7 +179,6 @@ func requireUntrusted(t *testing.T, p *sessionParty, err error) {
 	t.Helper()
 
 	require.ErrorIs(t, err, pairing.ErrRosterUntrusted)
-	require.ErrorIs(t, err, errorz.CeremonyPublicKeyMismatch)
 	require.Zero(t, p.lookups.Load(), "the directory was asked before the session was refused")
 	require.Zero(t, p.opens.Load(), "the share was opened before the session was refused")
 	require.Empty(t, p.order.taken(), "a refused session resolved peers or started computing")

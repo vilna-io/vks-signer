@@ -32,11 +32,11 @@ type Settings struct {
 }
 
 // The MaxAccounts bounds, mirrored by settings_max_accounts_check in the
-// baseline migration. DefaultMaxAccounts is what a fresh row carries and what
-// the migration's column default plants.
+// settings migration. DefaultMaxAccounts is what a fresh row carries: the
+// API's insert names it, and the column has no default of its own.
 const (
 	MinMaxAccounts     = 1
-	MaxMaxAccounts     = 100000
+	MaxMaxAccounts     = 1000000
 	DefaultMaxAccounts = 1000
 )
 

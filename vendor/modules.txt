@@ -661,7 +661,7 @@ github.com/vilna-io/vks-core/chain/evm
 # github.com/vilna-io/vks-core/chain/tron v0.1.1-0.20261231165906-3b928eefa1ee
 ## explicit; go 1.27.2
 github.com/vilna-io/vks-core/chain/tron
-# github.com/vilna-io/vks-openapi/signer v0.1.1-0.20261231060541-471799aa335a
+# github.com/vilna-io/vks-openapi/signer v0.1.1-0.20261231171147-69b5ad93f9f8
 ## explicit; go 1.26.6
 github.com/vilna-io/vks-openapi/signer/oas
 # github.com/vilna-io/vks-proto/vks/relay v0.1.1-0.20261231175422-7e3e16900598

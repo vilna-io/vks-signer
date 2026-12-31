@@ -132,7 +132,7 @@ func classifyExecution(cause error) (terminalOutcome, bool) {
 	switch {
 	case errors.Is(cause, pairing.ErrRosterUntrusted):
 		return failed(account.AttemptFailureRosterUntrusted), true
-	case errors.Is(cause, errorz.CeremonyPublicKeyMismatch):
+	case errors.Is(cause, mpc.ErrPublicKeyMismatch):
 		return failed(account.AttemptFailurePublicKeyMismatch), true
 	case transactiondomain.InvalidIntent(cause), unrunnable(cause):
 		return failed(account.AttemptFailureLibraryFailed), true

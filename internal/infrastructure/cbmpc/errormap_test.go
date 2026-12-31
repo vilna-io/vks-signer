@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
-	"github.com/vilna-io/vks-signer/internal/errorz"
 )
 
 // Check native error categories independently of message text and include the
@@ -49,10 +48,10 @@ func TestBackendErrorMapsEveryCategoryCbMpcGoDeclares(t *testing.T) {
 		// must NOT claim to be about key material a ceremony creating a key
 		// does not yet have.
 		"an invalid parameter while signing": {
-			opSign, badParam, mismatch, errorz.CeremonyPublicKeyMismatch,
+			opSign, badParam, mismatch, mpc.ErrPublicKeyMismatch,
 		},
 		"an invalid parameter reading a key": {
-			opPublicKey, badParam, mismatch, errorz.CeremonyPublicKeyMismatch,
+			opPublicKey, badParam, mismatch, mpc.ErrPublicKeyMismatch,
 		},
 		"an invalid parameter with no blob passed": {opKeygen, badParam, unclassified, nil},
 	}

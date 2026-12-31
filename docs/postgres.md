@@ -59,7 +59,7 @@ its issue time; the API decodes the stored bytes to render them and does not
 verify them again. A policy is replaced only by one issued strictly later, in
 a single statement. Times are Unix milliseconds. `settings` is one row: the
 API inserts it and owns the local name and the account limit
-(`max_accounts`, 1 to 100000); the signer reads it and records what the Hub
+(`max_accounts`, 1 to 1000000); the signer reads it and records what the Hub
 answered about the name.
 
 **Local authentication** (000005). `auth_users`, `auth_settings`,

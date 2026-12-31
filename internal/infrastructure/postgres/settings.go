@@ -74,13 +74,15 @@ func (r *SettingsRepo) GetLockBySingleton(ctx context.Context) (*domainsettings.
 	return stored, true, nil
 }
 
-// SetName upserts the name half: the first call creates the row, every later
-// call renames in place. name arrives as the parsed domain type, so a value
-// the row's own CHECK would refuse cannot cross this seam.
+// SetName upserts the name half: the first call creates the row with the
+// account limit a fresh row carries, every later call renames in place and
+// leaves the limit as it stands. name arrives as the parsed domain type, so a
+// value the row's own CHECK would refuse cannot cross this seam.
 func (r *SettingsRepo) SetName(ctx context.Context, name domainsettings.Name, now time.Time) error {
 	err := r.sql.SettingsUpsertName(ctx, r.Client(ctx), sqlc.SettingsUpsertNameParams{
-		Name: string(name),
-		Now:  pgconv.Timestamptz(now),
+		Name:        string(name),
+		MaxAccounts: domainsettings.DefaultMaxAccounts,
+		Now:         pgconv.Timestamptz(now),
 	})
 	if err != nil {
 		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "setting the signer name")

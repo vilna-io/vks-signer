@@ -309,8 +309,8 @@ func (r *invitationReader) memory(ctx context.Context, vaultID ids.VaultID) (vau
 }
 
 // accountsAtRisk is the at-risk list of the vault's accounts if proposed
-// became the vault's final version: the accounts that would lose signing
-// (accountsLosingSigning), built by vault.AccountsAtRisk, the one builder of
+// became the vault's final version: the accounts that could not be brought to
+// it (atRiskAccounts), built by vault.AtRiskList, the one builder of
 // the list that is shown and hashed. Every fact comes from the node's own
 // rows, read in the caller's consistent read or unit; any of them that cannot
 // be read or does not fit the node's memory fails the call, so the list is
@@ -334,12 +334,12 @@ func (r *invitationReader) accountsAtRisk(
 
 	manifests := memory.Manifests()
 
-	signing, err := accountsLosingSigning(manifests, memory.Removed, held, proposed)
+	signing, err := atRiskAccounts(manifests, memory.Removed, held, proposed)
 	if err != nil {
 		return nil, err
 	}
 
-	list := vault.AccountsAtRisk(signing)
+	list := vault.AtRiskList(signing)
 	r.lists[key] = list
 
 	return list, nil
@@ -362,11 +362,11 @@ func (r *invitationReader) heldAccounts(ctx context.Context, vaultID ids.VaultID
 	return held, nil
 }
 
-// accountsLosingSigning names the vault's accounts that the proposal would
-// leave unable to sign, each judged under the version its manifest names by
+// atRiskAccounts names the vault's accounts that could not be brought to the
+// proposal, each judged under the version its manifest names by
 // hash. An account whose version the memory does not hold fails the read: an
 // empty answer would read as "no account at risk".
-func accountsLosingSigning(
+func atRiskAccounts(
 	manifests map[string]artifacts.VaultManifest, removed []vault.RemovedParticipant, held []*account.Account,
 	proposed artifacts.VaultManifest,
 ) ([]ids.AccountID, error) {
@@ -382,10 +382,10 @@ func accountsLosingSigning(
 		versions = append(versions, vault.AccountVersion{AccountID: stored.AccountID, Version: version})
 	}
 
-	losing, err := vault.AccountsLosingSigning(versions, proposed, removed)
+	atRisk, err := vault.AccountsAtRisk(versions, proposed, removed)
 	if err != nil {
-		return nil, werr.Wrapf(errors.Join(errorz.BackendFailure, err), "naming the accounts that would lose signing")
+		return nil, werr.Wrapf(errors.Join(errorz.BackendFailure, err), "naming the accounts at risk")
 	}
 
-	return losing, nil
+	return atRisk, nil
 }

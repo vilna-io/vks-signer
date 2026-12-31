@@ -195,7 +195,6 @@ func TestUpdateSettingsBoundsAreTheContractOwnsAndNameTheirField(t *testing.T) {
 		field string
 	}{
 		"max_accounts below the minimum": {body: `{"max_accounts":0}`, field: "max_accounts"},
-		"max_accounts above the maximum": {body: `{"max_accounts":100001}`, field: "max_accounts"},
 		"an empty name":                  {body: `{"name":""}`, field: "name"},
 		"a name past its maximum length": {body: `{"name":"` + stringOf(65) + `"}`, field: "name"},
 	}
@@ -216,8 +215,6 @@ func TestUpdateSettingsBoundsAreTheContractOwnsAndNameTheirField(t *testing.T) {
 				"the refusal does not name the field the manager must fix")
 			require.NotContains(t, got.body, "minimum",
 				"the refusal reflected the contract's bound back at the caller")
-			require.NotContains(t, got.body, "100001",
-				"the refusal reflected the caller's own value back at it")
 			require.Empty(t, settings.written)
 			require.Empty(t, settings.maxWritten)
 		})
@@ -261,25 +258,51 @@ func TestAnUnknownSortValueNamesTheParameterItRefused(t *testing.T) {
 		"the refusal reflected the caller's own value back at it")
 }
 
-// The positive controls of the same bounds: the values AT them are accepted,
-// so the refusals above are a bound rather than an off-by-one that would
-// refuse a legal ceiling.
-func TestUpdateSettingsAcceptsTheBoundsThemselves(t *testing.T) {
+// The positive control of the lower bound: the value AT it is accepted, so
+// the refusal above is a bound rather than an off-by-one that would refuse a
+// legal ceiling.
+func TestUpdateSettingsAcceptsTheLowerBound(t *testing.T) {
 	t.Parallel()
 
-	for _, ceiling := range []string{"1", "100000"} {
-		t.Run(ceiling, func(t *testing.T) {
-			t.Parallel()
+	settings := &stubSettings{value: &domainsettings.Settings{MaxAccounts: 1000}}
+	server := newTestServer(t, &deps{settings: settings})
 
-			settings := &stubSettings{value: &domainsettings.Settings{MaxAccounts: 1000}}
-			server := newTestServer(t, &deps{settings: settings})
+	got := do(t, server, http.MethodPut, "/v1/settings", "application/json", `{"max_accounts":1}`)
 
-			got := do(t, server, http.MethodPut, "/v1/settings", "application/json",
-				`{"max_accounts":`+ceiling+`}`)
+	require.Equal(t, http.StatusOK, got.status, got.body)
+	require.Equal(t, []int{1}, settings.maxWritten)
+}
 
-			require.Equal(t, http.StatusOK, got.status, got.body)
-		})
-	}
+// A signer may hold up to a million accounts: the contract's upper bound is
+// accepted by the request validator and by the domain alike, and written.
+func TestSettingsAcceptAMillionAccounts(t *testing.T) {
+	t.Parallel()
+
+	settings := &stubSettings{value: &domainsettings.Settings{MaxAccounts: 1000}}
+	server := newTestServer(t, &deps{settings: settings})
+
+	got := do(t, server, http.MethodPut, "/v1/settings", "application/json", `{"max_accounts":1000000}`)
+
+	require.Equal(t, http.StatusOK, got.status, got.body)
+	require.Equal(t, []int{1_000_000}, settings.maxWritten)
+}
+
+// One account more than a million is the contract's 400, naming the field,
+// and nothing is written.
+func TestSettingsRefuseOneMoreThanAMillion(t *testing.T) {
+	t.Parallel()
+
+	settings := &stubSettings{value: &domainsettings.Settings{MaxAccounts: 1000}}
+	server := newTestServer(t, &deps{settings: settings})
+
+	got := do(t, server, http.MethodPut, "/v1/settings", "application/json", `{"max_accounts":1000001}`)
+
+	require.Equal(t, http.StatusBadRequest, got.status)
+	require.Contains(t, got.header.Get("Content-Type"), "application/problem+json")
+	require.Contains(t, got.body, `"code":"request.invalid"`)
+	require.Contains(t, got.body, `"name":"max_accounts"`)
+	require.NotContains(t, got.body, "1000001", "the refusal reflected the caller's own value back at it")
+	require.Empty(t, settings.maxWritten)
 }
 
 func stringOf(length int) string {

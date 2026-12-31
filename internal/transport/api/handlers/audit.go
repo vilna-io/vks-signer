@@ -22,5 +22,10 @@ func (h *Handler) ListAuditEvents(
 		return nil, werr.Wrapf(err, "reading the audit-event page")
 	}
 
-	return encode.ToAuditEventList(resp.Items, resp.Pager, resp.Total), nil
+	response, err := encode.ToAuditEventList(resp.Items, resp.Pager, resp.Total)
+	if err != nil {
+		return nil, werr.Wrapf(err, "rendering the audit-event page")
+	}
+
+	return response, nil
 }

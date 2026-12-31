@@ -16,7 +16,7 @@ import (
 )
 
 // ToInvitation renders one invitation as the manager reads it on its own: with
-// the ids of the accounts that would lose signing beside their count, and the
+// the ids of the accounts at risk beside their count, and the
 // hash of that at-risk list, which accepting it confirms. Kind, state,
 // decision and warning kind are open strings in the contract and are written
 // as the view spells them; a depth the domain could never store, more accounts
@@ -28,8 +28,8 @@ func ToInvitation(value view.InvitationView) (oas.Invitation, error) {
 		return oas.Invitation{}, err
 	}
 
-	item.AccountsLosingSigning = make([]uuid.UUID, len(value.AccountsLosingSigning))
-	copy(item.AccountsLosingSigning, value.AccountsLosingSigning)
+	item.AccountsAtRisk = make([]uuid.UUID, len(value.AccountsAtRisk))
+	copy(item.AccountsAtRisk, value.AccountsAtRisk)
 
 	return item, nil
 }
@@ -43,7 +43,7 @@ func toListedInvitation(value view.InvitationView) (oas.Invitation, error) {
 		return oas.Invitation{}, err
 	}
 
-	losingSigning, err := accountCount(len(value.AccountsLosingSigning))
+	atRisk, err := accountCount(len(value.AccountsAtRisk))
 	if err != nil {
 		return oas.Invitation{}, err
 	}
@@ -53,27 +53,27 @@ func toListedInvitation(value view.InvitationView) (oas.Invitation, error) {
 	}
 
 	return oas.Invitation{
-		InvitationID:               value.InvitationID,
-		Kind:                       value.Kind,
-		VaultID:                    value.VaultID,
-		Sequence:                   sequence,
-		VaultHash:                  oas.Hash(value.VaultHash),
-		PreviousVaultHash:          optHash(value.PreviousVaultHash),
-		State:                      oas.InvitationState(value.State),
-		Seats:                      invitationSeats(value.Seats),
-		RemovedParticipants:        uuidsFrom(value.RemovedParticipants),
-		Warnings:                   invitationWarnings(value.Warnings),
-		AccountsLosingSigningCount: losingSigning,
-		AccountsLosingSigning:      nil,
-		AccountsAtRiskHash:         oas.Hash(value.AccountsAtRiskHash),
-		AccessRule:                 accessRule(value.AccessRule),
-		ReceivedAt:                 value.ReceivedAt,
-		ExpiresAt:                  value.ExpiresAt,
-		Decision:                   optString(value.Decision),
-		DecidedAt:                  optDateTimeNull(value.DecidedAt),
-		RevokedAt:                  optDateTimeNull(value.RevokedAt),
-		ExpiryNotice:               optExpiryNotice(value.ExpiryNotice),
-		RevocableFrom:              optDateTimeNull(value.RevocableFrom),
+		InvitationID:        value.InvitationID,
+		Kind:                value.Kind,
+		VaultID:             value.VaultID,
+		Sequence:            sequence,
+		VaultHash:           oas.Hash(value.VaultHash),
+		PreviousVaultHash:   optHash(value.PreviousVaultHash),
+		State:               oas.InvitationState(value.State),
+		Seats:               invitationSeats(value.Seats),
+		RemovedParticipants: uuidsFrom(value.RemovedParticipants),
+		Warnings:            invitationWarnings(value.Warnings),
+		AccountsAtRiskCount: atRisk,
+		AccountsAtRisk:      nil,
+		AccountsAtRiskHash:  oas.Hash(value.AccountsAtRiskHash),
+		AccessRule:          accessRule(value.AccessRule),
+		ReceivedAt:          value.ReceivedAt,
+		ExpiresAt:           value.ExpiresAt,
+		Decision:            optString(value.Decision),
+		DecidedAt:           optDateTimeNull(value.DecidedAt),
+		RevokedAt:           optDateTimeNull(value.RevokedAt),
+		ExpiryNotice:        optExpiryNotice(value.ExpiryNotice),
+		RevocableFrom:       optDateTimeNull(value.RevocableFrom),
 	}, nil
 }
 

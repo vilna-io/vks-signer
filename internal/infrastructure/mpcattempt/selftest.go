@@ -168,7 +168,7 @@ func challengeAnswerable(
 		// Neither key is printed: both are public, and what an operator acts on
 		// is the account.
 		return werr.Wrapf(
-			errorz.CeremonyPublicKeyMismatch,
+			mpc.ErrPublicKeyMismatch,
 			"this activation challenge names a public key that is not the one account %s generated here",
 			subject.accountID,
 		)

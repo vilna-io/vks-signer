@@ -105,15 +105,16 @@ type Invoker interface {
 	//
 	// Record that this signer leaves the vault with the version whose hash the owner enters, after
 	// confirming it with the administrators of the other participants. The hash must be one of the vault's
-	// `removal_offers`, replace this signer's current version and not be withdrawn, and this signer must
-	// hold no live acceptance or removal record for another version replacing the same previous version.
-	// The confirmation commits this signer: the owner cannot withdraw it, and it lapses only if that
-	// version is rejected. While it stands, this signer accepts no other version that follows the same
-	// previous version. Once that version takes effect, this signer is no longer a participant of the
-	// vault, and the other signers refuse signing sessions that include it. Problems: 404
-	// `vault.not_found`; 422 `vault.removal_not_allowed`, whose `detail` equals exactly one of the tokens
-	// `unknown_hash`, `not_current`, `withdrawn` or `sibling_live`. Access: authenticated owner only.
-	// Operator and limited sessions forbidden.
+	// `removal_offers`, replace the version this vault shows in `vault_hash` and not be withdrawn, and
+	// this signer must hold no live acceptance or removal record for another version replacing the same
+	// previous version. The confirmation commits this signer: the owner cannot withdraw it, and it lapses
+	// only if that version is rejected. While it stands, this signer accepts no other version that follows
+	// the same previous version. Once that version takes effect, this signer takes part in no later
+	// version of the vault: the other signers refuse sessions that include it under that version or a
+	// later one. It still signs for the vault's accounts that stand on a version in which it holds a seat.
+	// Problems: 404 `vault.not_found`; 422 `vault.removal_not_allowed`, whose `detail` equals exactly one
+	// of the tokens `unknown_hash`, `not_current`, `withdrawn` or `sibling_live`. Access: authenticated
+	// owner only. Operator and limited sessions forbidden.
 	//
 	// POST /vaults/{vault_id}/actions/confirm-removal
 	ConfirmVaultRemoval(ctx context.Context, request *ConfirmRemovalRequest, params ConfirmVaultRemovalParams) (ConfirmVaultRemovalRes, error)
@@ -1552,15 +1553,16 @@ func (c *Client) sendConfirmMeTOTPSetup(ctx context.Context, request *ConfirmMeT
 //
 // Record that this signer leaves the vault with the version whose hash the owner enters, after
 // confirming it with the administrators of the other participants. The hash must be one of the vault's
-// `removal_offers`, replace this signer's current version and not be withdrawn, and this signer must
-// hold no live acceptance or removal record for another version replacing the same previous version.
-// The confirmation commits this signer: the owner cannot withdraw it, and it lapses only if that
-// version is rejected. While it stands, this signer accepts no other version that follows the same
-// previous version. Once that version takes effect, this signer is no longer a participant of the
-// vault, and the other signers refuse signing sessions that include it. Problems: 404
-// `vault.not_found`; 422 `vault.removal_not_allowed`, whose `detail` equals exactly one of the tokens
-// `unknown_hash`, `not_current`, `withdrawn` or `sibling_live`. Access: authenticated owner only.
-// Operator and limited sessions forbidden.
+// `removal_offers`, replace the version this vault shows in `vault_hash` and not be withdrawn, and
+// this signer must hold no live acceptance or removal record for another version replacing the same
+// previous version. The confirmation commits this signer: the owner cannot withdraw it, and it lapses
+// only if that version is rejected. While it stands, this signer accepts no other version that follows
+// the same previous version. Once that version takes effect, this signer takes part in no later
+// version of the vault: the other signers refuse sessions that include it under that version or a
+// later one. It still signs for the vault's accounts that stand on a version in which it holds a seat.
+// Problems: 404 `vault.not_found`; 422 `vault.removal_not_allowed`, whose `detail` equals exactly one
+// of the tokens `unknown_hash`, `not_current`, `withdrawn` or `sibling_live`. Access: authenticated
+// owner only. Operator and limited sessions forbidden.
 //
 // POST /vaults/{vault_id}/actions/confirm-removal
 func (c *Client) ConfirmVaultRemoval(ctx context.Context, request *ConfirmRemovalRequest, params ConfirmVaultRemovalParams) (ConfirmVaultRemovalRes, error) {

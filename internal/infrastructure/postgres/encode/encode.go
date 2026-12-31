@@ -331,11 +331,18 @@ func (*Encoder) TransactionResult(
 	return params
 }
 
-func (*Encoder) AuditInsert(value *audit.Event) sqlc.AuditEventInsertParams {
-	kind := value.ActorKind
-	if kind == "" {
-		kind = audit.ActorKindHistoricalUnknown
+// AuditInsert is the row of one audit event. An event names its actor, a
+// person or the system; one without a kind the node declares is refused
+// before any row is written.
+func (*Encoder) AuditInsert(value *audit.Event) (sqlc.AuditEventInsertParams, error) {
+	if !value.ActorKind.IsValid() {
+		var none sqlc.AuditEventInsertParams
+
+		return none, werr.Wrapf(
+			errorz.StorageFailure, "audit event actor kind %q is not one the node declares", value.ActorKind,
+		)
 	}
+
 	userID := pgconv.UUIDNullable(null.Null[ids.UserID]{})
 	login := pgconv.TextNullable(null.Null[string]{})
 	if value.Actor != nil {
@@ -344,7 +351,7 @@ func (*Encoder) AuditInsert(value *audit.Event) sqlc.AuditEventInsertParams {
 	}
 
 	return sqlc.AuditEventInsertParams{
-		ActorKind: string(kind), ActorUserID: userID, ActorLoginSnapshot: login,
+		ActorKind: string(value.ActorKind), ActorUserID: userID, ActorLoginSnapshot: login,
 		EventID: value.EventID.UUID(), SignerID: value.SignerID.UUID(),
 		VaultID: pgconv.UUIDNullable(value.VaultID), AccountID: pgconv.UUIDNullable(value.AccountID),
 		Sequence: value.Sequence, PreviousEventHash: pgconv.TextNullable(value.PreviousEventHash),
@@ -352,7 +359,7 @@ func (*Encoder) AuditInsert(value *audit.Event) sqlc.AuditEventInsertParams {
 		CanonicalBytes: value.CanonicalBytes, CanonicalHash: value.CanonicalHash,
 		IdentitySignature: value.IdentitySignature,
 		CreatedAt:         pgconv.Timestamptz(value.CreatedAt), UpdatedAt: pgconv.Timestamptz(value.UpdatedAt),
-	}
+	}, nil
 }
 
 // AccountID carries an account id argument.

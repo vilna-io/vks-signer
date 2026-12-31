@@ -30,12 +30,12 @@ import (
 	"github.com/vilna-io/vks-signer/internal/view"
 )
 
-func TestAuditActorUnionSerializesHumanSystemAndHistoricalMetadata(t *testing.T) {
+func TestAuditActorUnionSerializesHumanAndSystem(t *testing.T) {
 	t.Parallel()
 	userID := uuid.MustParse("01993c3c-0000-7000-8000-000000000a01")
 	const loginSnapshot = "owner-at-first-decision"
-	values := make([]view.AuditEventView, 0, 3)
-	for _, kind := range []audit.ActorKind{audit.ActorKindHuman, audit.ActorKindSystem, audit.ActorKindHistoricalUnknown} {
+	values := make([]view.AuditEventView, 0, 2)
+	for _, kind := range []audit.ActorKind{audit.ActorKindHuman, audit.ActorKindSystem} {
 		event := fixtureAuditEvent(t, uuid.New())
 		event.ActorKind = kind
 		if kind == audit.ActorKindHuman {
@@ -49,7 +49,7 @@ func TestAuditActorUnionSerializesHumanSystemAndHistoricalMetadata(t *testing.T)
 			auditEvents: &stubAuditEvents{
 				page: auditservice.ListAndCountResp{
 					Items: values,
-					Pager: emptyPager[audit.OrderBy](t, "-created_at"), Total: 3,
+					Pager: emptyPager[audit.OrderBy](t, "-created_at"), Total: 2,
 				},
 			},
 		},
@@ -58,24 +58,22 @@ func TestAuditActorUnionSerializesHumanSystemAndHistoricalMetadata(t *testing.T)
 	require.NoError(t, err)
 	generated, ok := response.(*oas.ListAuditEventsResponse)
 	require.True(t, ok)
-	require.Len(t, generated.Items, 3)
+	require.Len(t, generated.Items, 2)
 	require.Equal(t, oas.HumanAuditActorAuditActor, generated.Items[0].Actor.Type)
 	require.Equal(t, userID, generated.Items[0].Actor.HumanAuditActor.UserID)
 	require.Equal(t, oas.Login(loginSnapshot), generated.Items[0].Actor.HumanAuditActor.LoginSnapshot)
 	require.Equal(t, oas.SystemAuditActorAuditActor, generated.Items[1].Actor.Type)
-	require.Equal(t, oas.HistoricalUnknownAuditActorAuditActor, generated.Items[2].Actor.Type)
 	raw := do(t, server, http.MethodGet, "/v1/audit-events", "", "")
 	require.Equal(t, http.StatusOK, raw.status)
 	var wire auditActorWireResponse
 	require.NoError(t, json.Unmarshal([]byte(raw.body), &wire))
-	require.Len(t, wire.Items, 3)
+	require.Len(t, wire.Items, 2)
 	require.Equal(
 		t,
 		map[string]any{"kind": "human", "user_id": userID.String(), "login_snapshot": loginSnapshot},
 		wire.Items[0].Actor,
 	)
 	require.Equal(t, map[string]any{"kind": "system"}, wire.Items[1].Actor)
-	require.Equal(t, map[string]any{"kind": "historical_unknown"}, wire.Items[2].Actor)
 }
 
 type auditActorWireResponse struct {

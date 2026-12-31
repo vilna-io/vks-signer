@@ -32,12 +32,12 @@ func parityInvitation(invitationID uuid.UUID, state string) view.InvitationView 
 	return view.InvitationView{
 		InvitationID: invitationID, Kind: string(vault.InvitationKindReplacement), VaultID: vaultID, Sequence: 1,
 		VaultHash: "sha256:" + hex32(0x72), PreviousVaultHash: "sha256:" + hex32(0x71), State: state,
-		Seats:                 []view.InvitationSeatView{{Seat: member.Seat, Required: true, Holder: member}},
-		RemovedParticipants:   []uuid.UUID{},
-		Warnings:              []view.InvitationWarningView{},
-		AccountsLosingSigning: []uuid.UUID{uuid.MustParse("01993c3c-0000-7000-8000-000000000732")},
-		AccountsAtRiskHash:    "sha256:" + hex32(0x73),
-		AccessRule:            parityVault(vaultID).AccessRule,
+		Seats:               []view.InvitationSeatView{{Seat: member.Seat, Required: true, Holder: member}},
+		RemovedParticipants: []uuid.UUID{},
+		Warnings:            []view.InvitationWarningView{},
+		AccountsAtRisk:      []uuid.UUID{uuid.MustParse("01993c3c-0000-7000-8000-000000000732")},
+		AccountsAtRiskHash:  "sha256:" + hex32(0x73),
+		AccessRule:          parityVault(vaultID).AccessRule,
 	}
 }
 
@@ -62,8 +62,8 @@ func TestHandler_GetInvitation(t *testing.T) {
 	require.Equal(t, oas.InvitationState("final"), got.Item.State)
 	require.Equal(t, "replacement", got.Item.Kind)
 	require.Equal(t, []uuid.UUID{uuid.MustParse("01993c3c-0000-7000-8000-000000000732")},
-		got.Item.AccountsLosingSigning)
-	require.Equal(t, int64(1), got.Item.AccountsLosingSigningCount)
+		got.Item.AccountsAtRisk)
+	require.Equal(t, int64(1), got.Item.AccountsAtRiskCount)
 	require.Equal(t, oas.Hash("sha256:"+hex32(0x73)), got.Item.AccountsAtRiskHash)
 
 	missing := &stubVaults{findErr: werr.Wrapf(errorz.InvitationNotFound, "no such invitation")}
@@ -97,8 +97,8 @@ func TestHandler_ListInvitations(t *testing.T) {
 	got, ok := answer.(*oas.ListInvitationsResponse)
 	require.True(t, ok, "unexpected response %T", answer)
 	require.Len(t, got.Items, 1)
-	require.Nil(t, got.Items[0].AccountsLosingSigning, "a line of the list carries no ids")
-	require.Equal(t, int64(1), got.Items[0].AccountsLosingSigningCount)
+	require.Nil(t, got.Items[0].AccountsAtRisk, "a line of the list carries no ids")
+	require.Equal(t, int64(1), got.Items[0].AccountsAtRiskCount)
 	require.Equal(t, oas.Hash("sha256:"+hex32(0x73)), got.Items[0].AccountsAtRiskHash)
 	require.Equal(t, int64(parityTotal), got.Pager.Total)
 	require.Equal(t, []string{"pending", "withdrawn"}, service.filtered)

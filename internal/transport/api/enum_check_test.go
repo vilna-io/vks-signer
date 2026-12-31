@@ -1,49 +1,27 @@
 package api_test
 
 import (
-	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
-	"github.com/vilna-io/vks-signer/internal/domain/account"
 	domainsettings "github.com/vilna-io/vks-signer/internal/domain/settings"
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
-	"github.com/vilna-io/vks-signer/internal/domain/vault"
-	"github.com/vilna-io/vks-signer/internal/errorz"
-	"github.com/vilna-io/vks-signer/internal/transport/api/encode"
 )
 
-// The state projections cast a domain value straight into the generated enum
-// type with no translation, so the two vocabularies must agree member for
-// member. A state added to the domain but not to the contract would serialize
-// as an undeclared string; one added to the contract but not the domain would
-// be a value no handler can ever produce. The same discipline as
+// The transaction state projection casts a domain value straight into the
+// generated enum type with no translation, so the two vocabularies must agree
+// member for member. A state added to the domain but not to the contract would
+// serialize as an undeclared string; one added to the contract but not the
+// domain would be a value no handler can ever produce. The same discipline as
 // internal/infrastructure/postgres/enum_check_test.go's TestEnumCheckConstraints,
-// with the generated contract where that test has a SQL CHECK constraint.
-func TestTheDomainStateVocabulariesMatchTheContract(t *testing.T) {
+// with the generated contract where that test has a SQL CHECK constraint. The
+// account and vault states are open strings in the contract, whose clients
+// show a value they do not know as unknown, so there is no closed list to
+// match them against.
+func TestTheTransactionStateVocabularyMatchesTheContract(t *testing.T) {
 	t.Parallel()
-
-	// The vault state is not cast: encode.ToVaultState maps each domain
-	// state to a declared contract value or refuses it, and every contract
-	// value is the image of some domain state.
-	shown := make([]oas.VaultState, 0, len(vault.StateValues()))
-	for _, state := range vault.StateValues() {
-		mapped, err := encode.ToVaultState(string(state))
-		if err != nil {
-			require.ErrorIs(t, err, errorz.BackendFailure, "state %s", state)
-
-			continue
-		}
-		require.Contains(t, oas.VaultState("").AllValues(), mapped, "state %s", state)
-		shown = append(shown, mapped)
-	}
-	require.ElementsMatch(t, oas.VaultState("").AllValues(), slices.Compact(sortedStates(shown)))
-
-	require.ElementsMatch(t,
-		stringValues(account.StateValues()),
-		stringValues(oas.AccountState("").AllValues()))
 
 	require.ElementsMatch(t,
 		stringValues(transactiondomain.StateValues()),
@@ -89,11 +67,4 @@ func stringValues[T ~string](values []T) []string {
 	}
 
 	return out
-}
-
-func sortedStates(values []oas.VaultState) []oas.VaultState {
-	sorted := slices.Clone(values)
-	slices.Sort(sorted)
-
-	return sorted
 }

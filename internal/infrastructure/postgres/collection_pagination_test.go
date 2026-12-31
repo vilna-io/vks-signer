@@ -142,7 +142,8 @@ func TestAuditRepoImplementsEveryPublishedOrderAndStablePages(t *testing.T) {
 	for index := range 4 {
 		canonicalHash := repositoryTestHash(byte('a' + index))
 		item := &audit.Event{
-			EventID: testEventID(1410 + index), SignerID: signerID, Sequence: int64(index),
+			ActorKind: audit.ActorKindSystem,
+			EventID:   testEventID(1410 + index), SignerID: signerID, Sequence: int64(index),
 			PreviousEventHash: previousHash, EventType: "pagination_test", EventPayloadHash: "",
 			CanonicalBytes: []byte{byte(index + 1)}, CanonicalHash: canonicalHash,
 			IdentitySignature: []byte{byte(index + 10)}, CreatedAt: base, UpdatedAt: base,

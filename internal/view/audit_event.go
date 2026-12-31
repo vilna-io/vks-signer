@@ -37,11 +37,9 @@ type AuditEventView struct {
 // ToAuditEventView projects a stored audit event. The chain head has no
 // predecessor, and that emptiness is a value, not a missing field.
 func ToAuditEventView(value *audit.Event) AuditEventView {
-	kind := value.ActorKind
-	if kind == "" {
-		kind = audit.ActorKindHistoricalUnknown
+	actor := AuditActorView{
+		Kind: string(value.ActorKind), UserID: null.Null[uuid.UUID]{}, LoginSnapshot: null.Null[string]{},
 	}
-	actor := AuditActorView{Kind: string(kind), UserID: null.Null[uuid.UUID]{}, LoginSnapshot: null.Null[string]{}}
 	if value.Actor != nil {
 		userID := value.Actor.UserID.UUID()
 		login := value.Actor.LoginSnapshot

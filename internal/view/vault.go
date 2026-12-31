@@ -15,15 +15,15 @@ import (
 )
 
 // VaultView is one vault this signer was invited to or holds a share in, as
-// a manager sees it. The fields from VaultHash to DecidedAt are the first
+// a manager sees it. VaultHash, Participants and AccessRule are the first
 // version, mirrored from the manifest the vault row holds: its hash, its
 // roster and its access rule exactly as the manifest states them -- the
-// signer never re-derives quorums from them. The fields after them say where
-// the vault stands now, from the node's own memory of it: the depth and hash
-// of its current final version (CurrentVaultHash empty while none is in
-// force), its own seat, whether it still holds it, whether a later version is
-// in progress, whether a conflict is recorded, its removal record and the
-// removal offers it can confirm.
+// signer never re-derives quorums from them. ReceivedAt is when the vault
+// first arrived. The fields after them say where the vault stands now, from
+// the node's own memory of it: the depth of its current final version (0
+// while none is in force), its own seat, whether it still holds it, whether a
+// later version is in progress, whether a conflict is recorded, its removal
+// record and the removal offers it can confirm.
 type VaultView struct {
 	VaultID      uuid.UUID
 	State        string
@@ -31,11 +31,8 @@ type VaultView struct {
 	Participants []VaultParticipantView
 	AccessRule   VaultAccessRuleView
 	ReceivedAt   time.Time
-	ExpiresAt    time.Time
-	DecidedAt    time.Time
 
 	Sequence              uint64
-	CurrentVaultHash      string
 	OwnSeat               string
 	Membership            string
 	ReplacementInProgress bool
@@ -91,8 +88,7 @@ type VaultStandingInput struct {
 	ReplacementOpen bool
 }
 
-// ToVaultView projects a stored vault. An undecided vault has no decision time at
-// all rather than a zero a client would have to tell apart from a real one.
+// ToVaultView projects a stored vault.
 //
 // The current version is the end of the node's chain as the memory judges it
 // (vault.Memory.CurrentFinal): none while the first version is not accepted,
@@ -111,11 +107,8 @@ func ToVaultView(standing VaultStandingInput) VaultView {
 		Participants: newVaultParticipants(value.Manifest),
 		AccessRule:   newVaultAccessRule(value.Manifest.AccessRule),
 		ReceivedAt:   value.ReceivedAt,
-		ExpiresAt:    value.ExpiresAt,
-		DecidedAt:    time.Time{},
 
 		Sequence:              0,
-		CurrentVaultHash:      "",
 		OwnSeat:               standing.OwnSeat,
 		Membership:            string(value.Membership),
 		ReplacementInProgress: standing.ReplacementOpen,
@@ -124,14 +117,12 @@ func ToVaultView(standing VaultStandingInput) VaultView {
 		RemovalOffers:         []RemovalOfferView{},
 	}
 
-	if value.DecidedAt.Valid {
-		projection.DecidedAt = value.DecidedAt.Val
-	}
+	currentHash := ""
 
 	current, inForce := standing.Memory.CurrentFinal()
 	if inForce {
 		projection.Sequence = current.Sequence
-		projection.CurrentVaultHash = current.VaultHash
+		currentHash = current.VaultHash
 	}
 
 	if inForce && value.Membership == vault.MembershipMember {
@@ -139,7 +130,7 @@ func ToVaultView(standing VaultStandingInput) VaultView {
 	}
 
 	projection.ReplacementInProgress = projection.ReplacementInProgress || len(projection.RemovalOffers) > 0
-	projection.RemovalRecord = newRemovalRecord(standing.Memory.Removals, projection.CurrentVaultHash)
+	projection.RemovalRecord = newRemovalRecord(standing.Memory.Removals, currentHash)
 
 	return projection
 }

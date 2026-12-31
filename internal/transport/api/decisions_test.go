@@ -158,7 +158,7 @@ func TestAnAcceptanceBodyReachesTheServiceAsSent(t *testing.T) {
 		`{"version_hash_confirmed":"sha256:short"}`,
 		`{"accounts_at_risk_hash":"sha256:short"}`,
 		`{"accounts_at_risk_hash":"sha256:` + strings.Repeat("CD", 32) + `"}`,
-		`{"accounts_losing_signing_confirmed":[]}`,
+		`{"accounts_confirmed":[]}`,
 		`{"removed_participants_confirmed":["not-a-uuid"]}`,
 		`{"new_holders_confirmed":"yes"}`,
 	} {
@@ -242,7 +242,7 @@ func TestDecisionRefusalsBecomeTheirContractResponses(t *testing.T) {
 			status: http.StatusUnprocessableEntity, code: "invitation.accounts_unconfirmed",
 		},
 		"the accounts at risk unreadable": {
-			err:    werr.Wrapf(errorz.BackendFailure, "naming the accounts that would lose signing"),
+			err:    werr.Wrapf(errorz.BackendFailure, "naming the accounts at risk"),
 			status: http.StatusInternalServerError, code: "backend.failure",
 		},
 	}

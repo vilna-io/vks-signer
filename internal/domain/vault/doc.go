@@ -26,7 +26,7 @@
 // code sentinel in internal/errorz; class 2 is an outcome or vocabulary a
 // consumer classifies with errors.Is; class 3 is an internal contract violation,
 // never public. Class 3 here: ErrInvalidVault (the constructor refused its
-// input), ErrInvalidAccountVersion and ErrInvalidProposal (AccountsLosingSigning
+// input), ErrInvalidAccountVersion and ErrInvalidProposal (AccountsAtRisk
 // was given input it cannot judge) and the ErrInvalid<Type> parse refusals of
 // the generated enums.
 //

@@ -75,10 +75,11 @@ type AcceptInvitationRequest struct {
 	// A list that differs from the removed set is refused with `invitation.marks_missing`.
 	RemovedParticipantsConfirmed []uuid.UUID `json:"removed_participants_confirmed"`
 	// The invitation's `accounts_at_risk_hash`: the managers confirm that the accounts of
-	// `accounts_losing_signing` lose signing once this version is in force. When nothing is at risk it is
-	// the hash of the empty list. It must equal the hash this signer computes when the acceptance is
-	// committed; a different hash is refused with `invitation.accounts_unconfirmed`, and the managers read
-	// the invitation again and repeat the acceptance with its new hash.
+	// `accounts_at_risk` could not be brought to this version and keep signing only with the signers of
+	// their own version, the removed ones included, while they run. When nothing is at risk it is the hash
+	// of the empty list. It must equal the hash this signer computes when the acceptance is committed; a
+	// different hash is refused with `invitation.accounts_unconfirmed`, and the managers read the
+	// invitation again and repeat the acceptance with its new hash.
 	AccountsAtRiskHash OptHash `json:"accounts_at_risk_hash"`
 }
 
@@ -165,7 +166,11 @@ func (s *AccessRule) SetThresholdK(val int64) {
 }
 
 // One account of an accepted vault, exposing its address format, chain family, MPC suite, key epoch
-// and signer-local state. This resource does not provide network-specific account parameters.
+// and signer-local state. This resource does not provide network-specific account parameters. An
+// account this signer is becoming a holder of is listed as `provisioning` from the moment the signer
+// admits the session that brings it in until it switches to its share, and counts toward
+// `max_accounts` exactly as a `provisioning` account of a key generation does. An account of a vault
+// that removed this signer stays `active` while the signer holds its share.
 // Ref: #/components/schemas/Account
 type Account struct {
 	// The account's id, identical to the hub's `account_id`.
@@ -177,7 +182,7 @@ type Account struct {
 	// The MPC suite this account runs.
 	Suite string `json:"suite"`
 	// The key epoch of the certificate the account is current on: 0 from its key generation, greater after
-	// each completed transfer of the account to a later version of its vault.
+	// each completed move of the account to a later version of its vault.
 	KeyEpoch int64        `json:"key_epoch"`
 	State    AccountState `json:"state"`
 	// The account's converged public key, encoded per the suite's key profile. Absent until provisioning
@@ -408,55 +413,7 @@ func (s *AccountSort) UnmarshalText(data []byte) error {
 	}
 }
 
-// The signer-local lifecycle of an account of an accepted vault.
-// Ref: #/components/schemas/AccountState
 type AccountState string
-
-const (
-	AccountStateProvisioning AccountState = "provisioning"
-	AccountStateActive       AccountState = "active"
-	AccountStateFailed       AccountState = "failed"
-)
-
-// AllValues returns all AccountState values.
-func (AccountState) AllValues() []AccountState {
-	return []AccountState{
-		AccountStateProvisioning,
-		AccountStateActive,
-		AccountStateFailed,
-	}
-}
-
-// MarshalText implements encoding.TextMarshaler.
-func (s AccountState) MarshalText() ([]byte, error) {
-	switch s {
-	case AccountStateProvisioning:
-		return []byte(s), nil
-	case AccountStateActive:
-		return []byte(s), nil
-	case AccountStateFailed:
-		return []byte(s), nil
-	default:
-		return nil, errors.Errorf("invalid value: %q", s)
-	}
-}
-
-// UnmarshalText implements encoding.TextUnmarshaler.
-func (s *AccountState) UnmarshalText(data []byte) error {
-	switch AccountState(data) {
-	case AccountStateProvisioning:
-		*s = AccountStateProvisioning
-		return nil
-	case AccountStateActive:
-		*s = AccountStateActive
-		return nil
-	case AccountStateFailed:
-		*s = AccountStateFailed
-		return nil
-	default:
-		return errors.Errorf("invalid value: %q", data)
-	}
-}
 
 // Ref: #/components/schemas/ActivateCurrentSessionRequest
 type ActivateCurrentSessionRequest struct {
@@ -605,136 +562,16 @@ func (s *ActivationTOTP) SetSetupID(val uuid.UUID) {
 	s.SetupID = val
 }
 
-// The address format an account derives its single address in.
-// Ref: #/components/schemas/AddressFormat
 type AddressFormat string
 
-const (
-	AddressFormatEvm           AddressFormat = "evm"
-	AddressFormatSolana        AddressFormat = "solana"
-	AddressFormatTron          AddressFormat = "tron"
-	AddressFormatP2pkh         AddressFormat = "p2pkh"
-	AddressFormatP2sh          AddressFormat = "p2sh"
-	AddressFormatP2wpkh        AddressFormat = "p2wpkh"
-	AddressFormatP2wsh         AddressFormat = "p2wsh"
-	AddressFormatP2tr          AddressFormat = "p2tr"
-	AddressFormatP2pkhTestnet  AddressFormat = "p2pkh-testnet"
-	AddressFormatP2shTestnet   AddressFormat = "p2sh-testnet"
-	AddressFormatP2wpkhTestnet AddressFormat = "p2wpkh-testnet"
-	AddressFormatP2wshTestnet  AddressFormat = "p2wsh-testnet"
-	AddressFormatP2trTestnet   AddressFormat = "p2tr-testnet"
-)
-
-// AllValues returns all AddressFormat values.
-func (AddressFormat) AllValues() []AddressFormat {
-	return []AddressFormat{
-		AddressFormatEvm,
-		AddressFormatSolana,
-		AddressFormatTron,
-		AddressFormatP2pkh,
-		AddressFormatP2sh,
-		AddressFormatP2wpkh,
-		AddressFormatP2wsh,
-		AddressFormatP2tr,
-		AddressFormatP2pkhTestnet,
-		AddressFormatP2shTestnet,
-		AddressFormatP2wpkhTestnet,
-		AddressFormatP2wshTestnet,
-		AddressFormatP2trTestnet,
-	}
-}
-
-// MarshalText implements encoding.TextMarshaler.
-func (s AddressFormat) MarshalText() ([]byte, error) {
-	switch s {
-	case AddressFormatEvm:
-		return []byte(s), nil
-	case AddressFormatSolana:
-		return []byte(s), nil
-	case AddressFormatTron:
-		return []byte(s), nil
-	case AddressFormatP2pkh:
-		return []byte(s), nil
-	case AddressFormatP2sh:
-		return []byte(s), nil
-	case AddressFormatP2wpkh:
-		return []byte(s), nil
-	case AddressFormatP2wsh:
-		return []byte(s), nil
-	case AddressFormatP2tr:
-		return []byte(s), nil
-	case AddressFormatP2pkhTestnet:
-		return []byte(s), nil
-	case AddressFormatP2shTestnet:
-		return []byte(s), nil
-	case AddressFormatP2wpkhTestnet:
-		return []byte(s), nil
-	case AddressFormatP2wshTestnet:
-		return []byte(s), nil
-	case AddressFormatP2trTestnet:
-		return []byte(s), nil
-	default:
-		return nil, errors.Errorf("invalid value: %q", s)
-	}
-}
-
-// UnmarshalText implements encoding.TextUnmarshaler.
-func (s *AddressFormat) UnmarshalText(data []byte) error {
-	switch AddressFormat(data) {
-	case AddressFormatEvm:
-		*s = AddressFormatEvm
-		return nil
-	case AddressFormatSolana:
-		*s = AddressFormatSolana
-		return nil
-	case AddressFormatTron:
-		*s = AddressFormatTron
-		return nil
-	case AddressFormatP2pkh:
-		*s = AddressFormatP2pkh
-		return nil
-	case AddressFormatP2sh:
-		*s = AddressFormatP2sh
-		return nil
-	case AddressFormatP2wpkh:
-		*s = AddressFormatP2wpkh
-		return nil
-	case AddressFormatP2wsh:
-		*s = AddressFormatP2wsh
-		return nil
-	case AddressFormatP2tr:
-		*s = AddressFormatP2tr
-		return nil
-	case AddressFormatP2pkhTestnet:
-		*s = AddressFormatP2pkhTestnet
-		return nil
-	case AddressFormatP2shTestnet:
-		*s = AddressFormatP2shTestnet
-		return nil
-	case AddressFormatP2wpkhTestnet:
-		*s = AddressFormatP2wpkhTestnet
-		return nil
-	case AddressFormatP2wshTestnet:
-		*s = AddressFormatP2wshTestnet
-		return nil
-	case AddressFormatP2trTestnet:
-		*s = AddressFormatP2trTestnet
-		return nil
-	default:
-		return errors.Errorf("invalid value: %q", data)
-	}
-}
-
-// Owner-only attribution, excluded from canonical bytes and hashes. Historical unknown attribution
-// never invents a user identity.
+// Owner-only attribution, excluded from canonical bytes and hashes.
 // Ref: #/components/schemas/AuditActor
 // AuditActor represents sum type.
 type AuditActor struct {
 	// Type selects the active sum variant, switch on this field.
-	Type                        AuditActorType
-	HumanAuditActor             HumanAuditActor
-	SystemAuditActor            SystemAuditActor
-	HistoricalUnknownAuditActor HistoricalUnknownAuditActor
+	Type             AuditActorType
+	HumanAuditActor  HumanAuditActor
+	SystemAuditActor SystemAuditActor
 }
 
 // AuditActorType is oneOf type of AuditActor.
@@ -742,9 +579,8 @@ type AuditActorType string
 
 // Possible values for AuditActorType.
 const (
-	HumanAuditActorAuditActor             AuditActorType = "human"
-	SystemAuditActorAuditActor            AuditActorType = "system"
-	HistoricalUnknownAuditActorAuditActor AuditActorType = "historical_unknown"
+	HumanAuditActorAuditActor  AuditActorType = "human"
+	SystemAuditActorAuditActor AuditActorType = "system"
 )
 
 // IsHumanAuditActor reports whether AuditActor is HumanAuditActor.
@@ -752,11 +588,6 @@ func (s AuditActor) IsHumanAuditActor() bool { return s.Type == HumanAuditActorA
 
 // IsSystemAuditActor reports whether AuditActor is SystemAuditActor.
 func (s AuditActor) IsSystemAuditActor() bool { return s.Type == SystemAuditActorAuditActor }
-
-// IsHistoricalUnknownAuditActor reports whether AuditActor is HistoricalUnknownAuditActor.
-func (s AuditActor) IsHistoricalUnknownAuditActor() bool {
-	return s.Type == HistoricalUnknownAuditActorAuditActor
-}
 
 // SetHumanAuditActor sets AuditActor to HumanAuditActor.
 func (s *AuditActor) SetHumanAuditActor(v HumanAuditActor) {
@@ -797,27 +628,6 @@ func (s AuditActor) GetSystemAuditActor() (v SystemAuditActor, ok bool) {
 func NewSystemAuditActorAuditActor(v SystemAuditActor) AuditActor {
 	var s AuditActor
 	s.SetSystemAuditActor(v)
-	return s
-}
-
-// SetHistoricalUnknownAuditActor sets AuditActor to HistoricalUnknownAuditActor.
-func (s *AuditActor) SetHistoricalUnknownAuditActor(v HistoricalUnknownAuditActor) {
-	s.Type = HistoricalUnknownAuditActorAuditActor
-	s.HistoricalUnknownAuditActor = v
-}
-
-// GetHistoricalUnknownAuditActor returns HistoricalUnknownAuditActor and true boolean if AuditActor is HistoricalUnknownAuditActor.
-func (s AuditActor) GetHistoricalUnknownAuditActor() (v HistoricalUnknownAuditActor, ok bool) {
-	if !s.IsHistoricalUnknownAuditActor() {
-		return v, false
-	}
-	return s.HistoricalUnknownAuditActor, true
-}
-
-// NewHistoricalUnknownAuditActorAuditActor returns new AuditActor from HistoricalUnknownAuditActor.
-func NewHistoricalUnknownAuditActorAuditActor(v HistoricalUnknownAuditActor) AuditActor {
-	var s AuditActor
-	s.SetHistoricalUnknownAuditActor(v)
 	return s
 }
 
@@ -1958,62 +1768,7 @@ func (*CancelHubPairingNoContent) cancelHubPairingRes() {}
 
 type Capability string
 
-// The blockchain family an account's address format belongs to.
-// Ref: #/components/schemas/ChainFamily
 type ChainFamily string
-
-const (
-	ChainFamilyEvm     ChainFamily = "evm"
-	ChainFamilyBitcoin ChainFamily = "bitcoin"
-	ChainFamilyTron    ChainFamily = "tron"
-	ChainFamilySolana  ChainFamily = "solana"
-)
-
-// AllValues returns all ChainFamily values.
-func (ChainFamily) AllValues() []ChainFamily {
-	return []ChainFamily{
-		ChainFamilyEvm,
-		ChainFamilyBitcoin,
-		ChainFamilyTron,
-		ChainFamilySolana,
-	}
-}
-
-// MarshalText implements encoding.TextMarshaler.
-func (s ChainFamily) MarshalText() ([]byte, error) {
-	switch s {
-	case ChainFamilyEvm:
-		return []byte(s), nil
-	case ChainFamilyBitcoin:
-		return []byte(s), nil
-	case ChainFamilyTron:
-		return []byte(s), nil
-	case ChainFamilySolana:
-		return []byte(s), nil
-	default:
-		return nil, errors.Errorf("invalid value: %q", s)
-	}
-}
-
-// UnmarshalText implements encoding.TextUnmarshaler.
-func (s *ChainFamily) UnmarshalText(data []byte) error {
-	switch ChainFamily(data) {
-	case ChainFamilyEvm:
-		*s = ChainFamilyEvm
-		return nil
-	case ChainFamilyBitcoin:
-		*s = ChainFamilyBitcoin
-		return nil
-	case ChainFamilyTron:
-		*s = ChainFamilyTron
-		return nil
-	case ChainFamilySolana:
-		*s = ChainFamilySolana
-		return nil
-	default:
-		return errors.Errorf("invalid value: %q", data)
-	}
-}
 
 // ChangeMePasswordNoContent is response for ChangeMePassword operation.
 type ChangeMePasswordNoContent struct{}
@@ -4254,55 +4009,6 @@ func (*ForbiddenProblem) verifyCurrentSessionTOTPRes() {}
 
 type Hash string
 
-// Ref: #/components/schemas/HistoricalUnknownAuditActor
-type HistoricalUnknownAuditActor struct {
-	Kind HistoricalUnknownAuditActorKind `json:"kind"`
-}
-
-// GetKind returns the value of Kind.
-func (s *HistoricalUnknownAuditActor) GetKind() HistoricalUnknownAuditActorKind {
-	return s.Kind
-}
-
-// SetKind sets the value of Kind.
-func (s *HistoricalUnknownAuditActor) SetKind(val HistoricalUnknownAuditActorKind) {
-	s.Kind = val
-}
-
-type HistoricalUnknownAuditActorKind string
-
-const (
-	HistoricalUnknownAuditActorKindHistoricalUnknown HistoricalUnknownAuditActorKind = "historical_unknown"
-)
-
-// AllValues returns all HistoricalUnknownAuditActorKind values.
-func (HistoricalUnknownAuditActorKind) AllValues() []HistoricalUnknownAuditActorKind {
-	return []HistoricalUnknownAuditActorKind{
-		HistoricalUnknownAuditActorKindHistoricalUnknown,
-	}
-}
-
-// MarshalText implements encoding.TextMarshaler.
-func (s HistoricalUnknownAuditActorKind) MarshalText() ([]byte, error) {
-	switch s {
-	case HistoricalUnknownAuditActorKindHistoricalUnknown:
-		return []byte(s), nil
-	default:
-		return nil, errors.Errorf("invalid value: %q", s)
-	}
-}
-
-// UnmarshalText implements encoding.TextUnmarshaler.
-func (s *HistoricalUnknownAuditActorKind) UnmarshalText(data []byte) error {
-	switch HistoricalUnknownAuditActorKind(data) {
-	case HistoricalUnknownAuditActorKindHistoricalUnknown:
-		*s = HistoricalUnknownAuditActorKindHistoricalUnknown
-		return nil
-	default:
-		return errors.Errorf("invalid value: %q", data)
-	}
-}
-
 // What the Hub said about this signer's name in its most recent status response: `unknown` until the
 // Hub has answered, `accepted` when the Hub holds this name for this signer, `conflict` when another
 // node already holds the name.
@@ -5033,19 +4739,25 @@ type Invitation struct {
 	// `vault`.
 	RemovedParticipants []uuid.UUID         `json:"removed_participants"`
 	Warnings            []InvitationWarning `json:"warnings"`
-	// How many of this vault's accounts would lose signing once this version is in force: the holders that
-	// keep their seats would no longer satisfy the access rule of the account's own version. This signer
-	// computes it from the vault versions and accounts it holds. 0 for kind `vault`.
-	AccountsLosingSigningCount int64 `json:"accounts_losing_signing_count"`
-	// Ids of the accounts counted by `accounts_losing_signing_count`. Present when one invitation is
-	// returned: by `GET /invitations/{invitation_id}` and by the accept, reject and revoke actions. Absent
-	// from the items of `GET /invitations`, which carry only the count. Empty for kind `vault`.
-	AccountsLosingSigning []uuid.UUID `json:"accounts_losing_signing"`
-	// The hash of the whole list of accounts that would lose signing, the accounts of
-	// `accounts_losing_signing`. It is `sha256:` and the lowercase hexadecimal SHA-256 of the line
-	// `vks-accounts-at-risk-v1` followed by one line `<account id> signing` per account, where the id is
-	// lowercase with hyphens, ascending by id, and every line ends with `\n`. Vectors: the empty list
-	// gives `sha256:600e751dd64f1f3fb86ae9bd0d54e3a6a1762af31d15567898830b4adbe60b4b`; the entries
+	// How many of this vault's accounts could not be brought to this version: the holders that keep their
+	// seats would not satisfy the access rule of the account's own version. Such an account keeps signing
+	// only with the signers of its own version, the removed ones included, while they run; no later
+	// version changes that. This signer computes it from the vault versions and accounts it holds. 0 for
+	// kind `vault`.
+	AccountsAtRiskCount int64 `json:"accounts_at_risk_count"`
+	// Ids of the accounts counted by `accounts_at_risk_count`: accounts that could not be brought to this
+	// version and keep signing only with the signers of their own version, the removed ones included,
+	// while they run. Present when one invitation is returned: by `GET /invitations/{invitation_id}` and
+	// by the accept, reject and revoke actions. Absent from the items of `GET /invitations`, which carry
+	// only the count. Empty for kind `vault`. At the bound of one million ids a single invitation is about
+	// 40 MB.
+	AccountsAtRisk []uuid.UUID `json:"accounts_at_risk"`
+	// The hash of the whole list of accounts at risk, the accounts of `accounts_at_risk`: accounts that
+	// could not be brought to this version and keep signing only with the signers of their own version,
+	// the removed ones included, while they run. It is `sha256:` and the lowercase hexadecimal SHA-256 of
+	// the line `vks-accounts-at-risk-v1` followed by one line `<account id> signing` per account, where
+	// the id is lowercase with hyphens, ascending by id, and every line ends with `\n`. Vectors: the empty
+	// list gives `sha256:600e751dd64f1f3fb86ae9bd0d54e3a6a1762af31d15567898830b4adbe60b4b`; the entries
 	// `0190a0b1-0000-7000-8000-000000000001 signing`, `0190a0b1-0000-7000-8000-000000000002 signing` and
 	// `0190a0b1-0000-7000-8000-000000000003 signing`, in that order, give
 	// `sha256:6cb8583a8debda754543a6dbadda120dbdbe78b2de5f997821595384f5af61c2`; the same three in the
@@ -5124,14 +4836,14 @@ func (s *Invitation) GetWarnings() []InvitationWarning {
 	return s.Warnings
 }
 
-// GetAccountsLosingSigningCount returns the value of AccountsLosingSigningCount.
-func (s *Invitation) GetAccountsLosingSigningCount() int64 {
-	return s.AccountsLosingSigningCount
+// GetAccountsAtRiskCount returns the value of AccountsAtRiskCount.
+func (s *Invitation) GetAccountsAtRiskCount() int64 {
+	return s.AccountsAtRiskCount
 }
 
-// GetAccountsLosingSigning returns the value of AccountsLosingSigning.
-func (s *Invitation) GetAccountsLosingSigning() []uuid.UUID {
-	return s.AccountsLosingSigning
+// GetAccountsAtRisk returns the value of AccountsAtRisk.
+func (s *Invitation) GetAccountsAtRisk() []uuid.UUID {
+	return s.AccountsAtRisk
 }
 
 // GetAccountsAtRiskHash returns the value of AccountsAtRiskHash.
@@ -5229,14 +4941,14 @@ func (s *Invitation) SetWarnings(val []InvitationWarning) {
 	s.Warnings = val
 }
 
-// SetAccountsLosingSigningCount sets the value of AccountsLosingSigningCount.
-func (s *Invitation) SetAccountsLosingSigningCount(val int64) {
-	s.AccountsLosingSigningCount = val
+// SetAccountsAtRiskCount sets the value of AccountsAtRiskCount.
+func (s *Invitation) SetAccountsAtRiskCount(val int64) {
+	s.AccountsAtRiskCount = val
 }
 
-// SetAccountsLosingSigning sets the value of AccountsLosingSigning.
-func (s *Invitation) SetAccountsLosingSigning(val []uuid.UUID) {
-	s.AccountsLosingSigning = val
+// SetAccountsAtRisk sets the value of AccountsAtRisk.
+func (s *Invitation) SetAccountsAtRisk(val []uuid.UUID) {
+	s.AccountsAtRisk = val
 }
 
 // SetAccountsAtRiskHash sets the value of AccountsAtRiskHash.
@@ -5308,8 +5020,8 @@ func (*InvitationResponse) revokeInvitationRes() {}
 // key is bound to; it outlives the signer holding it.
 // Ref: #/components/schemas/InvitationSeat
 type InvitationSeat struct {
-	// The seat's name: `urn:vks:seat:` followed by a UUID, or `urn:vks:signer:` followed by the signer id
-	// of the participant a first version gave it to.
+	// The seat's name: `urn:vks:seat:` followed by a non-nil UUID in canonical lowercase form, and nothing
+	// else.
 	Seat string `json:"seat"`
 	// Whether the access rule names this seat as mandatory.
 	Required bool `json:"required"`
@@ -5610,8 +5322,7 @@ func (s *ListAuditEventsResponse) SetPager(val Pager) {
 func (*ListAuditEventsResponse) listAuditEventsRes() {}
 
 // One page of invitations of both kinds, in every state the filter admits. Items carry
-// `accounts_losing_signing_count` and `accounts_at_risk_hash` without the `accounts_losing_signing`
-// ids.
+// `accounts_at_risk_count` and `accounts_at_risk_hash` without the `accounts_at_risk` ids.
 // Ref: #/components/schemas/ListInvitationsResponse
 type ListInvitationsResponse struct {
 	Items []Invitation `json:"items"`
@@ -8591,9 +8302,10 @@ type Settings struct {
 	// `PUT /settings` carrying only `max_accounts` creates settings with no name, and while the name is
 	// absent pairing begin answers 422 `signer.name_required`.
 	Name OptString `json:"name"`
-	// The most accounts this signer is willing to hold shares for across all vaults. A vault invitation
-	// that would exceed it is refused before any ceremony begins; the bound is the manager's own brake,
-	// not a protocol constant.
+	// The most accounts this signer holds shares for across all vaults, `provisioning` accounts included.
+	// Creating an account, or bringing an account to a later vault version in which this signer is a new
+	// holder, is refused while the signer already counts this many; the account waits and continues on its
+	// own once the limit is raised. The bound is the managers' own brake, not a protocol constant.
 	MaxAccounts int64 `json:"max_accounts"`
 	// When the settings were last written.
 	UpdatedAt time.Time `json:"updated_at"`
@@ -11496,7 +11208,10 @@ func (s *UpdateAuthSettingsRequest) SetTotpPolicy(val TOTPPolicy) {
 type UpdateSettingsRequest struct {
 	// The display name this signer announces to a Hub.
 	Name OptString `json:"name"`
-	// The most accounts this signer is willing to hold shares for across all vaults.
+	// The most accounts this signer holds shares for across all vaults, `provisioning` accounts included.
+	// Creating an account, or bringing an account to a later vault version in which this signer is a new
+	// holder, is refused while the signer already counts this many; the account waits and continues on its
+	// own once the limit is raised. The bound is the managers' own brake, not a protocol constant.
 	MaxAccounts OptInt64 `json:"max_accounts"`
 }
 
@@ -11846,42 +11561,36 @@ func (s *UserStatus) UnmarshalText(data []byte) error {
 	}
 }
 
-// One vault this signer was invited to or holds a share in. The fields from `vault_hash` to
-// `decided_at` describe the vault's first version: its hash, its participants and access rule, and
-// this signer's decision on it. A signer that joined through a later version never decided on the
-// first version; for it these fields describe the first version as this signer received it with the
-// version it joined by. They never show later holders. `current_vault_hash`, `sequence` and `own_seat`
-// describe where the vault stands now. Clients ignore unknown members.
+// One vault this signer was invited to or holds a share in, shown at one version: the latest final
+// version this signer verified; for `membership: replaced`, the last version in which this signer
+// holds a seat; while the vault is `invited`, `rejected` or `expired`, the first version it was
+// invited to. The decision on any version is in its invitation. Clients ignore unknown members.
 // Ref: #/components/schemas/Vault
 type Vault struct {
 	// The vault's id, identical to the hub's `vault_id` and to the `invitation_id` of its first version.
 	VaultID uuid.UUID  `json:"vault_id"`
 	State   VaultState `json:"state"`
-	// The first version's manifest hash — what the owner compares out of band before accepting.
+	// The hash of the version shown.
 	VaultHash Hash `json:"vault_hash"`
-	// The first version's participants, not the current holders.
+	// The depth of the version shown; 0 for the first version.
+	Sequence int64 `json:"sequence"`
+	// The participants of the version shown, with their seats.
 	Participants []VaultParticipant `json:"participants"`
 	AccessRule   AccessRule         `json:"access_rule"`
-	ReceivedAt   time.Time          `json:"received_at"`
-	// End of the acceptance window; a decision landing after it leaves the vault `expired`.
-	ExpiresAt time.Time `json:"expires_at"`
-	// When this signer's acceptance or rejection was committed. Absent while `invited`.
-	DecidedAt OptDateTime `json:"decided_at"`
-	// The depth of this signer's current version of the vault; 0 until a later version is in force.
-	Sequence int64 `json:"sequence"`
-	// The hash of this signer's current version, the latest one in force for it. Absent while no version
-	// is in force for this signer.
-	CurrentVaultHash OptHash `json:"current_vault_hash"`
-	// The seat this signer holds in the vault, in the same form as `InvitationSeat.seat`.
+	// The seat this signer holds in the version shown, in the form of `InvitationSeat.seat`.
 	OwnSeat string `json:"own_seat"`
-	// Known values: `member`, this signer holds its seat in the current version; `replaced`, a version in
-	// force gave this signer's seat to another holder and this signer no longer takes part in the vault.
-	// New values may be added.
+	// Known values: `member`, this signer holds its seat in the latest final version; `replaced`, a later
+	// version in force gave this signer's seat to another holder. A replaced signer takes part in no later
+	// version, and still signs for the vault's accounts that stand on a version in which it holds a seat;
+	// it does not learn when they move on, so keep it running until the coordinator shows it holds none.
+	// New values may be added; show an unrecognized value as unknown.
 	Membership string `json:"membership"`
+	// When this signer first received the vault.
+	ReceivedAt time.Time `json:"received_at"`
 	// A later version of this vault is proposed and is neither final nor withdrawn for this signer.
 	ReplacementInProgress bool `json:"replacement_in_progress"`
 	// This signer saw proof that a version it had withdrawn became final for other participants. It keeps
-	// signing with its own current version and considers no later version of this vault.
+	// signing with its own versions and considers no later version of this vault.
 	VersionConflict bool             `json:"version_conflict"`
 	RemovalRecord   OptRemovalRecord `json:"removal_record"`
 	// Later versions the hub sent that remove this signer from the vault. Possibly empty.
@@ -11903,6 +11612,11 @@ func (s *Vault) GetVaultHash() Hash {
 	return s.VaultHash
 }
 
+// GetSequence returns the value of Sequence.
+func (s *Vault) GetSequence() int64 {
+	return s.Sequence
+}
+
 // GetParticipants returns the value of Participants.
 func (s *Vault) GetParticipants() []VaultParticipant {
 	return s.Participants
@@ -11913,31 +11627,6 @@ func (s *Vault) GetAccessRule() AccessRule {
 	return s.AccessRule
 }
 
-// GetReceivedAt returns the value of ReceivedAt.
-func (s *Vault) GetReceivedAt() time.Time {
-	return s.ReceivedAt
-}
-
-// GetExpiresAt returns the value of ExpiresAt.
-func (s *Vault) GetExpiresAt() time.Time {
-	return s.ExpiresAt
-}
-
-// GetDecidedAt returns the value of DecidedAt.
-func (s *Vault) GetDecidedAt() OptDateTime {
-	return s.DecidedAt
-}
-
-// GetSequence returns the value of Sequence.
-func (s *Vault) GetSequence() int64 {
-	return s.Sequence
-}
-
-// GetCurrentVaultHash returns the value of CurrentVaultHash.
-func (s *Vault) GetCurrentVaultHash() OptHash {
-	return s.CurrentVaultHash
-}
-
 // GetOwnSeat returns the value of OwnSeat.
 func (s *Vault) GetOwnSeat() string {
 	return s.OwnSeat
@@ -11946,6 +11635,11 @@ func (s *Vault) GetOwnSeat() string {
 // GetMembership returns the value of Membership.
 func (s *Vault) GetMembership() string {
 	return s.Membership
+}
+
+// GetReceivedAt returns the value of ReceivedAt.
+func (s *Vault) GetReceivedAt() time.Time {
+	return s.ReceivedAt
 }
 
 // GetReplacementInProgress returns the value of ReplacementInProgress.
@@ -11983,6 +11677,11 @@ func (s *Vault) SetVaultHash(val Hash) {
 	s.VaultHash = val
 }
 
+// SetSequence sets the value of Sequence.
+func (s *Vault) SetSequence(val int64) {
+	s.Sequence = val
+}
+
 // SetParticipants sets the value of Participants.
 func (s *Vault) SetParticipants(val []VaultParticipant) {
 	s.Participants = val
@@ -11993,31 +11692,6 @@ func (s *Vault) SetAccessRule(val AccessRule) {
 	s.AccessRule = val
 }
 
-// SetReceivedAt sets the value of ReceivedAt.
-func (s *Vault) SetReceivedAt(val time.Time) {
-	s.ReceivedAt = val
-}
-
-// SetExpiresAt sets the value of ExpiresAt.
-func (s *Vault) SetExpiresAt(val time.Time) {
-	s.ExpiresAt = val
-}
-
-// SetDecidedAt sets the value of DecidedAt.
-func (s *Vault) SetDecidedAt(val OptDateTime) {
-	s.DecidedAt = val
-}
-
-// SetSequence sets the value of Sequence.
-func (s *Vault) SetSequence(val int64) {
-	s.Sequence = val
-}
-
-// SetCurrentVaultHash sets the value of CurrentVaultHash.
-func (s *Vault) SetCurrentVaultHash(val OptHash) {
-	s.CurrentVaultHash = val
-}
-
 // SetOwnSeat sets the value of OwnSeat.
 func (s *Vault) SetOwnSeat(val string) {
 	s.OwnSeat = val
@@ -12026,6 +11700,11 @@ func (s *Vault) SetOwnSeat(val string) {
 // SetMembership sets the value of Membership.
 func (s *Vault) SetMembership(val string) {
 	s.Membership = val
+}
+
+// SetReceivedAt sets the value of ReceivedAt.
+func (s *Vault) SetReceivedAt(val time.Time) {
+	s.ReceivedAt = val
 }
 
 // SetReplacementInProgress sets the value of ReplacementInProgress.
@@ -12183,42 +11862,37 @@ func (s *VaultSort) UnmarshalText(data []byte) error {
 	}
 }
 
-// The signer-local lifecycle of one vault. The signer sees a vault when its hub sends the invitation
-// to its first version, or the invitation to a later version that brings this signer into the vault;
-// its own accept or reject is the only transition it ever drives. A signer that joined through a later
-// version shows `accepted` once that version is in force, without having decided on the first version.
-// Everything after `accepted` is ceremony progress the accounts list and the vault's version fields
-// carry instead.
-// Ref: #/components/schemas/VaultState
 type VaultState string
 
+type VaultStatesItem string
+
 const (
-	VaultStateInvited  VaultState = "invited"
-	VaultStateAccepted VaultState = "accepted"
-	VaultStateRejected VaultState = "rejected"
-	VaultStateExpired  VaultState = "expired"
+	VaultStatesItemInvited  VaultStatesItem = "invited"
+	VaultStatesItemAccepted VaultStatesItem = "accepted"
+	VaultStatesItemRejected VaultStatesItem = "rejected"
+	VaultStatesItemExpired  VaultStatesItem = "expired"
 )
 
-// AllValues returns all VaultState values.
-func (VaultState) AllValues() []VaultState {
-	return []VaultState{
-		VaultStateInvited,
-		VaultStateAccepted,
-		VaultStateRejected,
-		VaultStateExpired,
+// AllValues returns all VaultStatesItem values.
+func (VaultStatesItem) AllValues() []VaultStatesItem {
+	return []VaultStatesItem{
+		VaultStatesItemInvited,
+		VaultStatesItemAccepted,
+		VaultStatesItemRejected,
+		VaultStatesItemExpired,
 	}
 }
 
 // MarshalText implements encoding.TextMarshaler.
-func (s VaultState) MarshalText() ([]byte, error) {
+func (s VaultStatesItem) MarshalText() ([]byte, error) {
 	switch s {
-	case VaultStateInvited:
+	case VaultStatesItemInvited:
 		return []byte(s), nil
-	case VaultStateAccepted:
+	case VaultStatesItemAccepted:
 		return []byte(s), nil
-	case VaultStateRejected:
+	case VaultStatesItemRejected:
 		return []byte(s), nil
-	case VaultStateExpired:
+	case VaultStatesItemExpired:
 		return []byte(s), nil
 	default:
 		return nil, errors.Errorf("invalid value: %q", s)
@@ -12226,19 +11900,19 @@ func (s VaultState) MarshalText() ([]byte, error) {
 }
 
 // UnmarshalText implements encoding.TextUnmarshaler.
-func (s *VaultState) UnmarshalText(data []byte) error {
-	switch VaultState(data) {
-	case VaultStateInvited:
-		*s = VaultStateInvited
+func (s *VaultStatesItem) UnmarshalText(data []byte) error {
+	switch VaultStatesItem(data) {
+	case VaultStatesItemInvited:
+		*s = VaultStatesItemInvited
 		return nil
-	case VaultStateAccepted:
-		*s = VaultStateAccepted
+	case VaultStatesItemAccepted:
+		*s = VaultStatesItemAccepted
 		return nil
-	case VaultStateRejected:
-		*s = VaultStateRejected
+	case VaultStatesItemRejected:
+		*s = VaultStatesItemRejected
 		return nil
-	case VaultStateExpired:
-		*s = VaultStateExpired
+	case VaultStatesItemExpired:
+		*s = VaultStatesItemExpired
 		return nil
 	default:
 		return errors.Errorf("invalid value: %q", data)

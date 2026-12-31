@@ -49,8 +49,8 @@ type AcceptDTO struct {
 // other participants before they accept a later version, as they sent it:
 // the version's hash, that the fingerprints of every new holder are the ones
 // those nodes show, the participants the version removes, and the hash of
-// the at-risk list -- the accounts that lose signing once it is in force --
-// they read. A list or a hash they did not send at all is not
+// the at-risk list -- the accounts that could not be brought to the version
+// -- they read. A list or a hash they did not send at all is not
 // set; an empty list they sent is set and empty.
 type AcceptBody struct {
 	VersionHashConfirmed string

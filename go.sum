@@ -360,8 +360,8 @@ github.com/vilna-io/vks-core/chain/tron v0.1.1-0.20261231165906-3b928eefa1ee h1:
 github.com/vilna-io/vks-core/chain/tron v0.1.1-0.20261231165906-3b928eefa1ee/go.mod h1:0ArEN5eAiBxVGbDkRKiXv+TJipH+5J7L+VoznzkdDjE=
 github.com/vilna-io/vks-core/chaintest v0.5.0 h1:51BgfaQLSnwUy6kQnh/w6VFbjR9Euivuq35oWDQI5J4=
 github.com/vilna-io/vks-core/chaintest v0.5.0/go.mod h1:srPy9ucq2dJ02Jv9HWDzHmox1wZqMyno4sCS/IemT6w=
-github.com/vilna-io/vks-openapi/signer v0.1.1-0.20261231060541-471799aa335a h1:2pGilqHLW2TqahyCsTab6ZVUT7BiLM79RX6GsfXqhbw=
-github.com/vilna-io/vks-openapi/signer v0.1.1-0.20261231060541-471799aa335a/go.mod h1:OQN/ygOGjRkQXBaY4D1NjBgsLOJkWkRQCZkCZBKjvYs=
+github.com/vilna-io/vks-openapi/signer v0.1.1-0.20261231171147-69b5ad93f9f8 h1:uroVi4VMg1lw2Psdwu4h9+t1hfewnNT8VmZDoWN021Q=
+github.com/vilna-io/vks-openapi/signer v0.1.1-0.20261231171147-69b5ad93f9f8/go.mod h1:OQN/ygOGjRkQXBaY4D1NjBgsLOJkWkRQCZkCZBKjvYs=
 github.com/vilna-io/vks-proto/vks/relay v0.1.1-0.20261231175422-7e3e16900598 h1:1/4Jd6zkm2YoY+2UvKTP+vWnLRqkesdcaNYiUzSW+Vg=
 github.com/vilna-io/vks-proto/vks/relay v0.1.1-0.20261231175422-7e3e16900598/go.mod h1:hq1dvUT8jAD2HmsaDeaHzXJ9InY6SaTE2VQkxl77qg4=
 github.com/xrash/smetrics v0.0.0-20261013231157-39c47d93efba h1:tXo8fNGjrZLpWGM8lqTozHJj36oppn3p0En+ZiE6Jwo=

@@ -15,7 +15,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/domain/secret"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
-	"github.com/vilna-io/vks-signer/internal/errorz"
 )
 
 // Resolution requests exactly the signer identities in the accepted vault
@@ -115,7 +114,7 @@ func (e *Execution) attempt(
 		// set first; refused rather than resolved, so a caller that skipped
 		// the checks can never reach the directory.
 		return none, werr.Wrapf(
-			errors.Join(pairing.ErrRosterUntrusted, errorz.CeremonyPublicKeyMismatch),
+			pairing.ErrRosterUntrusted,
 			"this attempt's signer set was never admitted",
 		)
 	}
@@ -164,15 +163,13 @@ func (e *Execution) attempt(
 // least as new as it, so a removal recorded before this point refuses the
 // session; one recorded after it refuses the next.
 func (e *Execution) seated(ctx context.Context, vaultID ids.VaultID, participants []ids.SignerID) error {
-	untrusted := errors.Join(pairing.ErrRosterUntrusted, errorz.CeremonyPublicKeyMismatch)
-
 	membership, held, err := e.bindings.Membership(ctx, vaultID)
 	if err != nil {
 		return werr.Wrapf(err, "reading this signer's seat in vault %s", vaultID)
 	}
 
 	if !held || membership != vault.MembershipMember {
-		return werr.Wrapf(untrusted, "this signer holds no seat in vault %s", vaultID)
+		return werr.Wrapf(pairing.ErrRosterUntrusted, "this signer holds no seat in vault %s", vaultID)
 	}
 
 	removed, err := e.bindings.RemovedParticipants(ctx, vaultID)
@@ -181,7 +178,7 @@ func (e *Execution) seated(ctx context.Context, vaultID ids.VaultID, participant
 	}
 
 	if signer, named := vault.FirstRemoved(participants, removed); named {
-		return werr.Wrapf(untrusted, "signer %s was removed from vault %s", signer, vaultID)
+		return werr.Wrapf(pairing.ErrRosterUntrusted, "signer %s was removed from vault %s", signer, vaultID)
 	}
 
 	return nil
@@ -241,7 +238,7 @@ func expectedParticipants(
 		participant, member := byID[id]
 		if !member {
 			return nil, werr.Wrapf(
-				errors.Join(pairing.ErrRosterUntrusted, errorz.CeremonyPublicKeyMismatch),
+				pairing.ErrRosterUntrusted,
 				"signer %s is not a participant of this attempt's vault",
 				id,
 			)
@@ -249,7 +246,7 @@ func expectedParticipants(
 
 		if _, duplicate := seen[id]; duplicate {
 			return nil, werr.Wrapf(
-				errors.Join(pairing.ErrRosterUntrusted, errorz.CeremonyPublicKeyMismatch),
+				pairing.ErrRosterUntrusted,
 				"signer %s is named twice in this attempt's signer set",
 				id,
 			)

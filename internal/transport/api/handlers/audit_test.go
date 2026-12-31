@@ -43,6 +43,7 @@ func TestHandler_ListAuditEvents(t *testing.T) {
 
 	service := &stubAuditChain{
 		items: []view.AuditEventView{{
+			Actor:             view.AuditActorView{Kind: "system"},
 			AuditEventID:      uuid.MustParse("01993c3c-0000-7000-8000-000000000901"),
 			SignerID:          uuid.MustParse("01993c3c-0000-7000-8000-000000000902"),
 			Sequence:          1,

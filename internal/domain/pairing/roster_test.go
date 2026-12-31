@@ -13,7 +13,6 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
-	"github.com/vilna-io/vks-signer/internal/errorz"
 )
 
 // party is one signer as a vault manifest pins it and as a Hub answers for it.
@@ -139,7 +138,6 @@ func TestEveryUntrustworthyResolveAnswerIsRefused(t *testing.T) {
 
 			require.Nil(t, roster, "a refused answer must yield no keys at all")
 			require.ErrorIs(t, err, pairing.ErrRosterUntrusted)
-			require.ErrorIs(t, err, errorz.CeremonyPublicKeyMismatch)
 			require.Contains(t, err.Error(), tc.reason)
 		})
 	}

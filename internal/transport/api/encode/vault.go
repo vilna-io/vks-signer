@@ -12,31 +12,24 @@ import (
 )
 
 // ToVaultState is the state the contract shows for a vault in this domain
-// state. The first-version states are shown as they are. A vault this node
-// joined through a later version is shown as accepted: the managers accepted
-// the version that made it a participant. A vault it is still joining is not
-// a vault the contract shows, and neither is a state the domain does not
-// declare; both are refused, so no value outside the contract is ever
-// written.
+// state. A vault this node joined through a later version is shown as
+// accepted: the managers accepted the version that made it a participant. A
+// vault it is still joining is not a vault the contract shows and is refused.
+// Every other state is shown as it is: the contract's state is an open string
+// whose clients show a value they do not know as unknown.
 func ToVaultState(state string) (oas.VaultState, error) {
-	switch vault.State(state) {
-	case vault.StateInvited:
-		return oas.VaultStateInvited, nil
-	case vault.StateAccepted, vault.StateJoined:
-		return oas.VaultStateAccepted, nil
-	case vault.StateRejected:
-		return oas.VaultStateRejected, nil
-	case vault.StateExpired:
-		return oas.VaultStateExpired, nil
-	case vault.StateJoining:
+	if vault.State(state) == vault.StateJoining {
 		return "", werr.Wrapf(errorz.BackendFailure, "a joining vault is not shown as a vault")
-	default:
-		return "", werr.Wrapf(errorz.BackendFailure, "vault state %q is not one the contract shows", state)
 	}
+
+	if vault.State(state) == vault.StateJoined {
+		return oas.VaultState(vault.StateAccepted), nil
+	}
+
+	return oas.VaultState(state), nil
 }
 
-// ToVault renders one vault as the manager reads it: its first version, and
-// where it stands now.
+// ToVault renders one vault as the manager reads it.
 func ToVault(value view.VaultView) (oas.Vault, error) {
 	state, err := ToVaultState(value.State)
 	if err != nil {
@@ -57,14 +50,11 @@ func ToVault(value view.VaultView) (oas.Vault, error) {
 		VaultID:      value.VaultID,
 		State:        state,
 		VaultHash:    oas.Hash(value.VaultHash),
+		Sequence:     sequence,
 		Participants: vaultParticipants(value.Participants),
 		AccessRule:   accessRule(value.AccessRule),
 		ReceivedAt:   value.ReceivedAt,
-		ExpiresAt:    value.ExpiresAt,
-		DecidedAt:    optDateTime(value.DecidedAt),
 
-		Sequence:              sequence,
-		CurrentVaultHash:      optHash(value.CurrentVaultHash),
 		OwnSeat:               value.OwnSeat,
 		Membership:            value.Membership,
 		ReplacementInProgress: value.ReplacementInProgress,

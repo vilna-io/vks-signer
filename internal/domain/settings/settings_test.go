@@ -42,3 +42,15 @@ func TestDefaultMaxAccountsIsInsideTheRange(t *testing.T) {
 	require.GreaterOrEqual(t, settings.DefaultMaxAccounts, settings.MinMaxAccounts)
 	require.LessOrEqual(t, settings.DefaultMaxAccounts, settings.MaxMaxAccounts)
 }
+
+// A signer may hold up to a million accounts, the contract's bound, and not
+// one more.
+func TestNewSettingsAcceptsAMillionAccountsAndNoMore(t *testing.T) {
+	t.Parallel()
+
+	_, err := settings.NewSettings("", "", settings.HubNameStatusUnknown, 1_000_000, time.UnixMilli(1).UTC())
+	require.NoError(t, err)
+
+	_, err = settings.NewSettings("", "", settings.HubNameStatusUnknown, 1_000_001, time.UnixMilli(1).UTC())
+	require.ErrorIs(t, err, errorz.SignerSettingsInvalid)
+}

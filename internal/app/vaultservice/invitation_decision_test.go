@@ -624,8 +624,8 @@ func TestAnInvitationWithThirtyThousandAccountsAtRiskIsAccepted(t *testing.T) {
 		successor(t, next, live.now, map[uuid.UUID]chainHolder{member.b.id: live.holder(t)}))
 
 	shown := decisions.invitation(t, invitation.InvitationID)
-	require.Len(t, shown.AccountsLosingSigning, accounts)
-	require.Equal(t, accountsUUIDs(stored...), shown.AccountsLosingSigning)
+	require.Len(t, shown.AccountsAtRisk, accounts)
+	require.Equal(t, accountsUUIDs(stored...), shown.AccountsAtRisk)
 	require.Equal(t, vault.AtRiskHash(atRisk(stored...)), shown.AccountsAtRiskHash)
 
 	body := decisions.marks(t, invitation.InvitationID)
@@ -640,7 +640,7 @@ func TestAnInvitationWithThirtyThousandAccountsAtRiskIsAccepted(t *testing.T) {
 	answer, err := decisions.accept(t.Context(), invitation.InvitationID, body)
 	require.NoError(t, err)
 	require.Equal(t, "accepted", answer.State)
-	require.Len(t, answer.AccountsLosingSigning, accounts)
+	require.Len(t, answer.AccountsAtRisk, accounts)
 }
 
 // The first look of an acceptance reads the accounts at risk in one

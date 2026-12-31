@@ -387,7 +387,7 @@ func TestAJoiningVaultIsOnlyAReplacementInvitation(t *testing.T) {
 	require.Equal(t, path.v1.Hash(), proposal.PreviousVaultHash)
 	require.Equal(t, "pending", proposal.State)
 	require.Equal(t, []uuid.UUID{path.w.id}, proposal.RemovedParticipants)
-	require.Empty(t, proposal.AccountsLosingSigning)
+	require.Empty(t, proposal.AccountsAtRisk)
 
 	var seated view.InvitationSeatView
 
@@ -431,7 +431,6 @@ func TestTheVaultReadShowsItsRemovalOffersAndItsOwnSeat(t *testing.T) {
 	calm := reads.vault(t, member.vaultID)
 	require.Equal(t, artifacts.NewSeat(live.self.id), calm.OwnSeat)
 	require.Equal(t, "member", calm.Membership)
-	require.Equal(t, member.first.Hash(), calm.CurrentVaultHash)
 	require.Zero(t, calm.Sequence)
 	require.False(t, calm.ReplacementInProgress)
 	require.Empty(t, calm.RemovalOffers)
@@ -529,9 +528,9 @@ func TestTheAccountsAtRiskAreComputedAtReadTimeAndAFailedReadFails(t *testing.T)
 		successor(t, next, live.now.Add(time.Second), map[uuid.UUID]chainHolder{newcomer.id: live.holder(t)}))
 
 	reads := live.reads(t, nil)
-	require.Equal(t, []uuid.UUID{onFirst.UUID()}, reads.invitation(t, losing.InvitationID).AccountsLosingSigning,
+	require.Equal(t, []uuid.UUID{onFirst.UUID()}, reads.invitation(t, losing.InvitationID).AccountsAtRisk,
 		"the account keeps one holder of its version's two")
-	require.Empty(t, reads.invitation(t, keeping.InvitationID).AccountsLosingSigning,
+	require.Empty(t, reads.invitation(t, keeping.InvitationID).AccountsAtRisk,
 		"the account keeps both holders of its version that are still seated")
 
 	failing := live.reads(t, failingAccounts{})
@@ -544,7 +543,7 @@ func TestTheAccountsAtRiskAreComputedAtReadTimeAndAFailedReadFails(t *testing.T)
 
 	first, err := failing.service.FindInvitation(t.Context(), failing.principal, ids.InvitationID(member.vaultID))
 	require.NoError(t, err, "a first version reads no accounts")
-	require.Empty(t, first.Item.AccountsLosingSigning)
+	require.Empty(t, first.Item.AccountsAtRisk)
 }
 
 // account stores an account of the vault created under the version with this
@@ -974,7 +973,7 @@ func storeAccountsOn(
 }
 
 // atRisk is the at-risk list the managers confirm, written out by hand: the
-// accounts that lose signing.
+// accounts that could not be brought to the version.
 func atRisk(signing ...ids.AccountID) []vault.AtRisk {
 	list := make([]vault.AtRisk, 0, len(signing))
 
@@ -1016,7 +1015,7 @@ func TestListItemsCarryCountsAndTheHash(t *testing.T) {
 		successor(t, next, live.now, map[uuid.UUID]chainHolder{member.b.id: live.holder(t)}))
 
 	single := reads.invitation(t, leaving.InvitationID)
-	require.Equal(t, accountsUUIDs(onFirst...), single.AccountsLosingSigning)
+	require.Equal(t, accountsUUIDs(onFirst...), single.AccountsAtRisk)
 
 	lines := map[uuid.UUID]view.InvitationView{}
 	for _, item := range reads.list(t, "received_at", 100, 1).Items {
@@ -1026,6 +1025,6 @@ func TestListItemsCarryCountsAndTheHash(t *testing.T) {
 	line, listed := lines[leaving.InvitationID.UUID()]
 	require.True(t, listed)
 	require.Equal(t, single.AccountsAtRiskHash, line.AccountsAtRiskHash)
-	require.Equal(t, single.AccountsLosingSigning, line.AccountsLosingSigning)
+	require.Equal(t, single.AccountsAtRisk, line.AccountsAtRisk)
 	require.Equal(t, emptyAtRiskHash, lines[member.vaultID.UUID()].AccountsAtRiskHash)
 }

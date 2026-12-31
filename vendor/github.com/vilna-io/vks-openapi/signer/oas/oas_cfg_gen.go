@@ -37,6 +37,7 @@ var regexMap = map[string]ogenregex.Regexp{
 	"^[a-z][a-z0-9]*(\\.[a-z0-9]+)+\\.v[1-9][0-9]*$": ogenregex.MustCompile("^[a-z][a-z0-9]*(\\.[a-z0-9]+)+\\.v[1-9][0-9]*$"),
 	"^https?://":            ogenregex.MustCompile("^https?://"),
 	"^sha256:[0-9a-f]{64}$": ogenregex.MustCompile("^sha256:[0-9a-f]{64}$"),
+	"^urn:vks:seat:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$": ogenregex.MustCompile("^urn:vks:seat:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"),
 }
 var (
 	// Allocate option closure once.

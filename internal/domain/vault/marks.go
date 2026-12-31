@@ -13,8 +13,8 @@ import (
 // administrators of the other participants, before they accept a later
 // version of a vault: the version's hash, that every new holder's
 // fingerprints are the ones that holder's node shows, the participants the
-// version removes, and the at-risk list -- the accounts that lose signing
-// once it is in force -- by its hash (AtRiskHash).
+// version removes, and the at-risk list -- the accounts that could not be
+// brought to the version -- by its hash (AtRiskHash).
 //
 // An acceptance is signed only when each mark equals what the node computes
 // itself; the marks are then recorded by their digest in the acceptance's

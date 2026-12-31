@@ -78,7 +78,7 @@ func TestAKeyMismatchDuringExecutionIsAPublicKeyMismatch(t *testing.T) {
 	attempt := attemptID(t)
 	self.accounts.value = sample.accountRow(account.StateProvisioning)
 	self.admissions.attempt = sample.attemptRow(attempt, account.AttemptKindDKG, account.AttemptStatePending)
-	self.runDKG(t, workersannouncementresponder.DKGResult{}, errWrap(errorz.CeremonyPublicKeyMismatch))
+	self.runDKG(t, workersannouncementresponder.DKGResult{}, errWrap(mpc.ErrPublicKeyMismatch))
 	begin := self.begin(t)
 	failed := self.fail(t, true, nil)
 
@@ -104,7 +104,7 @@ func TestAnUntrustedRosterDuringExecutionIsRosterUntrusted(t *testing.T) {
 	self.accounts.value = sample.accountRow(account.StateProvisioning)
 	self.admissions.attempt = sample.attemptRow(attempt, account.AttemptKindDKG, account.AttemptStatePending)
 	self.runDKG(t, workersannouncementresponder.DKGResult{},
-		errWrap(errors.Join(pairing.ErrRosterUntrusted, errorz.CeremonyPublicKeyMismatch)))
+		errWrap(errors.Join(pairing.ErrRosterUntrusted, mpc.ErrPublicKeyMismatch)))
 	begin := self.begin(t)
 	failed := self.fail(t, true, nil)
 

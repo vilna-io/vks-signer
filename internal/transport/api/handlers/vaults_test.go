@@ -38,14 +38,14 @@ func parityVault(vaultID uuid.UUID) view.VaultView {
 		Participants: []view.VaultParticipantView{
 			{
 				SignerID:              owner,
-				Seat:                  "urn:vks:signer:" + owner.String(),
+				Seat:                  "urn:vks:seat:" + owner.String(),
 				Required:              true,
 				IdentityFingerprint:   "sha256:" + hex32(0x81),
 				EncryptionFingerprint: "sha256:" + hex32(0x82),
 			},
 			{
 				SignerID:              limits,
-				Seat:                  "urn:vks:signer:" + limits.String(),
+				Seat:                  "urn:vks:seat:" + limits.String(),
 				Required:              false,
 				IdentityFingerprint:   "sha256:" + hex32(0x83),
 				EncryptionFingerprint: "sha256:" + hex32(0x84),
@@ -57,7 +57,6 @@ func parityVault(vaultID uuid.UUID) view.VaultView {
 			ThresholdK:          1,
 		},
 		ReceivedAt: time.Unix(1_700_000_100, 0).UTC(),
-		ExpiresAt:  time.Unix(1_700_000_400, 0).UTC(),
 	}
 }
 

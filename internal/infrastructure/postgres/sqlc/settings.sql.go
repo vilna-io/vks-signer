@@ -115,13 +115,15 @@ const settingsUpsertName = `-- name: SettingsUpsertName :exec
 INSERT INTO settings (
     singleton,
     name,
+    max_accounts,
     created_at,
     updated_at
 ) VALUES (
     true,
     $1,
     $2,
-    $2
+    $3,
+    $3
 )
 ON CONFLICT (singleton) DO UPDATE SET
     name = EXCLUDED.name,
@@ -129,17 +131,19 @@ ON CONFLICT (singleton) DO UPDATE SET
 `
 
 type SettingsUpsertNameParams struct {
-	Name string             `db:"name"`
-	Now  pgtype.Timestamptz `db:"now"`
+	Name        string             `db:"name"`
+	MaxAccounts int32              `db:"max_accounts"`
+	Now         pgtype.Timestamptz `db:"now"`
 }
 
 // The settings singleton: one row, written by both processes through their
 // own columns (the column grants on settings).
-// Creates the row on the first name PUT and renames in place afterwards. The
-// statement names only the columns the api role holds INSERT privilege on;
-// the Hub-owned half of a fresh row comes from the schema's own defaults,
+// Creates the row on the first name PUT, with the account limit a fresh row
+// carries, and renames in place afterwards, leaving the limit as it stands.
+// The statement names only the columns the api role holds INSERT privilege
+// on; the Hub-owned half of a fresh row comes from the schema's own defaults,
 // which is what keeps this role from ever writing it.
 func (q *Queries) SettingsUpsertName(ctx context.Context, db DBTX, arg SettingsUpsertNameParams) error {
-	_, err := db.Exec(ctx, settingsUpsertName, arg.Name, arg.Now)
+	_, err := db.Exec(ctx, settingsUpsertName, arg.Name, arg.MaxAccounts, arg.Now)
 	return err
 }

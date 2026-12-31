@@ -1,7 +1,6 @@
 package pairing
 
 import (
-	"errors"
 	"fmt"
 
 	"github.com/gokern/werr/v2"
@@ -10,7 +9,6 @@ import (
 	"github.com/vilna-io/vks-core/identity"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
-	"github.com/vilna-io/vks-signer/internal/errorz"
 )
 
 // The Hub is untrusted, and ResolveSigners is discovery through it rather than
@@ -140,13 +138,10 @@ func verifyBundle(participant artifacts.Participant, bundle SignerBundle) (Peer,
 // both keys are public, and what an operator acts on is the signer id — a
 // message quoting two 32-byte hex strings is one nobody reads.
 //
-// It carries two identities: ErrRosterUntrusted, which every caller in this
-// tree already branches on, and errorz.CeremonyPublicKeyMismatch, the shared
-// classification workers/announcementresponder's native-execution table reads without
-// importing this package's own sentinel.
+// It carries ErrRosterUntrusted, which every caller in this tree branches on.
 func untrusted(format string, args ...any) error {
 	return werr.Wrapf(
-		errors.Join(ErrRosterUntrusted, errorz.CeremonyPublicKeyMismatch),
+		ErrRosterUntrusted,
 		"%s",
 		fmt.Sprintf(format, args...),
 	)

@@ -106,7 +106,7 @@ func TestHandler_GetAccount(t *testing.T) {
 	require.Equal(t, ids.AccountID(accountID), service.asked,
 		"the route's uuid did not reach the service as the typed account id")
 	require.Equal(t, accountID, got.Item.AccountID)
-	require.Equal(t, oas.AccountStateActive, got.Item.State)
+	require.Equal(t, oas.AccountState("active"), got.Item.State)
 }
 
 // TestHandler_ListAccounts pins the collection's primary path: the page the

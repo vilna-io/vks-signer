@@ -2,11 +2,8 @@ package errorz
 
 // Ceremony errors classify relay protocol failures and native execution outcomes.
 var (
-	// CeremonyStaleAttempt: the attempt a response or refusal names is not
-	// the live one -- superseded, closed, or minted for a later round.
-	CeremonyStaleAttempt = New("ceremony.stale_attempt", Conflict, "the ceremony attempt is stale")
-
-	// CeremonyExpired: an attempt's window elapsed.
+	// CeremonyExpired: the window of the work it names elapsed, such as that
+	// of an announced transaction intent.
 	CeremonyExpired = New("ceremony.expired", Precondition, "the ceremony window has elapsed")
 
 	// CeremonyEnvelopeReplay: a relay envelope id was already accepted.
@@ -15,14 +12,6 @@ var (
 	// CeremonyInvalidEnvelope: a relay envelope did not decode or its signed
 	// header contradicts the attempt it claims to belong to.
 	CeremonyInvalidEnvelope = New("ceremony.invalid_envelope", InvalidArgument, "the relay envelope did not decode")
-
-	// CeremonyNativeStateLost: the attempt's native computation is gone --
-	// aborted, or ended by a failure the Hub may mint a replacement under.
-	CeremonyNativeStateLost = New("ceremony.native_state_lost", Conflict, "the attempt's native state is gone")
-
-	// CeremonyPublicKeyMismatch: a peer's key, or key material this party
-	// was handed, does not reproduce the fingerprint or ceremony it should.
-	CeremonyPublicKeyMismatch = New("ceremony.public_key_mismatch", Conflict, "public keys disagree")
 
 	// CeremonyAttestationInvalid: an attestation's signature does not verify.
 	CeremonyAttestationInvalid = New("ceremony.attestation_invalid", InvalidArgument, "the attestation is invalid")
