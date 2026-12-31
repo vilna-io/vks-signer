@@ -10,6 +10,11 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 )
 
+// MaxActivationChallengeCanonicalBytes bounds the canonical bytes of an
+// activation challenge a hub sends, before they are decoded. The largest
+// challenge the core validates, with a 65-byte public key, is well within it.
+const MaxActivationChallengeCanonicalBytes = 1024
+
 // AttemptKind names the ceremony an attempt runs. The values are lowercase,
 // like every enum in the new canon, and they match ceremony_attempts_kind_check
 // in the baseline migration. A change of access runs as change; its

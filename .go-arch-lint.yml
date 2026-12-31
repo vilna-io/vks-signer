@@ -69,6 +69,9 @@ components:
   domain_secret:  { in: internal/domain/secret/** }
   domain_mpc:     { in: internal/domain/mpc/** }
   # --- service-specific ---
+  # reason: the rules of a change admission judge a manifest on the node's records of its vault, account, certificates and runs
+  domain_transfer: { in: internal/domain/transfer/** }
+  # --- service-specific ---
   # reason: the report seam is a leaf (log and forward an error to the reporter the process registered); the layers that end an error where they handle it import it
   report:         { in: internal/report/** }
   # --- service-specific ---
@@ -277,8 +280,9 @@ deps:
       - domain
       - contracts
       # --- service-specific ---
-      # reason: workers call the MPC vocabulary
+      # reason: workers call the MPC vocabulary and answer the reasons of a change of access
       - domain_mpc
+      - domain_transfer
 
   bootstrap:
     anyProjectDeps: true # composition root: wires every layer together
@@ -302,6 +306,10 @@ deps:
   # reason: composition of account, artifact and secret vocabulary into the share and signing requests the executor and the workers exchange; imported by no domain package
   domain_mpc:
     mayDependOn: [domain, domain_secret]
+  # --- service-specific ---
+  # reason: composition of the vault, account, artifact and pairing vocabulary into the judgement of a change manifest; imported by no domain package
+  domain_transfer:
+    mayDependOn: [domain]
   # --- service-specific ---
   # reason: a narrowing of the canonical transport component (no app, no view): the responder drives reactions only through domain pairing state and its worker, and reports a reaction failure it leaves due through the report seam
   transport_announcementresponder:
@@ -343,7 +351,8 @@ deps:
   infrastructure_hubenrollment:
     mayDependOn: [domain]
   infrastructure_hubclient:
-    mayDependOn: [domain]
+    # reason: the decoder holds a change manifest and its proofs to the bounds the change rules own
+    mayDependOn: [domain, domain_transfer]
   infrastructure_hubsupport:
     mayDependOn: [domain]
   infrastructure_cbmpc:

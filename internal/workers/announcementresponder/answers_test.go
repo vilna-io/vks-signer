@@ -13,6 +13,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/testutil/factories/faketransaction"
@@ -451,5 +452,69 @@ func TestEveryEpochStateSaysWhetherASelfTestHasItsShare(t *testing.T) {
 		default:
 			t.Fatalf("epoch state %s has no case here", state)
 		}
+	}
+}
+
+// Every reason a change manifest is refused for earns exactly one verdict, and
+// each is one the row of an account manifest above key epoch zero lists.
+func TestEveryChangeReasonHasOneVerdict(t *testing.T) {
+	t.Parallel()
+
+	// The row of the contract's table, written out here and not read from
+	// the code.
+	contractRow := []pairing.Verdict{
+		pairing.NotYet(pairing.NotYetReasonVaultVersionBehind),
+		pairing.NotYet(pairing.NotYetReasonAccountStateBehind),
+		pairing.NotYet(pairing.NotYetReasonWindowLimit),
+		pairing.Refused(pairing.RefusalReasonNotParticipant),
+		pairing.Refused(pairing.RefusalReasonNoShare),
+		pairing.Refused(pairing.RefusalReasonAccountLimit),
+		pairing.Refused(pairing.RefusalReasonCheckFailed),
+		pairing.Refused(pairing.RefusalReasonVersionLeft),
+		pairing.Refused(pairing.RefusalReasonAttemptFailed),
+	}
+
+	checkFailed := pairing.Refused(pairing.RefusalReasonCheckFailed)
+	want := map[transfer.Reason]pairing.Verdict{
+		transfer.ReasonFrameMismatch:      checkFailed,
+		transfer.ReasonQuorumNotAscending: checkFailed,
+		transfer.ReasonManifestInvalid:    checkFailed,
+		transfer.ReasonSuiteUnsupported:   checkFailed,
+		transfer.ReasonAttemptReused:      checkFailed,
+		transfer.ReasonExpired:            pairing.Refused(pairing.RefusalReasonAttemptFailed),
+		transfer.ReasonVersionNotYet:      pairing.NotYet(pairing.NotYetReasonVaultVersionBehind),
+		transfer.ReasonVersionLeft:        pairing.Refused(pairing.RefusalReasonVersionLeft),
+		transfer.ReasonVersionOffChain:    checkFailed,
+		transfer.ReasonNoSeat:             pairing.Refused(pairing.RefusalReasonNotParticipant),
+		transfer.ReasonBaseNotYet:         pairing.NotYet(pairing.NotYetReasonAccountStateBehind),
+		transfer.ReasonBaseMoved:          checkFailed,
+		transfer.ReasonAccountChanged:     checkFailed,
+		transfer.ReasonVersionNotLater:    checkFailed,
+		transfer.ReasonQuorumInvalid:      checkFailed,
+		transfer.ReasonNoShare:            pairing.Refused(pairing.RefusalReasonNoShare),
+		transfer.ReasonProofInvalid:       checkFailed,
+		transfer.ReasonEpochRefused:       checkFailed,
+		transfer.ReasonRunLimit:           pairing.NotYet(pairing.NotYetReasonWindowLimit),
+		transfer.ReasonOverLimit:          pairing.Refused(pairing.RefusalReasonAccountLimit),
+	}
+
+	require.Len(t, want, len(transfer.ReasonValues()), "a reason has no case here")
+	require.Equal(t, want, transferVerdicts)
+
+	subject, err := pairing.AttemptSubject(ids.AccountID(uuid.New()), ids.AttemptID(uuid.New()))
+	require.NoError(t, err)
+
+	about := announcement{Control: pairing.Control{Class: pairing.ControlAccountManifest}, subject: subject}
+
+	for _, reason := range transfer.ReasonValues() {
+		verdict := want[reason]
+		require.NoError(t, verdict.Validate(), "reason %s", reason)
+		require.Contains(t, contractRow, verdict, "reason %s earns a verdict its row does not list", reason)
+
+		frame := refuseChange(reason, "a test", about)
+		require.NotNil(t, frame, "reason %s", reason)
+		require.Equal(t, subject, frame.Answer.Subject, "reason %s", reason)
+		require.Equal(t, verdict, frame.Answer.Verdict, "reason %s", reason)
+		require.False(t, frame.Answer.FromBytesAlone, "reason %s", reason)
 	}
 }

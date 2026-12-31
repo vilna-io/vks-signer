@@ -64,12 +64,6 @@ var (
 	// An empty announcement needs no cap and is not affected.
 	ErrUncappedDeadline = errors.New("an announced deadline was supplied with no parent window to cap it")
 
-	// ErrTransferEpochRefused reports a transfer whose key epoch is not above
-	// both the base's epoch and the node's mark, lies more than
-	// TransferEpochWindow above the greater of them, or cannot be stored.
-	// Nothing was admitted.
-	ErrTransferEpochRefused = errors.New("the transfer's key epoch is outside the epochs this node admits")
-
 	// ErrNoCertifiedState reports a caller asking for the current certificate
 	// among none.
 	ErrNoCertifiedState = errors.New("there is no certificate to take as current")

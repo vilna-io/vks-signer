@@ -14,8 +14,8 @@ const MaxAcceptanceBytes = 2048
 // epoch 0 the node signs within one count's life. It bounds the audit
 // chain, which gains one event per acceptance, and how fast a hub that
 // colludes with one holder can raise the node's floor: on that holder's word
-// one acceptance raises it by at most SpentEpochReach plus
-// TransferEpochWindow, so the 16 of one count raise it by at most
+// one acceptance raises it by at most transfer.SpentEpochReach plus
+// transfer.EpochWindow, so the 16 of one count raise it by at most
 // 16 × (2^32 + 16). Two counts can meet at one's end, so a short span can
 // hold twice as many; over time the rate is 16 per AcceptanceCountLifetime,
 // and the greatest storable key epoch stays out of reach for millions of

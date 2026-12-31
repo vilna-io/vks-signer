@@ -13,6 +13,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 )
@@ -249,6 +250,51 @@ const (
 	// signer id bytes.
 	intentQuorumOrder
 )
+
+// transferVerdicts is the verdict each reason a change manifest is refused
+// for earns, every one a reason the row of an account manifest above key
+// epoch zero lists. A version the node does not hold as final yet, a base
+// certificate it does not hold yet and a spent run count rest on the node's
+// own state, which can still move: the node does not take part yet. A
+// version that gives the node no seat, a share it stays without, the
+// account limit, a version it left and an attempt whose window closed are
+// the row's own reasons; every other rule is a check the manifest failed.
+//
+//nolint:gochecknoglobals // an immutable table from one closed set to another.
+var transferVerdicts = map[transfer.Reason]pairing.Verdict{
+	transfer.ReasonFrameMismatch:      pairing.Refused(pairing.RefusalReasonCheckFailed),
+	transfer.ReasonQuorumNotAscending: pairing.Refused(pairing.RefusalReasonCheckFailed),
+	transfer.ReasonManifestInvalid:    pairing.Refused(pairing.RefusalReasonCheckFailed),
+	transfer.ReasonSuiteUnsupported:   pairing.Refused(pairing.RefusalReasonCheckFailed),
+	transfer.ReasonAttemptReused:      pairing.Refused(pairing.RefusalReasonCheckFailed),
+	transfer.ReasonExpired:            pairing.Refused(pairing.RefusalReasonAttemptFailed),
+	transfer.ReasonVersionNotYet:      pairing.NotYet(pairing.NotYetReasonVaultVersionBehind),
+	transfer.ReasonVersionLeft:        pairing.Refused(pairing.RefusalReasonVersionLeft),
+	transfer.ReasonVersionOffChain:    pairing.Refused(pairing.RefusalReasonCheckFailed),
+	transfer.ReasonNoSeat:             pairing.Refused(pairing.RefusalReasonNotParticipant),
+	transfer.ReasonBaseNotYet:         pairing.NotYet(pairing.NotYetReasonAccountStateBehind),
+	transfer.ReasonBaseMoved:          pairing.Refused(pairing.RefusalReasonCheckFailed),
+	transfer.ReasonAccountChanged:     pairing.Refused(pairing.RefusalReasonCheckFailed),
+	transfer.ReasonVersionNotLater:    pairing.Refused(pairing.RefusalReasonCheckFailed),
+	transfer.ReasonQuorumInvalid:      pairing.Refused(pairing.RefusalReasonCheckFailed),
+	transfer.ReasonNoShare:            pairing.Refused(pairing.RefusalReasonNoShare),
+	transfer.ReasonProofInvalid:       pairing.Refused(pairing.RefusalReasonCheckFailed),
+	transfer.ReasonEpochRefused:       pairing.Refused(pairing.RefusalReasonCheckFailed),
+	transfer.ReasonRunLimit:           pairing.NotYet(pairing.NotYetReasonWindowLimit),
+	transfer.ReasonOverLimit:          pairing.Refused(pairing.RefusalReasonAccountLimit),
+}
+
+// refuseChange answers a change manifest's subject with the verdict the
+// reason it was refused for earns. why is this node's own words for the
+// operator: it is logged, never sent.
+func refuseChange(reason transfer.Reason, why string, about announcement) *pairing.SignerFrame {
+	verdict := transferVerdicts[reason]
+
+	log.Debug().Str("subject", string(about.subject.Kind)).Str("verdict", verdict.String()).
+		Str("reason", reason.String()).Str("why", why).Msg("refusing the subject of a hub frame")
+
+	return answerFrame(about.subject, verdict)
+}
 
 // heldState names what this node lacks of the state a key generation, a
 // self-test, a signing attempt or a certificate of an account needs.

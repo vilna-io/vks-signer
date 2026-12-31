@@ -18,6 +18,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 )
 
 // accountManifestFrame is an account manifest announcement carrying
@@ -126,7 +127,7 @@ func TestAnOversizedAccountManifestIsUndecodable(t *testing.T) {
 	t.Parallel()
 
 	frame, err := decodeHubFrame(accountManifestFrame(
-		bytes.Repeat([]byte{0x5a}, account.MaxManifestCanonicalBytes+1), 0))
+		bytes.Repeat([]byte{0x5a}, transfer.MaxManifestCanonicalBytes+1), 0))
 	require.ErrorIs(t, err, pairing.ErrUndecodableFrame)
 	require.NotErrorIs(t, err, pairing.ErrUnmappableFrame, "an oversized manifest must not end the process")
 	require.Equal(t, pairing.HubFrameControl, frame.Kind)
@@ -138,7 +139,7 @@ func TestAnOversizedAccountManifestIsUndecodable(t *testing.T) {
 	require.ErrorIs(t, err, pairing.ErrUndecodableFrame, "an absent manifest is refused at decode")
 
 	largest := largestAccountManifest(t).Canonical()
-	require.LessOrEqual(t, len(largest), account.MaxManifestCanonicalBytes)
+	require.LessOrEqual(t, len(largest), transfer.MaxManifestCanonicalBytes)
 
 	control := decodedControl(t, accountManifestFrame(largest, 0), pairing.ControlAccountManifest)
 	require.Equal(t, largest, control.Canonical)
@@ -296,7 +297,7 @@ func TestTooManyOrTooLargeProofsRefuseTheManifest(t *testing.T) {
 		frame  *relayv1.HubFrame
 		proofs []*relayv1.CertificateAcceptance
 	}{
-		"six proofs": {accountManifestFrame([]byte("account-manifest"), 1), wireProofs(account.MaxSpentEpochProofs + 1)},
+		"six proofs": {accountManifestFrame([]byte("account-manifest"), 1), wireProofs(transfer.MaxSpentEpochProofs + 1)},
 		"a proof past its bound": {
 			accountManifestFrame([]byte("account-manifest"), 1),
 			[]*relayv1.CertificateAcceptance{wireProof(overLong(account.MaxAcceptanceBytes, 0x61), 1)},

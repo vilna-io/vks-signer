@@ -16,6 +16,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 )
 
@@ -268,7 +269,7 @@ func decodeAccountManifest(wire *relayv1.AccountManifest) (pairing.HubFrame, err
 	accountID, accountErr := decodeUUID(wire.GetAccountId(), "account_id")
 	attemptID, attemptErr := decodeUUID(wire.GetAttemptId(), "attempt_id")
 	manifest, manifestErr := boundedArtifact(
-		wire.GetManifestCanonical(), account.MaxManifestCanonicalBytes, "manifest_canonical")
+		wire.GetManifestCanonical(), transfer.MaxManifestCanonicalBytes, "manifest_canonical")
 
 	var baseErr error
 	if wire.GetKeyEpoch() == 0 && wire.GetBaseKeyEpoch() != 0 {
@@ -325,7 +326,7 @@ func decodeSpentEpochProofs(listed []*relayv1.CertificateAcceptance) ([]pairing.
 		return nil, nil
 	}
 
-	return decodeSignedArtifacts(listed, account.MaxSpentEpochProofs, account.MaxAcceptanceBytes,
+	return decodeSignedArtifacts(listed, transfer.MaxSpentEpochProofs, account.MaxAcceptanceBytes,
 		"spent_epoch_proofs")
 }
 
