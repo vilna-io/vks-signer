@@ -139,40 +139,14 @@ func (s *session) settleAnnounce(ctx context.Context, control pairing.Control, r
 		return nil
 	}
 
-	// The follower is split off before either frame is sent: the encoder
-	// refuses a frame that still carries one. Only the first frame enters
-	// the refusal memory, so a remembered answer never stands for a pair.
-	first := *result.frame
-	follow := first.Follow
-	first.Follow = nil
-
-	if isRememberedRefusal(first) {
-		s.refusals.remember(control, first)
+	if isRememberedRefusal(*result.frame) {
+		s.refusals.remember(control, *result.frame)
 	}
 
-	// A follower is sent only behind its first frame: one the session could
-	// not take is not sent alone.
-	sent := s.answer(ctx, s.stamped(first))
-	if follow == nil || !sent {
-		return nil
-	}
-
-	second := *follow
-	if second.Follow != nil {
-		report.Error(ctx, werr.Wrapf(errNestedFollow, "answering control %s", control),
-			"a control reaction answered with a nested follower, sending the first two frames only")
-
-		second.Follow = nil
-	}
-
-	s.answer(ctx, s.stamped(second))
+	s.answer(ctx, s.stamped(*result.frame))
 
 	return nil
 }
-
-// errNestedFollow is the node's defect of a follower that carries a follower
-// of its own: a frame has at most one follower.
-var errNestedFollow = errors.New("a following frame carries a follower of its own")
 
 // stamped puts this session's generation on a protocol error.
 //

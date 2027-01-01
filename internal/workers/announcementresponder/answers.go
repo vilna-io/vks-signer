@@ -18,8 +18,10 @@ import (
 	"github.com/vilna-io/vks-signer/internal/errorz"
 )
 
-// Every answer this node gives to work the hub delivered is built in this
-// file, and only here. An answer names the subject the hub delivered -- taken
+// Every verdict this node gives to work the hub delivered reaches the wire
+// through answerFrame or storedFrame, in this file: the tables here map the
+// services' reasons to verdicts, and the reactions choose the rest where they
+// check the frame. An answer names the subject the hub delivered -- taken
 // from what the node decoded of that frame, the frame's own fields first --
 // and a verdict this node reaches from its own records. Nothing the frame
 // claims about how it should be answered is read.

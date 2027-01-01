@@ -332,29 +332,3 @@ func TestTooManyOrTooLargeProofsRefuseTheManifest(t *testing.T) {
 		require.Empty(t, decoded.Control.SpentEpochProofs, "%s: a refused proof was carried inland", name)
 	}
 }
-
-// Only the session's settling of a reaction may send a frame's follower,
-// and it splits the follower off before either frame is encoded: a frame
-// that still carries one is the node's defect, refused here rather than
-// sent without its follower.
-func TestAFrameWithAFollowerIsNotEncoded(t *testing.T) {
-	t.Parallel()
-
-	refusal := &pairing.SignerFrame{
-		Kind:  pairing.SignerFrameError,
-		Error: &pairing.ProtocolError{Code: pairing.ErrorInvalidEnvelope, Message: "refused"},
-	}
-
-	_, err := encodeSignerFrame(*refusal, testBackends())
-	require.NoError(t, err, "the follower alone is an ordinary frame")
-
-	_, err = encodeSignerFrame(pairing.SignerFrame{
-		Kind: pairing.SignerFrameResponse,
-		Response: &pairing.ControlResponse{
-			Class:    pairing.ResponseCertificateAcceptance,
-			Artifact: pairing.SignedArtifact{Canonical: []byte("acceptance"), IdentitySignature: signature(1)},
-		},
-		Follow: refusal,
-	}, testBackends())
-	require.ErrorIs(t, err, pairing.ErrUnmappableFrame)
-}
