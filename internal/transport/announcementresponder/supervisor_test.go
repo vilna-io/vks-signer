@@ -1396,11 +1396,11 @@ func awaitOutside(t *testing.T, changed *signal, done func() bool, message strin
 
 // requireSettled asserts done once the bubble has settled: inside a bubble
 // what the session does without time passing is done by then.
-func requireSettled(t *testing.T, done func() bool, message string, args ...any) {
+func requireSettled(t *testing.T, done func() bool, message string) {
 	t.Helper()
 
 	synctest.Wait()
-	require.Truef(t, done(), message, args...)
+	require.True(t, done(), message)
 }
 
 // takeSettled takes the value on ch once the bubble has settled, failing with
