@@ -115,7 +115,7 @@ func finalRules() []finalRule {
 			return input.Active == nil && input.SeatedNow && !input.SeatsSelf
 		}, FinalActionStore},
 		{func(input FinalInput) bool {
-			return aboveActive(input) && !input.SeatsSelf
+			return !input.SeatsSelf && aboveActive(input)
 		}, FinalActionRefuseNotParticipant},
 		{func(input FinalInput) bool {
 			return aboveActive(input) && !holdsShare(input)
