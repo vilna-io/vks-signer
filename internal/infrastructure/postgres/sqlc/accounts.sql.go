@@ -611,9 +611,10 @@ type AccountUpdateProjectionParams struct {
 // The projection update names the projection columns the signer process
 // holds UPDATE privilege on: state, key_epoch, public_key, address,
 // active_certificate_hash, failure_code, updated_at. The manifest half of
-// the row is written by AccountSwitch alone, the one statement that moves
-// an account to a later certificate; the vault binding is not writable by
-// the signer process at all.
+// the row is written by AccountSwitch, which moves an account to a later
+// certificate, and by AccountMoveProvisioning, which moves a new holder's
+// provisioning row onto a replacing run; the vault binding is not writable
+// by the signer process at all.
 func (q *Queries) AccountUpdateProjection(ctx context.Context, db DBTX, arg AccountUpdateProjectionParams) (int64, error) {
 	result, err := db.Exec(ctx, accountUpdateProjection,
 		arg.State,

@@ -340,7 +340,7 @@ Table "accounts" {
   "address_format" text [not null]
   "chain_family" text [not null]
   "suite" text [not null]
-  "key_epoch" int8 [not null, check: `key_epoch >= 0`, note: 'Read by account_id; written at activation and by the switch to a later certificate of the account. No separate index is needed: process roles cannot delete or change account epoch identities.']
+  "key_epoch" int8 [not null, check: `key_epoch >= 0`, note: '''Read by account_id; written at activation, by the switch to a later certificate of the account and by the move of a new holder\'s provisioning row onto a replacing run. No separate index is needed: process roles cannot delete or change account epoch identities.''']
   "state" text [not null, check: `state = ANY (ARRAY['provisioning'::text, 'active'::text, 'failed'::text])`]
   "manifest_canonical" bytea [not null]
   "account_manifest_hash" text [not null, check: `account_manifest_hash ~ '^[0-9a-f]{64}$'::text`]

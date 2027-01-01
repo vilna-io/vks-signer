@@ -220,9 +220,10 @@ ORDER BY account_id;
 -- The projection update names the projection columns the signer process
 -- holds UPDATE privilege on: state, key_epoch, public_key, address,
 -- active_certificate_hash, failure_code, updated_at. The manifest half of
--- the row is written by AccountSwitch alone, the one statement that moves
--- an account to a later certificate; the vault binding is not writable by
--- the signer process at all.
+-- the row is written by AccountSwitch, which moves an account to a later
+-- certificate, and by AccountMoveProvisioning, which moves a new holder's
+-- provisioning row onto a replacing run; the vault binding is not writable
+-- by the signer process at all.
 -- name: AccountUpdateProjection :execrows
 UPDATE accounts
 SET state = sqlc.arg('state'),

@@ -27,7 +27,7 @@ CREATE TABLE public.accounts (
     CONSTRAINT accounts_state_check CHECK ((state = ANY (ARRAY['provisioning'::text, 'active'::text, 'failed'::text])))
 );
 
-COMMENT ON COLUMN public.accounts.key_epoch IS 'Read by account_id; written at activation and by the switch to a later certificate of the account. No separate index is needed: process roles cannot delete or change account epoch identities.';
+COMMENT ON COLUMN public.accounts.key_epoch IS 'Read by account_id; written at activation, by the switch to a later certificate of the account and by the move of a new holder''s provisioning row onto a replacing run. No separate index is needed: process roles cannot delete or change account epoch identities.';
 
 COMMENT ON COLUMN public.accounts.active_certificate_hash IS 'Read by account_id; written at activation and by the switch. No separate index is needed: process roles cannot delete an account certificate or change the account, key epoch or hash of one.';
 

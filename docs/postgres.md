@@ -18,8 +18,10 @@ own schema usage and precise table and column grants: each table's grants are
 written in the file that creates it, and nothing is granted to `PUBLIC`.
 PostgreSQL enforces these grants on each operation; startup does not audit
 catalogs, ownership, memberships or server settings. Neither runtime role may
-truncate a table, and neither may delete or rewrite an audit event, an account
-certificate or the node's identity.
+truncate a table, neither may delete or rewrite an audit event or the
+node's identity, and neither may delete an account certificate: the signer
+sets a certificate's final file and statement once, on a row that holds
+neither.
 
 ## The schema
 
@@ -33,8 +35,9 @@ one row: the node's signer id, its public identity and
 encryption keys with their fingerprints, and both private keys sealed under
 the master key. The signer inserts it once; both roles read it, and neither
 updates or deletes it. `hub_pairing` is the paired Hub, one row: the API
-inserts it and updates its time, the signer reads it and advances its session
-generation, and neither deletes it. `hub_support` is the worker's record of
+inserts it, the signer reads it and advances its session generation, and
+neither deletes it; the API's privilege to update the row's time lets it
+lock the row while it pairs. `hub_support` is the worker's record of
 the paired Hub's support for the running release: the release and
 capabilities the signer last announced, the Hub's last answer and the latest
 verified support policy. It is keyed by `hub_id` with a foreign key to
@@ -145,7 +148,7 @@ result.
 - `key_material` holds every key share the node holds of an account, one
   per key epoch, sealed under the master key, with the run that produced it
   and the public part of the share: at most one `pending` and one `active`
-  share per account, and any number of `accepted` ones. Only the signer may
+  share per account, and any number of `accepted` and `quarantined` ones. Only the signer may
   read it; the API has no privilege on it. Only the signer deletes a share,
   and a share is erased by deleting its row. An accepted or active share is
   deleted only by a [switch](overview.md#the-switch), which deletes every
@@ -156,10 +159,12 @@ result.
   per key epoch: the certificate hash with the vault version it stands in,
   the node's own acceptance, the final certificate file once the node holds
   it and the node's signed statement that it stored it. A certificate hash
-  is stored once. The signer inserts rows and sets only the final file and
-  the statement on a row; the API has no privilege on the table; neither deletes a row.
+  is stored once. The signer inserts rows and sets the final file and the
+  statement once, on a row that holds neither; the API has no privilege on
+  the table; neither deletes a row.
 - `ceremony_attempts` keeps every run: a change run, with its request (the
-  manifest, the base key epoch and T) and its key attestation, is never
+  account, the key epoch, the manifest, the base key epoch, T and every proof
+  of a spent key epoch with its signature) and its key attestation, is never
   deleted, and its attempt id is never taken again. An account has at most
   one live change run. The signer inserts runs and updates their lifecycle
   columns; the API has no privilege on them.
@@ -169,7 +174,9 @@ one provisioning account; an account the node is becoming a holder of
 through a change of access is provisioning above key epoch 0. The signer
 inserts accounts, epochs, shares, certificates, attempts and transactions,
 and updates their lifecycle columns, an account's key epoch and manifest
-among them; only the switch to a later certificate rewrites the manifest. It
+among them; the manifest and key epoch of an account row are rewritten only
+by the switch to a later certificate and by the move of a new holder's
+provisioning row onto a replacing run. It
 cannot change an account's vault, address format, chain family or suite.
 Of these tables the API reads `accounts` and `transactions`, and writes only
 the managers' decision on a transaction and its state; the signer cannot write

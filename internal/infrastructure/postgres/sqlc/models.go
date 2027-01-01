@@ -17,7 +17,7 @@ type Account struct {
 	AddressFormat string    `db:"address_format"`
 	ChainFamily   string    `db:"chain_family"`
 	Suite         string    `db:"suite"`
-	// Read by account_id; written at activation and by the switch to a later certificate of the account. No separate index is needed: process roles cannot delete or change account epoch identities.
+	// Read by account_id; written at activation, by the switch to a later certificate of the account and by the move of a new holder's provisioning row onto a replacing run. No separate index is needed: process roles cannot delete or change account epoch identities.
 	KeyEpoch            int64       `db:"key_epoch"`
 	State               string      `db:"state"`
 	ManifestCanonical   []byte      `db:"manifest_canonical"`
