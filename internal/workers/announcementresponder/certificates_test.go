@@ -202,10 +202,11 @@ func requireStored(
 }
 
 // A certificate of another format version does not decode, so the door
-// cannot name an account or an attempt to refuse it under: the announcement
-// ends with an error, no frame is sent and nothing is written or handed on,
-// whether or not the signer holds the account and whatever the key epoch.
-func TestACertificateOfAnotherVersionIsAnErrorAndWritesNothing(t *testing.T) {
+// cannot name an account or an attempt to refuse it under: the frame is
+// dropped with no error of the node's, no frame is sent and nothing is
+// written or handed on, whether or not the signer holds the account and
+// whatever the key epoch.
+func TestACertificateOfAnotherVersionIsDroppedAndWritesNothing(t *testing.T) {
 	t.Parallel()
 
 	for _, held := range []bool{false, true} {
@@ -223,7 +224,7 @@ func TestACertificateOfAnotherVersionIsAnErrorAndWritesNothing(t *testing.T) {
 
 			frame, err := self.worker.Announce(t.Context(), sample.certificateControl(certificate, nil), nil)
 
-			require.ErrorIs(t, err, artifacts.ErrUnsupported, "held %v, key epoch %d", held, keyEpoch)
+			require.NoError(t, err, "held %v, key epoch %d: the hub's bytes were reported as a failure", held, keyEpoch)
 			require.Nil(t, frame, "held %v, key epoch %d: a frame was sent", held, keyEpoch)
 			require.Empty(t, self.evidence.recorded, "held %v, key epoch %d: evidence was recorded", held, keyEpoch)
 			// No Ceremonies expectation is armed: an Accept or an activation

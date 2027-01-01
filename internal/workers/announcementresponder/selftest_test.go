@@ -96,6 +96,53 @@ func TestAnUndecodableChallengeStaysInsideTheDropLogBudget(t *testing.T) {
 	}
 }
 
+// A vault invitation or an account certificate whose bytes do not decode
+// names no subject to answer under: it is left unanswered with no error of
+// the node's, and logged within the drop log's budget, each line a warning
+// naming its reason and nothing the frame or the decoder said.
+//
+//nolint:paralleltest // swaps the global zerolog writer.
+func TestAnArtifactThatDoesNotDecodeStaysInsideTheDropLogBudget(t *testing.T) {
+	logs := captureLog(t)
+
+	h := newHarness(t)
+	sample := newFixture(t)
+
+	for range 1000 {
+		invitation := sample.vaultControl()
+		invitation.Canonical = []byte("not a vault manifest")
+
+		frame, err := h.worker.Announce(t.Context(), invitation, nil)
+		require.NoError(t, err, "an undecodable invitation was reported as a failure of the node")
+		require.Nil(t, frame, "an undecodable invitation was answered")
+
+		certificate := sample.certificateControl(sample.certificate(t), nil)
+		certificate.Canonical = []byte("not a certificate")
+
+		frame, err = h.worker.Announce(t.Context(), certificate, nil)
+		require.NoError(t, err, "an undecodable certificate was reported as a failure of the node")
+		require.Nil(t, frame, "an undecodable certificate was answered")
+	}
+
+	var lines []string
+
+	for line := range strings.SplitSeq(strings.TrimSpace(logs.buf.String()), "\n") {
+		if strings.Contains(line, "does not decode") {
+			lines = append(lines, line)
+		}
+	}
+
+	require.NotEmpty(t, lines)
+	require.LessOrEqual(t, len(lines), dropLogBudget+1)
+
+	for _, line := range lines {
+		require.Contains(t, line, "artifact_invalid")
+		require.Contains(t, line, `"level":"warn"`, "an undecodable artifact is not a warning to the operator")
+		require.NotContains(t, line, "not a ", "a line names the frame's bytes")
+		require.NotContains(t, line, `"error"`, "a line carries the decoder's text")
+	}
+}
+
 // changeSelfTestControl is the hub's request of the self-test of a change's
 // new shares at key epoch 1 under attemptID, by the fixture's quorum.
 func (f *fixture) changeSelfTestControl(attemptID ids.AttemptID) pairing.Control {

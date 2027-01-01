@@ -35,9 +35,11 @@ func (w *Worker) accountManifest(
 		return w.changeManifest(ctx, frame)
 	}
 
+	// The frame names its attempt whole, so bytes that do not decode are
+	// refused under it, as a change refuses them.
 	manifest, err := artifacts.DecodeAccountManifest(frame.Canonical)
 	if err != nil {
-		return nil, werr.Wrapf(err, "decoding the announced account manifest")
+		return refuse(pairing.RefusalReasonCheckFailed, "the account manifest does not decode", frame), nil
 	}
 
 	refusal := checkAnnouncedBinding(*manifest, frame)

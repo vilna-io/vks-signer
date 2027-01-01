@@ -34,6 +34,25 @@ func withAcceptedVault(self *harness, sample *fixture) {
 	}
 }
 
+// An account manifest at key epoch zero whose bytes do not decode is refused
+// check_failed under the attempt the frame names, as a change refuses the
+// same bytes, and the node reports no error of its own.
+func TestAKeyGenerationManifestThatDoesNotDecodeIsCheckFailed(t *testing.T) {
+	t.Parallel()
+
+	self := newHarness(t)
+	sample := newFixture(t)
+	attempt := attemptID(t)
+	control := sample.accountManifestControl(attempt)
+	control.Canonical = []byte("not a manifest")
+
+	frame, err := self.worker.Announce(t.Context(), control, nil)
+	require.NoError(t, err, "bytes the hub sent were reported as a failure of the node")
+
+	refusal := requireRefused(t, frame, pairing.RefusalReasonCheckFailed)
+	requireSubject(t, refusal, attemptSubjectOf(t, sample.accountID, attempt))
+}
+
 // The attempt handed to execution runs under THIS account's own axes -- its
 // id, its key epoch, the DKG kind -- never under anything else the frame
 // happened to carry beside the manifest.

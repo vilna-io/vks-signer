@@ -112,7 +112,8 @@ func TestControlVaultInvitationLeavesAStorageFailureDueWithoutAnswering(t *testi
 }
 
 // A manifest this signer cannot decode is dropped: it is written nowhere and
-// answered with nothing, because the closed V1 vocabulary has no code for it.
+// answered with nothing, because it names no vault version to answer under,
+// and it is no failure of the node's.
 func TestControlVaultInvitationDropsAManifestItCannotDecode(t *testing.T) {
 	t.Parallel()
 
@@ -124,7 +125,7 @@ func TestControlVaultInvitationDropsAManifestItCannotDecode(t *testing.T) {
 
 	frame, err := self.worker.Announce(t.Context(), control, nil)
 
-	require.Error(t, err)
+	require.NoError(t, err)
 	require.Nil(t, frame)
 	require.Empty(t, self.vaults.announced)
 }

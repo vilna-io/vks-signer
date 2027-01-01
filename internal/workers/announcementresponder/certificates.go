@@ -40,7 +40,10 @@ import (
 func (w *Worker) certificate(ctx context.Context, frame announcement) (*pairing.SignerFrame, error) {
 	certificate, err := artifacts.DecodeAccountCertificate(frame.Canonical)
 	if err != nil {
-		return nil, werr.Wrapf(err, "decoding the announced certificate")
+		w.selfTestDrops.undecodableArtifact()
+
+		//nolint:nilerr,nilnil // bytes the hub sent that name nothing to answer under are no failure of the node.
+		return nil, nil
 	}
 
 	accountID := ids.AccountID(certificate.AccountID)

@@ -251,8 +251,8 @@ type Worker struct {
 	// work, for the budget of their log lines.
 	vaultFrames atomic.Int64
 
-	// selfTestDrops counts the activation requests left unanswered, for the
-	// budget of their log lines.
+	// selfTestDrops counts the frames left unanswered that a hub can send as
+	// often as it likes, for the budget of their log lines.
 	selfTestDrops selfTestDrops
 }
 
@@ -300,7 +300,7 @@ func New(deps Dependencies) *Worker {
 
 		vaultFrames: atomic.Int64{},
 		selfTestDrops: selfTestDrops{
-			undecodable: atomic.Int64{}, intents: atomic.Int64{}, dropped: atomic.Int64{},
+			undecodable: atomic.Int64{}, artifacts: atomic.Int64{}, intents: atomic.Int64{}, dropped: atomic.Int64{},
 		},
 	}
 }

@@ -97,14 +97,16 @@ func (w *frameWindow) take(now time.Time) bool {
 	return true
 }
 
-// selfTestDrops counts, for the budget of their log lines, three kinds of
+// selfTestDrops counts, for the budget of their log lines, four kinds of
 // frames left unanswered, each under a count of its own: the self-test
 // requests of changes, the activation requests whose challenge does not
-// decode and the intents the decode gate refuses. A flood of one kind cannot
-// spend the lines of another.
+// decode, the vault invitations and account certificates whose artifact does
+// not decode, and the intents the decode gate refuses. A flood of one kind
+// cannot spend the lines of another.
 type selfTestDrops struct {
 	dropped     atomic.Int64
 	undecodable atomic.Int64
+	artifacts   atomic.Int64
 	intents     atomic.Int64
 }
 
@@ -141,6 +143,21 @@ func (d *selfTestDrops) undecodableChallenge() {
 
 	log.Warn().Str("reason", "challenge_invalid").Int64("seen_so_far", count).
 		Msg("an activation request whose challenge does not decode was left unanswered")
+}
+
+// undecodableArtifact logs, within the budget, a vault invitation or an
+// account certificate whose artifact does not decode. Such a frame carries
+// nothing outside its artifact, so it names no subject to answer under, and a
+// hub can send it as often as it likes. The line names neither the frame's
+// bytes nor what the decoder said about them.
+func (d *selfTestDrops) undecodableArtifact() {
+	count, speak := within(&d.artifacts)
+	if !speak {
+		return
+	}
+
+	log.Warn().Str("reason", "artifact_invalid").Int64("seen_so_far", count).
+		Msg("a vault invitation or account certificate whose artifact does not decode was left unanswered")
 }
 
 // within counts one request on seen, reporting the running total and
