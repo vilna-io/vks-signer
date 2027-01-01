@@ -39,6 +39,7 @@ func (w *Worker) accountManifest(
 	// refused under it, as a change refuses them.
 	manifest, err := artifacts.DecodeAccountManifest(frame.Canonical)
 	if err != nil {
+		//nolint:nilerr // bytes the hub sent that do not decode are refused, and are no failure of the node.
 		return refuse(pairing.RefusalReasonCheckFailed, "the account manifest does not decode", frame), nil
 	}
 
