@@ -188,7 +188,9 @@ func (t *Transfers) storeSelfTest(
 
 	return transfer.SelfTestAdmitted{
 		Refused: "", Repeat: nil, Live: nil, Attempt: stored,
-		Under:  &transfer.SelfTestUnder{Manifest: input.manifest, Version: input.current.Manifest},
+		Under: &transfer.SelfTestUnder{
+			Run: input.run.AttemptID, Manifest: input.manifest, Version: input.current.Manifest,
+		},
 		Quorum: slices.Clone(request.Quorum),
 	}, nil
 }
@@ -521,10 +523,17 @@ func stateReason(input selfTestInput) transfer.SelfTestReason {
 	return ""
 }
 
-// quorumUsed reports whether the run holds a self-test of the request's
-// quorum under another attempt.
+// quorumUsed reports whether the run holds a succeeded self-test of the
+// request's quorum under another attempt. A self-test that ended without
+// success does not use the quorum up: it may be asked again, each time
+// taking one more from the account's count. A live one is left to the live
+// rule.
 func quorumUsed(input selfTestInput) (bool, error) {
 	for _, other := range input.selfTests {
+		if other.State != account.AttemptStateSucceeded {
+			continue
+		}
+
 		stored, err := transfer.DecodeSelfTestRequest(other.RequestBytes)
 		if err != nil {
 			return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading back a stored self-test")

@@ -6,11 +6,14 @@ import (
 	"testing"
 
 	secp256k1 "github.com/decred/dcrd/dcrec/secp256k1/v4"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/chain"
+	"github.com/vilna-io/vks-core/protocol"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
 	"github.com/vilna-io/vks-signer/internal/domain/secret"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
@@ -67,9 +70,10 @@ func changeSelfTestOf(
 	require.NoError(t, err)
 
 	publicKey := key.PubKey().SerializeUncompressed()
+	run := ids.AttemptID(uuid.New())
 	party.bindings.material = &account.Material{
 		AccountID: live.accountID, KeyEpoch: 1, State: state, Suite: manifest.Suite, PublicKey: publicKey,
-		SealedBytes: encoded, SealedHash: artifact.Hash(encoded),
+		AttemptID: run, SealedBytes: encoded, SealedHash: artifact.Hash(encoded),
 	}
 
 	attempt := live.attempt(account.AttemptKindActivation)
@@ -80,7 +84,7 @@ func changeSelfTestOf(
 
 	return mpc.ActivationRequest{
 		Attempt: attempt, Challenge: challenge, Quorum: live.quorum(0, 1),
-		Under: &mpc.SelfTestUnder{Manifest: &manifest, Version: live.vault},
+		Under: &mpc.SelfTestUnder{Run: run, Manifest: &manifest, Version: live.vault},
 	}
 }
 
@@ -142,4 +146,73 @@ func TestASelfTestOfAChangeOpensNoOtherShareAndNoLeftVersion(t *testing.T) {
 	require.ErrorIs(t, err, mpc.ErrVersionLeft)
 	require.Zero(t, backend.calls)
 	require.Empty(t, party.attempts.taken())
+}
+
+// A self-test above key epoch zero signs only with the share the change run
+// under test produced: a share of another run at the key epoch is refused
+// before it is opened, and nothing is registered or signed.
+func TestASelfTestOfAChangeSignsOnlyTheShareOfItsRun(t *testing.T) {
+	t.Parallel()
+
+	live := newMPCVault(t)
+	party := live.parties[0]
+	request := changeSelfTestOf(t, live, party, account.MaterialStatePending)
+	request.Under.Run = ids.AttemptID(uuid.New())
+	backend := &signingBackend{}
+
+	_, _, err := live.executionOver(party, backend).RunActivationSelfTest(t.Context(), request)
+	require.ErrorIs(t, err, mpc.ErrMaterialUnusable)
+	require.Zero(t, backend.calls)
+	require.Empty(t, party.attempts.taken())
+}
+
+// What a self-test runs under must be what its attempt is about: above key
+// epoch zero a manifest, of the attempt's account and key epoch, naming the
+// version handed with it, and a share of the manifest's suite; at key epoch
+// zero no change run's manifest at all. Each mismatch is a manifest mismatch,
+// with nothing registered or signed.
+func TestASelfTestRunsOnlyUnderWhatItsAttemptIsAbout(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]func(live *mpcVault, party *mpcParty, request *mpc.ActivationRequest){
+		"no manifest above key epoch zero": func(_ *mpcVault, _ *mpcParty, request *mpc.ActivationRequest) {
+			request.Under = nil
+		},
+		"a manifest of another key epoch": func(_ *mpcVault, _ *mpcParty, request *mpc.ActivationRequest) {
+			manifest := *request.Under.Manifest
+			manifest.KeyEpoch = 2
+			request.Under.Manifest = &manifest
+		},
+		"a manifest of another account": func(_ *mpcVault, _ *mpcParty, request *mpc.ActivationRequest) {
+			manifest := *request.Under.Manifest
+			manifest.AccountID = uuid.New()
+			request.Under.Manifest = &manifest
+		},
+		"a version the manifest does not name": func(_ *mpcVault, _ *mpcParty, request *mpc.ActivationRequest) {
+			request.Under.Version.ExpiresAtUnixMs++
+		},
+		"a change's manifest at key epoch zero": func(_ *mpcVault, _ *mpcParty, request *mpc.ActivationRequest) {
+			request.Attempt.KeyEpoch = 0
+		},
+		"a share of another suite": func(_ *mpcVault, party *mpcParty, _ *mpc.ActivationRequest) {
+			party.bindings.material.Suite = protocol.Suite("another suite")
+		},
+	}
+
+	for name, bend := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			live := newMPCVault(t)
+			party := live.parties[0]
+			request := changeSelfTestOf(t, live, party, account.MaterialStatePending)
+			bend(live, party, &request)
+			backend := &signingBackend{}
+
+			_, _, err := live.executionOver(party, backend).RunActivationSelfTest(t.Context(), request)
+			require.ErrorIs(t, err, mpc.ErrManifestMismatch)
+			require.Zero(t, backend.calls)
+			require.Empty(t, party.attempts.taken())
+		})
+	}
 }

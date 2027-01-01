@@ -13,9 +13,13 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 )
 
-// MaxChallengeCanonicalBytes bounds the canonical bytes of an activation
-// challenge a hub sends, before they are decoded. The largest challenge the
-// core validates, with a 65-byte public key, is well within it.
+// MaxChallengeCanonicalBytes bounds the canonical bytes of the activation
+// challenge of a self-test above key epoch zero. The judgement of such a
+// self-test enforces it (the rule challenge_invalid), after the worker
+// decoded the frame's challenge once to learn its key epoch; a key
+// generation's self-test holds its challenge to no bound of its own. The
+// largest challenge the core validates, with a 65-byte public key, is well
+// within it.
 const MaxChallengeCanonicalBytes = 1024
 
 // SelfTestRequest is the hub's request for the self-test of a change's new
@@ -51,8 +55,9 @@ type SelfTestRequest struct {
 //   - no_seat: that version gives the node no seat;
 //   - quorum_invalid: the quorum is not a minimal quorum of that version's
 //     access rule that contains the node;
-//   - quorum_used: the run holds a self-test of the same quorum under
-//     another attempt;
+//   - quorum_used: the run holds a succeeded self-test of the same quorum
+//     under another attempt; one that ended without success leaves the
+//     quorum free to be tested again, and a live one is the live rule's;
 //   - expired: the frame's deadline, capped by the run's manifest's expiry,
 //     has passed;
 //   - self_test_limit: the account's self-test count reached its cap
@@ -64,9 +69,11 @@ type SelfTestRequest struct {
 type SelfTestReason string
 
 // SelfTestUnder is what a self-test of a change runs under, from the node's
-// own records: the account manifest of the run whose share it tests, and the
-// vault version that manifest names, the node's current final version.
+// own records: the change run whose share it tests, the account manifest of
+// that run, and the vault version that manifest names, the node's current
+// final version.
 type SelfTestUnder struct {
+	Run      ids.AttemptID
 	Manifest *artifacts.AccountManifest
 	Version  artifacts.VaultManifest
 }

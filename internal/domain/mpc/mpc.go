@@ -232,9 +232,10 @@ type ActivationRequest struct {
 }
 
 // SelfTestUnder is what the self-test of a change's new shares runs under:
-// the account manifest of the change run whose share it tests and the vault
-// version that manifest names.
+// the change run whose share it tests, the account manifest of that run and
+// the vault version that manifest names.
 type SelfTestUnder struct {
+	Run      ids.AttemptID
 	Manifest *artifacts.AccountManifest
 	Version  artifacts.VaultManifest
 }

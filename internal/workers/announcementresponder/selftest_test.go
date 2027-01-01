@@ -240,6 +240,35 @@ func TestALiveSelfTestKeepsTheRequestSilentUntilItsDeadline(t *testing.T) {
 	require.Equal(t, 1, h.transfers.admissionsAsked())
 }
 
+// A live self-test this process runs keeps the request silent even past its
+// stored deadline: its own lease ends it, and no other request ends it or
+// reaches the admission (Fail is armed with nothing).
+func TestALiveSelfTestThisProcessRunsIsNeverEndedByAnotherRequest(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	sample := newFixture(t)
+
+	live := sample.changeSelfTestRow(attemptID(t), account.AttemptStateRunning)
+	live.ExpiresAt = testNow().Add(-time.Second)
+
+	h.ceremonies.EXPECT().Attempt(mock.Anything, live.AttemptID).Return(nil, false, nil).Twice()
+
+	opened, err := h.relay.Open(t.Context(), mpc.AttemptBinding{
+		AttemptID: live.AttemptID, AccountID: live.AccountID, KeyEpoch: 1,
+		Kind: account.AttemptKindActivation, ExpiresAtUnixMs: testNow().Add(time.Minute).UnixMilli(),
+	}, pairing.Roster{}, fixtureSelf)
+	require.NoError(t, err)
+	t.Cleanup(opened.Release)
+
+	h.transfers.judge = func(transfer.SelfTestRequest) transfer.SelfTestAdmitted {
+		return transfer.SelfTestAdmitted{Live: live}
+	}
+
+	require.Nil(t, h.announce(t, sample.changeSelfTestControl(attemptID(t))))
+	require.Zero(t, h.transfers.admissionsAsked(), "a request behind a running self-test reached the admission")
+}
+
 // The gate runs one self-test of a change at a time: a request that arrives
 // while another is admitted and running is left unanswered and never reaches
 // the admission.

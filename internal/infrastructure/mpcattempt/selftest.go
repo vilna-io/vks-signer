@@ -198,9 +198,10 @@ func (e *Execution) selfTestUnder(ctx context.Context, request mpc.ActivationReq
 
 // selfTestShare opens the share a self-test signs with: at key epoch zero the
 // share the attempt's kind may use (share), and above it the share of the
-// account at the attempt's key epoch, which must be pending or accepted and
-// of the manifest's suite. The plaintext belongs to the caller, which zeroes
-// it.
+// account at the attempt's key epoch, which must be pending or accepted, the
+// one the change run under test produced, and of the manifest's suite. A
+// share of another run at that key epoch is mpc.ErrMaterialUnusable, and
+// nothing is opened. The plaintext belongs to the caller, which zeroes it.
 func (e *Execution) selfTestShare(
 	ctx context.Context, request mpc.ActivationRequest, committed commitment,
 ) (*account.Material, *secret.Buf, error) {
@@ -217,6 +218,12 @@ func (e *Execution) selfTestShare(
 	if !held || (material.State != account.MaterialStatePending && material.State != account.MaterialStateAccepted) {
 		return nil, nil, werr.Wrapf(mpc.ErrMaterialUnusable,
 			"this signer holds no pending or accepted share of account %s at key epoch %d",
+			adopted.AccountID, adopted.KeyEpoch)
+	}
+
+	if material.AttemptID != request.Under.Run {
+		return nil, nil, werr.Wrapf(mpc.ErrMaterialUnusable,
+			"the share of account %s at key epoch %d is not the one of the change run under test",
 			adopted.AccountID, adopted.KeyEpoch)
 	}
 

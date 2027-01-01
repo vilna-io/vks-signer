@@ -297,28 +297,20 @@ func TestASelfTestOfAQuorumNotMinimalIsCheckFailed(t *testing.T) {
 	without.refusedFor(t, without.request(without.b, without.n), transfer.SelfTestReasonQuorumInvalid)
 }
 
-// The run holds one self-test of each minimal quorum: a second request of
-// the same quorum under another attempt is refused, whatever state the first
-// ended in, while a self-test of the same quorum of an earlier run of the key
-// epoch does not count against this run, and another quorum goes on.
+// The run holds one succeeded self-test of each minimal quorum: a second
+// request of a quorum that succeeded is refused, while a self-test of the
+// same quorum of an earlier run of the key epoch does not count against this
+// run, and another quorum goes on.
 func TestASecondSelfTestOfOneQuorumInARunIsCheckFailed(t *testing.T) {
 	t.Parallel()
 
-	for _, failed := range []bool{false, true} {
-		scene := newSelfTestScene(t)
-		first := scene.selfTestRow(t, ids.AttemptID(uuid.New()), scene.run.AttemptID,
-			account.AttemptStateSucceeded, scene.a, scene.b)
+	scene := newSelfTestScene(t)
+	first := scene.selfTestRow(t, ids.AttemptID(uuid.New()), scene.run.AttemptID,
+		account.AttemptStateSucceeded, scene.a, scene.b)
+	scene.node.runs[first.AttemptID] = first
 
-		if failed {
-			first = scene.selfTestRow(t, first.AttemptID, scene.run.AttemptID,
-				account.AttemptStateRunning, scene.a, scene.b)
-			require.NoError(t, first.Fail(account.AttemptFailureLibraryFailed, time.Now().UTC()))
-		}
-
-		scene.node.runs[first.AttemptID] = first
-		scene.refusedFor(t, scene.request(scene.a, scene.b), transfer.SelfTestReasonQuorumUsed)
-		require.Empty(t, scene.judged(t, scene.request(scene.a, scene.n)).Refused, "another quorum was refused")
-	}
+	scene.refusedFor(t, scene.request(scene.a, scene.b), transfer.SelfTestReasonQuorumUsed)
+	require.Empty(t, scene.judged(t, scene.request(scene.a, scene.n)).Refused, "another quorum was refused")
 
 	earlier := newSelfTestScene(t)
 	old := earlier.selfTestRow(t, ids.AttemptID(uuid.New()), ids.AttemptID(uuid.New()),
@@ -326,6 +318,53 @@ func TestASecondSelfTestOfOneQuorumInARunIsCheckFailed(t *testing.T) {
 	earlier.node.runs[old.AttemptID] = old
 	require.Empty(t, earlier.judged(t, earlier.request(earlier.a, earlier.b)).Refused,
 		"a self-test of an earlier run counted against this one")
+}
+
+// A self-test of a quorum that ended without success leaves the quorum free:
+// the next request of it is admitted, taking one more from the count. While
+// one of it is live, the live rule answers.
+func TestASelfTestOfAQuorumAfterAFailedOneIsAdmitted(t *testing.T) {
+	t.Parallel()
+
+	scene := newSelfTestScene(t)
+	failed := scene.selfTestRow(t, ids.AttemptID(uuid.New()), scene.run.AttemptID,
+		account.AttemptStateRunning, scene.a, scene.b)
+	require.NoError(t, failed.Fail(account.AttemptFailureLibraryFailed, time.Now().UTC()))
+	scene.node.runs[failed.AttemptID] = failed
+
+	admitted := scene.admitted(t, scene.request(scene.a, scene.b))
+	require.Empty(t, admitted.Refused)
+	require.NotNil(t, admitted.Attempt, "a quorum whose self-test failed was not tested again")
+	require.Equal(t, []string{"TakeSelfTest", "Insert"}, scene.node.writes())
+
+	live := newSelfTestScene(t)
+	running := live.selfTestRow(t, ids.AttemptID(uuid.New()), live.run.AttemptID,
+		account.AttemptStateRunning, live.a, live.b)
+	live.node.runs[running.AttemptID] = running
+	require.Same(t, running, live.judged(t, live.request(live.a, live.b)).Live)
+}
+
+// The judgement under the locks decides: a node whose records moved between
+// the unlocked read and the locked one, here its current version, answers by
+// the locked judgement, with the locks taken and nothing written.
+func TestTheJudgementUnderTheLocksDecidesTheSelfTest(t *testing.T) {
+	t.Parallel()
+
+	scene := newSelfTestScene(t)
+
+	moved := scene.memory
+	moved.Chain = slices.Clone(scene.memory.Chain[:1])
+	moved.Vault = new(vault.Vault)
+	*moved.Vault = *scene.memory.Vault
+	moved.Vault.FinalSequence = 0
+	scene.node.memories = []vault.Memory{scene.memory, moved}
+
+	admitted := scene.admitted(t, scene.request(scene.a, scene.b))
+	require.Equal(t, transfer.SelfTestReasonVersionLeft, admitted.Refused)
+	require.Nil(t, admitted.Attempt)
+	require.Equal(t, []string{"lock vault", "lock account"}, scene.node.locks())
+	require.Empty(t, scene.node.writes())
+	require.Empty(t, scene.node.events)
 }
 
 // An attempt id the node holds another attempt under is refused: a change

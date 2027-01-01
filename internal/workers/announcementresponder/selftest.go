@@ -221,7 +221,9 @@ func (w *Worker) changeSelfTest(
 
 	return w.runSelfTest(ctx, admitted.Attempt, ActivationRequest{
 		Attempt: admitted.Attempt, Challenge: challenge, Quorum: admitted.Quorum,
-		Under: &mpc.SelfTestUnder{Manifest: admitted.Under.Manifest, Version: admitted.Under.Version},
+		Under: &mpc.SelfTestUnder{
+			Run: admitted.Under.Run, Manifest: admitted.Under.Manifest, Version: admitted.Under.Version,
+		},
 	}, "", control)
 }
 
