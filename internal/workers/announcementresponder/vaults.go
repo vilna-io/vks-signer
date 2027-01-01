@@ -19,7 +19,8 @@ import (
 
 // vaultInvitation takes an announced vault version and answers it from the
 // node's own vault state. It never decides: an undecided version is answered
-// not yet, a decided one with the decision stored for it.
+// not yet, a decided one with the decision stored for it, and one whose
+// deadline passed undecided is refused check_failed.
 //
 // A version at sequence 1 and above is a later version of a vault, and takes
 // the later-version path; every other manifest takes the first-version path,
@@ -53,6 +54,12 @@ func (w *Worker) vaultInvitation(ctx context.Context, frame announcement) (*pair
 	var decision *vault.StoredAcceptance
 	if value != nil {
 		decision = value.Acceptance
+	}
+
+	// A version whose deadline passed undecided can never be decided: the
+	// node will not take it.
+	if decision == nil && value != nil && value.State == vault.StateExpired {
+		return refuse(pairing.RefusalReasonCheckFailed, "the vault version expired undecided", control), nil
 	}
 
 	return vaultAnswer(vaultDecision, decision, control)

@@ -49,6 +49,20 @@ func TestAnUndecidedVersionIsNotYetUndecided(t *testing.T) {
 	require.Empty(t, self.evidence.recorded, "an ordinary first receipt recorded a security event")
 }
 
+// A first version whose deadline passed before the managers decided can no
+// longer be decided: a repeated invitation of it is refused check_failed,
+// naming the version, not answered that the managers have not decided yet.
+func TestAnExpiredUndecidedVersionIsCheckFailed(t *testing.T) {
+	t.Parallel()
+
+	self := newHarness(t)
+	sample := newFixture(t)
+	self.vaults.value = sample.vaultRow(vault.StateExpired)
+
+	answer := requireRefused(t, self.announce(t, sample.vaultControl()), pairing.RefusalReasonCheckFailed)
+	requireSubject(t, answer, vaultSubjectOf(t, sample.vaultManifest))
+}
+
 // A re-announcement answers with the exact bytes the manager's decision was
 // committed as. Nothing is signed and nothing is rebuilt.
 func TestControlVaultInvitationResendsTheStoredDecisionByteForByte(t *testing.T) {
