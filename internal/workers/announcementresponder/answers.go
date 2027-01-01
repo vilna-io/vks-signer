@@ -669,15 +669,16 @@ func vaultVerdict(verdict pairing.Verdict) vaultReply {
 // (vaultDropReplies); they have no row here. A version deferred waits while
 // another live acceptance of the node binds it: for its managers. A lineage
 // the node keeps until the version it leads to arrives is a new
-// participant's ordinary first step, and earns nothing; so does a frame the
-// node's own bound on stored versions left no room for, which it takes on a
-// later delivery.
+// participant's ordinary first step, and earns nothing. A frame the node's
+// own bound on stored or joining vault versions left no room for, because
+// every row it could give up is held by another unit, is answered as
+// overload: the node takes it on a later delivery.
 //
 //nolint:gochecknoglobals,exhaustive // an immutable table; refused and dropped are refined below.
 var vaultHandlingReplies = map[vault.Handling]vaultReply{
 	vault.HandlingStoredPending:      vaultUndecided,
 	vault.HandlingAnsweredStored:     vaultDecision,
-	vault.HandlingNoRoom:             vaultSilent,
+	vault.HandlingNoRoom:             vaultOverload,
 	vault.HandlingDeferred:           vaultUndecided,
 	vault.HandlingLineageRequested:   vaultBehind,
 	vault.HandlingLineageHeld:        vaultSilent,
@@ -895,7 +896,7 @@ func vaultAnswer(
 
 		return answer(pairing.ResponseVaultAcceptance, decision.ArtifactBytes)
 	case replyOverload:
-		return overloaded("another unit is changing this vault's held lineage; retry this frame", about), nil
+		return overloaded("another unit holds a row of this vault the frame needs; retry this frame", about), nil
 	default:
 	}
 
