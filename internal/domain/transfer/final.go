@@ -70,17 +70,22 @@ type FinalAction string
 //     holds no active state of, while its current final version of the vault
 //     seats it, is a base a holder new to the account receives: it is
 //     stored, whatever the node holds of its predecessors;
-//  3. a final whose predecessor the node does not store waits for it;
-//  4. a final at or below the account's active key epoch is stored and
+//  3. a final above the account's active key epoch whose version seats the
+//     node, while the node holds no pending or accepted share that matches
+//     it, is refused: the node holds no share of that state, whatever it
+//     stores of the predecessors. A node raised from an older copy of its
+//     database, two or more key epochs behind, is such a node: it lost its
+//     share of the final and waits for no predecessor;
+//  4. a final whose predecessor the node does not store waits for it;
+//  5. a final at or below the account's active key epoch is stored and
 //     changes nothing else;
-//  5. a final whose version does not seat the node is refused: a node
+//  6. a final whose version does not seat the node is refused: a node
 //     removed from the vault is never moved and erases nothing;
-//  6. a final the node holds no pending or accepted share of, or whose share
-//     does not match it, is refused: the node holds no share of that state,
-//     as a node raised from an earlier snapshot does not;
-//  7. a final that does not carry the node's own acceptance is refused as a
+//  7. a final the node holds no pending or accepted share of, or whose share
+//     does not match it, is refused, as in rule 3;
+//  8. a final that does not carry the node's own acceptance is refused as a
 //     check it fails;
-//  8. anything else is a final to switch to.
+//  9. anything else is a final to switch to.
 func DecideFinal(input FinalInput) FinalAction {
 	for _, rule := range finalRules() {
 		if rule.applies(input) {
@@ -98,7 +103,7 @@ type finalRule struct {
 	action  FinalAction
 }
 
-// finalRules are DecideFinal's rules 1 to 7, in order.
+// finalRules are DecideFinal's rules 1 to 8, in order.
 func finalRules() []finalRule {
 	return []finalRule{
 		{storesOther, FinalActionRefuseCheck},
@@ -106,14 +111,15 @@ func finalRules() []finalRule {
 		{func(input FinalInput) bool {
 			return input.Active == nil && input.SeatedNow && !input.SeatsSelf
 		}, FinalActionStore},
+		{func(input FinalInput) bool {
+			return input.Active != nil && input.KeyEpoch > *input.Active && input.SeatsSelf && !holdsShare(input)
+		}, FinalActionRefuseNoShare},
 		{func(input FinalInput) bool { return !input.Predecessor }, FinalActionNotYetBehind},
 		{func(input FinalInput) bool {
 			return input.Active != nil && input.KeyEpoch <= *input.Active
 		}, FinalActionStore},
 		{func(input FinalInput) bool { return !input.SeatsSelf }, FinalActionRefuseNotParticipant},
-		{func(input FinalInput) bool {
-			return !input.ShareMatches || !switchable(input.Share)
-		}, FinalActionRefuseNoShare},
+		{func(input FinalInput) bool { return !holdsShare(input) }, FinalActionRefuseNoShare},
 		{func(input FinalInput) bool { return !input.OwnAcceptance }, FinalActionRefuseCheck},
 	}
 }
@@ -122,6 +128,12 @@ func finalRules() []finalRule {
 // at the final's key epoch.
 func storesOther(input FinalInput) bool {
 	return input.StoredHash != nil && *input.StoredHash != input.Hash
+}
+
+// holdsShare reports whether the node holds a share the final may switch
+// to: one that matches it, pending or accepted.
+func holdsShare(input FinalInput) bool {
+	return input.ShareMatches && switchable(input.Share)
 }
 
 // switchable reports whether a share in state is one a final may switch to:

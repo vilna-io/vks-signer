@@ -109,6 +109,35 @@ func TestABaseIsStoredBeforeThePredecessorRule(t *testing.T) {
 	require.Equal(t, transfer.FinalActionNotYetBehind, transfer.DecideFinal(held))
 }
 
+// A holder raised from an older copy of its database, two or more key epochs
+// behind, holds no share of a final that seats it: it is refused no_share
+// before the predecessor rule, which it would otherwise wait on for ever. A
+// holder that does hold a share it could switch to still waits for the
+// predecessor, and so does a final at or below the active key epoch.
+func TestAHolderWithoutAShareIsRefusedBeforeThePredecessorRule(t *testing.T) {
+	t.Parallel()
+
+	behind := switchable()
+	behind.Active, behind.Predecessor, behind.Share, behind.ShareMatches = new(uint64(0)), false, nil, false
+	require.Equal(t, transfer.FinalActionRefuseNoShare, transfer.DecideFinal(behind))
+
+	other := switchable()
+	other.Active, other.Predecessor, other.ShareMatches = new(uint64(0)), false, false
+	require.Equal(t, transfer.FinalActionRefuseNoShare, transfer.DecideFinal(other))
+
+	quarantined := behind
+	quarantined.Share, quarantined.ShareMatches = new(account.MaterialStateQuarantined), true
+	require.Equal(t, transfer.FinalActionRefuseNoShare, transfer.DecideFinal(quarantined))
+
+	holds := switchable()
+	holds.Active, holds.Predecessor = new(uint64(0)), false
+	require.Equal(t, transfer.FinalActionNotYetBehind, transfer.DecideFinal(holds))
+
+	below := behind
+	below.Active = new(uint64(2))
+	require.Equal(t, transfer.FinalActionNotYetBehind, transfer.DecideFinal(below))
+}
+
 // A refusal names its rule: a stored row of another certificate and a
 // final without the node's acceptance are both refused checks, told apart;
 // the three actions answered with a stored statement name none.
