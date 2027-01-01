@@ -41,7 +41,7 @@ chmod 0600 .env
 
 The bundled PostgreSQL server is not published on a host port. On an **empty volume only**, its [initialization SQL](https://github.com/vilna-io/vks-signer/blob/main/deploy/postgres-init.sql) creates separate migrator, API and worker logins and stable NOLOGIN capabilities. The migrator owns the schema; neither runtime owns objects or inherits the other runtime's privileges. Changing passwords in `.env` does not rotate passwords in an initialized database.
 
-The Compose bundle targets its own PostgreSQL instance. For an existing or external database, use the provisioning, direct migration connection and role requirements in [PostgreSQL](postgres.md), and provide separate connection URLs to your deployment. Give the node an empty database: migration fails on a database that holds a schema the migrations did not create. Do not apply the bundled initialization SQL to an existing custody database or combine runtime privileges through a pooler's forced backend user.
+The Compose bundle targets its own PostgreSQL instance. For an existing or external database, use the provisioning, direct migration connection and role requirements in [PostgreSQL](postgres.md), and provide separate connection URLs to your deployment. The migrations assume an empty database and do not check it: a database another build migrated is refused only when its migration ledger is at a version this build has no file for, and the result on any other database that is not empty is undefined. Give the node an empty database. Do not apply the bundled initialization SQL to an existing custody database or combine runtime privileges through a pooler's forced backend user.
 
 ## 2. Start the node
 

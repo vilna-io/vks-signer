@@ -146,12 +146,12 @@ result.
   per key epoch, sealed under the master key, with the run that produced it
   and the public part of the share: at most one `pending` and one `active`
   share per account, and any number of `accepted` ones. Only the signer may
-  read it; the API has no privilege on it. It is the one table the signer
-  deletes from, and a share is erased by deleting its row: the
-  [switch](overview.md#the-switch) deletes every share of the account below
-  the key epoch it takes, and the admission of a change run, or the closure
-  of an account whose key generation did not finish, deletes the account's
-  pending share. An accepted or active share is deleted only by a switch.
+  read it; the API has no privilege on it. Only the signer deletes a share,
+  and a share is erased by deleting its row. An accepted or active share is
+  deleted only by a [switch](overview.md#the-switch), which deletes every
+  share of the account below the key epoch it moves to. A pending share is
+  also deleted by the admission of a new change run of the account and by
+  the closure of an account whose key generation did not finish.
 - `account_certificates` is the node's record of each account's certificate
   per key epoch: the certificate hash with the vault version it stands in,
   the node's own acceptance, the final certificate file once the node holds
@@ -285,9 +285,12 @@ COMMITTED and each consistent read at REPEATABLE READ, whatever a LOGIN's
 Neither signer runtime profile needs BYPASSRLS. Request SQL may use a transaction
 pooler; no PostgreSQL listener endpoint is required by this service.
 
-The migrations create the whole schema and expect an empty database: on a
-database that holds a schema they did not create, migration fails and
-neither runtime starts. Start from an empty database.
+The migrations create the whole schema and assume an empty database; they
+do not check it. A database that another build of the node migrated is
+refused when its migration ledger is at a version this build has no file
+for; any other existing schema is not recognised at all, so the result of
+migrating a database that is not empty is undefined. Start from an empty
+database.
 
 Apply `mise run migrate` with the direct migration DSN. Set `API_DATABASE_URL` and
 `SIGNER_DATABASE_URL` to the respective unprivileged LOGINs. The immutable image
