@@ -28,17 +28,19 @@ import (
 //   - the run row must still be running: a run ended meanwhile (replaced by
 //     a later admission, lost, expired) stores nothing and is returned as it
 //     stands;
+//   - the run's deadline must not have passed: else the run ends expired,
+//     deadline_passed;
 //   - the run's version must still be the node's current final version of
 //     its vault, and still seat the node: else the run ends version_left;
 //   - the base must still be the latest final certificate the node holds of
 //     the account, and the run's key epoch above the key epoch of the node's
 //     active share of it, if any: else the run ends superseded.
 //
-// Only then it stores, in the order a key generation stores its outcome: the
-// run succeeded with the attestation as its response; the pending share,
-// with the run that produced it and its own public part, recorded
-// material_persisted with the share's sealed hash; the run's epoch row
-// attested; and key_attestation_emitted with the hash of the response. A
+// Only then it stores: the run succeeded with the attestation as its
+// response; the pending share, with the run that produced it and its own
+// public part; the run's epoch row attested; and, last, material_persisted
+// with the share's sealed hash and key_attestation_emitted with the hash of
+// the response. A
 // run that loses the judgement stores nothing of the new share: its end is
 // written and recorded ceremony_failed, with the hash of its request.
 //
@@ -81,12 +83,23 @@ func (t *Transfers) storeLocked(
 		return locked.run, nil
 	}
 
+	now := t.now()
+
+	// The run's deadline is the admitting frame's and is never extended: a
+	// run judged at or after it ends expired, whatever it produced.
+	if !now.Before(locked.run.ExpiresAt) {
+		err = locked.run.Expire(now)
+		if err != nil {
+			return nil, werr.Wrapf(errors.Join(errorz.BackendFailure, err), "ending the run")
+		}
+
+		return locked.run, t.endRun(ctx, locked.run, now)
+	}
+
 	failure, err := t.judgeOutcome(ctx, outcome, locked, self)
 	if err != nil {
 		return nil, err
 	}
-
-	now := t.now()
 
 	if failure != "" {
 		err = locked.run.Fail(failure, now)
@@ -217,8 +230,8 @@ func (t *Transfers) baseIsLatest(
 }
 
 // storeShare writes a run's outcome in StoreChange's order: the run
-// succeeded with its response, the pending share and material_persisted, the
-// epoch row attested and key_attestation_emitted.
+// succeeded with its response, the pending share, the epoch row attested,
+// then material_persisted and key_attestation_emitted.
 func (t *Transfers) storeShare(
 	ctx context.Context, outcome transfer.ChangeOutcome, run *account.Attempt, now time.Time,
 ) error {
@@ -251,12 +264,12 @@ func (t *Transfers) storeShare(
 		return werr.Wrapf(errorz.StorageFailure, "the key epoch of run %s holds a share already", run.AttemptID)
 	}
 
-	err = t.record(ctx, run, audit.EventTypeMaterialPersisted, material.SealedHash, now)
+	err = t.attestEpoch(ctx, run, now)
 	if err != nil {
 		return err
 	}
 
-	err = t.attestEpoch(ctx, run, now)
+	err = t.record(ctx, run, audit.EventTypeMaterialPersisted, material.SealedHash, now)
 	if err != nil {
 		return err
 	}

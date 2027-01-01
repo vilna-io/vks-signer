@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -17,13 +18,14 @@ import (
 )
 
 // outcomeOf is what the run of frame produced at node a: its attestation and
-// its new share, sealed and pending. The run is stored running, with its
-// epoch row preparing.
+// its new share, sealed and pending. The run is stored running until the
+// frame's deadline, with its epoch row preparing.
 func outcomeOf(t *testing.T, scene world, node *store) transfer.ChangeOutcome {
 	t.Helper()
 
 	frame := scene.frame()
 	run := storedRun(t, frame)
+	run.ExpiresAt = time.UnixMilli(frame.DeadlineUnixMs).UTC()
 	require.NoError(t, run.Run(scene.now))
 	node.runs[run.AttemptID] = run
 	node.held = scene.activeAccount(t)
@@ -59,8 +61,9 @@ func (s *store) storeWrites() []string {
 }
 
 // A run that may still store its outcome stores it under the locks, taken in
-// the node's order: the pending share, the run succeeded with the
-// attestation as its response, and its epoch attested.
+// the node's order: the run succeeded with the attestation as its
+// response, the pending share and its epoch attested, and the audit chain
+// written last.
 func TestARunStoresItsShareUnderTheLocks(t *testing.T) {
 	t.Parallel()
 
@@ -73,8 +76,8 @@ func TestARunStoresItsShareUnderTheLocks(t *testing.T) {
 
 	require.Equal(t, []string{"lock vault", "lock account", "lock run", "lock shares"}, node.locks())
 	require.Equal(t, []string{
-		"UpdateOutcome", "insert share", "audit material_persisted", "UpdateState", "audit key_attestation_emitted",
-	}, node.storeWrites())
+		"UpdateOutcome", "insert share", "UpdateState", "audit material_persisted", "audit key_attestation_emitted",
+	}, node.storeWrites(), "the audit chain was written before the epoch row was attested")
 	require.Equal(t, []recordedEvent{
 		{subject: audit.AccountSubject(scene.accountID), eventType: audit.EventTypeMaterialPersisted,
 			payloadHash: outcome.Material.SealedHash},
@@ -106,6 +109,30 @@ func TestNoAttestationWhenTheRunRowEndedMeanwhile(t *testing.T) {
 	require.Empty(t, stored.ResponseBytes)
 	require.Empty(t, node.storeWrites(), "a run ended meanwhile was written or recorded again")
 	require.NotContains(t, node.shares, int64(1))
+}
+
+// A run whose deadline passed by the time the unit judges it under its locks
+// ends expired with deadline_passed, whatever it produced: no share, no
+// attestation and no success are stored, and the end is recorded.
+func TestARunPastItsDeadlineAtTheStoreEndsExpired(t *testing.T) {
+	t.Parallel()
+
+	scene := newWorld(t)
+	node := newStore(scene)
+	outcome := outcomeOf(t, scene, node)
+	node.runs[outcome.AttemptID].ExpiresAt = time.Now().UTC().Add(-time.Minute)
+
+	stored, err := node.service().StoreChange(t.Context(), outcome)
+	require.NoError(t, err)
+
+	require.Equal(t, account.AttemptStateExpired, stored.State)
+	require.Equal(t, string(account.AttemptFailureDeadlinePassed), stored.ErrorCode.Val)
+	require.Empty(t, stored.ResponseBytes, "a run past its deadline stored its attestation")
+	require.Equal(t, []string{"UpdateOutcome", "audit ceremony_failed"}, node.storeWrites())
+	require.Equal(t, []recordedEvent{{subject: audit.AccountSubject(scene.accountID),
+		eventType: audit.EventTypeCeremonyFailed, payloadHash: stored.RequestHash}}, node.events)
+	require.NotContains(t, node.shares, int64(1))
+	require.Equal(t, account.EpochStatePreparing, node.epochs[1].State)
 }
 
 // A run whose version is not the node's current final one at the store, or
