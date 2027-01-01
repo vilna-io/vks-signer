@@ -103,7 +103,7 @@ func (*racingRepository) Insert(context.Context, *transactiondomain.Transaction)
 	return false, nil
 }
 
-// A refusal that recorded nothing does not answer INTENT_INVALID.
+// A refusal that recorded nothing is not answered check_failed.
 //
 // The wire code is a claim about the intent, and this branch has no ground
 // for it: the row under that identifier is somebody else's write and is live.

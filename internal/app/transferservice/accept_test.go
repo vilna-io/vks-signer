@@ -447,10 +447,11 @@ func TestARepeatedDraftIsAnsweredFromStorage(t *testing.T) {
 	require.Empty(t, scene.node.writes())
 }
 
-// A draft at or below the node's mark is refused: a row of another
-// certificate at its key epoch, a row the node stored there without
-// accepting it, and a key epoch at the greatest the node accepted.
-func TestADraftAtTheMarkIsCheckFailed(t *testing.T) {
+// A draft at a key epoch the node stores a row at, or at its floor, is
+// refused: a row of another certificate at its key epoch, a row the node
+// stored there without accepting it, and a key epoch at the greatest the
+// node accepted.
+func TestADraftAtAStoredKeyEpochOrTheFloorIsCheckFailed(t *testing.T) {
 	t.Parallel()
 
 	other := newDraftScene(t)

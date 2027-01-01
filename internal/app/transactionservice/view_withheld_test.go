@@ -38,7 +38,7 @@ func withheldAccountID() ids.AccountID {
 // input: chain.ErrInputForeign wrapped around text that names the payload.
 // The wrapper the view step puts on the cause must keep the class reachable
 // for errors.Is -- the receive step's InvalidIntent judgement and the
-// worker's INTENT_INVALID resolution both run over this chain -- without
+// worker's check_failed answer both run over this chain -- without
 // letting the refused payload into any Error() text a log could render.
 func TestFamilyRefusalCauseIsWithheld(t *testing.T) {
 	t.Parallel()

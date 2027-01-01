@@ -402,7 +402,7 @@ func TestAnnounceRefusesAKindTheColumnCannotHold(t *testing.T) {
 			_, err = announcements.Announce(t.Context(), candidate)
 
 			// The wrapper's own refusal class, not the recorded one: a door
-			// that answered INTENT_INVALID without a row would contradict the
+			// that answered check_failed without a row would contradict the
 			// invariant the recorded refusal is written under.
 			require.ErrorIs(t, err, errorz.TransactionIntentRefused)
 			require.ErrorIs(t, err, transactiondomain.ErrUnstorableKind)

@@ -142,7 +142,7 @@ func TestAnnounceRefusesABitcoinSpendingAnotherAccountsInput(t *testing.T) {
 
 	_, err = announcements.Announce(t.Context(), candidate)
 	require.ErrorIs(t, err, transactiondomain.ErrIntentInvalid,
-		"the refusal is not answered as the invalid-intent class the worker maps to INTENT_INVALID")
+		"the refusal is not answered as the invalid-intent class the worker answers check_failed")
 
 	stored := repo.item
 	require.NotNil(t, stored, "a refused intent was not recorded")

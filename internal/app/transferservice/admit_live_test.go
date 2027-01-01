@@ -553,8 +553,9 @@ func TestARunOfAnotherAttemptEndsTheLiveRun(t *testing.T) {
 	require.Equal(t, account.AttemptStatePending, node.run(t, second.Run.AttemptID).State)
 }
 
-// A count spent within its window refuses a run, and stores nothing.
-func TestTheRunLimitIsNotYetWindowLimit(t *testing.T) {
+// A run count spent within its window, as the first read finds it, refuses
+// the run before any unit, and stores nothing.
+func TestASpentRunCountAtTheFirstReadStoresNothing(t *testing.T) {
 	t.Parallel()
 
 	live := newLiveWorld(t)

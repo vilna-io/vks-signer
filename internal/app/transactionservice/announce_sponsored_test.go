@@ -574,7 +574,7 @@ func TestAnnounceRecordsAnIntentWhoseKindNoFamilyBuilds(t *testing.T) {
 
 	_, err := announcements.Announce(t.Context(), candidate)
 	require.ErrorIs(t, err, transactiondomain.ErrIntentInvalid,
-		"an unbuildable kind was not answered as the class the worker maps to INTENT_INVALID")
+		"an unbuildable kind was not answered as the class the worker answers check_failed")
 
 	stored := live.read(t, candidate.IntentID)
 	require.Equal(t, transactiondomain.StateFailed, stored.State,
