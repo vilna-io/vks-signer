@@ -63,10 +63,10 @@ import (
 // After the commit the caller stops the native work of the runs the unit
 // ended; the answer is the statement read back from the stored row.
 //
-// A known limit: a signing attempt of the previous key epoch that opened its
-// share before the unit committed holds that share in memory and may finish
-// with it, within its own deadline; the unit leaves its signing transaction
-// to it, and the unit that ends the attempt without success closes that
+// A signing attempt of the previous key epoch that opened its share before
+// the unit committed holds that share in memory and may finish with it,
+// within its own deadline; the unit leaves its signing transaction to it,
+// and the unit that ends the attempt without success closes that
 // transaction.
 func (t *Transfers) switchTo(
 	ctx context.Context, request finalRequest, first finalJudgement,

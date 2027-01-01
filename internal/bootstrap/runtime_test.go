@@ -95,8 +95,8 @@ func TestChooseMemoryLimit(t *testing.T) {
 }
 
 // A declared limit must stop the cgroup read altogether: the provider is the
-// side effect, and a declared "off" is the case the previous shape could not
-// tell from an unset variable.
+// side effect, and a declared "off" must not be taken for an unset
+// variable.
 func TestConfigureRuntimeLimitsLeavesADeclaredLimitAlone(t *testing.T) {
 	t.Parallel()
 

@@ -50,7 +50,7 @@ func TestClientOptionsAreTheCanonicalSet(t *testing.T) {
 	)
 	require.InDelta(t, 0.25, opts.SampleRate, 0)
 	require.Equal(t, reporterHTTPTimeout, opts.HTTPClient.Timeout)
-	require.True(t, opts.DisableTelemetryBuffer, "the legacy transport keeps the five-second flush bound")
+	require.True(t, opts.DisableTelemetryBuffer, "the async transport keeps the five-second flush bound")
 	require.True(t, opts.Debug, "the client's own diagnostics are the only signal of a failed delivery")
 	require.IsType(t, reporterDiagnostics{}, opts.DebugWriter)
 	require.False(t, opts.EnableTracing)

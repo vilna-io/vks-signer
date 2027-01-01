@@ -563,6 +563,15 @@ func TestADecidedFirstVersionStaysDecided(t *testing.T) {
 		})
 	}
 
+	expired := schema.vault(t, "expired")
+
+	t.Run("expired to invited is refused as the signer", func(t *testing.T) {
+		_, err := execInRollback(t, schema.signer,
+			`UPDATE vaults SET state = 'invited', updated_at = $2 WHERE vault_id = $1`,
+			expired, schema.now.Add(time.Minute))
+		requireRefusedBy(t, err, refusedLeavingEnd)
+	})
+
 	accepted := schema.vault(t, "accepted")
 
 	t.Run("the artifact of an accepted vault cannot be rewritten", func(t *testing.T) {

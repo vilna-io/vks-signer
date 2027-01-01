@@ -65,9 +65,9 @@ func newDecisionServiceOn(
 // The whole of the committed decision, in one test, because the point is that
 // these facts are one transaction rather than several: the signature is
 // produced OUTSIDE it (the identity double panics if asked inside), and the
-// decision, its time, its exact bytes, the new state, the MANAGER source and
-// the audit event all land together.
-func TestDecideCommitsBytesStateSourceAndAuditInOneTransaction(t *testing.T) {
+// decision, its time, its exact bytes, the new state and the audit event all
+// land together.
+func TestDecideCommitsBytesStateAndAuditInOneTransaction(t *testing.T) {
 	t.Parallel()
 
 	manager := &testManager{}

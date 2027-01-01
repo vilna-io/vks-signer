@@ -13,7 +13,7 @@ const MaxAcceptanceBytes = 2048
 // AcceptanceCountLifetime is how long the count of an account's acceptances
 // lasts from the first acceptance it counts. The life is the node's own: it
 // is never extended, nothing the hub sends ends it early, and replacing
-// tries or giving them short windows does not start it again. Past its end
+// runs or giving them short windows does not start it again. Past its end
 // the count counts as none, and the next acceptance starts a new one.
 const AcceptanceCountLifetime = 30 * 24 * time.Hour
 

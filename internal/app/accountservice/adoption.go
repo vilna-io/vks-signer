@@ -132,11 +132,10 @@ func (c *Ceremonies) Begin(ctx context.Context, attemptID ids.AttemptID) error {
 // It is run exactly ONCE per adoption, by whichever entry point opened the
 // transaction, and the adoption below it does not repeat the sibling query.
 //
-// "Writes nothing" is no longer quite true, and the exception is deliberate:
-// a sibling whose own deadline has passed is materialised as terminal here.
-// It is a write that only makes a fact catch up with itself, and
-// it happens in the caller's transaction, so a refusal still rolls it back
-// with everything else.
+// It writes one thing, deliberately: a sibling whose own deadline has passed
+// is materialised as terminal here. It is a write that only makes a fact
+// catch up with itself, and it happens in the caller's transaction, so a
+// refusal still rolls it back with everything else.
 func (c *Ceremonies) settleConflict(
 	ctx context.Context, candidate *account.Attempt, live pairing.Deadline, parent time.Time,
 ) error {

@@ -190,7 +190,8 @@ func TestThreeSignersGenerateOneAccountKey(t *testing.T) {
 		require.Equal(t, account.MaterialStatePending, result.Material.State,
 			"a share was stored active before its certificate activated it")
 		require.NotEmpty(t, result.Material.SealedBytes)
-		require.NotEqual(t, result.Material.SealedBytes, result.Material.PublicKey)
+		require.False(t, bytes.Equal(result.Material.SealedBytes, result.Material.PublicKey),
+			"the sealed share holds the public key")
 	}
 
 	// The address every attestation names is the one this account's own key

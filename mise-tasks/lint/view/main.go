@@ -3,8 +3,8 @@
 // serializes one directly.
 //
 // A module without internal/view passes. The view packages are internal/view and every
-// package below it (a `v<N>` subtree of a served legacy version). Tests and generated
-// files are never read.
+// package below it (a `v<N>` subtree that serves one version of the API). Tests and
+// generated files are never read.
 //
 // Check A, names and shapes. Every exported type declared in a view package ends in `View`,
 // `References` or `Input`; a sealed interface ends in `View` like the rest. No type is a

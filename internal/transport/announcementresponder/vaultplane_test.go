@@ -242,8 +242,6 @@ func TestASessionWithoutAVaultPlaneRuns(t *testing.T) {
 // panickingVaultStore is a vault plane store whose conflict read panics.
 type panickingVaultStore struct{}
 
-func (panickingVaultStore) RestoredVaults(context.Context) ([]ids.VaultID, error) { return nil, nil }
-
 func (panickingVaultStore) Conflicts(context.Context) ([]vault.VaultConflict, error) {
 	panic("a vault attach pass panicked")
 }

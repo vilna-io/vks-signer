@@ -1,6 +1,7 @@
 package account_test
 
 import (
+	"bytes"
 	"encoding/hex"
 	"testing"
 	"time"
@@ -201,7 +202,7 @@ func TestMaterialCloneAndImmutableInput(t *testing.T) {
 	clone := base.Clone()
 	clone.SealedBytes[0] = 0xff
 	clone.PublicKey[0] = 0xff
-	require.Equal(t, []byte{0x01}, base.SealedBytes)
+	require.True(t, bytes.Equal([]byte{0x01}, base.SealedBytes), "the clone shares the sealed bytes")
 	require.Equal(t, []byte{0x02}, base.PublicKey)
 	require.False(t, base.SameImmutableInput(clone), "different sealed bytes are a conflict, not a re-reading")
 

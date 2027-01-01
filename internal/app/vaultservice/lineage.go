@@ -27,10 +27,10 @@ import (
 //   - a vault with no row, or one the node is joining without a live
 //     acceptance of its own there: the lineage is held for the proposal it
 //     leads to (one per vault, the bound on held lineages evicting the
-//     oldest). In a joining vault it is also bound at once to the newest
-//     stored undecided proposal that follows its last version, when it starts
-//     at the first version the vault holds. Its first version must be the
-//     vault's own once its managers decided anything there or while the node
+//     oldest). In a joining vault its versions are also stored at once when
+//     an undecided proposal the vault holds follows its last version and it
+//     starts at the first version the vault holds. Its first version must be
+//     the vault's own once its managers decided anything there or while the node
 //     must still remember a rejection of its own of a proposal resting on it
 //     (vault.Memory.RootFixed). The first version comes with every
 //     participant's acceptance, which the verification above checked and the

@@ -143,8 +143,8 @@ func (c Control) IdentityDigest() [sha256.Size]byte {
 		sum.fields(acceptance.Canonical, acceptance.IdentitySignature)
 	}
 
-	// The proofs are a fact of the try a manifest announces: the Hub fixes
-	// them per try, so an honest repeat coalesces, and a frame that changes
+	// The proofs are a fact of the run a manifest announces: the Hub fixes
+	// them per run, so an honest repeat coalesces, and a frame that changes
 	// them under a queued attempt is a contradiction rather than a repeat.
 	sum.count(len(c.SpentEpochProofs))
 

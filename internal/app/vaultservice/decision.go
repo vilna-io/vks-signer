@@ -31,8 +31,8 @@ import (
 //     computation happens inside Manager.Do;
 //  3. ONE short transaction locks the row, settles again against what the lock
 //     found, revalidates the axes the signature stands over, and stores the
-//     decision, its time, its exact bytes, the new state, the MANAGER source
-//     and the audit event together.
+//     decision, its time, its exact bytes, the new state and the audit event
+//     together.
 //
 // If the row moved between (1) and (3) the signature produced in (2) is
 // discarded unused: what comes back is the stored decision or the same stable

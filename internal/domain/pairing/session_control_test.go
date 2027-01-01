@@ -283,7 +283,7 @@ func TestTheBaseKeyEpochIsPartOfTheIdentityDigest(t *testing.T) {
 	require.NotEqual(t, manifest.IdentityDigest(), other.IdentityDigest())
 }
 
-// The proofs of a spent key epoch are a fact of the try a manifest
+// The proofs of a spent key epoch are a fact of the run a manifest
 // announces: a hub that changes them under a queued attempt meets the lane's
 // conflict instead of coalescing into it, while the timing fields stay out of
 // the identity and an absent list is the empty one.

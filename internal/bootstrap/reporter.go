@@ -70,8 +70,9 @@ func clientOptions(cfg config.ReporterConfig, binaryName string) sentry.ClientOp
 		Tags:        map[string]string{"binary": binaryName, "commit": info.Commit, "build_time": info.BuildTime},
 		SampleRate:  cfg.SampleRate,
 		HTTPClient:  &http.Client{Timeout: reporterHTTPTimeout},
-		// The stock legacy async transport closes without a second blocking drain.
-		// Keep the process exit budget at the existing five-second flush.
+		// Without the telemetry buffer the stock async transport closes without a
+		// second blocking drain, which keeps the process exit budget at the
+		// five-second flush.
 		DisableTelemetryBuffer: true,
 		// The client's own diagnostics are the only signal of a delivery failure
 		// from a binary an operator runs on their own host; the writer below

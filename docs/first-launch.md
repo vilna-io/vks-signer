@@ -41,7 +41,7 @@ chmod 0600 .env
 
 The bundled PostgreSQL server is not published on a host port. On an **empty volume only**, its [initialization SQL](https://github.com/vilna-io/vks-signer/blob/main/deploy/postgres-init.sql) creates separate migrator, API and worker logins and stable NOLOGIN capabilities. The migrator owns the schema; neither runtime owns objects or inherits the other runtime's privileges. Changing passwords in `.env` does not rotate passwords in an initialized database.
 
-The Compose bundle targets its own PostgreSQL instance. For an existing or external database, use the provisioning, direct migration connection and role requirements in [PostgreSQL](postgres.md), and provide separate connection URLs to your deployment. Do not apply the bundled initialization SQL to an existing custody database or combine runtime privileges through a pooler's forced backend user.
+The Compose bundle targets its own PostgreSQL instance. For an existing or external database, use the provisioning, direct migration connection and role requirements in [PostgreSQL](postgres.md), and provide separate connection URLs to your deployment. Give the node an empty database: migration fails on a database that holds a schema the migrations did not create. Do not apply the bundled initialization SQL to an existing custody database or combine runtime privileges through a pooler's forced backend user.
 
 ## 2. Start the node
 
@@ -78,7 +78,7 @@ Error reporting is optional and operator-managed through `SENTRY_DSN`, `SENTRY_E
 
 ## Stop and recover
 
-Stop API and worker before maintenance or recovery. Back up PostgreSQL, the existing master key/data directory and configuration coherently. Restoring only the database or only keys is insufficient; key loss cannot be repaired by creating a replacement directory. Preserve encrypted key material and original identity together. See [PostgreSQL recovery](postgres.md) for the recovery procedure.
+Stop API and worker before maintenance or recovery. Back up PostgreSQL, the existing master key/data directory and configuration coherently. Restoring only the database or only keys is insufficient; key loss cannot be repaired by creating a replacement directory. Preserve encrypted key material and original identity together. See [PostgreSQL recovery](postgres.md) for the recovery procedure. A backup keeps the key shares a later change of access erases: destroy every database backup made before a replacement once the replacement is complete ([erasure](overview.md#erasure)), including the backups `update.sh` takes. A node restored from a copy taken before a change of access must be [replaced as a lost node](overview.md#a-node-raised-from-an-older-copy-of-its-database).
 
 `docker compose down` retains the database volume and bind-mounted custody directory. Do not use `down --volumes`, delete `data`, or initialize a replacement directory to fix startup problems.
 

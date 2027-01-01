@@ -136,30 +136,45 @@ removal records it may clear, and holds, replaces and deletes held lineages. No 
 removed participant or a conflict.
 
 **Accounts** (000009 to 000011). `accounts`, `account_epochs`,
-`key_material` and `account_certificates`; `ceremony_attempts`, the key
-generation, activation, signing and change-of-access runs of an account
-epoch; `transactions`, the intents the node received with the managers'
-decision, the signing attempt and its result. `key_material` holds every key
-share the node holds of an account, one per key epoch, sealed under the
-master key, with the run that produced it and the public part of the share:
-at most one `pending` and one `active` share per account, any number of
-`accepted` ones. Only the signer may read it, and it is the one product
-table the signer deletes from: a share is erased by deleting its row.
-`account_certificates` is the node's record of each account's certificate
-per key epoch: the certificate hash with the vault version it stands in,
-the node's own acceptance, the final certificate file once the node holds it
-and the node's signed statement that it stored it. A certificate hash is
-stored once. An account has at most one active epoch, one live change run
-and, at key epoch 0, a vault at most one provisioning account. The signer
+`key_material` and `account_certificates`; `ceremony_attempts`, the runs of
+an account epoch: key generations, self-tests (kind `activation`), signing
+attempts and changes of access (kind `change`); `transactions`, the intents
+the node received with the managers' decision, the signing attempt and its
+result.
+
+- `key_material` holds every key share the node holds of an account, one
+  per key epoch, sealed under the master key, with the run that produced it
+  and the public part of the share: at most one `pending` and one `active`
+  share per account, and any number of `accepted` ones. Only the signer may
+  read it; the API has no privilege on it. It is the one table the signer
+  deletes from, and a share is erased by deleting its row: the
+  [switch](overview.md#the-switch) deletes every share of the account below
+  the key epoch it takes, and the admission of a change run, or the closure
+  of an account whose key generation did not finish, deletes the account's
+  pending share. An accepted or active share is deleted only by a switch.
+- `account_certificates` is the node's record of each account's certificate
+  per key epoch: the certificate hash with the vault version it stands in,
+  the node's own acceptance, the final certificate file once the node holds
+  it and the node's signed statement that it stored it. A certificate hash
+  is stored once. The signer inserts rows and sets only the final file and
+  the statement on a row; the API reads the table; neither deletes a row.
+- `ceremony_attempts` keeps every run: a change run, with its request (the
+  manifest, the base key epoch and T) and its key attestation, is never
+  deleted, and its attempt id is never taken again. An account has at most
+  one live change run. The signer inserts runs and updates their lifecycle
+  columns; the API reads them.
+
+An account has at most one active epoch and, at key epoch 0, a vault at most
+one provisioning account; an account the node is becoming a holder of
+through a change of access is provisioning above key epoch 0. The signer
 inserts accounts, epochs, shares, certificates, attempts and transactions,
 and updates their lifecycle columns, an account's key epoch and manifest
 among them; only the switch to a later certificate rewrites the manifest. It
-cannot change an account's vault, address format, chain family or suite. Of
-a certificate row it sets only the final file and the stored statement;
-neither role deletes one. The API reads these tables, `key_material`
-excepted, and writes only the managers' decision on a transaction and its
-state; the signer cannot write that decision. An account's references to
-its active epoch and certificate are checked at commit.
+cannot change an account's vault, address format, chain family or suite.
+The API reads these tables, `key_material` excepted, and writes only the
+managers' decision on a transaction and its state; the signer cannot write
+that decision. An account's references to its active epoch and certificate
+are checked at commit.
 
 **The audit chain** (000012). `audit_events`, each event signed by the
 node's identity key, with its sequence, the hash of the event before it, the
@@ -172,9 +187,10 @@ chain records once per fact.
 **Account counts** (000013). `account_counts`, one row per account: the
 change-of-access runs the node admitted (at most 32), the self-tests it
 adopted (at most 320) and the acceptances it signed (at most 16), each with
-the end of its window. A count past its end counts as none. The signer
-inserts and updates the row; neither role deletes it, and the API has no
-privilege on it.
+the end of its window. A count lasts 30 days from the first item it counts
+and is never extended; past its end it counts as none. The signer inserts
+and updates the row; neither role deletes it, and the API has no privilege
+on it.
 
 **Restored rows.** The guards run on update and delete, not on insert, so
 rows restored by the migration owner are admitted as they were stored,
@@ -269,6 +285,10 @@ COMMITTED and each consistent read at REPEATABLE READ, whatever a LOGIN's
 Neither signer runtime profile needs BYPASSRLS. Request SQL may use a transaction
 pooler; no PostgreSQL listener endpoint is required by this service.
 
+The migrations create the whole schema and expect an empty database: on a
+database that holds a schema they did not create, migration fails and
+neither runtime starts. Start from an empty database.
+
 Apply `mise run migrate` with the direct migration DSN. Set `API_DATABASE_URL` and
 `SIGNER_DATABASE_URL` to the respective unprivileged LOGINs. The immutable image
 contains `/app/migrate` and `/app/db/migrations`. Capability and LOGIN provisioning
@@ -324,6 +344,11 @@ directory (master key and identity), configuration, migration version/dirty stat
 and the exact software/native tuple. Store this material encrypted with access
 restricted to the custody operator. A database dump alone is not a key backup.
 
+A backup holds the sealed key shares of its time. A change of access erases
+the previous shares only from the live database, so **destroy every backup
+of the node's database made before a replacement once the replacement is
+complete** ([erasure](overview.md#erasure)).
+
 For example, with a protected PostgreSQL service definition already configured:
 
 ```sh
@@ -375,9 +400,12 @@ The node does not detect that its database was restored from a copy, older or
 not. It works from the rows the restored database holds: whatever it stored after
 the copy was taken is not on record, while the Hub and the other participants may
 still hold what it signed then. Its once-only rules and bounds are judged against
-those rows alone: one acceptance per account and key epoch above its mark, the
-counts of acceptances and self-tests, the bounded rejections it signs on its own,
-and the audit chain, which continues from the restored chain's last event.
+those rows alone: one acceptance per account and key epoch, the counts of change
+runs, self-tests and acceptances, the bounded rejections it signs on its own,
+and the audit chain, which continues from the restored chain's last event. A
+copy taken before a change of access holds none of the shares the node made
+after it: such a node must be replaced as a lost node
+([a node raised from an older copy](overview.md#a-node-raised-from-an-older-copy-of-its-database)).
 
 Keep the original installation fenced during recovery so two copies cannot run
 with the same identity. Validate readiness and authenticated management access

@@ -718,7 +718,7 @@ func TestAFinalIsStoredOnItsRowOnce(t *testing.T) {
 	require.False(t, found, "a floor without an acceptance")
 
 	require.True(t, put(store.certificates.PutAcceptance, accepted))
-	require.True(t, put(store.certificates.PutFinal, final), "the final was not set on its acceptance row")
+	require.True(t, put(store.certificates.PutFinal, final), "the final was not set on the row of its acceptance")
 	require.False(t, put(store.certificates.PutFinal, final), "a second final was stored")
 
 	other := repositoryTestCertificate(store.value, 0, 'c')

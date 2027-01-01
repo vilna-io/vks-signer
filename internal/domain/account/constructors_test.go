@@ -1,6 +1,7 @@
 package account_test
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 	"time"
@@ -123,7 +124,7 @@ func TestNewMaterialIsPendingNeverActive(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Equal(t, account.MaterialStatePending, got.State)
-	require.Equal(t, params.SealedBytes, got.SealedBytes)
+	require.True(t, bytes.Equal(params.SealedBytes, got.SealedBytes), "the sealed bytes are not the ones given")
 	require.Equal(t, params.SealedHash, got.SealedHash)
 	require.Equal(t, params.PublicKey, got.PublicKey)
 	require.Equal(t, now, got.CreatedAt)

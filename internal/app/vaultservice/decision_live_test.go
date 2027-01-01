@@ -33,9 +33,9 @@ import (
 // these tests run against a real database with the real audit service in the
 // decision's own transaction.
 
-// The decision, its exact bytes, its state, its MANAGER source and its audit
-// link are all there after one call — and the audit event names the artifact
-// that was stored, not some other hash.
+// The decision, its exact bytes, its state and its audit link are all there
+// after one call — and the audit event names the artifact that was stored,
+// not some other hash.
 func TestDecisionAndItsAuditEventCommitTogether(t *testing.T) {
 	t.Parallel()
 

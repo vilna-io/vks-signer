@@ -121,7 +121,7 @@ func TestCloseIsIdempotentOnFailed(t *testing.T) {
 	t.Parallel()
 
 	stored := closeableAccount(t)
-	reason := "attempt_expired"
+	reason := account.ReasonAccountClosed
 	stored.State = account.StateFailed
 	stored.FailureCode = null.From(reason)
 	harness := newCloseHarness(stored)

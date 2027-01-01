@@ -728,8 +728,8 @@ func TestEvictionSkipsDecidedFinalAndReferencedRows(t *testing.T) {
 	require.True(t, store.present(t, entry.VaultHash), "a lineage entry is not counted or evicted")
 }
 
-// A population already past the bound, which no insert made (a bound that
-// was lower, a restore), does not answer "no room" while rows may go: one
+// A population already past the bound, which no insert made (rows a restore
+// by the table owner wrote), does not answer "no room" while rows may go: one
 // call evicts the oldest until the population is below the bound.
 func TestAPopulationPastTheBoundIsBroughtBelowItInOneCall(t *testing.T) {
 	t.Parallel()

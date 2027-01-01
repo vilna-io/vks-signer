@@ -23,10 +23,10 @@ import (
 	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
 )
 
-// An acceptance stores under the vault row, then the account row, then the
-// account's acceptance row. The cases below pin that order against the
-// ceremony units of the account, which take the account row and never the
-// vault row, and pin that a repeat takes no lock at all.
+// An acceptance stores under the vault row, then the account row, and writes
+// the certificate row of its key epoch. The cases below pin that order
+// against the ceremony units of the account, which take the account row and
+// never the vault row, and pin that a repeat takes no lock at all.
 
 // lockWait bounds how long a case waits for a unit to reach a lock.
 const lockWait = 10 * time.Second
@@ -387,7 +387,7 @@ func (l *liveCeremonies) acceptTogether(
 
 // Two acceptances of one first certificate at once both sign, and one
 // stores: the other judges again under the locks, finds the stored row and
-// answers its bytes. One certificate row, one acceptance row, one event.
+// answers its bytes. One certificate row with one acceptance, one event.
 func TestTwoAcceptancesOfOneAccountStoreOne(t *testing.T) {
 	t.Parallel()
 

@@ -136,7 +136,7 @@ func Helper() string { return "" }
 		{"no view package", map[string]string{"internal/app/a.go": "package app\n"}},
 		{"a view subtree follows the same rules", map[string]string{
 			"internal/view/invoice.go":   good,
-			"internal/view/v1/legacy.go": "package v1\n\ntype LegacyView struct{ Name string }\n",
+			"internal/view/v1/served.go": "package v1\n\ntype ServedView struct{ Name string }\n",
 		}},
 		{"a test file and a generated file are not read", map[string]string{
 			"internal/view/invoice.go":  good,

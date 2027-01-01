@@ -205,7 +205,7 @@ func TestNoCommandRestartsATerminalAttempt(t *testing.T) {
 }
 
 // Attempt expiry is evaluated when control arrives, not by a domain timer.
-// Expire records attempt_expired so replacement eligibility remains explicit.
+// Expire records deadline_passed so replacement eligibility remains explicit.
 func TestExpiredIsRecordedOnlyByExpireUnderItsOwnReason(t *testing.T) {
 	t.Parallel()
 
