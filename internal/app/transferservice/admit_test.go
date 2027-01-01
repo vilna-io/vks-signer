@@ -1,16 +1,19 @@
 package transferservice_test
 
 import (
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"github.com/vilna-io/vks-core/artifacts"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/domain/transfer"
+	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 )
 
@@ -47,6 +50,16 @@ func TestAnAdmittedRunIsWrittenUnderTheLocks(t *testing.T) {
 	require.Equal(t, int64(1), admitted.Run.KeyEpoch)
 	require.Equal(t, transfer.ChangeRequestHash(frame), admitted.Run.RequestHash)
 	require.Equal(t, frame.DeadlineUnixMs, admitted.Run.ExpiresAt.UnixMilli())
+
+	// What the run runs under: the manifest and T as the stored request
+	// holds them, the base and both versions as the locked judgement read
+	// them.
+	require.NotNil(t, admitted.Inputs)
+	require.Equal(t, frame.Decoded.Hash(), admitted.Inputs.Manifest.Hash())
+	require.Equal(t, frame.Quorum, admitted.Inputs.Quorum)
+	require.Equal(t, scene.certificate.Hash(), admitted.Inputs.Base.Hash())
+	require.Equal(t, scene.base.Hash(), admitted.Inputs.OldVersion.Hash())
+	require.Equal(t, scene.current.Hash(), admitted.Inputs.NewVersion.Hash())
 }
 
 // A refusal at the first read takes no lock and writes nothing, not a count
@@ -302,4 +315,30 @@ func storedRun(t *testing.T, frame transfer.ChangeFrame) *account.Attempt {
 	require.NoError(t, err)
 
 	return run
+}
+
+// A judgement under the locks that admits the node in another role than the
+// one the locks were taken for ends the unit with nothing written: a node
+// judged new at the first read, and so holding the settings row, that the
+// locked read finds seated in the base's version.
+func TestARoleThatMovedUnderTheLocksWritesNothing(t *testing.T) {
+	t.Parallel()
+
+	scene := newWorld(t)
+	node := newStore(scene)
+	node.self = identityOf(scene.n)
+
+	seated := scene.memory
+	seated.Chain = slices.Clone(scene.memory.Chain)
+	seated.Chain[0].Manifest = scene.version(0, "", map[string]holder{
+		artifacts.NewSeat(uuid.New()): scene.a, artifacts.NewSeat(uuid.New()): scene.b,
+		artifacts.NewSeat(uuid.New()): scene.c, artifacts.NewSeat(uuid.New()): scene.n,
+	})
+	node.memories = []vault.Memory{scene.memory, seated}
+
+	_, err := node.service().AdmitChange(t.Context(), scene.frame())
+	require.ErrorContains(t, err, "the node's role in the change moved")
+
+	require.Equal(t, []string{"lock vault", "lock settings", "lock account"}, node.locks())
+	require.Empty(t, node.writes())
 }

@@ -258,8 +258,9 @@ func expectedParticipants(
 	return expected, nil
 }
 
-// rosterOrder is the party order every participant of a key generation derives
-// independently: the version's participants, ascending by signer id bytes.
+// rosterOrder is the party order every participant of a key generation or a
+// change of access derives independently: the version's participants (for a
+// change, the new version's), ascending by signer id bytes.
 //
 // cb-mpc addresses parties by their position, so the order is part of the
 // protocol rather than a presentation choice. Deriving it from the version
@@ -267,9 +268,10 @@ func expectedParticipants(
 // derivable: two nodes decoding the same bytes agree, and a node that ever
 // built its list from somewhere else still agrees with them.
 //
-// Only key generation is ordered here. A signing or activation quorum keeps
-// the order the Hub named it in, which every member of it was given and which
-// the node required to be strictly ascending before it adopted the attempt.
+// Only the roster is ordered here. A signing or activation quorum, and the
+// quorum of a change, keep the order the Hub named them in, which every
+// member was given and which the node required to be strictly ascending
+// before it adopted the attempt.
 //
 // The version is validated first; a version that fails is MANIFEST_MISMATCH,
 // like every other way the committed vault can fail to be one this signer may
@@ -279,7 +281,7 @@ func rosterOrder(version artifacts.VaultManifest) ([]ids.SignerID, error) {
 	if err != nil {
 		return nil, werr.Wrapf(
 			errors.Join(mpc.ErrManifestMismatch, err),
-			"the vault version of this key generation is invalid",
+			"the vault version of this run is invalid",
 		)
 	}
 

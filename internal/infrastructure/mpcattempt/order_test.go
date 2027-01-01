@@ -132,6 +132,12 @@ func (b recordingBackend) SignDigests(
 	return nil, nil
 }
 
+func (recordingBackend) ChangeAccess(
+	context.Context, mpc.ChangeAccessRequest, mpc.Material, mpcattempt.Transport,
+) (mpc.ChangeAccessResult, error) {
+	return mpc.ChangeAccessResult{}, nil
+}
+
 // OwnPublicShare answers with the compressed form of the account key: a
 // valid point, which is all the attestation's own checks ask of it. With no
 // key it answers nothing, as the fixtures that never reach the attestation

@@ -198,6 +198,12 @@ func (forgingBackend) CreateShare(
 	return mpc.CreateShareResult{Material: nil, PublicKey: nil, LibrarySessionID: nil}, nil
 }
 
+func (forgingBackend) ChangeAccess(
+	context.Context, mpc.ChangeAccessRequest, mpc.Material, mpcattempt.Transport,
+) (mpc.ChangeAccessResult, error) {
+	return mpc.ChangeAccessResult{}, nil
+}
+
 func (forgingBackend) OwnPublicShare(context.Context, mpc.Material) ([]byte, error) { return nil, nil }
 
 func (forgingBackend) PublicKey(context.Context, protocol.Suite, mpc.Material) ([]byte, error) {

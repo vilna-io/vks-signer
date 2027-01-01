@@ -406,15 +406,23 @@ func TestAManifestRefusedUnderTheLocksStoresNothing(t *testing.T) {
 
 // A node new to the account holds it provisioning from its first admission,
 // at the run's key epoch, with the base's public key and address, and counts
-// it once under the account limit across two runs.
+// it once under the account limit across two runs: under a limit of one
+// account, the second run is admitted only because the account the first
+// one holds is not counted again.
 func TestANewHolderIsProvisioningFromAdmission(t *testing.T) {
 	t.Parallel()
 
 	live := newLiveWorld(t)
 	node := newcomer(t, live.n, live.second, live.account)
+	fixtures := postgres.NewSettingsRepo(postgres.NewHandle(node.fixtures))
+	require.NoError(t, fixtures.SetMaxAccounts(t.Context(), 1, time.Now().UTC()))
+
 	accountID := ids.AccountID(live.account.AccountID)
-	counted := func() int {
-		return node.count(t, `SELECT count(*) FROM accounts WHERE state IN ('provisioning', 'active')`)
+	counted := func() int64 {
+		count, err := postgres.NewAccountRepo(node.handle).CountNonterminal(t.Context())
+		require.NoError(t, err)
+
+		return count
 	}
 
 	for _, keyEpoch := range []uint64{1, 2} {
@@ -429,7 +437,7 @@ func TestANewHolderIsProvisioningFromAdmission(t *testing.T) {
 		require.Equal(t, int64(keyEpoch), held.KeyEpoch)
 		require.Equal(t, live.account.Address, held.Address.Val)
 		require.True(t, bytes.Equal(live.account.PublicKey, held.PublicKey), "the row does not hold the base's key")
-		require.Equal(t, 1, counted())
+		require.Equal(t, int64(1), counted())
 		require.Equal(t, account.EpochStatePreparing, node.epochState(t, accountID, int64(keyEpoch)))
 	}
 }

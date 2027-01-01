@@ -14,7 +14,8 @@
 // code sentinel in internal/errorz; class 2 is an outcome or vocabulary a
 // consumer classifies with errors.Is; class 3 is an internal contract violation,
 // never public. Class 2 here: ErrForbiddenQuorum, ErrManifestMismatch,
-// ErrAccessRuleInvalid, ErrSuiteUnsupported, ErrMaterialUnusable.
+// ErrAccessRuleInvalid, ErrSuiteUnsupported, ErrMaterialUnusable, ErrLibraryFailed,
+// ErrVersionLeft.
 package mpc
 
 import (
@@ -186,6 +187,34 @@ type DKGRequest struct {
 // Both are stored in one transaction with the attempt's terminal state, and
 // the attestation bytes are what every later announcement resends.
 type DKGResult struct {
+	Attestation artifact.Signed
+	Material    *account.Material
+}
+
+// ChangeRun is one admitted run of a change of access and what it runs
+// under, every part of it from the node's own records: the run's row; the
+// account manifest the run was admitted under, whose bytes its request
+// holds; the final certificate of the base key epoch; OldVersion, the vault
+// version that certificate stands in, and NewVersion, the node's current
+// final version, which the manifest names; and Quorum, the set T exactly as
+// the run's stored request holds it, in the hub's order and never sorted
+// here. Stays reports whether the node holds a share of the account under
+// the base, which it passes to the run; a holder new to the account passes
+// none.
+type ChangeRun struct {
+	Attempt    *account.Attempt
+	Manifest   *artifacts.AccountManifest
+	Base       *artifacts.AccountCertificate
+	OldVersion artifacts.VaultManifest
+	NewVersion artifacts.VaultManifest
+	Quorum     []ids.SignerID
+	Stays      bool
+}
+
+// ChangeResult is what a finished change of access produced: this signer's
+// key attestation of the new share, and the new share sealed, pending, to
+// persist beside it.
+type ChangeResult struct {
 	Attestation artifact.Signed
 	Material    *account.Material
 }

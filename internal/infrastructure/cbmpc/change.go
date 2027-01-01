@@ -21,9 +21,10 @@ import (
 // Every participant of the new version runs it, each with the same request
 // but Self: the members of req.Quorum re-share their old shares, every other
 // holder of the old version that stays passes its old share for the library's
-// checks, and a holder new to the account passes nil. Only the members of the
-// quorum must run at overlapping times; the others read the messages addressed
-// to them and send nothing.
+// checks, and a holder new to the account passes nil. What the node relies
+// on, and does not check, is that only the members of the quorum need to run
+// at overlapping times, the others reading the messages addressed to them
+// and sending nothing.
 //
 // Its own checks come first, in this order, and none of them needs the
 // library: the suite is one this build links; both versions validate; the

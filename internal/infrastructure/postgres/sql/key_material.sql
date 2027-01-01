@@ -63,3 +63,12 @@ WHERE account_id = sqlc.arg('account_id')
 DELETE FROM key_material
 WHERE account_id = sqlc.arg('account_id')
   AND key_epoch < sqlc.arg('key_epoch');
+
+-- Every share of the account, locked for the rest of the caller's unit,
+-- FOR NO KEY UPDATE as the row lock above, in key epoch order.
+-- name: KeyMaterialListLockByAccountID :many
+SELECT *
+FROM key_material
+WHERE account_id = sqlc.arg('account_id')
+ORDER BY key_epoch
+FOR NO KEY UPDATE;

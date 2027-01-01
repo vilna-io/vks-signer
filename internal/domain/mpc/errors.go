@@ -52,3 +52,17 @@ var ErrMaterialUnusable = errors.New("mpc: the key material may not be used by t
 // activation challenge naming a public key other than the one this signer
 // generated. It is attempt-terminal: no retry makes two keys equal.
 var ErrPublicKeyMismatch = errors.New("mpc: a public key disagrees with the one it must equal")
+
+// ErrLibraryFailed marks a run the library itself ended with a failure of its
+// own -- it refused an argument, failed the protocol or reported a category
+// the adapter does not classify -- as opposed to a transport that ended
+// under it. It is attempt-terminal: the node records the run library_failed.
+// It says nothing about any public key, which is what keeps it apart from
+// ErrPublicKeyMismatch.
+var ErrLibraryFailed = errors.New("mpc: the library failed the run")
+
+// ErrVersionLeft marks a run of a vault version the node has left: the
+// node's current final version of the vault is another, and a run under the
+// version it left is ended rather than continued. It is attempt-terminal:
+// the node records the run version_left.
+var ErrVersionLeft = errors.New("mpc: the node has left the vault version of the run")

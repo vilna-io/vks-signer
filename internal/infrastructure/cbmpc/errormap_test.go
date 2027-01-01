@@ -42,10 +42,9 @@ func TestBackendErrorMapsEveryCategoryCbMpcGoDeclares(t *testing.T) {
 		"an invalid signature":       {opSign, cbmpc.ErrInvalidSignature, unclassified, nil},
 		"a category nobody declared": {opSign, foreign, unclassified, nil},
 
-		// The rows the operation decides. Signing, public-key extraction
-		// and a change of access hand cb-mpc a key blob, so an invalid
-		// parameter there is about the blob; the DKG hands it none, so the
-		// same category there
+		// The rows the operation decides. Signing and public-key extraction
+		// hand cb-mpc a key blob, so an invalid parameter there is about the
+		// blob; the DKG hands it none, so the same category there
 		// must NOT claim to be about key material a ceremony creating a key
 		// does not yet have.
 		"an invalid parameter while signing": {
@@ -54,12 +53,21 @@ func TestBackendErrorMapsEveryCategoryCbMpcGoDeclares(t *testing.T) {
 		"an invalid parameter reading a key": {
 			opPublicKey, badParam, mismatch, mpc.ErrPublicKeyMismatch,
 		},
+		// A change of access: every failure of the library's own is the
+		// library failing the run (TestAChangesLibraryFailureIsNoKeyMismatch).
 		"an invalid parameter changing access": {
-			opChangeAccess, badParam, mismatch, mpc.ErrPublicKeyMismatch,
+			opChangeAccess, badParam, mismatch, mpc.ErrLibraryFailed,
 		},
 		"a protocol failure changing access": {
-			opChangeAccess, cbmpc.ErrProtocolFailure, ErrRefusedByBackend, mpc.ErrForbiddenQuorum,
+			opChangeAccess, cbmpc.ErrProtocolFailure, ErrRefusedByBackend, mpc.ErrLibraryFailed,
 		},
+		"an invalid key share changing access": {
+			opChangeAccess, cbmpc.ErrInvalidKeyShare, ErrInvalidBlob, mpc.ErrLibraryFailed,
+		},
+		"an unclassified failure changing access": {
+			opChangeAccess, foreign, unclassified, mpc.ErrLibraryFailed,
+		},
+		"a network failure changing access":        {opChangeAccess, cbmpc.ErrNetworkFailure, ErrTransport, nil},
 		"an invalid parameter with no blob passed": {opKeygen, badParam, unclassified, nil},
 	}
 
@@ -109,4 +117,25 @@ func TestAnOwnPublicShareProtocolFailureIsNoRefusedQuorum(t *testing.T) {
 	require.ErrorIs(t, got, ErrRefusedByBackend)
 	require.ErrorIs(t, got, cbmpc.ErrProtocolFailure)
 	require.NotErrorIs(t, got, mpc.ErrForbiddenQuorum)
+}
+
+// The library's failure of a change of access never says the account's key
+// differs: that is the node's own comparison of the new share's key with the
+// base certificate's, and a failure that carried it would be recorded
+// public_key_mismatch for a run whose key nobody compared. A failure at the
+// wire is no failure of the library.
+func TestAChangesLibraryFailureIsNoKeyMismatch(t *testing.T) {
+	t.Parallel()
+
+	for _, category := range []error{
+		cbmpc.ErrInvalidParameter, cbmpc.ErrProtocolFailure, cbmpc.ErrInvalidKeyShare,
+		cbmpc.ErrInvalidData, cbmpc.ErrInvalidSignature,
+	} {
+		got := backendError(opChangeAccess, category)
+
+		require.ErrorIs(t, got, mpc.ErrLibraryFailed, "%v", category)
+		require.NotErrorIs(t, got, mpc.ErrPublicKeyMismatch, "%v", category)
+	}
+
+	require.NotErrorIs(t, backendError(opChangeAccess, cbmpc.ErrTransportClosed), mpc.ErrLibraryFailed)
 }

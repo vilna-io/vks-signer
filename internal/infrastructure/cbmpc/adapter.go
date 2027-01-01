@@ -446,10 +446,6 @@ func (b *Backend) PublicKey(ctx context.Context, suite protocol.Suite, material 
 	return publicKeyOfSuite(suite, scheme, keyBlob)
 }
 
-// ownPublicShareLen is the length of a share's own public part: a SEC1
-// compressed secp256k1 point.
-const ownPublicShareLen = 33
-
 // librarySessionIDLen is the length of the session id the library returns for
 // a key generation and for a change of access: a SHA-256 value.
 const librarySessionIDLen = 32
@@ -468,8 +464,10 @@ func librarySessionID(operation mpcOperation, sessionID []byte) ([]byte, error) 
 	return slices.Clone(sessionID), nil
 }
 
-// OwnPublicShare returns the public part of this signer's own share: a
-// 33-byte compressed point. The material is borrowed, never zeroed.
+// OwnPublicShare returns the public part of this signer's own share, in the
+// share encoding of the key profile of the one suite this build links, and
+// checked against that profile as a change of access checks its new share's
+// (ownPublicShareOfSuite). The material is borrowed, never zeroed.
 //
 // It takes no suite, so it reads the share as the one scheme this build links
 // does.
@@ -480,15 +478,10 @@ func (b *Backend) OwnPublicShare(ctx context.Context, material Material) ([]byte
 	}
 
 	share, err := heldCall(ctx, b, func() ([]byte, error) {
-		return ecdsaSecp256k1{}.ownPublicShare(keyBlob)
+		return ownPublicShareOfSuite(protocol.SuiteCBMPCEcdsaMPACv1, ecdsaSecp256k1{}, keyBlob)
 	})
 	if err != nil {
 		return nil, werr.Wrapf(err, "own public share")
-	}
-
-	if len(share) != ownPublicShareLen {
-		return nil, werr.Wrapf(ErrBackendUnclassified,
-			"own public share: the library returned %d bytes, want %d", len(share), ownPublicShareLen)
 	}
 
 	return share, nil

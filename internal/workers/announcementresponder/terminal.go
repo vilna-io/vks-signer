@@ -109,10 +109,12 @@ func failed(failure account.AttemptFailure) terminalOutcome {
 }
 
 // classifyExecution converts a native execution failure into the failure the
-// row records. An untrusted roster is roster_untrusted and a key that does not
-// match is public_key_mismatch; work this node can never do -- an unsupported
-// suite, manifest or material, an invalid access rule or intent -- is
-// library_failed. Every other completed native failure is native_state_lost.
+// row records. An untrusted roster is roster_untrusted, a run of a version the
+// node has left is version_left and a key that does not match is
+// public_key_mismatch; work this node can never do -- an unsupported suite,
+// manifest or material, an invalid access rule or intent -- and a run the
+// library itself failed is library_failed. Every other completed native
+// failure is native_state_lost.
 //
 // Leave the row unchanged when execution has not produced a terminal outcome:
 //   - ErrJobBusy: the same attempt already runs locally.
@@ -132,6 +134,8 @@ func classifyExecution(cause error) (terminalOutcome, bool) {
 	switch {
 	case errors.Is(cause, pairing.ErrRosterUntrusted):
 		return failed(account.AttemptFailureRosterUntrusted), true
+	case errors.Is(cause, mpc.ErrVersionLeft):
+		return failed(account.AttemptFailureVersionLeft), true
 	case errors.Is(cause, mpc.ErrPublicKeyMismatch):
 		return failed(account.AttemptFailurePublicKeyMismatch), true
 	case transactiondomain.InvalidIntent(cause), unrunnable(cause):
@@ -161,6 +165,7 @@ func unrunnable(cause error) bool {
 		errors.Is(cause, mpc.ErrManifestMismatch) ||
 		errors.Is(cause, mpc.ErrMaterialUnusable) ||
 		errors.Is(cause, mpc.ErrAccessRuleInvalid) ||
+		errors.Is(cause, mpc.ErrLibraryFailed) ||
 		errors.Is(cause, secret.ErrSealedShapeInvalid) ||
 		errors.Is(cause, errorz.CeremonyAttestationInvalid)
 }

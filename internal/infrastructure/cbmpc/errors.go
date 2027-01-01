@@ -27,7 +27,8 @@ import (
 // Two of these ALSO carry a second identity, at the one construction site in
 // backendError below rather than on the var itself: ErrRefusedByBackend
 // additionally wraps mpc.ErrForbiddenQuorum, and ErrKeyMaterialMismatch
-// additionally wraps mpc.ErrPublicKeyMismatch. Both are the shared,
+// additionally wraps mpc.ErrPublicKeyMismatch, except for a change of access,
+// whose failures wrap mpc.ErrLibraryFailed instead. These are the shared,
 // cross-package tags workers/announcementresponder's classifyExecution reads without
 // importing this package at all -- the architecture boundary this package's
 // own .go-arch-lint.yml component draws (workers may not depend on
@@ -210,7 +211,8 @@ const (
 // added later defaults to the weaker, true claim: a new call site has to say
 // that it passes a blob before its refusals can be labelled as being about one.
 // A change of access passes the old key blob of every holder of the old
-// version, so its refusals are labelled as signing's are.
+// version, so its refusal is labelled as being about key material too; what
+// it never claims is a public key mismatch (changeFailure).
 func (o mpcOperation) passesKeyMaterial() bool {
 	return o == opSign || o == opPublicKey || o == opChangeAccess
 }
@@ -238,8 +240,38 @@ func (o mpcOperation) runsUnderARule() bool {
 // quorum only for the calls that run under an access rule. Every other row is
 // the same answer whoever asks. Apart from the two protocol-failure rows,
 // which the operation splits, the order of the cases is not significant:
-// cb-mpc-go's categorizeError picks exactly one category per error.
+// cb-mpc-go's categorizeError picks exactly one category per error. A change
+// of access is mapped by changeFailure.
 func backendError(operation mpcOperation, err error) error {
+	if operation == opChangeAccess {
+		return changeFailure(err)
+	}
+
+	return categoryError(operation, err)
+}
+
+// changeFailure is backendError for a change of access. Every failure the
+// library reports of the run carries mpc.ErrLibraryFailed beside the row's
+// own sentinel, and none carries mpc.ErrPublicKeyMismatch: an argument the
+// library refuses says nothing about the account's key, and the one
+// statement a change makes about that key is the node's own comparison of
+// the new share's key with the base certificate's. Only a failure at the
+// wire stays what it is: the run's transport ended under it.
+func changeFailure(err error) error {
+	if errors.Is(err, cbmpc.ErrInvalidParameter) {
+		return werr.Wrapf(errors.Join(ErrKeyMaterialMismatch, mpc.ErrLibraryFailed, err), "%s", opChangeAccess)
+	}
+
+	mapped := categoryError(opChangeAccess, err)
+	if errors.Is(mapped, ErrTransport) {
+		return mapped
+	}
+
+	return werr.Wrap(errors.Join(mpc.ErrLibraryFailed, mapped))
+}
+
+// categoryError is the mapping of backendError by category.
+func categoryError(operation mpcOperation, err error) error {
 	switch {
 	case errors.Is(err, cbmpc.ErrNetworkFailure), errors.Is(err, cbmpc.ErrTransportClosed):
 		return werr.Wrapf(errors.Join(ErrTransport, err), "%s", operation)

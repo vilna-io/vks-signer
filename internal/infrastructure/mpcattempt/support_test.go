@@ -585,6 +585,12 @@ func (b nativeBackend) SignDigests(
 	return b.backend.SignDigests(ctx, req, material, transport)
 }
 
+func (b nativeBackend) ChangeAccess(
+	ctx context.Context, req mpc.ChangeAccessRequest, old mpc.Material, transport mpcattempt.Transport,
+) (mpc.ChangeAccessResult, error) {
+	return b.backend.ChangeAccess(ctx, req, old, transport)
+}
+
 func (b nativeBackend) OwnPublicShare(ctx context.Context, material mpc.Material) ([]byte, error) {
 	return b.backend.OwnPublicShare(ctx, material)
 }

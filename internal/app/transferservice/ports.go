@@ -70,21 +70,32 @@ type Accounts interface {
 }
 
 // Epochs prepares the epoch row a run runs at: inserted, or set back to
-// preparing; false when the stored row is active or retired.
+// preparing; false when the stored row is active or retired. The store of a
+// run's outcome locks the row and writes its new state.
 //
 // Implemented by internal/infrastructure/postgres.EpochRepo.
 type Epochs interface {
 	Prepare(ctx context.Context, accountID ids.AccountID, keyEpoch int64, now time.Time) (bool, error)
+	GetLockByAccountIDAndKeyEpoch(
+		ctx context.Context,
+		accountID ids.AccountID,
+		keyEpoch int64,
+	) (*account.Epoch, bool, error)
+	UpdateState(ctx context.Context, value *account.Epoch) (int64, error)
 }
 
 // Shares reads the node's share of an account at a key epoch, false when it
 // holds none, and erases the account's pending share, the one a run
 // produced and the node has not accepted, reporting how many it erased.
+// ListLock locks every share of the account for the rest of the caller's
+// unit; Insert stores a share, false when its key epoch holds one.
 //
 // Implemented by internal/infrastructure/postgres.KeyShareRepo.
 type Shares interface {
 	Get(ctx context.Context, accountID ids.AccountID, keyEpoch int64) (*account.Material, bool, error)
 	DeletePending(ctx context.Context, accountID ids.AccountID) (int64, error)
+	ListLock(ctx context.Context, accountID ids.AccountID) ([]*account.Material, error)
+	Insert(ctx context.Context, value *account.Material) (bool, error)
 }
 
 // Certificates reads the node's certificate rows of an account: the one at a
@@ -112,11 +123,14 @@ type Counts interface {
 // under an attempt id, of any account and kind; EndLiveChange ends the
 // account's live change run as replaced and names it, false when there is
 // none; Insert stores a new run, false when a row holds its attempt id or the
-// account holds a live change run.
+// account holds a live change run. GetLockByAttemptID locks a run for the
+// rest of the caller's unit and UpdateOutcome writes its new state.
 //
 // Implemented by internal/infrastructure/postgres.CeremonyAttemptRepo.
 type Runs interface {
 	GetByAttemptID(ctx context.Context, attemptID ids.AttemptID) (*account.Attempt, bool, error)
+	GetLockByAttemptID(ctx context.Context, attemptID ids.AttemptID) (*account.Attempt, bool, error)
+	UpdateOutcome(ctx context.Context, value *account.Attempt) (int64, error)
 	EndLiveChange(ctx context.Context, accountID ids.AccountID, now time.Time) (ids.AttemptID, bool, error)
 	Insert(ctx context.Context, value *account.Attempt) (bool, error)
 }

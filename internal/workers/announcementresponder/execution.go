@@ -32,6 +32,7 @@ type AttemptExecution interface {
 	RunDKG(ctx context.Context, request DKGRequest) (DKGResult, func(), error)
 	RunActivationSelfTest(ctx context.Context, request ActivationRequest) (ActivationResult, func(), error)
 	RunSigning(ctx context.Context, request SigningRequest) (SigningResult, func(), error)
+	RunChange(ctx context.Context, request ChangeRun) (ChangeResult, func(), error)
 }
 
 // The request and result shapes live in internal/domain/mpc, which is what
@@ -51,6 +52,11 @@ type (
 	SigningRequest = mpc.SigningRequest
 	// SigningResult is what a finished signature produced.
 	SigningResult = mpc.SigningResult
+	// ChangeRun is one admitted run of a change of access and what it runs
+	// under.
+	ChangeRun = mpc.ChangeRun
+	// ChangeResult is what a finished change of access produced.
+	ChangeResult = mpc.ChangeResult
 )
 
 // UnimplementedExecution is what a process that has composed no MPC backend
@@ -75,6 +81,10 @@ func (UnimplementedExecution) RunSigning(
 	context.Context, SigningRequest,
 ) (SigningResult, func(), error) {
 	return SigningResult{}, nil, notComposed("transaction signing")
+}
+
+func (UnimplementedExecution) RunChange(context.Context, ChangeRun) (ChangeResult, func(), error) {
+	return ChangeResult{}, nil, notComposed("change of access")
 }
 
 func notComposed(work string) error {

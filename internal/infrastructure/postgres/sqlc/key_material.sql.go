@@ -190,6 +190,48 @@ func (q *Queries) KeyMaterialInsert(ctx context.Context, db DBTX, arg KeyMateria
 	return i, err
 }
 
+const keyMaterialListLockByAccountID = `-- name: KeyMaterialListLockByAccountID :many
+SELECT account_id, key_epoch, state, attempt_id, sealed_bytes, sealed_hash, public_key, own_public_share, suite, created_at, updated_at
+FROM key_material
+WHERE account_id = $1
+ORDER BY key_epoch
+FOR NO KEY UPDATE
+`
+
+// Every share of the account, locked for the rest of the caller's unit,
+// FOR NO KEY UPDATE as the row lock above, in key epoch order.
+func (q *Queries) KeyMaterialListLockByAccountID(ctx context.Context, db DBTX, accountID uuid.UUID) ([]KeyMaterial, error) {
+	rows, err := db.Query(ctx, keyMaterialListLockByAccountID, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []KeyMaterial
+	for rows.Next() {
+		var i KeyMaterial
+		if err := rows.Scan(
+			&i.AccountID,
+			&i.KeyEpoch,
+			&i.State,
+			&i.AttemptID,
+			&i.SealedBytes,
+			&i.SealedHash,
+			&i.PublicKey,
+			&i.OwnPublicShare,
+			&i.Suite,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const keyMaterialUpdateState = `-- name: KeyMaterialUpdateState :execrows
 UPDATE key_material
 SET state = $1,

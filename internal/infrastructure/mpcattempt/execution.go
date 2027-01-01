@@ -117,6 +117,13 @@ type MPC interface {
 	SignDigests(
 		ctx context.Context, req mpc.SignDigestsRequest, m mpc.Material, transport Transport,
 	) ([]chain.Signature, error)
+	// ChangeAccess runs this signer's side of a change of access. old is the
+	// share the node holds under the old version, borrowed and never zeroed
+	// by the backend, or nil for a holder new to the account; the result's
+	// material belongs to the caller.
+	ChangeAccess(
+		ctx context.Context, req mpc.ChangeAccessRequest, old mpc.Material, transport Transport,
+	) (mpc.ChangeAccessResult, error)
 	// OwnPublicShare reports the public part of this signer's own share, the
 	// compressed point its key attestation names. The material is borrowed.
 	OwnPublicShare(ctx context.Context, material mpc.Material) ([]byte, error)
@@ -340,7 +347,9 @@ func (e *Execution) keep(
 		return none, werr.Wrapf(err, "reading the public part of this signer's share")
 	}
 
-	material, err := e.seal(ctx, adopted, descriptor, result, ownPublicShare)
+	material, err := e.seal(ctx, adopted, descriptor, sealing{
+		plaintext: result.Material, publicKey: result.PublicKey, ownPublicShare: ownPublicShare,
+	})
 	if err != nil {
 		return none, err
 	}
@@ -455,17 +464,24 @@ func (e *Execution) runnable(suite protocol.Suite) (mpc.Descriptor, error) {
 	)
 }
 
+// sealing is a plaintext share a run produced, with the account's public key
+// and the public part of the share, read before sealing.
+type sealing struct {
+	plaintext      mpc.Material
+	publicKey      []byte
+	ownPublicShare []byte
+}
+
 // seal turns the backend's plaintext share into the row the Worker persists,
 // with the run that produced it and the public part of the share read before
 // sealing. The sealed bytes are authenticated with every axis they are
 // stored under, so a row whose epoch or suite was rewritten does not open at
-// all.
+// all. The plaintext stays the caller's to zero.
 func (e *Execution) seal(
 	ctx context.Context,
 	adopted *account.Attempt,
 	descriptor mpc.Descriptor,
-	result mpc.CreateShareResult,
-	ownPublicShare []byte,
+	share sealing,
 ) (*account.Material, error) {
 	binding := domainsigner.MaterialBinding{
 		AccountID: adopted.AccountID,
@@ -473,7 +489,7 @@ func (e *Execution) seal(
 		Suite:     descriptor.Suite,
 	}
 
-	sealed, err := e.custody.Seal(ctx, binding, result.Material)
+	sealed, err := e.custody.Seal(ctx, binding, share.plaintext)
 	if err != nil {
 		return nil, werr.Wrapf(err, "sealing this signer's share")
 	}
@@ -488,8 +504,8 @@ func (e *Execution) seal(
 		AccountID:      adopted.AccountID,
 		KeyEpoch:       adopted.KeyEpoch,
 		AttemptID:      adopted.AttemptID,
-		PublicKey:      result.PublicKey,
-		OwnPublicShare: ownPublicShare,
+		PublicKey:      share.publicKey,
+		OwnPublicShare: share.ownPublicShare,
 		Suite:          descriptor.Suite,
 		SealedBytes:    sealedBytes,
 		SealedHash:     artifact.Hash(sealedBytes),

@@ -42,6 +42,13 @@ func (w *Worker) ExtendLease(ctx context.Context, attemptID ids.AttemptID, annou
 		return nil
 	}
 
+	// A change run keeps the deadline of the frame that admitted it: the
+	// manifest that caps a lease of a key generation is the account row's,
+	// and a holder that stays holds the row of its base, not of the run.
+	if live.binding.Kind == account.AttemptKindChange {
+		return nil
+	}
+
 	attempt, parent, held, err := w.leaseTerms(ctx, live.binding)
 	if err != nil || !held {
 		return err

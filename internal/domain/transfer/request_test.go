@@ -65,3 +65,26 @@ func TestAChangeRequestCoversEveryFieldTheJudgementReads(t *testing.T) {
 
 	require.Equal(t, request, transfer.ChangeRequestHash(same), "the attempt id or the times made another request")
 }
+
+// A run's request reads back as the frame made it: the account, the key
+// epoch, the manifest's exact bytes, the base key epoch and T in the
+// frame's order. Bytes that are not a request are refused.
+func TestAChangeRequestReadsBackAsTheFrameMadeIt(t *testing.T) {
+	t.Parallel()
+
+	cast := newChangeCast()
+	frame := cast.validChange().Frame
+	frame.Quorum = []ids.SignerID{frame.Quorum[1], frame.Quorum[0]}
+	frame.Proofs = []pairing.SignedArtifact{validProof(cast.b, 3)}
+
+	stored, err := transfer.DecodeChangeRequest(transfer.ChangeRequest(frame))
+	require.NoError(t, err)
+
+	require.Equal(t, transfer.StoredRequest{
+		AccountID: frame.AccountID, KeyEpoch: frame.KeyEpoch, Manifest: frame.Manifest,
+		BaseKeyEpoch: frame.BaseKeyEpoch, Quorum: frame.Quorum,
+	}, stored)
+
+	_, err = transfer.DecodeChangeRequest([]byte("not a request"))
+	require.ErrorIs(t, err, transfer.ErrChangeRequestMalformed)
+}

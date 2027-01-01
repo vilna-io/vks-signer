@@ -89,6 +89,22 @@ func (r *KeyShareRepo) GetLock(
 	return r.decoder.Material(row), true, nil
 }
 
+// ListLock reads and locks every share of the account for the rest of the
+// caller's unit, in key epoch order; none when the node holds none.
+func (r *KeyShareRepo) ListLock(ctx context.Context, accountID ids.AccountID) ([]*account.Material, error) {
+	rows, err := r.sql.KeyMaterialListLockByAccountID(ctx, r.TxClient(ctx), accountID.UUID())
+	if err != nil {
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "locking the key shares of an account")
+	}
+
+	shares := make([]*account.Material, 0, len(rows))
+	for _, row := range rows {
+		shares = append(shares, r.decoder.Material(row))
+	}
+
+	return shares, nil
+}
+
 // SetState moves the share of the account at the key epoch to the state and
 // reports how many rows it moved: zero when the node holds no share there.
 // The move is the caller's to judge; the table checks only the state's name.

@@ -97,8 +97,14 @@ type Admissions interface {
 // Transfers admits the runs of a change of access: it judges a change frame
 // on the node's own records and stores the run it admits, and reports what
 // the admission came to. A refusal and a repeat store nothing.
+//
+// StoreChange stores what a finished run produced, after judging again that
+// the run may still store it, and returns the run's row as it left it: the
+// run succeeded with its attestation, ended with the failure of that
+// judgement, or ended meanwhile by something else.
 type Transfers interface {
 	AdmitChange(ctx context.Context, frame transfer.ChangeFrame) (transfer.Admitted, error)
+	StoreChange(ctx context.Context, outcome transfer.ChangeOutcome) (*account.Attempt, error)
 }
 
 // Attempts is one adopted attempt's life, from the Hub's identifier to the

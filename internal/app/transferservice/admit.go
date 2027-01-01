@@ -103,7 +103,9 @@ var errRoleChanged = errors.New("the node's role in the change moved between the
 // an error and never answered as a refusal.
 //
 // Replaced names the run the admission ended: the caller stops its native
-// work once the unit committed.
+// work once the unit committed. Inputs are what the stored run runs under:
+// the manifest and T read back from its stored request, and the base and
+// both versions as the judgement under the locks read them.
 func (t *Transfers) AdmitChange(ctx context.Context, frame transfer.ChangeFrame) (transfer.Admitted, error) {
 	var none transfer.Admitted
 
@@ -166,10 +168,10 @@ type judged struct {
 // or the repeat with its run.
 func (j judged) answer() transfer.Admitted {
 	if j.decision.Outcome == transfer.OutcomeRepeat {
-		return transfer.Admitted{Decision: j.decision, Run: j.run, Replaced: nil}
+		return transfer.Admitted{Decision: j.decision, Run: j.run, Replaced: nil, Inputs: nil}
 	}
 
-	return transfer.Admitted{Decision: j.decision, Run: nil, Replaced: nil}
+	return transfer.Admitted{Decision: j.decision, Run: nil, Replaced: nil, Inputs: nil}
 }
 
 // judge reads what the judgement needs and judges the frame, verifying its
@@ -269,7 +271,7 @@ func (t *Transfers) write(ctx context.Context, request admission, locked judged)
 	if !taken {
 		refusal := transfer.ChangeDecision{Outcome: transfer.OutcomeRefused, Role: "", Reason: transfer.ReasonRunLimit}
 
-		return transfer.Admitted{Decision: refusal, Run: nil, Replaced: nil}, nil
+		return transfer.Admitted{Decision: refusal, Run: nil, Replaced: nil, Inputs: nil}, nil
 	}
 
 	replaced, err := t.clearAccount(ctx, accountID, request.now)
@@ -298,7 +300,39 @@ func (t *Transfers) write(ctx context.Context, request admission, locked judged)
 		return none, err
 	}
 
-	return transfer.Admitted{Decision: locked.decision, Run: run, Replaced: replaced}, nil
+	inputs, err := runInputs(run, locked.input)
+	if err != nil {
+		return none, err
+	}
+
+	return transfer.Admitted{Decision: locked.decision, Run: run, Replaced: replaced, Inputs: inputs}, nil
+}
+
+// runInputs are what the stored run runs under: the manifest and T as its
+// stored request holds them, and the base and both versions as the
+// judgement under the locks read them.
+func runInputs(run *account.Attempt, input transfer.ChangeInput) (*transfer.RunInputs, error) {
+	if input.Base == nil || input.BaseVersion == nil || input.Current == nil {
+		return nil, werr.Wrapf(errorz.BackendFailure, "a run admitted without its base or its versions")
+	}
+
+	stored, err := transfer.DecodeChangeRequest(run.RequestBytes)
+	if err != nil {
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading back the run's request")
+	}
+
+	manifest, err := artifacts.DecodeAccountManifest(stored.Manifest)
+	if err != nil {
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading back the run's manifest")
+	}
+
+	return &transfer.RunInputs{
+		Manifest:   manifest,
+		Base:       input.Base,
+		OldVersion: input.BaseVersion.Manifest,
+		NewVersion: input.Current.Manifest,
+		Quorum:     stored.Quorum,
+	}, nil
 }
 
 // clearAccount makes room for a new run of the account: it ends the

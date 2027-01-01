@@ -59,6 +59,12 @@ func (b mpcBackend) SignDigests(
 	return b.backend.SignDigests(ctx, req, material, transport) //nolint:wrapcheck // the adapter's own wrapped error.
 }
 
+func (b mpcBackend) ChangeAccess(
+	ctx context.Context, req mpc.ChangeAccessRequest, old mpc.Material, transport mpcattempt.Transport,
+) (mpc.ChangeAccessResult, error) {
+	return b.backend.ChangeAccess(ctx, req, old, transport) //nolint:wrapcheck // the adapter's own wrapped error.
+}
+
 func (b mpcBackend) OwnPublicShare(ctx context.Context, material mpc.Material) ([]byte, error) {
 	return b.backend.OwnPublicShare(ctx, material) //nolint:wrapcheck // the adapter's own wrapped error.
 }

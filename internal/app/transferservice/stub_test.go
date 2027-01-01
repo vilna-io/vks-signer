@@ -36,6 +36,12 @@ type store struct {
 	liveRun  *ids.AttemptID
 	calls    []string
 	countsAt int
+	// epochs are the account's epoch rows, by key epoch.
+	epochs map[int64]*account.Epoch
+	// memories, when set, are the answers of successive reads of the
+	// vault's memory in place of memory; the last one is answered again.
+	memories   []vault.Memory
+	memoriesAt int
 }
 
 // newStore is the node a of the world: a holder that stays, with its active
@@ -49,6 +55,7 @@ func newStore(scene world) *store {
 		certificates: map[int64]*account.CertificateRow{0: scene.baseRow},
 		shares:       map[int64]*account.Material{0: scene.activeShare()},
 		runs:         map[ids.AttemptID]*account.Attempt{},
+		epochs:       map[int64]*account.Epoch{},
 	}
 }
 
@@ -80,7 +87,16 @@ func (s *store) VersionByHash(_ context.Context, vaultHash string) (vault.Versio
 	return vault.Version{}, false, nil
 }
 
-func (s *store) LoadMemory(context.Context, ids.VaultID) (vault.Memory, error) { return s.memory, nil }
+func (s *store) LoadMemory(context.Context, ids.VaultID) (vault.Memory, error) {
+	if len(s.memories) == 0 {
+		return s.memory, nil
+	}
+
+	answer := s.memories[min(s.memoriesAt, len(s.memories)-1)]
+	s.memoriesAt++
+
+	return answer, nil
+}
 
 func (s *store) Get(context.Context) (*domainsettings.Settings, bool, error) {
 	return s.settings, s.settings != nil, nil
@@ -142,6 +158,57 @@ func (s shareStore) DeletePending(context.Context, ids.AccountID) (int64, error)
 	s.log("DeletePending")
 
 	return 0, nil
+}
+
+func (s shareStore) ListLock(context.Context, ids.AccountID) ([]*account.Material, error) {
+	s.log("lock shares")
+
+	shares := make([]*account.Material, 0, len(s.shares))
+	for _, share := range s.shares {
+		shares = append(shares, share)
+	}
+
+	return shares, nil
+}
+
+func (s shareStore) Insert(_ context.Context, value *account.Material) (bool, error) {
+	s.log("insert share")
+
+	if _, held := s.shares[value.KeyEpoch]; held {
+		return false, nil
+	}
+
+	s.shares[value.KeyEpoch] = value
+
+	return true, nil
+}
+
+func (s *store) GetLockByAccountIDAndKeyEpoch(
+	_ context.Context, _ ids.AccountID, keyEpoch int64,
+) (*account.Epoch, bool, error) {
+	epoch, found := s.epochs[keyEpoch]
+
+	return epoch, found, nil
+}
+
+func (s *store) UpdateState(_ context.Context, value *account.Epoch) (int64, error) {
+	s.log("UpdateState")
+	s.epochs[value.KeyEpoch] = value
+
+	return 1, nil
+}
+
+func (s *store) GetLockByAttemptID(ctx context.Context, attemptID ids.AttemptID) (*account.Attempt, bool, error) {
+	s.log("lock run")
+
+	return s.GetByAttemptID(ctx, attemptID)
+}
+
+func (s *store) UpdateOutcome(_ context.Context, value *account.Attempt) (int64, error) {
+	s.log("UpdateOutcome")
+	s.runs[value.AttemptID] = value
+
+	return 1, nil
 }
 
 func (s certificateStore) Get(
@@ -233,7 +300,10 @@ func (s *store) writes() []string {
 // locks are the calls of the log that lock.
 func (s *store) locks() []string {
 	return slices.DeleteFunc(slices.Clone(s.calls), func(call string) bool {
-		return !slices.Contains([]string{"lock vault", "lock settings", "lock account"}, call)
+		return !slices.Contains(
+			[]string{"lock vault", "lock settings", "lock account", "lock run", "lock shares"},
+			call,
+		)
 	})
 }
 

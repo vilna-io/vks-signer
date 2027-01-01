@@ -343,6 +343,12 @@ func (b guardBackend) SignDigests(
 	return nil, nil
 }
 
+func (guardBackend) ChangeAccess(
+	context.Context, mpc.ChangeAccessRequest, mpc.Material, mpcattempt.Transport,
+) (mpc.ChangeAccessResult, error) {
+	return mpc.ChangeAccessResult{}, nil
+}
+
 func (guardBackend) OwnPublicShare(context.Context, mpc.Material) ([]byte, error) { return nil, nil }
 
 func (guardBackend) PublicKey(context.Context, protocol.Suite, mpc.Material) ([]byte, error) {
