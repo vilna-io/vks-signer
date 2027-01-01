@@ -73,6 +73,7 @@ func Wire(
 		ProvideBackend,
 		ProvideAccountDescriptors,
 		ProvideTransferDescriptors,
+		ProvideTransferShareReader,
 		ProvideDialer,
 		ProvidePolicySource,
 		ProvideSupervisorConfig,

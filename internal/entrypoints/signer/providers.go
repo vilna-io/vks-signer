@@ -90,6 +90,16 @@ func ProvideTransferDescriptors(backend *cbmpc.Backend) transferservice.Descript
 	return backend
 }
 
+// ProvideTransferShareReader hands the switch of an account to a later
+// certificate what opens the share it switches to and reads it: the
+// account-share custody and the library an attempt opens and reads a share
+// with.
+func ProvideTransferShareReader(
+	custody mpcattempt.MaterialCustody, backend mpcattempt.MPC,
+) transferservice.ShareReader {
+	return mpcattempt.NewShareReader(custody, backend)
+}
+
 // ProvideDialer builds the one outbound Hub adapter. It is the only place in
 // this process that knows the relay speaks gRPC.
 //

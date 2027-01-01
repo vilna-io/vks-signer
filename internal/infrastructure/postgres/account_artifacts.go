@@ -172,6 +172,40 @@ func (r *CeremonyAttemptRepo) Insert(ctx context.Context, value *account.Attempt
 	return created, nil
 }
 
+// RetireBelow retires every epoch of the account below keyEpoch that has
+// not ended, and reports how many it retired. It runs inside the caller's
+// unit: the switch of the account to keyEpoch.
+func (r *EpochRepo) RetireBelow(
+	ctx context.Context, accountID ids.AccountID, keyEpoch int64, updatedAt time.Time,
+) (int64, error) {
+	affected, err := r.sql.AccountEpochRetireBelow(ctx, r.TxClient(ctx), sqlc.AccountEpochRetireBelowParams{
+		UpdatedAt: pgconv.Timestamptz(updatedAt), AccountID: accountID.UUID(), KeyEpoch: keyEpoch,
+	})
+	if err != nil {
+		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "retiring the epochs below the switch")
+	}
+
+	return affected, nil
+}
+
+// GetLockLiveChange reads the account's live change-of-access run and locks
+// it for the rest of the caller's unit; false when the account has none.
+func (r *CeremonyAttemptRepo) GetLockLiveChange(
+	ctx context.Context, accountID ids.AccountID,
+) (*account.Attempt, bool, error) {
+	row, found, err := lookup(r.sql.CeremonyAttemptGetLockLiveChangeByAccountID(ctx, r.TxClient(ctx),
+		accountID.UUID()))
+	if err != nil {
+		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "locking the live change run")
+	}
+
+	if !found {
+		return nil, false, nil
+	}
+
+	return r.decoder.Attempt(row), true, nil
+}
+
 // EndLiveChange ends the account's live change-of-access run, if any, as
 // replaced by a new run, and names it; false when the account has none.
 func (r *CeremonyAttemptRepo) EndLiveChange(

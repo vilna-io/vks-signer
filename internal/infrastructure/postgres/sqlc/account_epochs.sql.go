@@ -216,6 +216,34 @@ func (q *Queries) AccountEpochPrepare(ctx context.Context, db DBTX, arg AccountE
 	return key_epoch, err
 }
 
+const accountEpochRetireBelow = `-- name: AccountEpochRetireBelow :execrows
+UPDATE account_epochs
+SET state = 'retired',
+    updated_at = $1
+WHERE account_id = $2
+  AND key_epoch < $3
+  AND state IN ('preparing', 'material_pending', 'attested', 'self_tested', 'active')
+`
+
+type AccountEpochRetireBelowParams struct {
+	UpdatedAt pgtype.Timestamptz `db:"updated_at"`
+	AccountID uuid.UUID          `db:"account_id"`
+	KeyEpoch  int64              `db:"key_epoch"`
+}
+
+// The switch of an account to a later key epoch retires every epoch below
+// it that has not ended: the active one it leaves, and the ones of runs the
+// account never switched to, which no share stands over once the switch
+// erased the shares below. A failed or quarantined epoch keeps its end and
+// its failure code. Epochs at and above the key epoch are left alone.
+func (q *Queries) AccountEpochRetireBelow(ctx context.Context, db DBTX, arg AccountEpochRetireBelowParams) (int64, error) {
+	result, err := db.Exec(ctx, accountEpochRetireBelow, arg.UpdatedAt, arg.AccountID, arg.KeyEpoch)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const accountEpochUpdateState = `-- name: AccountEpochUpdateState :execrows
 UPDATE account_epochs
 SET state = $1,

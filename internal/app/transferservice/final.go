@@ -23,6 +23,13 @@ import (
 // written, and the final's next delivery is judged again.
 var errFinalVaultMoved = errors.New("the final's vault moved between the two judgements")
 
+// errFinalMoved ends a unit whose judgement under the locks came to another
+// action than the one the unit took its locks for: a final to switch to
+// under the locks of a store, or a switch to another share than the one
+// opened before the unit. Nothing is written, and the final's next delivery
+// is judged again.
+var errFinalMoved = errors.New("the final's judgement moved between the two judgements")
+
 // TakeFinal judges a final certificate of an account, at any key epoch, and
 // stores it when the node may: the file, with the node's signed statement
 // that it verified and stored it (CertificateStored).
@@ -72,6 +79,11 @@ var errFinalVaultMoved = errors.New("the final's vault moved between the two jud
 // unit stored meanwhile, or the store: the final's file and the statement
 // on the row at the key epoch, nothing else.
 //
+// A final DecideFinal switches to takes the switch's own path (switchTo):
+// what it rests on is established before its unit, and its unit takes the
+// account's live change run and share rows too, erases the shares below the
+// final's key epoch and moves the account onto the final.
+//
 // The statement answered is read back from the row, after the unit
 // committed. A statement the unit did not store is never answered: it is
 // dropped with the unit's refusal or error, and a later delivery that finds
@@ -103,6 +115,10 @@ func (t *Transfers) TakeFinal(
 	})
 	if err != nil {
 		return none, werr.Wrapf(err, "judging the final certificate")
+	}
+
+	if first.switching {
+		return t.switchTo(ctx, request, first)
 	}
 
 	if !first.store {
@@ -139,23 +155,30 @@ type finalRequest struct {
 }
 
 // finalJudgement is one judgement of a final: the reason the node does not
-// store it, or the statement it stored with it, or, for a final to store,
-// the vault it is under.
+// store it, or the statement it stored with it, or, for a final to store or
+// to switch to, the vault it is under; for a final to switch to, the node's
+// row of the account and the share the final records for it, as the
+// judgement read them.
 type finalJudgement struct {
-	refused transfer.FinalReason
-	stored  *account.SignedArtifact
-	store   bool
-	vaultID ids.VaultID
+	refused   transfer.FinalReason
+	stored    *account.SignedArtifact
+	store     bool
+	switching bool
+	vaultID   ids.VaultID
+	held      *account.Account
+	share     *account.Material
 }
 
 // answer is what a judgement that stores nothing comes to.
 func (j finalJudgement) answer() transfer.Final {
-	return transfer.Final{Refused: j.refused, Stored: j.stored}
+	return transfer.Final{Refused: j.refused, Stored: j.stored, Ended: nil}
 }
 
 // refusedFinal is the judgement that refuses a final for reason.
 func refusedFinal(reason transfer.FinalReason) finalJudgement {
-	return finalJudgement{refused: reason, stored: nil, store: false, vaultID: ids.VaultID{}}
+	return finalJudgement{
+		refused: reason, stored: nil, store: false, switching: false, vaultID: ids.VaultID{}, held: nil, share: nil,
+	}
 }
 
 // finalView is what a judgement read of the node's records before it
@@ -315,14 +338,16 @@ func (t *Transfers) judgeFinalChecks(
 func (t *Transfers) decideFinal(
 	ctx context.Context, request finalRequest, view finalView,
 ) (finalJudgement, error) {
-	input, row, err := t.finalInput(ctx, request, view)
+	read, err := t.finalInput(ctx, request, view)
 	if err != nil {
 		return finalJudgement{}, err
 	}
 
+	input, row, share := read.input, read.row, read.share
 	action := transfer.DecideFinal(input)
+	judged := refusedFinal("")
 
-	//nolint:exhaustive // repeat and store answer a statement; every other action is a refusal.
+	//nolint:exhaustive // repeat, store and switch answer a statement; every other action is a refusal.
 	switch action {
 	case transfer.FinalActionRepeat:
 		if row.Stored == nil {
@@ -330,20 +355,38 @@ func (t *Transfers) decideFinal(
 				"the final at key epoch %d is stored without the node's statement", row.KeyEpoch)
 		}
 
-		return finalJudgement{refused: "", stored: row.Stored, store: false, vaultID: ids.VaultID{}}, nil
+		judged.stored = row.Stored
 	case transfer.FinalActionStore:
-		return finalJudgement{refused: "", stored: nil, store: true, vaultID: view.memory.Vault.VaultID}, nil
+		judged.store, judged.vaultID = true, view.memory.Vault.VaultID
+	case transfer.FinalActionSwitch:
+		if view.held == nil || share == nil {
+			return finalJudgement{}, werr.Wrapf(errorz.StorageFailure,
+				"the node holds a share of the account at key epoch %d and no row of the account", input.KeyEpoch)
+		}
+
+		judged.switching, judged.vaultID = true, view.memory.Vault.VaultID
+		judged.held, judged.share = view.held, share
 	default:
-		return refusedFinal(transfer.RefusalOf(action, input)), nil
+		judged.refused = transfer.RefusalOf(action, input)
 	}
+
+	return judged, nil
+}
+
+// finalRead is what finalInput read: DecideFinal's input, and the node's
+// certificate row and share at the final's key epoch, each nil when the
+// node holds none there.
+type finalRead struct {
+	input transfer.FinalInput
+	row   *account.CertificateRow
+	share *account.Material
 }
 
 // finalInput reads the node's row and share at the final's key epoch and
 // puts them, with what the judgement read before, into DecideFinal's input.
-// It returns the row, nil when the node stores none there.
 func (t *Transfers) finalInput(
 	ctx context.Context, request finalRequest, view finalView,
-) (transfer.FinalInput, *account.CertificateRow, error) {
+) (finalRead, error) {
 	final := request.final
 	keyEpoch := int64(final.KeyEpoch)
 	self := request.self.SignerID.UUID()
@@ -357,7 +400,7 @@ func (t *Transfers) finalInput(
 
 	row, found, err := t.certificates.Get(ctx, request.accountID, keyEpoch)
 	if err != nil {
-		return input, nil, werr.Wrapf(err, "reading the certificate row at the final's key epoch")
+		return finalRead{}, werr.Wrapf(err, "reading the certificate row at the final's key epoch")
 	}
 
 	if !found {
@@ -379,15 +422,17 @@ func (t *Transfers) finalInput(
 
 	share, found, err := t.shares.Get(ctx, request.accountID, keyEpoch)
 	if err != nil {
-		return input, nil, werr.Wrapf(err, "reading the share at the final's key epoch")
+		return finalRead{}, werr.Wrapf(err, "reading the share at the final's key epoch")
 	}
 
-	if found {
-		input.Share = &share.State
-		input.ShareMatches = seated && shareOfFinal(final, seat, share)
+	if !found {
+		return finalRead{input: input, row: row, share: nil}, nil
 	}
 
-	return input, row, nil
+	input.Share = &share.State
+	input.ShareMatches = seated && shareOfFinal(final, seat, share)
+
+	return finalRead{input: input, row: row, share: share}, nil
 }
 
 // shareOfFinal reports whether share is the one the final records for seat:
@@ -398,13 +443,21 @@ func shareOfFinal(final *artifacts.AccountCertificate, seat string, share *accou
 		return false
 	}
 
+	recorded := ownShareOfSeat(final, seat)
+
+	return len(recorded) != 0 && len(share.OwnPublicShare) != 0 && bytes.Equal(recorded, share.OwnPublicShare)
+}
+
+// ownShareOfSeat is the own public share the final's key attestation for
+// seat names, nil when the final attests no share for it.
+func ownShareOfSeat(final *artifacts.AccountCertificate, seat string) []byte {
 	for _, attestation := range final.KeyAttestations {
 		if attestation != nil && attestation.Seat == seat {
-			return len(share.OwnPublicShare) != 0 && bytes.Equal(attestation.OwnPublicShare, share.OwnPublicShare)
+			return attestation.OwnPublicShare
 		}
 	}
 
-	return false
+	return nil
 }
 
 // signStored signs the node's statement that it stored the final.
@@ -454,6 +507,13 @@ func (t *Transfers) storeFinalLocked(
 		return none, err
 	}
 
+	if locked.switching {
+		// A final the first judgement stored without switching to it is
+		// not switched to under locks taken for a store: its next delivery
+		// is judged again and takes the switch's locks.
+		return none, werr.Wrap(errFinalMoved)
+	}
+
 	if !locked.store {
 		return locked.answer(), nil
 	}
@@ -500,19 +560,29 @@ func (t *Transfers) lockAccountOrSettings(ctx context.Context, accountID ids.Acc
 func (t *Transfers) putFinal(
 	ctx context.Context, request finalRequest, locked finalJudgement, signed artifact.Signed, now time.Time,
 ) (transfer.Final, error) {
-	var none transfer.Final
+	err := t.writeFinal(ctx, request, locked.vaultID, signed, now)
+	if err != nil {
+		return transfer.Final{}, err
+	}
 
+	return t.readStored(ctx, request, nil)
+}
+
+// writeFinal writes the final's file and the statement on the row at its
+// key epoch.
+func (t *Transfers) writeFinal(
+	ctx context.Context, request finalRequest, vaultID ids.VaultID, signed artifact.Signed, now time.Time,
+) error {
 	final := request.final
-	keyEpoch := int64(final.KeyEpoch)
 
 	stored, err := t.certificates.PutFinal(ctx, &account.CertificateRow{
-		AccountID: request.accountID, KeyEpoch: keyEpoch, VaultID: locked.vaultID, VaultHash: final.VaultHash,
+		AccountID: request.accountID, KeyEpoch: int64(final.KeyEpoch), VaultID: vaultID, VaultHash: final.VaultHash,
 		CertificateHash: request.hash, File: final.EncodeFile(), Acceptance: nil,
 		Stored:     &account.SignedArtifact{Canonical: signed.Canonical, Signature: signed.IdentitySignature},
 		AcceptedAt: time.Time{}, StoredAt: now,
 	})
 	if err != nil {
-		return none, werr.Wrapf(err, "storing the final certificate")
+		return werr.Wrapf(err, "storing the final certificate")
 	}
 
 	if !stored {
@@ -520,17 +590,26 @@ func (t *Transfers) putFinal(
 		// the key epoch holds no final and no other certificate; every
 		// writer of a certificate row holds that row. A row it did not
 		// store is a vault that is joining.
-		return none, werr.Wrapf(errorz.StorageFailure, "the final certificate was not stored: its vault is joining")
+		return werr.Wrapf(errorz.StorageFailure, "the final certificate was not stored: its vault is joining")
 	}
 
-	row, found, err := t.certificates.Get(ctx, request.accountID, keyEpoch)
+	return nil
+}
+
+// readStored reads back the statement the unit stored with the final, the
+// answer, with the runs the unit ended.
+func (t *Transfers) readStored(
+	ctx context.Context, request finalRequest, ended []ids.AttemptID,
+) (transfer.Final, error) {
+	row, found, err := t.certificates.Get(ctx, request.accountID, int64(request.final.KeyEpoch))
 	if err != nil {
-		return none, werr.Wrapf(err, "reading back the final certificate")
+		return transfer.Final{}, werr.Wrapf(err, "reading back the final certificate")
 	}
 
 	if !found || row.File == nil || row.Stored == nil || row.CertificateHash != request.hash {
-		return none, werr.Wrapf(errorz.StorageFailure, "the final certificate was not stored with its statement")
+		return transfer.Final{}, werr.Wrapf(errorz.StorageFailure,
+			"the final certificate was not stored with its statement")
 	}
 
-	return transfer.Final{Refused: "", Stored: row.Stored}, nil
+	return transfer.Final{Refused: "", Stored: row.Stored, Ended: ended}, nil
 }

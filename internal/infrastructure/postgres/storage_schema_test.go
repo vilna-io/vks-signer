@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -614,6 +615,69 @@ func TestKeySharesAreErasedByDeletingTheirRows(t *testing.T) {
 		return err
 	})
 	require.Equal(t, int64(1), moved)
+}
+
+// The switch retires every epoch below its key epoch that has not ended,
+// the active one and the ones of runs the account never switched to alike;
+// a failed epoch keeps its end and its code, and the epochs at and above the
+// key epoch are left as they are.
+func TestTheEpochsBelowASwitchAreRetiredAndEndedOnesKeepTheirEnd(t *testing.T) {
+	t.Parallel()
+
+	store := newKeyShareStore(t)
+	states := []account.EpochState{
+		account.EpochStatePreparing, account.EpochStateFailed, account.EpochStateAttested,
+		account.EpochStatePreparing,
+	}
+
+	store.do(t, func(ctx context.Context) error {
+		for index, state := range states {
+			epoch := &account.Epoch{
+				AccountID: store.value.AccountID, KeyEpoch: int64(index + 1), State: state,
+				CreatedAt: repositoryTestTime(), UpdatedAt: repositoryTestTime(),
+			}
+			if state == account.EpochStateFailed {
+				epoch.State = account.EpochStatePreparing
+			}
+
+			inserted, err := store.epochs.Insert(ctx, epoch)
+			require.NoError(t, err)
+			require.True(t, inserted)
+
+			if state == account.EpochStateFailed {
+				epoch.State, epoch.FailureCode = state, null.From("closed")
+
+				moved, err := store.epochs.UpdateState(ctx, epoch)
+				require.NoError(t, err)
+				require.Equal(t, int64(1), moved)
+			}
+		}
+
+		return nil
+	})
+
+	var retired int64
+
+	store.do(t, func(ctx context.Context) error {
+		var err error
+		retired, err = store.epochs.RetireBelow(ctx, store.value.AccountID, 3, repositoryTestTime())
+
+		return err
+	})
+	require.Equal(t, int64(2), retired)
+
+	epochs, err := store.epochs.ListByAccountID(t.Context(), store.value.AccountID)
+	require.NoError(t, err)
+
+	held := map[int64]account.EpochState{}
+	for _, epoch := range epochs {
+		held[epoch.KeyEpoch] = epoch.State
+	}
+
+	require.Equal(t, map[int64]account.EpochState{
+		0: account.EpochStateRetired, 1: account.EpochStateRetired, 2: account.EpochStateFailed,
+		3: account.EpochStateAttested, 4: account.EpochStatePreparing,
+	}, held)
 }
 
 // A final is stored on the row of the node's acceptance of it, keeping the

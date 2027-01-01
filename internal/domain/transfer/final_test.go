@@ -111,7 +111,7 @@ func TestABaseIsStoredBeforeThePredecessorRule(t *testing.T) {
 
 // A refusal names its rule: a stored row of another certificate and a
 // final without the node's acceptance are both refused checks, told apart;
-// the two stored answers name none.
+// the three actions answered with a stored statement name none.
 func TestARefusedFinalNamesItsRule(t *testing.T) {
 	t.Parallel()
 
@@ -125,11 +125,128 @@ func TestARefusedFinalNamesItsRule(t *testing.T) {
 	for action, reason := range map[transfer.FinalAction]transfer.FinalReason{
 		transfer.FinalActionRepeat:               "",
 		transfer.FinalActionStore:                "",
-		transfer.FinalActionSwitch:               transfer.FinalReasonSwitch,
+		transfer.FinalActionSwitch:               "",
 		transfer.FinalActionRefuseNoShare:        transfer.FinalReasonNoShare,
 		transfer.FinalActionRefuseNotParticipant: transfer.FinalReasonNoSeat,
 		transfer.FinalActionNotYetBehind:         transfer.FinalReasonPredecessorNotYet,
 	} {
 		require.Equal(t, reason, transfer.RefusalOf(action, input), "%s", action)
+	}
+}
+
+// holding is a model of one node's rows of an account that a final reads
+// and the switch writes: the finals it stores, by key epoch, the state of
+// its share at each key epoch, and the account's active key epoch. take
+// applies a final as the node does: DecideFinal on what the rows hold, then
+// the writes of the action it decided, the switch's being the final stored,
+// every share below its key epoch erased, its own share active and the
+// account on its key epoch.
+type holding struct {
+	finals map[uint64]string
+	shares map[uint64]account.MaterialState
+	active uint64
+}
+
+// modelFinal is a final of the model: its key epoch, its hash and the hash
+// of the final it continues.
+type modelFinal struct {
+	keyEpoch uint64
+	hash     string
+	previous string
+}
+
+func (h *holding) take(final modelFinal) transfer.FinalAction {
+	input := transfer.FinalInput{
+		KeyEpoch: final.keyEpoch, Hash: final.hash, Active: new(h.active), SeatsSelf: true, SeatedNow: true,
+		OwnAcceptance: true,
+	}
+
+	if stored, found := h.finals[final.keyEpoch]; found {
+		input.StoredHash, input.StoredFinal = new(stored), true
+	}
+
+	if state, found := h.shares[final.keyEpoch]; found {
+		input.Share, input.ShareMatches = new(state), true
+	}
+
+	for _, stored := range h.finals {
+		input.Predecessor = input.Predecessor || stored == final.previous
+	}
+
+	action := transfer.DecideFinal(input)
+
+	//nolint:exhaustive // the model writes only for the two actions that write.
+	switch action {
+	case transfer.FinalActionStore:
+		h.finals[final.keyEpoch] = final.hash
+	case transfer.FinalActionSwitch:
+		h.finals[final.keyEpoch] = final.hash
+
+		for keyEpoch := range h.shares {
+			if keyEpoch < final.keyEpoch {
+				delete(h.shares, keyEpoch)
+			}
+		}
+
+		h.shares[final.keyEpoch] = account.MaterialStateActive
+		h.active = final.keyEpoch
+	default:
+		// Every other action writes nothing.
+	}
+
+	return action
+}
+
+// Two final certificates of one account, each with a share the node
+// accepted, end on the greater key epoch with the same rows in either order
+// of delivery: the share at the greater key epoch active and no other, and
+// both finals stored. When both continue the state at key epoch 0, the
+// lesser one delivered last is stored and not applied; when the greater
+// continues the lesser, it waits for it and is switched to once delivered
+// again.
+func TestTwoFinalCertificatesConvergeInEitherOrder(t *testing.T) {
+	t.Parallel()
+
+	const (
+		hash0 = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+		hash1 = finalHash
+		hash2 = otherHash
+	)
+
+	for _, tc := range []struct {
+		name    string
+		second  modelFinal
+		order   []uint64
+		actions []transfer.FinalAction
+	}{
+		{"both continue key epoch 0, lesser first", modelFinal{2, hash2, hash0}, []uint64{1, 2},
+			[]transfer.FinalAction{transfer.FinalActionSwitch, transfer.FinalActionSwitch}},
+		{"both continue key epoch 0, greater first", modelFinal{2, hash2, hash0}, []uint64{2, 1},
+			[]transfer.FinalAction{transfer.FinalActionSwitch, transfer.FinalActionStore}},
+		{"the greater continues the lesser, lesser first", modelFinal{2, hash2, hash1}, []uint64{1, 2},
+			[]transfer.FinalAction{transfer.FinalActionSwitch, transfer.FinalActionSwitch}},
+		{"the greater continues the lesser, greater first and again", modelFinal{2, hash2, hash1},
+			[]uint64{2, 1, 2}, []transfer.FinalAction{
+				transfer.FinalActionNotYetBehind, transfer.FinalActionSwitch, transfer.FinalActionSwitch,
+			}},
+	} {
+		finals := map[uint64]modelFinal{1: {1, hash1, hash0}, 2: tc.second}
+		node := &holding{
+			finals: map[uint64]string{0: hash0},
+			shares: map[uint64]account.MaterialState{
+				0: account.MaterialStateActive, 1: account.MaterialStateAccepted, 2: account.MaterialStateAccepted,
+			},
+			active: 0,
+		}
+
+		actions := make([]transfer.FinalAction, 0, len(tc.order))
+		for _, keyEpoch := range tc.order {
+			actions = append(actions, node.take(finals[keyEpoch]))
+		}
+
+		require.Equal(t, tc.actions, actions, tc.name)
+		require.Equal(t, uint64(2), node.active, tc.name)
+		require.Equal(t, map[uint64]account.MaterialState{2: account.MaterialStateActive}, node.shares, tc.name)
+		require.Equal(t, map[uint64]string{0: hash0, 1: hash1, 2: hash2}, node.finals, tc.name)
 	}
 }

@@ -75,6 +75,13 @@ type store struct {
 	// signed with; statements counts them.
 	signerKey  identity.PrivateKey
 	statements int
+	// liveChange is the account's live change run the switch locks, nil
+	// when it has none.
+	liveChange *account.Attempt
+	// opened and openErr are what opening a share answers: opened, when
+	// set, in place of the share's own public share.
+	opened  []byte
+	openErr error
 }
 
 // recordedEvent is one event the unit appended: its subject, type and
@@ -191,6 +198,69 @@ func (s *store) MoveProvisioning(_ context.Context, value *account.Account, _ in
 	return 1, nil
 }
 
+func (s *store) Switch(_ context.Context, value *account.Account, keyEpoch int64, state account.State) (int64, error) {
+	s.log("Switch")
+
+	if s.held == nil || s.held.KeyEpoch != keyEpoch || s.held.State != state {
+		return 0, nil
+	}
+
+	s.held = value
+
+	return 1, nil
+}
+
+func (s *store) RetireBelow(_ context.Context, _ ids.AccountID, keyEpoch int64, now time.Time) (int64, error) {
+	s.log("RetireBelow")
+
+	var retired int64
+
+	for below, epoch := range s.epochs {
+		if below < keyEpoch && epoch.State != account.EpochStateFailed && epoch.State != account.EpochStateQuarantined {
+			moved := *epoch
+			moved.State, moved.UpdatedAt = account.EpochStateRetired, now
+			s.epochs[below] = &moved
+			retired++
+		}
+	}
+
+	return retired, nil
+}
+
+func (s *store) GetLockLiveChange(context.Context, ids.AccountID) (*account.Attempt, bool, error) {
+	s.log("lock run")
+
+	return s.liveChange, s.liveChange != nil, nil
+}
+
+func (s *store) FailOfOtherEpochs(context.Context, ids.AccountID, int64, string, time.Time) (int64, error) {
+	s.log("FailOfOtherEpochs")
+
+	return 0, nil
+}
+
+func (s *store) FailSigningOfOtherEpochs(context.Context, ids.AccountID, int64, string, time.Time) (int64, error) {
+	s.log("FailSigningOfOtherEpochs")
+
+	return 0, nil
+}
+
+// OwnPublicShare opens the share as the case sets it: its own public share,
+// or opened, or the failure openErr.
+func (s *store) OwnPublicShare(_ context.Context, material *account.Material) ([]byte, error) {
+	s.log("open share")
+
+	if s.openErr != nil {
+		return nil, s.openErr
+	}
+
+	if s.opened != nil {
+		return s.opened, nil
+	}
+
+	return material.OwnPublicShare, nil
+}
+
 func (s *store) Prepare(context.Context, ids.AccountID, int64, time.Time) (bool, error) {
 	s.log("Prepare")
 
@@ -242,6 +312,21 @@ func (s shareStore) DeletePending(context.Context, ids.AccountID) (int64, error)
 	s.log("DeletePending")
 
 	return 0, nil
+}
+
+func (s shareStore) DeleteBelow(_ context.Context, _ ids.AccountID, keyEpoch int64) (int64, error) {
+	s.log("DeleteBelow")
+
+	var erased int64
+
+	for below := range s.shares {
+		if below < keyEpoch {
+			delete(s.shares, below)
+			erased++
+		}
+	}
+
+	return erased, nil
 }
 
 func (s shareStore) ListLock(context.Context, ids.AccountID) ([]*account.Material, error) {
@@ -485,8 +570,9 @@ func (*store) Descriptors() []mpc.Descriptor {
 func (s *store) service() *transferservice.Transfers {
 	return transferservice.New(transferservice.Params{
 		Manager: s, Vaults: s, Versions: s, Settings: s, Accounts: s, Epochs: s, Shares: shareStore{s},
-		Certificates: certificateStore{s}, Counts: countStore{s}, Runs: s, Identity: s, Signer: s, Descriptors: s,
-		Chains: testChains, Auditor: s, Now: func() time.Time { return time.Now().UTC() },
+		Certificates: certificateStore{s}, Counts: countStore{s}, Runs: s, Transactions: s, ShareReader: s,
+		Identity: s, Signer: s, Descriptors: s, Chains: testChains, Auditor: s,
+		Now: func() time.Time { return time.Now().UTC() },
 	})
 }
 

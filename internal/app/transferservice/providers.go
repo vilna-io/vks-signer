@@ -7,9 +7,10 @@ import (
 )
 
 // The adapters that turn infrastructure types into this package's ports.
-// Descriptors has no provider here: the adapter that satisfies it is the
-// crypto backend, which only the signer process links, so the binding
-// belongs to that process's composition root.
+// Descriptors and ShareReader have no provider here: the adapters that
+// satisfy them are the crypto backend and the share custody, which only the
+// signer process links, so their bindings belong to that process's
+// composition root.
 
 var (
 	_ Manager      = (*postgres.Manager)(nil)
@@ -22,6 +23,7 @@ var (
 	_ Certificates = (*postgres.CertificateRepo)(nil)
 	_ Counts       = (*postgres.CountRepo)(nil)
 	_ Runs         = (*postgres.CeremonyAttemptRepo)(nil)
+	_ Transactions = (*postgres.TransactionRepo)(nil)
 	_ Identity     = (*keyprotector.SignerCustodian)(nil)
 	_ Signer       = (*keyprotector.SignerCustodian)(nil)
 	_ Auditor      = (*auditservice.Chain)(nil)
@@ -46,6 +48,8 @@ func ProvideCertificates(repo *postgres.CertificateRepo) Certificates { return r
 func ProvideCounts(repo *postgres.CountRepo) Counts { return repo }
 
 func ProvideRuns(repo *postgres.CeremonyAttemptRepo) Runs { return repo }
+
+func ProvideTransactions(repo *postgres.TransactionRepo) Transactions { return repo }
 
 func ProvideIdentity(custodian *keyprotector.SignerCustodian) Identity { return custodian }
 

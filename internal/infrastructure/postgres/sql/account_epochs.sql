@@ -80,3 +80,16 @@ SET state = 'failed',
     updated_at = sqlc.arg('updated_at')
 WHERE account_id = sqlc.arg('account_id')
   AND state IN ('preparing', 'material_pending', 'attested', 'self_tested');
+
+-- The switch of an account to a later key epoch retires every epoch below
+-- it that has not ended: the active one it leaves, and the ones of runs the
+-- account never switched to, which no share stands over once the switch
+-- erased the shares below. A failed or quarantined epoch keeps its end and
+-- its failure code. Epochs at and above the key epoch are left alone.
+-- name: AccountEpochRetireBelow :execrows
+UPDATE account_epochs
+SET state = 'retired',
+    updated_at = sqlc.arg('updated_at')
+WHERE account_id = sqlc.arg('account_id')
+  AND key_epoch < sqlc.arg('key_epoch')
+  AND state IN ('preparing', 'material_pending', 'attested', 'self_tested', 'active');

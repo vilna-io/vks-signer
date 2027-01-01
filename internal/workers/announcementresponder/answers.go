@@ -401,8 +401,7 @@ func refuseDraft(reason transfer.DraftReason, about announcement) (*pairing.Sign
 // a version that gives it no seat are NOT_PARTICIPANT, a share it does not
 // hold NO_SHARE; every other reason is a check the final failed: the
 // core's, the binding to the node's chain, the node's own records of the
-// account, the row it stores at the key epoch, its own acceptance, or a
-// final the node would switch to and does not take.
+// account, the row it stores at the key epoch, or its own acceptance.
 //
 //nolint:gochecknoglobals // an immutable table from one closed set to another.
 var finalVerdicts = map[transfer.FinalReason]pairing.Verdict{
@@ -416,7 +415,6 @@ var finalVerdicts = map[transfer.FinalReason]pairing.Verdict{
 	transfer.FinalReasonNoSeat:            pairing.Refused(pairing.RefusalReasonNotParticipant),
 	transfer.FinalReasonNoShare:           pairing.Refused(pairing.RefusalReasonNoShare),
 	transfer.FinalReasonNotAccepted:       pairing.Refused(pairing.RefusalReasonCheckFailed),
-	transfer.FinalReasonSwitch:            pairing.Refused(pairing.RefusalReasonCheckFailed),
 }
 
 // refuseFinal answers a final's certificate subject with the verdict its

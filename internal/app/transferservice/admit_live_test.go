@@ -22,6 +22,7 @@ import (
 	domainsettings "github.com/vilna-io/vks-signer/internal/domain/settings"
 	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
+	"github.com/vilna-io/vks-signer/internal/entrypoints/signer"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
 	"github.com/vilna-io/vks-signer/internal/testutil/worldtest"
@@ -111,8 +112,10 @@ func newLiveNode(
 		Settings: postgres.NewSettingsRepo(handle), Accounts: postgres.NewAccountRepo(handle),
 		Epochs: postgres.NewEpochRepo(handle), Shares: postgres.NewKeyShareRepo(handle),
 		Certificates: postgres.NewCertificateRepo(handle), Counts: postgres.NewCountRepo(handle),
-		Runs: postgres.NewCeremonyAttemptRepo(handle), Identity: self.Custodian, Signer: self.Custodian,
-		Descriptors: self.Backend, Chains: testChains,
+		Runs: postgres.NewCeremonyAttemptRepo(handle), Transactions: postgres.NewTransactionRepo(handle),
+		ShareReader: signer.ProvideTransferShareReader(
+			signer.ProvideMaterialCustody(self.Custodian), signer.ProvideMPCBackend(self.Backend)),
+		Identity: self.Custodian, Signer: self.Custodian, Descriptors: self.Backend, Chains: testChains,
 		Auditor: auditservice.NewChain(postgres.NewAuditEventRepo(handle), self.Custodian),
 		Now:     func() time.Time { return time.Now().UTC() },
 	})

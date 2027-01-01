@@ -93,8 +93,6 @@ const (
 	FinalReasonNoShare FinalReason = "no_share"
 	// FinalReasonNotAccepted is a FinalReason of type not_accepted.
 	FinalReasonNotAccepted FinalReason = "not_accepted"
-	// FinalReasonSwitch is a FinalReason of type switch.
-	FinalReasonSwitch FinalReason = "switch"
 )
 
 var ErrInvalidFinalReason = errors.New("not a valid FinalReason")
@@ -112,7 +110,6 @@ func FinalReasonValues() []FinalReason {
 		FinalReasonNoSeat,
 		FinalReasonNoShare,
 		FinalReasonNotAccepted,
-		FinalReasonSwitch,
 	}
 }
 
@@ -139,7 +136,6 @@ var _FinalReasonValue = map[string]FinalReason{
 	"no_seat":             FinalReasonNoSeat,
 	"no_share":            FinalReasonNoShare,
 	"not_accepted":        FinalReasonNotAccepted,
-	"switch":              FinalReasonSwitch,
 }
 
 // ParseFinalReason attempts to convert a string to a FinalReason.

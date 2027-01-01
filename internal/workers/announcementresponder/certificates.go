@@ -138,13 +138,20 @@ func (w *Worker) assembleFinal(ctx context.Context, control announcement) (*pair
 }
 
 // takeFinal answers a final certificate: the node's statement that it stored
-// it, as it stored it, or the verdict of the rule the final failed.
+// it, as it stored it, or the verdict of the rule the final failed. A final
+// the node switched to ended the account's live change runs in the unit
+// that switched; their native work is stopped here, once that unit
+// committed, as an admission stops the run it replaced.
 func (w *Worker) takeFinal(
 	ctx context.Context, final *artifacts.AccountCertificate, control announcement,
 ) (*pairing.SignerFrame, error) {
 	taken, err := w.transfers.TakeFinal(ctx, ids.AccountID(final.AccountID), final)
 	if err != nil {
 		return nil, werr.Wrapf(err, "storing the final certificate of the account")
+	}
+
+	for _, ended := range taken.Ended {
+		w.relay.Abort(ended)
 	}
 
 	if taken.Refused != "" || taken.Stored == nil {

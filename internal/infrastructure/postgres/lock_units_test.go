@@ -75,6 +75,7 @@ func TestRepos_UnitBoundMethodsPanicOutsideAUnit(t *testing.T) {
 		}},
 		{"EpochRepo.UpdateState", func(ctx context.Context) { _, _ = epochs.UpdateState(ctx, firstEpoch) }},
 		{"EpochRepo.Close", func(ctx context.Context) { _, _ = epochs.Close(ctx, accountID, "reason", now) }},
+		{"EpochRepo.RetireBelow", func(ctx context.Context) { _, _ = epochs.RetireBelow(ctx, accountID, 1, now) }},
 		{"EpochRepo.QuarantineWithQuarantinedMaterial", func(ctx context.Context) {
 			_, _ = epochs.QuarantineWithQuarantinedMaterial(ctx, now)
 		}},
@@ -87,6 +88,9 @@ func TestRepos_UnitBoundMethodsPanicOutsideAUnit(t *testing.T) {
 		{"KeyShareRepo.QuarantinePending", func(ctx context.Context) { _, _ = materials.QuarantinePending(ctx, now) }},
 		{"CeremonyAttemptRepo.GetLockByAttemptID", func(ctx context.Context) {
 			_, _, _ = attempts.GetLockByAttemptID(ctx, attemptID)
+		}},
+		{"CeremonyAttemptRepo.GetLockLiveChange", func(ctx context.Context) {
+			_, _, _ = attempts.GetLockLiveChange(ctx, accountID)
 		}},
 		{
 			"CeremonyAttemptRepo.UpdateOutcome",

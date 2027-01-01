@@ -53,6 +53,17 @@ WHERE account_id = sqlc.arg('account_id')
   AND state IN ('pending', 'running')
 RETURNING attempt_id;
 
+-- The live change-of-access run of the account, if any, locked for the rest
+-- of the caller's unit: the switch of the account ends it. At most one is
+-- live (ceremony_attempts_one_live_change_per_account_key).
+-- name: CeremonyAttemptGetLockLiveChangeByAccountID :one
+SELECT *
+FROM ceremony_attempts
+WHERE account_id = sqlc.arg('account_id')
+  AND kind = 'change'
+  AND state IN ('pending', 'running')
+FOR UPDATE;
+
 -- name: CeremonyAttemptUpdateOutcome :execrows
 UPDATE ceremony_attempts
 SET state = sqlc.arg('state'),

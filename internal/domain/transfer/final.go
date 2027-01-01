@@ -1,6 +1,9 @@
 package transfer
 
-import "github.com/vilna-io/vks-signer/internal/domain/account"
+import (
+	"github.com/vilna-io/vks-signer/internal/domain/account"
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
+)
 
 // FinalInput is what the node holds about a final certificate of an account
 // it verified, read from its own records: the certificate's key epoch and
@@ -43,8 +46,9 @@ type FinalInput struct {
 //   - store: it stores the final and states that it did, and changes
 //     nothing else;
 //   - switch: the final continues the account's state with a share the node
-//     holds and an acceptance it signed, and the node would make it the
-//     account's state;
+//     holds and an acceptance it signed, and the node makes it the account's
+//     state: it stores the final, activates that share and erases every
+//     share below its key epoch;
 //   - refuse_no_share: the node holds no share the final records for it;
 //   - refuse_not_participant: the final's version gives the node no seat;
 //   - refuse_check: the node stores another certificate at the key epoch, or
@@ -141,13 +145,16 @@ func switchable(state *account.MaterialState) bool {
 //   - final_invalid: the final fails the core's checks, against its
 //     predecessor when the node stores it, or is not bound to the account,
 //     the node's chain of the vault and a version on it;
-//   - stored_other, predecessor_not_yet, no_seat, no_share, not_accepted and
-//     switch: DecideFinal's refuse_check for a row of another certificate,
-//     not_yet_behind, refuse_not_participant, refuse_no_share, refuse_check
-//     for a final without the node's acceptance, and switch, which the node
-//     refuses: it takes no later state of an account from a final.
+//   - stored_other, predecessor_not_yet, no_seat, no_share and not_accepted:
+//     DecideFinal's refuse_check for a row of another certificate,
+//     not_yet_behind, refuse_not_participant, refuse_no_share and
+//     refuse_check for a final without the node's acceptance. A final to
+//     switch to is refused no_share as well when the share it records does
+//     not open under its own binding or holds another own public share or
+//     key than the final records, and final_invalid when the final
+//     certifies another key than the node's row of the account holds.
 //
-// ENUM(unknown_vault, version_not_yet, version_off_chain, account_elsewhere, final_invalid, stored_other, predecessor_not_yet, no_seat, no_share, not_accepted, switch)
+// ENUM(unknown_vault, version_not_yet, version_off_chain, account_elsewhere, final_invalid, stored_other, predecessor_not_yet, no_seat, no_share, not_accepted)
 //
 //go:generate go tool go-enum --values
 type FinalReason string
@@ -159,7 +166,7 @@ type FinalReason string
 var finalActionReasons = map[FinalAction]FinalReason{
 	FinalActionRepeat:               "",
 	FinalActionStore:                "",
-	FinalActionSwitch:               FinalReasonSwitch,
+	FinalActionSwitch:               "",
 	FinalActionRefuseNoShare:        FinalReasonNoShare,
 	FinalActionRefuseNotParticipant: FinalReasonNoSeat,
 	FinalActionNotYetBehind:         FinalReasonPredecessorNotYet,
@@ -167,8 +174,8 @@ var finalActionReasons = map[FinalAction]FinalReason{
 }
 
 // RefusalOf is the reason the node gives for a final DecideFinal decided on
-// with action, for input: none for repeat and store, which the node answers
-// with its stored statement, and for refuse_check the rule that refused it,
+// with action, for input: none for repeat, store and switch, which the node
+// answers with its stored statement, and for refuse_check the rule that refused it,
 // a row of another certificate or a final without the node's acceptance.
 func RefusalOf(action FinalAction, input FinalInput) FinalReason {
 	if action == FinalActionRefuseCheck && storesOther(input) {
@@ -180,8 +187,12 @@ func RefusalOf(action FinalAction, input FinalInput) FinalReason {
 
 // Final is what the node's judgement of a final certificate came to: the
 // reason it does not store it, or the statement it stored with it, its
-// canonical bytes and its signature as stored. Exactly one is set.
+// canonical bytes and its signature as stored. Exactly one is set. Ended
+// names the change runs of the account a switch ended, whose native work
+// the caller stops once the switch committed; it is empty for every other
+// judgement.
 type Final struct {
 	Refused FinalReason
 	Stored  *account.SignedArtifact
+	Ended   []ids.AttemptID
 }

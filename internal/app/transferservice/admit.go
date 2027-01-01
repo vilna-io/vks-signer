@@ -35,6 +35,8 @@ type Transfers struct {
 	certificates Certificates
 	counts       Counts
 	runs         Runs
+	transactions Transactions
+	shareReader  ShareReader
 	identity     Identity
 	signer       Signer
 	descriptors  Descriptors
@@ -57,6 +59,8 @@ type Params struct {
 	Certificates Certificates
 	Counts       Counts
 	Runs         Runs
+	Transactions Transactions
+	ShareReader  ShareReader
 	Identity     Identity
 	Signer       Signer
 	Descriptors  Descriptors
@@ -77,6 +81,8 @@ func New(params Params) *Transfers {
 		certificates: params.Certificates,
 		counts:       params.Counts,
 		runs:         params.Runs,
+		transactions: params.Transactions,
+		shareReader:  params.ShareReader,
 		identity:     params.Identity,
 		signer:       params.Signer,
 		descriptors:  params.Descriptors,

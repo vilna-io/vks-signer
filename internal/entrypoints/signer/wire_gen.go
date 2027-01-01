@@ -177,6 +177,10 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	countRepo := postgres.NewCountRepo(handle)
 	counts := transferservice.ProvideCounts(countRepo)
 	runs := transferservice.ProvideRuns(ceremonyAttemptRepo)
+	transactions := transferservice.ProvideTransactions(transactionRepo)
+	materialCustody := ProvideMaterialCustody(custodian)
+	mpc := ProvideMPCBackend(backend)
+	shareReader := ProvideTransferShareReader(materialCustody, mpc)
 	transferserviceIdentity := transferservice.ProvideIdentity(custodian)
 	signer := transferservice.ProvideSigner(custodian)
 	descriptors := ProvideTransferDescriptors(backend)
@@ -192,6 +196,8 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 		Certificates: transferserviceCertificates,
 		Counts:       counts,
 		Runs:         runs,
+		Transactions: transactions,
+		ShareReader:  shareReader,
 		Identity:     transferserviceIdentity,
 		Signer:       signer,
 		Descriptors:  descriptors,
@@ -219,17 +225,15 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 		Now:      v,
 	}
 	transactionserviceAnnouncements := transactionservice.NewAnnouncements(announcementsParams)
-	transactions := ProvideTransactions(transactionserviceAnnouncements)
+	announcementresponderTransactions := ProvideTransactions(transactionserviceAnnouncements)
 	recordManager := auditservice.ProvideRecordManager(manager)
 	records := auditservice.NewRecords(recordManager, auditserviceChain)
 	evidence := announcementresponder2.ProvideEvidence(records)
-	mpc := ProvideMPCBackend(backend)
 	envelopes := announcementresponder2.ProvideEnvelopes(custodian)
 	adoptedAttempts := ProvideAdoptedAttempts(ceremonies)
 	relay := announcementresponder2.NewRelay(envelopes, adoptedAttempts, v)
 	mpcattemptAttempts := ProvideNativeAttempts(relay)
 	bindings := ProvideAttemptBindings(accountRepo, vaultVersionRepo, keyShareRepo)
-	materialCustody := ProvideMaterialCustody(custodian)
 	attestor := ProvideAttestor(custodian)
 	attemptExecution := ProvideAttemptExecution(mpc, mpcattemptAttempts, bindings, materialCustody, attestor, chains, v)
 	closer := ProvideCloser(lifecycle)
@@ -242,7 +246,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 		Admissions:     announcementresponderAdmissions,
 		Transfers:      announcementresponderTransfers,
 		Ceremonies:     announcementresponderCeremonies,
-		Transactions:   transactions,
+		Transactions:   announcementresponderTransactions,
 		Evidence:       evidence,
 		Execution:      attemptExecution,
 		Closer:         closer,

@@ -695,7 +695,6 @@ func TestEveryFinalReasonHasOneVerdict(t *testing.T) {
 		transfer.FinalReasonNoSeat:            pairing.Refused(pairing.RefusalReasonNotParticipant),
 		transfer.FinalReasonNoShare:           pairing.Refused(pairing.RefusalReasonNoShare),
 		transfer.FinalReasonNotAccepted:       checkFailed,
-		transfer.FinalReasonSwitch:            checkFailed,
 	}
 
 	require.Len(t, want, len(transfer.FinalReasonValues()), "a reason has no case here")

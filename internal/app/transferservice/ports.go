@@ -62,7 +62,9 @@ type Settings interface {
 // InsertMoving inserts the provisioning row of an account the node becomes a
 // holder of, false when a row exists; MoveProvisioning moves such a row onto
 // a new run from the key epoch the caller judged under its lock, and reports
-// how many rows it moved.
+// how many rows it moved. Switch rewrites the row onto a later certificate
+// from the key epoch and state the caller judged under its lock, and reports
+// how many rows it rewrote.
 //
 // Implemented by internal/infrastructure/postgres.AccountRepo.
 type Accounts interface {
@@ -71,11 +73,16 @@ type Accounts interface {
 	CountNonterminal(ctx context.Context) (int64, error)
 	InsertMoving(ctx context.Context, value *account.Account) (bool, error)
 	MoveProvisioning(ctx context.Context, value *account.Account, expectedKeyEpoch int64) (int64, error)
+	Switch(
+		ctx context.Context, value *account.Account, expectedKeyEpoch int64, expectedState account.State,
+	) (int64, error)
 }
 
 // Epochs prepares the epoch row a run runs at: inserted, or set back to
 // preparing; false when the stored row is active or retired. The store of a
-// run's outcome locks the row and writes its new state.
+// run's outcome locks the row and writes its new state. RetireBelow retires
+// every epoch of the account below a key epoch that has not ended, and
+// reports how many it retired.
 //
 // Implemented by internal/infrastructure/postgres.EpochRepo.
 type Epochs interface {
@@ -86,6 +93,7 @@ type Epochs interface {
 		keyEpoch int64,
 	) (*account.Epoch, bool, error)
 	UpdateState(ctx context.Context, value *account.Epoch) (int64, error)
+	RetireBelow(ctx context.Context, accountID ids.AccountID, keyEpoch int64, updatedAt time.Time) (int64, error)
 }
 
 // Shares reads the node's share of an account at a key epoch, false when it
@@ -94,7 +102,9 @@ type Epochs interface {
 // GetLock reads and locks the share at a key epoch for the rest of the
 // caller's unit, and ListLock every share of the account; SetState moves the
 // share at a key epoch to a state and reports how many rows it moved; Insert
-// stores a share, false when its key epoch holds one.
+// stores a share, false when its key epoch holds one. DeleteBelow erases
+// every share of the account below a key epoch, whatever its state, and
+// reports how many it erased.
 //
 // Implemented by internal/infrastructure/postgres.KeyShareRepo.
 type Shares interface {
@@ -106,6 +116,7 @@ type Shares interface {
 		ctx context.Context, accountID ids.AccountID, keyEpoch int64, state account.MaterialState, at time.Time,
 	) (int64, error)
 	Insert(ctx context.Context, value *account.Material) (bool, error)
+	DeleteBelow(ctx context.Context, accountID ids.AccountID, keyEpoch int64) (int64, error)
 }
 
 // Certificates reads the node's certificate rows of an account: the one at a
@@ -144,7 +155,8 @@ type Counts interface {
 // account's live change run as replaced and names it, false when there is
 // none; Insert stores a new run, false when a row holds its attempt id or the
 // account holds a live change run. GetLockByAttemptID locks a run for the
-// rest of the caller's unit and UpdateOutcome writes its new state.
+// rest of the caller's unit, GetLockLiveChange the account's live change
+// run, false when there is none, and UpdateOutcome writes a run's new state.
 // SelectOthersForKind lists the account's runs of one kind at one key
 // epoch, but the one under exclude, oldest first.
 //
@@ -155,9 +167,38 @@ type Runs interface {
 		ctx context.Context, accountID ids.AccountID, keyEpoch int64, kind account.AttemptKind, exclude ids.AttemptID,
 	) ([]*account.Attempt, error)
 	GetLockByAttemptID(ctx context.Context, attemptID ids.AttemptID) (*account.Attempt, bool, error)
+	GetLockLiveChange(ctx context.Context, accountID ids.AccountID) (*account.Attempt, bool, error)
 	UpdateOutcome(ctx context.Context, value *account.Attempt) (int64, error)
 	EndLiveChange(ctx context.Context, accountID ids.AccountID, now time.Time) (ids.AttemptID, bool, error)
 	Insert(ctx context.Context, value *account.Attempt) (bool, error)
+}
+
+// Transactions closes, in the switch's unit, the node's transactions of the
+// account bound to another key epoch than the one it moves to:
+// FailOfOtherEpochs the undecided and approved ones, FailSigningOfOtherEpochs
+// the signing ones whose attempt ended without success. Each fails them
+// under the code and reports how many it failed.
+//
+// Implemented by internal/infrastructure/postgres.TransactionRepo.
+type Transactions interface {
+	FailOfOtherEpochs(
+		ctx context.Context, accountID ids.AccountID, keyEpoch int64, code string, now time.Time,
+	) (int64, error)
+	FailSigningOfOtherEpochs(
+		ctx context.Context, accountID ids.AccountID, keyEpoch int64, code string, now time.Time,
+	) (int64, error)
+}
+
+// ShareReader opens a share the node holds under the binding of its own
+// account, key epoch and suite, and reads through the library the public
+// part of the node's own share out of it; the opened share is zeroed before
+// it returns. A share that does not open, or that the library cannot read,
+// is refused with mpc.ErrMaterialUnusable; any other error is the node's
+// own failure to reach its custody.
+//
+// Implemented by internal/infrastructure/mpcattempt.ShareReader.
+type ShareReader interface {
+	OwnPublicShare(ctx context.Context, material *account.Material) ([]byte, error)
 }
 
 // Identity is the node's own public identity: its signer id and the identity

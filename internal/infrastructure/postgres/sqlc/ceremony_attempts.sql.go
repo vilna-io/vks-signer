@@ -103,6 +103,42 @@ func (q *Queries) CeremonyAttemptGetLockByAttemptID(ctx context.Context, db DBTX
 	return i, err
 }
 
+const ceremonyAttemptGetLockLiveChangeByAccountID = `-- name: CeremonyAttemptGetLockLiveChangeByAccountID :one
+SELECT attempt_id, account_id, key_epoch, kind, state, request_bytes, request_hash, response_bytes, response_hash, error_code, error_detail, expires_at, started_at, ended_at, created_at, updated_at
+FROM ceremony_attempts
+WHERE account_id = $1
+  AND kind = 'change'
+  AND state IN ('pending', 'running')
+FOR UPDATE
+`
+
+// The live change-of-access run of the account, if any, locked for the rest
+// of the caller's unit: the switch of the account ends it. At most one is
+// live (ceremony_attempts_one_live_change_per_account_key).
+func (q *Queries) CeremonyAttemptGetLockLiveChangeByAccountID(ctx context.Context, db DBTX, accountID uuid.UUID) (CeremonyAttempt, error) {
+	row := db.QueryRow(ctx, ceremonyAttemptGetLockLiveChangeByAccountID, accountID)
+	var i CeremonyAttempt
+	err := row.Scan(
+		&i.AttemptID,
+		&i.AccountID,
+		&i.KeyEpoch,
+		&i.Kind,
+		&i.State,
+		&i.RequestBytes,
+		&i.RequestHash,
+		&i.ResponseBytes,
+		&i.ResponseHash,
+		&i.ErrorCode,
+		&i.ErrorDetail,
+		&i.ExpiresAt,
+		&i.StartedAt,
+		&i.EndedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const ceremonyAttemptInsert = `-- name: CeremonyAttemptInsert :one
 INSERT INTO ceremony_attempts (
     attempt_id,

@@ -252,15 +252,11 @@ func TestARemovedNodeIsNotMoved(t *testing.T) {
 	require.Equal(t, account.MaterialStateActive, scene.node.shares[0].State)
 }
 
-// A final above the active state that the node holds its share and its
-// acceptance of is the one a switch takes; the node does not take it, and
-// refuses it with nothing written. Without its predecessor the final waits,
-// and without the node's share it is no_share.
+// A final above the active state is not taken without what a switch needs:
+// without its predecessor the final waits, and without the node's share it
+// is no_share, each with nothing written.
 func TestAFinalAboveTheActiveStateIsNotTaken(t *testing.T) {
 	t.Parallel()
-
-	held := newFinalScene(t).activeAt(t, 0)
-	held.refusedFor(t, held.final, transfer.FinalReasonSwitch)
 
 	behind := newFinalScene(t).activeAt(t, 0)
 	delete(behind.node.certificates, 0)

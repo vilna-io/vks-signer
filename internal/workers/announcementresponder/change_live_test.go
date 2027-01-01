@@ -18,6 +18,7 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
 	"github.com/vilna-io/vks-signer/internal/app/auditservice"
+	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
 	"github.com/vilna-io/vks-signer/internal/app/transferservice"
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
@@ -53,6 +54,8 @@ type changeNode struct {
 	received   *receivedCount
 	plane      *gatedPlane
 	library    *libraryKeys
+	// transactions is the node's store of the intents the hub announces.
+	transactions *transactionservice.Announcements
 }
 
 // libraryKeys keeps the account key each change of access the node's library
@@ -201,8 +204,18 @@ func newChangeNode(t *testing.T, hub *relayhubtest.Hub, party worldtest.Party, d
 		Manager: manager, Vaults: postgres.NewVaultRepo(handle), Versions: versions,
 		Settings: postgres.NewSettingsRepo(handle), Accounts: accounts, Epochs: postgres.NewEpochRepo(handle),
 		Shares: shares, Certificates: postgres.NewCertificateRepo(handle), Counts: postgres.NewCountRepo(handle),
-		Runs: postgres.NewCeremonyAttemptRepo(handle), Identity: party.Custodian, Signer: party.Custodian,
-		Descriptors: party.Backend, Chains: testChains, Auditor: auditor, Now: now,
+		Runs: postgres.NewCeremonyAttemptRepo(handle), Transactions: postgres.NewTransactionRepo(handle),
+		ShareReader: signer.ProvideTransferShareReader(
+			signer.ProvideMaterialCustody(party.Custodian), signer.ProvideMPCBackend(party.Backend)),
+		Identity: party.Custodian, Signer: party.Custodian, Descriptors: party.Backend, Chains: testChains,
+		Auditor: auditor, Now: now,
+	})
+
+	attempts := postgres.NewCeremonyAttemptRepo(handle)
+	announcements := transactionservice.NewAnnouncements(transactionservice.AnnouncementsParams{
+		Manager: manager, Repo: postgres.NewTransactionRepo(handle), Attempts: attempts,
+		Accounts: transactionservice.ProvideAnnouncementAccounts(accounts), Chains: testChains,
+		Identity: party.Custodian, Auditor: auditor, Now: now,
 	})
 
 	relay := workersannouncementresponder.NewRelay(party.Custodian, ceremonies, now)
@@ -223,6 +236,7 @@ func newChangeNode(t *testing.T, hub *relayhubtest.Hub, party worldtest.Party, d
 		Accounts:       ceremonies,
 		Transfers:      workersannouncementresponder.ProvideTransfers(transfers),
 		Ceremonies:     signer.ProvideCeremonies(ceremonies),
+		Transactions:   signer.ProvideTransactions(announcements),
 		Evidence:       auditservice.NewRecords(manager, auditor),
 		Execution:      execution,
 		Identity:       party.Custodian,
@@ -234,7 +248,7 @@ func newChangeNode(t *testing.T, hub *relayhubtest.Hub, party worldtest.Party, d
 	node := &changeNode{
 		party: party, fixtures: database.Fixtures(t), handle: handle, worker: worker, relay: relay,
 		ceremonies: ceremonies, received: received, plane: &gatedPlane{inner: worker},
-		library: library,
+		library: library, transactions: announcements,
 	}
 
 	settings := postgres.NewSettingsRepo(postgres.NewHandle(node.fixtures))
@@ -689,9 +703,19 @@ func endedRun(
 ) chan struct{} {
 	t.Helper()
 
+	return heldRun(t, world, world.changeControl(ended, quorum...), recipient)
+}
+
+// heldRun runs the change control starts at every node but recipient's
+// library, which receives nothing of it: every envelope of it to recipient
+// is held. It returns once every other node answered; recipient's own run
+// of it is still live, waiting.
+func heldRun(t *testing.T, world *changeWorld, control pairing.Control, recipient *changeNode) chan struct{} {
+	t.Helper()
+
+	ended := control.AttemptID
 	recipient.plane.setGate(func(_ context.Context, env pairing.Envelope) bool { return !ofAttempt(env, ended) })
 
-	control := world.changeControl(ended, quorum...)
 	others := slices.DeleteFunc(world.all(), func(node *changeNode) bool { return node == recipient })
 
 	waiting := make(chan struct{})
