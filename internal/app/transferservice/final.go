@@ -84,8 +84,9 @@ var errFinalMoved = errors.New("the final's judgement moved between the two judg
 // account's live change run and share rows too, erases the shares below the
 // final's key epoch and moves the account onto the final.
 //
-// The statement answered is read back from the row, after the unit
-// committed. A statement the unit did not store is never answered: it is
+// The statement answered is read back from the row inside the unit, and
+// leaves the process only once the unit committed: a failed commit drops it.
+// A statement the unit did not store is never answered: it is
 // dropped with the unit's refusal or error, and a later delivery that finds
 // nothing stored signs again. So every statement that leaves the node is
 // one it stored, with the final it names.

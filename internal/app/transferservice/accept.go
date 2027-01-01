@@ -43,9 +43,10 @@ var errDraftVaultMoved = errors.New("the draft's vault moved between the two jud
 // on kept through every later run until a switch at or above it; and last,
 // on the audit chain, transfer_certificate_accepted once per certificate.
 //
-// The acceptance answered is read back from the row the unit stored, after
-// it committed. A signature the unit did not store is never answered: it is
-// dropped with the unit's refusal or error, and a later delivery that finds
+// The acceptance answered is read back from the row inside the unit, and
+// leaves the process only once the unit committed: a failed commit drops it.
+// A signature the unit did not store is never answered: it is dropped with
+// the unit's refusal or error, and a later delivery that finds
 // nothing stored signs again. Two deliveries of one draft at once may each
 // sign, and only the acceptance the first unit stored is ever answered. So
 // every acceptance that leaves the node is one it stored, and once one is

@@ -109,8 +109,9 @@ var errRoleChanged = errors.New("the node's role in the change moved between the
 // when the node holds one. It reads everything again and judges again, and
 // that judgement is the answer. Only an admission under the locks writes, in
 // this order: one run taken from the account's count (under the count row's
-// own lock, the last one the unit takes before its writes); the account's
-// live change run ended as replaced; the account's pending share erased,
+// own lock, taken before the run and share rows below, under the vault row
+// that serialises the unit against the other units of the account); the
+// account's live change run ended as replaced; the account's pending share erased,
 // never an accepted or active one; for a new holder, its provisioning row of
 // the account inserted, or moved onto this run; the epoch row of the run's
 // key epoch preparing; the run itself, pending; and on the audit chain the
