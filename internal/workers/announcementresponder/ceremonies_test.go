@@ -53,7 +53,7 @@ func TestDKGRunsUnderTheAccountBinding(t *testing.T) {
 	begin := self.begin(t)
 	succeeded := sample.attemptRow(attempt, account.AttemptKindDKG, account.AttemptStateSucceeded)
 	succeeded.ResponseBytes = artifact.SignedResponse(dkgResult.Attestation).Encode()
-	self.succeed(t, succeeded, nil)
+	self.succeed(t, succeeded)
 
 	self.announce(t, sample.accountManifestControl(attempt))
 
@@ -94,7 +94,7 @@ func TestControlAccountManifestAdmitsAndAnswersTheKeyAttestation(t *testing.T) {
 	begin := self.begin(t)
 	succeeded := sample.attemptRow(attempt, account.AttemptKindDKG, account.AttemptStateSucceeded)
 	succeeded.ResponseBytes = artifact.SignedResponse(attestation).Encode()
-	succeededRow := self.succeed(t, succeeded, nil)
+	succeededRow := self.succeed(t, succeeded)
 
 	frame := self.announce(t, sample.accountManifestControl(attempt))
 
@@ -667,7 +667,7 @@ func TestControlActivationRequestRunsSelfTestAndAnswers(t *testing.T) {
 		Canonical: []byte("activation attestation"), IdentitySignature: []byte("sig"),
 		QuorumSignature: []byte("quorum sig"),
 	}.Encode()
-	committedRow := self.succeed(t, succeeded, nil)
+	committedRow := self.succeed(t, succeeded)
 
 	frame := self.announce(t, sample.activationControl(attempt))
 
@@ -977,11 +977,12 @@ func TestControlActivationRequestRefusesAChallengeNamingAnotherAttempt(t *testin
 	requireSubject(t, refusal, attemptSubjectOf(t, sample.accountID, announced))
 }
 
-// A challenge above key epoch zero over the very manifest hash this signer
-// admitted still names a key epoch it holds no share of: it is refused before
-// anything is adopted, and nothing is stored -- the manifest hash alone
-// authorises nothing.
-func TestAnActivationAboveKeyEpochZeroWithTheAdmittedManifestHashStoresNothing(t *testing.T) {
+// A challenge above key epoch zero is the self-test of a change, over the
+// very manifest hash this signer admitted for the account's key generation
+// too: it reaches the judgement and the admission of a change's self-test as
+// the frame carried it, is answered by what they came to, and never reaches
+// the account's own adoption, epoch or evidence.
+func TestAnActivationAboveKeyEpochZeroIsASelfTestOfAChange(t *testing.T) {
 	t.Parallel()
 
 	self := newHarness(t)
@@ -992,18 +993,21 @@ func TestAnActivationAboveKeyEpochZeroWithTheAdmittedManifestHashStoresNothing(t
 	attempt := attemptID(t)
 	challenge := sample.challenge(attempt)
 	challenge.KeyEpoch = 1
-	require.Equal(t, sample.accountM.Hash(), challenge.AccountManifestHash,
-		"the challenge must carry the admitted manifest hash for this case to mean anything")
+	control := sample.activationControlFor(challenge, attempt)
 
-	frame, err := self.worker.Announce(t.Context(), sample.activationControlFor(challenge, attempt), nil)
+	frame, err := self.worker.Announce(t.Context(), control, nil)
 	require.NoError(t, err)
 
-	refusal := requireRefused(t, frame, pairing.RefusalReasonCheckFailed)
-	requireSubject(t, refusal, attemptSubjectOf(t, sample.accountID, attempt))
+	answer := requireNotYet(t, frame, pairing.NotYetReasonWindowLimit)
+	requireSubject(t, answer, attemptSubjectOf(t, sample.accountID, attempt))
+	require.Equal(t, []transfer.SelfTestRequest{{
+		AttemptID: attempt, Challenge: control.Canonical, Quorum: control.QuorumSignerIDs,
+		DeadlineUnixMs: control.DeadlineUnixMs,
+	}}, self.transfers.judged)
+	require.Equal(t, 1, self.transfers.admissionsAsked())
 	require.Empty(t, self.evidence.recorded, "a challenge above key epoch zero recorded evidence")
 	// No Epoch, Adopt or RunActivationSelfTest expectation is armed: an
-	// unexpected call fails the test by name, so nothing was read past the
-	// account row and nothing was adopted or stored.
+	// unexpected call fails the test by name.
 }
 
 // An account whose suite this build has no key profile for cannot have its

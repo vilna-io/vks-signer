@@ -147,15 +147,26 @@ func TestANewRunEndsTheLiveRunAndNamesIt(t *testing.T) {
 
 	scene := newWorld(t)
 	node := newStore(scene)
-	live := ids.AttemptID(uuid.New())
-	node.liveRun = &live
+	earlier := storedRun(t, scene.frame())
+	node.runs[earlier.AttemptID] = earlier
+	node.liveRun = &earlier.AttemptID
+	frame := scene.frame()
 
-	admitted, err := node.service().AdmitChange(t.Context(), scene.frame())
+	admitted, err := node.service().AdmitChange(t.Context(), frame)
 	require.NoError(t, err)
 
 	require.True(t, admitted.Decision.Admitted())
 	require.NotNil(t, admitted.Replaced)
-	require.Equal(t, live, *admitted.Replaced)
+	require.Equal(t, earlier.AttemptID, *admitted.Replaced)
+
+	// The replaced run's end is recorded as every other end of a run is,
+	// before the new run's start, as the last writes of the unit.
+	subject := audit.AccountSubject(scene.accountID)
+	require.Equal(t, []recordedEvent{
+		{subject: subject, eventType: audit.EventTypeCeremonyFailed, payloadHash: earlier.RequestHash},
+		{subject: subject, eventType: audit.EventTypeCeremonyStarted, payloadHash: transfer.ChangeRequestHash(frame)},
+	}, node.events)
+	require.Equal(t, []string{"audit ceremony_failed", "audit ceremony_started"}, node.calls[len(node.calls)-2:])
 }
 
 // A node new to the account also locks the settings row, between the vault

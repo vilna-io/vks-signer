@@ -98,8 +98,8 @@ var errRoleChanged = errors.New("the node's role in the change moved between the
 // live change run ended as replaced; the account's pending share erased,
 // never an accepted or active one; for a new holder, its provisioning row of
 // the account inserted, or moved onto this run; the epoch row of the run's
-// key epoch preparing; the run itself, pending; and the run's
-// ceremony_started event on the audit chain.
+// key epoch preparing; the run itself, pending; and on the audit chain the
+// replaced run's ceremony_failed, then the run's ceremony_started.
 //
 // The proofs of a spent key epoch the frame lists are verified only when a
 // judgement asks for them, once every rule before the proof rule passed,
@@ -300,7 +300,7 @@ func (t *Transfers) write(ctx context.Context, request admission, locked judged)
 		return none, werr.Wrapf(errorz.StorageFailure, "the epoch of the run is active or retired")
 	}
 
-	run, err := t.insertRun(ctx, request)
+	run, err := t.insertRun(ctx, request, replaced)
 	if err != nil {
 		return none, err
 	}
@@ -409,8 +409,11 @@ func (t *Transfers) holdMovingAccount(ctx context.Context, request admission, in
 	return nil
 }
 
-// insertRun stores the run, pending until its deadline, and reads it back.
-func (t *Transfers) insertRun(ctx context.Context, request admission) (*account.Attempt, error) {
+// insertRun stores the run, pending until its deadline, reads it back and
+// records the admission (recordAdmission).
+func (t *Transfers) insertRun(
+	ctx context.Context, request admission, replaced *ids.AttemptID,
+) (*account.Attempt, error) {
 	run, err := account.NewAttempt(account.AttemptParams{
 		AttemptID:    request.frame.AttemptID,
 		AccountID:    request.frame.AccountID,
@@ -444,15 +447,41 @@ func (t *Transfers) insertRun(ctx context.Context, request admission) (*account.
 		return nil, werr.Wrapf(errorz.StorageFailure, "the run stored no row")
 	}
 
-	// The run is recorded started as a key generation's attempt is at its
-	// adoption: under the account, with the hash of its request.
-	_, err = t.auditor.Append(ctx, audit.AccountSubject(stored.AccountID), audit.EventTypeCeremonyStarted,
-		stored.RequestHash, stored.CreatedAt)
-	if err != nil {
-		return nil, werr.Wrapf(err, "recording the admitted run")
+	return stored, t.recordAdmission(ctx, stored, replaced, request.now)
+}
+
+// recordAdmission appends the admission's events to the audit chain, the
+// last thing its unit writes: the run it replaced recorded ceremony_failed
+// with the hash of that run's request, as every other end of a run is, and
+// then the run itself recorded started as a key generation's attempt is at
+// its adoption, with the hash of its request. Both are under the account.
+func (t *Transfers) recordAdmission(
+	ctx context.Context, run *account.Attempt, replaced *ids.AttemptID, now time.Time,
+) error {
+	subject := audit.AccountSubject(run.AccountID)
+
+	if replaced != nil {
+		ended, found, err := t.runs.GetByAttemptID(ctx, *replaced)
+		if err != nil {
+			return werr.Wrapf(err, "reading the replaced run")
+		}
+
+		if !found {
+			return werr.Wrapf(errorz.StorageFailure, "the replaced run has no row")
+		}
+
+		_, err = t.auditor.Append(ctx, subject, audit.EventTypeCeremonyFailed, ended.RequestHash, now)
+		if err != nil {
+			return werr.Wrapf(err, "recording the replaced run")
+		}
 	}
 
-	return stored, nil
+	_, err := t.auditor.Append(ctx, subject, audit.EventTypeCeremonyStarted, run.RequestHash, run.CreatedAt)
+	if err != nil {
+		return werr.Wrapf(err, "recording the admitted run")
+	}
+
+	return nil
 }
 
 // suites are the suites this build runs.

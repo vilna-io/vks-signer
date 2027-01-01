@@ -69,7 +69,7 @@ func (e *Execution) admitSession(
 	return admittedSession{admitted: true, expected: expected}, nil
 }
 
-// quorumUnder reads what a signing or activation attempt runs under and
+// quorumUnder reads what a signing attempt runs under and
 // admits the Hub's quorum for it, before anything else of the run.
 func (e *Execution) quorumUnder(
 	ctx context.Context, adopted *account.Attempt, quorum []ids.SignerID,

@@ -219,8 +219,9 @@ func (w *Worker) refuseExecution(
 	if !classified {
 		// No terminal write is coming for this failure -- the row is left
 		// exactly as Begin left it (classifyExecution's own doc). A key
-		// generation's next announcement runs it again; a change run is not
-		// run again and ends at its deadline (repeatChange). Nothing to release here
+		// generation's next announcement runs it again; a change run and a
+		// self-test of one are not run again and end at their deadline
+		// (repeatRun). Nothing to release here
 		// either: the caller's own defer (releaseAttempt's doc) already
 		// covers this branch, at the moment it returns, and does so whether
 		// this cause carries a registration to free or not.

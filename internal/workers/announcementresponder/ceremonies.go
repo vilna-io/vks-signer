@@ -3,6 +3,7 @@ package announcementresponder
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/gokern/werr/v2"
@@ -377,22 +378,27 @@ func (w *Worker) runDKGAttempt(
 	return answered, err
 }
 
-// activationRequest reacts to the Hub's announcement of an activation
-// self-test for one minimal quorum.
+// activationRequest reacts to the Hub's announcement of a self-test for one
+// minimal quorum: of a key generation's shares at key epoch zero, and of a
+// change's new shares above it. Both take one path:
+//
+//   - the challenge is decoded; one that does not decode names no account and
+//     no epoch to judge or answer it under: it is left unanswered, like
+//     every request the node cannot judge, and logged as a warning within a
+//     budget of its own, since a hub can send it as often as it likes;
+//   - the quorum must be strictly ascending by signer id bytes and name this
+//     node, else the request is refused check_failed before anything of it
+//     is stored, any share is opened or any count is taken. Its order is the
+//     hub's word, and its first member is the result party: it is never
+//     sorted;
+//   - the request is then judged and stored by what the challenge's key
+//     epoch names (accountSelfTest, changeSelfTest), and runs and is
+//     answered by runSelfTest.
 //
 // The challenge is used exactly as announced: it is stored as the attempt's
 // request and handed to the backend byte for byte. Recomputing it would
 // invalidate every self-test signature already produced under it, because the
 // challenge's own nonce is what makes it usable once.
-//
-// A challenge above key epoch zero names no key this signer generated (key
-// generation runs at epoch zero only) and is refused by
-// checkActivationChallenge before anything is stored.
-//
-// A challenge that does not decode names no account and no epoch to judge
-// or answer it under: it is left unanswered, like every request the node
-// cannot judge, and logged as a warning within a budget of its own, since a
-// hub can send it as often as it likes.
 func (w *Worker) activationRequest(
 	ctx context.Context,
 	frame announcement,
@@ -410,6 +416,25 @@ func (w *Worker) activationRequest(
 	// account it runs for.
 	control := frame.forAttempt(challenge.AccountID)
 
+	if !ids.StrictlyAscending(control.QuorumSignerIDs) {
+		return refuse(pairing.RefusalReasonCheckFailed,
+			"this self-test's quorum is not strictly ascending", control), nil
+	}
+
+	self, err := w.identity.Metadata(ctx)
+	if err != nil {
+		return nil, werr.Wrapf(err, "reading this signer's identity")
+	}
+
+	if !slices.Contains(control.QuorumSignerIDs, self.SignerID) {
+		return refuse(pairing.RefusalReasonCheckFailed,
+			"this self-test's quorum does not name this signer", control), nil
+	}
+
+	if challenge.KeyEpoch > 0 {
+		return w.changeSelfTest(ctx, challenge, control)
+	}
+
 	return w.accountSelfTest(ctx, challenge, control, live)
 }
 
@@ -422,14 +447,6 @@ func (w *Worker) accountSelfTest(
 	live pairing.Deadline,
 ) (*pairing.SignerFrame, error) {
 	accountID := ids.AccountID(challenge.AccountID)
-
-	// The quorum's order is the hub's word, and its first member is the
-	// result party: a list in any order but strictly ascending is refused,
-	// never sorted here.
-	if !ids.StrictlyAscending(control.QuorumSignerIDs) {
-		return refuse(pairing.RefusalReasonCheckFailed,
-			"this self-test's quorum is not strictly ascending", control), nil
-	}
 
 	existing, admitted, err := w.accounts.Account(ctx, accountID)
 	if err != nil {
@@ -549,6 +566,9 @@ func checkActivationChallenge(
 	return nil
 }
 
+// runActivation runs an adopted self-test of a key generation, once
+// settleLive found it still to run: answered from its row when it ended, and
+// nothing while this process runs it.
 func (w *Worker) runActivation(
 	ctx context.Context,
 	attempt *account.Attempt,
@@ -562,14 +582,33 @@ func (w *Worker) runActivation(
 		return settled, err
 	}
 
-	err = w.ceremonies.Begin(ctx, attempt.AttemptID)
+	return w.runSelfTest(ctx, attempt, ActivationRequest{
+		Attempt: attempt, Challenge: challenge, Quorum: control.QuorumSignerIDs, Under: nil,
+	}, account.EpochStateSelfTested, control)
+}
+
+// runSelfTest runs a stored self-test and stores what it produced, the one
+// run of both kinds of self-test: it begins, signs the challenge with the
+// quorum (AttemptExecution.RunActivationSelfTest), and stores the
+// attestation with the quorum signature, which only the result party holds,
+// as the attempt's success, recorded activation_signed. A key generation's
+// self-test moves its epoch to self_tested (epochState); a change's moves no
+// epoch and changes no share's state. The answer is built from the row the
+// store left. A failure of the native work ends the attempt with the failure
+// it earns (refuseExecution).
+func (w *Worker) runSelfTest(
+	ctx context.Context,
+	attempt *account.Attempt,
+	request ActivationRequest,
+	epochState account.EpochState,
+	control announcement,
+) (*pairing.SignerFrame, error) {
+	err := w.ceremonies.Begin(ctx, attempt.AttemptID)
 	if err != nil {
 		return nil, werr.Wrapf(err, "starting the activation attempt")
 	}
 
-	result, release, err := w.execution.RunActivationSelfTest(ctx, ActivationRequest{
-		Attempt: attempt, Challenge: challenge, Quorum: control.QuorumSignerIDs,
-	})
+	result, release, err := w.execution.RunActivationSelfTest(ctx, request)
 
 	// runDKGAttempt's own reasoning: deferred here so it always runs after
 	// whichever of refuseExecution's branches or the Succeed write below
@@ -602,7 +641,7 @@ func (w *Worker) runActivation(
 			QuorumSignature:   result.QuorumSignature,
 		},
 		Material:   nil,
-		EpochState: account.EpochStateSelfTested,
+		EpochState: epochState,
 		AuditEvent: audit.EventTypeActivationSigned,
 	})
 	if err != nil {

@@ -220,11 +220,23 @@ type ChangeResult struct {
 }
 
 // ActivationRequest is one adopted activation attempt: the challenge the Hub
-// issued and the minimal quorum it named.
+// issued and the minimal quorum it named, in the Hub's order. Under is what a
+// self-test above key epoch zero runs under, from the node's own records, and
+// nil for the self-test of a key generation, which runs under the account's
+// own row.
 type ActivationRequest struct {
 	Attempt   *account.Attempt
 	Challenge *artifacts.ActivationChallenge
 	Quorum    []ids.SignerID
+	Under     *SelfTestUnder
+}
+
+// SelfTestUnder is what the self-test of a change's new shares runs under:
+// the account manifest of the change run whose share it tests and the vault
+// version that manifest names.
+type SelfTestUnder struct {
+	Manifest *artifacts.AccountManifest
+	Version  artifacts.VaultManifest
 }
 
 // ActivationResult is what a finished self-test produced. QuorumSignature is

@@ -32,6 +32,42 @@ type stubTransfers struct {
 	// handed.
 	stored   *account.Attempt
 	outcomes []transfer.ChangeOutcome
+	// judge and admit answer the self-test requests of changes, nil to let
+	// every request go on and admit none; requests are what each was asked.
+	judge              func(transfer.SelfTestRequest) transfer.SelfTestAdmitted
+	admit              func(transfer.SelfTestRequest) transfer.SelfTestAdmitted
+	judged             []transfer.SelfTestRequest
+	selfTestAdmissions []transfer.SelfTestRequest
+}
+
+func (s *stubTransfers) JudgeSelfTest(
+	_ context.Context, request transfer.SelfTestRequest,
+) (transfer.SelfTestAdmitted, error) {
+	s.mu.Lock()
+	s.judged = append(s.judged, request)
+	judge := s.judge
+	s.mu.Unlock()
+
+	if judge == nil {
+		return transfer.SelfTestAdmitted{}, nil
+	}
+
+	return judge(request), nil
+}
+
+func (s *stubTransfers) AdmitSelfTest(
+	_ context.Context, request transfer.SelfTestRequest,
+) (transfer.SelfTestAdmitted, error) {
+	s.mu.Lock()
+	s.selfTestAdmissions = append(s.selfTestAdmissions, request)
+	admit := s.admit
+	s.mu.Unlock()
+
+	if admit == nil {
+		return transfer.SelfTestAdmitted{Refused: transfer.SelfTestReasonSelfTestLimit}, nil
+	}
+
+	return admit(request), nil
 }
 
 func (s *stubTransfers) StoreChange(_ context.Context, outcome transfer.ChangeOutcome) (*account.Attempt, error) {
@@ -50,6 +86,14 @@ func (s *stubTransfers) AdmitChange(_ context.Context, frame transfer.ChangeFram
 	s.frames = append(s.frames, frame)
 
 	return s.admitted, s.err
+}
+
+// admissionsAsked is how many self-test requests reached the admission.
+func (s *stubTransfers) admissionsAsked() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return len(s.selfTestAdmissions)
 }
 
 // changeControl is an account manifest frame of a change of the fixture's

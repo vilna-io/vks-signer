@@ -312,6 +312,46 @@ func refuseChange(decision transfer.ChangeDecision, why string, about announceme
 	}
 }
 
+// selfTestVerdicts is the verdict each reason a self-test of a change is
+// refused for earns, every one a reason the row of an activation request
+// lists. A change run the node has not finished yet and a spent self-test
+// count rest on the node's own state, which can still move: the node does not
+// take part yet. A share it does not hold, a version it left, a version that
+// gives it no seat and a deadline that passed are the row's own reasons;
+// every other rule is a check the request failed.
+//
+//nolint:gochecknoglobals // an immutable table from one closed set to another.
+var selfTestVerdicts = map[transfer.SelfTestReason]pairing.Verdict{
+	transfer.SelfTestReasonDeadlineMissing:    pairing.Refused(pairing.RefusalReasonCheckFailed),
+	transfer.SelfTestReasonQuorumNotAscending: pairing.Refused(pairing.RefusalReasonCheckFailed),
+	transfer.SelfTestReasonChallengeInvalid:   pairing.Refused(pairing.RefusalReasonCheckFailed),
+	transfer.SelfTestReasonAttemptReused:      pairing.Refused(pairing.RefusalReasonCheckFailed),
+	transfer.SelfTestReasonRunNotYet:          pairing.NotYet(pairing.NotYetReasonAccountStateBehind),
+	transfer.SelfTestReasonNoShare:            pairing.Refused(pairing.RefusalReasonNoShare),
+	transfer.SelfTestReasonVersionLeft:        pairing.Refused(pairing.RefusalReasonVersionLeft),
+	transfer.SelfTestReasonNoSeat:             pairing.Refused(pairing.RefusalReasonNotParticipant),
+	transfer.SelfTestReasonQuorumInvalid:      pairing.Refused(pairing.RefusalReasonCheckFailed),
+	transfer.SelfTestReasonQuorumUsed:         pairing.Refused(pairing.RefusalReasonCheckFailed),
+	transfer.SelfTestReasonExpired:            pairing.Refused(pairing.RefusalReasonAttemptFailed),
+	transfer.SelfTestReasonSelfTestLimit:      pairing.NotYet(pairing.NotYetReasonWindowLimit),
+}
+
+// refuseSelfTest answers a self-test request's subject with the verdict its
+// refusal earns. A reason this table does not name is the caller's defect,
+// returned as such. why is this node's own words for the operator: it is
+// logged, never sent.
+func refuseSelfTest(reason transfer.SelfTestReason, why string, about announcement) (*pairing.SignerFrame, error) {
+	verdict, known := selfTestVerdicts[reason]
+	if !known {
+		return nil, werr.Wrapf(errorz.BackendFailure, "a self-test refused for %q, a reason with no verdict", reason)
+	}
+
+	log.Debug().Str("subject", string(about.subject.Kind)).Str("verdict", verdict.String()).
+		Str("reason", reason.String()).Str("why", why).Msg("refusing the subject of a hub frame")
+
+	return answerFrame(about.subject, verdict), nil
+}
+
 // heldState names what this node lacks of the state a key generation, a
 // self-test, a signing attempt or a certificate of an account needs.
 type heldState int

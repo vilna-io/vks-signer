@@ -111,13 +111,14 @@ type Certificates interface {
 }
 
 // Counts reads the account's window counts at an instant and takes one more
-// change run under the count row's lock: false when the count is at limit
-// within its window.
+// change run or self-test under the count row's lock: false when the count
+// is at limit within its window.
 //
 // Implemented by internal/infrastructure/postgres.CountRepo.
 type Counts interface {
 	Get(ctx context.Context, accountID ids.AccountID, now time.Time) (account.Counts, error)
 	TakeRun(ctx context.Context, accountID ids.AccountID, limit int32, expiresAt, now time.Time) (bool, error)
+	TakeSelfTest(ctx context.Context, accountID ids.AccountID, limit int32, expiresAt, now time.Time) (bool, error)
 }
 
 // Runs reads and writes the node's run rows. GetByAttemptID reads the run
@@ -126,10 +127,15 @@ type Counts interface {
 // none; Insert stores a new run, false when a row holds its attempt id or the
 // account holds a live change run. GetLockByAttemptID locks a run for the
 // rest of the caller's unit and UpdateOutcome writes its new state.
+// SelectOthersForKind lists the account's runs of one kind at one key
+// epoch, but the one under exclude, oldest first.
 //
 // Implemented by internal/infrastructure/postgres.CeremonyAttemptRepo.
 type Runs interface {
 	GetByAttemptID(ctx context.Context, attemptID ids.AttemptID) (*account.Attempt, bool, error)
+	SelectOthersForKind(
+		ctx context.Context, accountID ids.AccountID, keyEpoch int64, kind account.AttemptKind, exclude ids.AttemptID,
+	) ([]*account.Attempt, error)
 	GetLockByAttemptID(ctx context.Context, attemptID ids.AttemptID) (*account.Attempt, bool, error)
 	UpdateOutcome(ctx context.Context, value *account.Attempt) (int64, error)
 	EndLiveChange(ctx context.Context, accountID ids.AccountID, now time.Time) (ids.AttemptID, bool, error)

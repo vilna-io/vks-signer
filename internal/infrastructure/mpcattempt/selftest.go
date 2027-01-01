@@ -16,13 +16,27 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
+	"github.com/vilna-io/vks-signer/internal/domain/secret"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
+	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 )
 
 // RunActivationSelfTest signs the Hub's one-time challenge with ONE minimal
-// quorum, which is what proves the freshly generated key can actually sign
-// before an account is ever activated for real.
+// quorum, which is what proves a key's shares can actually sign: the shares
+// of a key generation before an account is ever activated for real, and the
+// new shares of a change of access before they are accepted.
+//
+// The two differ only in what they run under and which share they open. A
+// self-test at key epoch zero runs under the account's own row, its manifest
+// and the version it names, and opens the share at the attempt's key epoch
+// in any state a self-test may use. A self-test above it runs under
+// request.Under, the manifest of the change run and the version it names,
+// which must still be the node's current final version of its vault (else
+// mpc.ErrVersionLeft), and opens only the share of the account at the
+// attempt's key epoch in state pending or accepted, of the manifest's suite:
+// never the active share of another key epoch. Neither changes any share's
+// state.
 //
 // The challenge is used exactly as announced — its nonce is what makes it
 // usable once — and the quorum is used in the Hub's own order, because element
@@ -43,19 +57,12 @@ func (e *Execution) RunActivationSelfTest(
 		return none, nil, werr.Wrapf(err, "reading this signer's identity")
 	}
 
-	// The signer set is admitted before this signer's share is opened: a
-	// session this signer refuses never has its share in memory.
-	committed, session, err := e.quorumUnder(ctx, request.Attempt, request.Quorum)
+	committed, session, descriptor, err := e.prepareSelfTest(ctx, request)
 	if err != nil {
 		return none, nil, err
 	}
 
-	descriptor, err := e.runnable(committed.account.Suite)
-	if err != nil {
-		return none, nil, err
-	}
-
-	material, share, err := e.share(ctx, request.Attempt, account.AttemptKindActivation)
+	material, share, err := e.selfTestShare(ctx, request, committed)
 	if err != nil {
 		return none, nil, err
 	}
@@ -110,6 +117,126 @@ func (e *Execution) RunActivationSelfTest(
 	}
 
 	return mpc.ActivationResult{Attestation: attestation, QuorumSignature: quorumSignature}, release, nil
+}
+
+// prepareSelfTest reads what a self-test runs in (selfTestUnder), admits its
+// signer set and checks the suite is one this build runs, all before this
+// signer's share is opened: a session this signer refuses never has its
+// share in memory.
+//
+//nolint:revive // the commitment, the admitted session, the suite and the failure, as the run uses them.
+func (e *Execution) prepareSelfTest(
+	ctx context.Context, request mpc.ActivationRequest,
+) (commitment, admittedSession, mpc.Descriptor, error) {
+	var none mpc.Descriptor
+
+	committed, err := e.selfTestUnder(ctx, request)
+	if err != nil {
+		return commitment{}, admittedSession{}, none, err
+	}
+
+	session, err := e.admitSession(ctx, committed, request.Quorum)
+	if err != nil {
+		return commitment{}, admittedSession{}, none, err
+	}
+
+	descriptor, err := e.runnable(committed.account.Suite)
+	if err != nil {
+		return commitment{}, admittedSession{}, none, err
+	}
+
+	return committed, session, descriptor, nil
+}
+
+// selfTestUnder reads the commitment a self-test runs in: the account's own
+// row at key epoch zero, and above it the change run's manifest and version
+// the request carries, checked against the attempt and against the node's
+// current final version of the vault. Every mismatch is
+// mpc.ErrManifestMismatch.
+func (e *Execution) selfTestUnder(ctx context.Context, request mpc.ActivationRequest) (commitment, error) {
+	var none commitment
+
+	adopted := request.Attempt
+	if adopted.KeyEpoch == 0 {
+		if request.Under != nil {
+			return none, werr.Wrapf(mpc.ErrManifestMismatch,
+				"the self-test %s of a key generation names a change run's manifest", adopted.AttemptID)
+		}
+
+		return e.committed(ctx, adopted)
+	}
+
+	under := request.Under
+	if under == nil || under.Manifest == nil {
+		return none, werr.Wrapf(mpc.ErrManifestMismatch,
+			"the self-test %s above key epoch zero names no change run's manifest", adopted.AttemptID)
+	}
+
+	manifest := under.Manifest
+	if ids.AccountID(manifest.AccountID) != adopted.AccountID || manifest.KeyEpoch != uint64(adopted.KeyEpoch) ||
+		manifest.VaultHash != under.Version.Hash() {
+		return none, werr.Wrapf(mpc.ErrManifestMismatch,
+			"the self-test %s runs under a manifest of another account, key epoch or version", adopted.AttemptID)
+	}
+
+	vaultID := ids.VaultID(under.Version.VaultID)
+
+	current, isCurrent, err := e.bindings.CurrentFinal(ctx, vaultID)
+	if err != nil {
+		return none, werr.Wrapf(err, "reading the current version of the vault this self-test runs in")
+	}
+
+	if !vault.AdmitsKeyGeneration(current, isCurrent, under.Version.Hash()) {
+		return none, werr.Wrapf(mpc.ErrVersionLeft,
+			"the version the self-test of account %s runs under is not this signer's current one", adopted.AccountID)
+	}
+
+	return commitment{
+		vaultID: vaultID, vault: under.Version, account: *manifest, accountManifestHash: manifest.Hash(),
+	}, nil
+}
+
+// selfTestShare opens the share a self-test signs with: at key epoch zero the
+// share the attempt's kind may use (share), and above it the share of the
+// account at the attempt's key epoch, which must be pending or accepted and
+// of the manifest's suite. The plaintext belongs to the caller, which zeroes
+// it.
+func (e *Execution) selfTestShare(
+	ctx context.Context, request mpc.ActivationRequest, committed commitment,
+) (*account.Material, *secret.Buf, error) {
+	adopted := request.Attempt
+	if adopted.KeyEpoch == 0 {
+		return e.share(ctx, adopted, account.AttemptKindActivation)
+	}
+
+	material, held, err := e.bindings.Material(ctx, adopted.AccountID, adopted.KeyEpoch)
+	if err != nil {
+		return nil, nil, werr.Wrapf(err, "reading this signer's new share")
+	}
+
+	if !held || (material.State != account.MaterialStatePending && material.State != account.MaterialStateAccepted) {
+		return nil, nil, werr.Wrapf(mpc.ErrMaterialUnusable,
+			"this signer holds no pending or accepted share of account %s at key epoch %d",
+			adopted.AccountID, adopted.KeyEpoch)
+	}
+
+	if material.Suite != committed.account.Suite {
+		return nil, nil, werr.Wrapf(mpc.ErrManifestMismatch,
+			"the share of account %s at key epoch %d is of suite %s, the change runs %s",
+			adopted.AccountID, adopted.KeyEpoch, material.Suite, committed.account.Suite)
+	}
+
+	sealed, err := secret.DecodeSealed(material.SealedBytes)
+	if err != nil {
+		return nil, nil, werr.Wrapf(err, "reading the sealed share of account %s", adopted.AccountID)
+	}
+
+	plaintext, err := e.custody.Open(ctx, materialBinding(material), sealed)
+	if err != nil {
+		return nil, nil, werr.Wrapf(err, "opening the new share of account %s", adopted.AccountID)
+	}
+
+	return material, plaintext, nil
 }
 
 // selfTestSubject is what a self-test is about and what its attestation

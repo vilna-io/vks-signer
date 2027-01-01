@@ -43,6 +43,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
@@ -1109,10 +1110,24 @@ type harness struct {
 	evidence       *fakeEvidence
 	execution      *workersannouncementresponder.MockAttemptExecution
 	closer         *fakeCloser
+	identity       *fakeIdentity
 	relay          *workersannouncementresponder.Relay
 	worker         *workersannouncementresponder.Worker
 	now            func() time.Time
 }
+
+// fakeIdentity is the node's identity: by default the first signer of the
+// fixture's roster, a member of every quorum the fixture names.
+type fakeIdentity struct{ self ids.SignerID }
+
+func (f *fakeIdentity) Metadata(context.Context) (domainsigner.Identity, error) {
+	return domainsigner.Identity{SignerID: f.self}, nil
+}
+
+// fixtureSelf is the signer the harness runs as, the fixture roster's first.
+//
+//nolint:gochecknoglobals // one fixed id, the first of newFixture's roster.
+var fixtureSelf = ids.SignerID(uuid.MustParse("11111111-1111-4111-8111-111111111111"))
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
@@ -1131,6 +1146,7 @@ func newHarness(t *testing.T) *harness {
 		evidence:       new(fakeEvidence),
 		execution:      workersannouncementresponder.NewMockAttemptExecution(t),
 		closer:         new(fakeCloser),
+		identity:       &fakeIdentity{self: fixtureSelf},
 		relay:          nil,
 		worker:         nil,
 		now:            testNow,
@@ -1157,6 +1173,7 @@ func (h *harness) dependencies() workersannouncementresponder.Dependencies {
 		Evidence:       h.evidence,
 		Execution:      h.execution,
 		Closer:         h.closer,
+		Identity:       h.identity,
 		Relay:          h.relay,
 		Chains:         testChains,
 		Now:            h.now,
@@ -1192,16 +1209,14 @@ func (h *harness) begin(t *testing.T) <-chan ids.AttemptID {
 	return begun
 }
 
-// succeed arms one Succeed call, answering with the canned attempt or error.
-func (h *harness) succeed(
-	t *testing.T, attempt *account.Attempt, err error,
-) <-chan workersannouncementresponder.Outcome {
+// succeed arms one Succeed call, answering with the canned attempt.
+func (h *harness) succeed(t *testing.T, attempt *account.Attempt) <-chan workersannouncementresponder.Outcome {
 	t.Helper()
 
 	succeeded := make(chan workersannouncementresponder.Outcome, 1)
 	h.ceremonies.EXPECT().Succeed(mock.Anything, mock.Anything).
 		Run(func(_ context.Context, outcome workersannouncementresponder.Outcome) { succeeded <- outcome }).
-		Return(attempt, err).Once()
+		Return(attempt, nil).Once()
 
 	return succeeded
 }

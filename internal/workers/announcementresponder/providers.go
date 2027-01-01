@@ -24,6 +24,7 @@ var (
 	_ Transfers     = (*transferservice.Transfers)(nil)
 	_ Evidence      = (*auditservice.Records)(nil)
 	_ Envelopes     = (*keyprotector.SignerCustodian)(nil)
+	_ Identity      = (*keyprotector.SignerCustodian)(nil)
 )
 
 // The application seams this worker reacts through.
@@ -60,6 +61,10 @@ func ProvideEvidence(records *auditservice.Records) Evidence { return records }
 // the identity custodian may seal and open envelopes and nothing else.
 
 func ProvideEnvelopes(custodian *keyprotector.SignerCustodian) Envelopes { return custodian }
+
+// ProvideIdentity narrows the identity custodian to the node's public
+// identity: the worker reads its own signer id and nothing else of it.
+func ProvideIdentity(custodian *keyprotector.SignerCustodian) Identity { return custodian }
 
 // ProvideVaultPlaneStore is the read the vault plane makes when a session
 // attaches: the conflicts are in the vault's version memory.

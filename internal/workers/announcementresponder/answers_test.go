@@ -547,3 +547,61 @@ func TestAChangeThatIsNoRefusalBuildsNoAnswer(t *testing.T) {
 
 	require.Len(t, transfer.OutcomeValues(), 4, "an outcome has no case here")
 }
+
+// Every reason a self-test of a change is refused for earns exactly one
+// verdict, and each is one the row of an activation request lists; a reason
+// the table does not name builds no answer and is the caller's defect.
+func TestEverySelfTestReasonHasOneVerdict(t *testing.T) {
+	t.Parallel()
+
+	// The row of the contract's table, written out here and not read from
+	// the code.
+	contractRow := []pairing.Verdict{
+		pairing.NotYet(pairing.NotYetReasonAccountStateBehind),
+		pairing.NotYet(pairing.NotYetReasonWindowLimit),
+		pairing.Refused(pairing.RefusalReasonNotParticipant),
+		pairing.Refused(pairing.RefusalReasonNoShare),
+		pairing.Refused(pairing.RefusalReasonCheckFailed),
+		pairing.Refused(pairing.RefusalReasonVersionLeft),
+		pairing.Refused(pairing.RefusalReasonAttemptFailed),
+	}
+
+	checkFailed := pairing.Refused(pairing.RefusalReasonCheckFailed)
+	want := map[transfer.SelfTestReason]pairing.Verdict{
+		transfer.SelfTestReasonDeadlineMissing:    checkFailed,
+		transfer.SelfTestReasonQuorumNotAscending: checkFailed,
+		transfer.SelfTestReasonChallengeInvalid:   checkFailed,
+		transfer.SelfTestReasonAttemptReused:      checkFailed,
+		transfer.SelfTestReasonRunNotYet:          pairing.NotYet(pairing.NotYetReasonAccountStateBehind),
+		transfer.SelfTestReasonNoShare:            pairing.Refused(pairing.RefusalReasonNoShare),
+		transfer.SelfTestReasonVersionLeft:        pairing.Refused(pairing.RefusalReasonVersionLeft),
+		transfer.SelfTestReasonNoSeat:             pairing.Refused(pairing.RefusalReasonNotParticipant),
+		transfer.SelfTestReasonQuorumInvalid:      checkFailed,
+		transfer.SelfTestReasonQuorumUsed:         checkFailed,
+		transfer.SelfTestReasonExpired:            pairing.Refused(pairing.RefusalReasonAttemptFailed),
+		transfer.SelfTestReasonSelfTestLimit:      pairing.NotYet(pairing.NotYetReasonWindowLimit),
+	}
+
+	require.Len(t, want, len(transfer.SelfTestReasonValues()), "a reason has no case here")
+	require.Equal(t, want, selfTestVerdicts)
+
+	subject, err := pairing.AttemptSubject(ids.AccountID(uuid.New()), ids.AttemptID(uuid.New()))
+	require.NoError(t, err)
+
+	about := announcement{Control: pairing.Control{Class: pairing.ControlActivationRequest}, subject: subject}
+
+	for _, reason := range transfer.SelfTestReasonValues() {
+		verdict := want[reason]
+		require.NoError(t, verdict.Validate(), "reason %s", reason)
+		require.Contains(t, contractRow, verdict, "reason %s earns a verdict its row does not list", reason)
+
+		frame, err := refuseSelfTest(reason, "a test", about)
+		require.NoError(t, err, "reason %s", reason)
+		require.Equal(t, subject, frame.Answer.Subject, "reason %s", reason)
+		require.Equal(t, verdict, frame.Answer.Verdict, "reason %s", reason)
+	}
+
+	frame, err := refuseSelfTest("", "a test", about)
+	require.ErrorIs(t, err, errorz.BackendFailure)
+	require.Nil(t, frame)
+}

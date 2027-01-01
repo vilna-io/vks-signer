@@ -45,6 +45,8 @@ type store struct {
 	memoriesAt int
 	// events are the audit events appended, in order.
 	events []recordedEvent
+	// selfTestRefused makes the take of a self-test from the count fail.
+	selfTestRefused bool
 }
 
 // recordedEvent is one event the unit appended: its subject, type and
@@ -260,6 +262,28 @@ func (s countStore) TakeRun(context.Context, ids.AccountID, int32, time.Time, ti
 	return !s.refused, nil
 }
 
+func (s countStore) TakeSelfTest(context.Context, ids.AccountID, int32, time.Time, time.Time) (bool, error) {
+	s.log("TakeSelfTest")
+
+	return !s.selfTestRefused, nil
+}
+
+func (s *store) SelectOthersForKind(
+	_ context.Context, accountID ids.AccountID, keyEpoch int64, kind account.AttemptKind, exclude ids.AttemptID,
+) ([]*account.Attempt, error) {
+	var runs []*account.Attempt
+
+	for _, run := range s.runs {
+		if run.AccountID == accountID && run.KeyEpoch == keyEpoch && run.Kind == kind && run.AttemptID != exclude {
+			runs = append(runs, run)
+		}
+	}
+
+	slices.SortFunc(runs, func(x, y *account.Attempt) int { return x.CreatedAt.Compare(y.CreatedAt) })
+
+	return runs, nil
+}
+
 func (s *store) GetByAttemptID(_ context.Context, attemptID ids.AttemptID) (*account.Attempt, bool, error) {
 	run, found := s.runs[attemptID]
 
@@ -313,6 +337,7 @@ func (s *store) writes() []string {
 	return slices.DeleteFunc(slices.Clone(s.calls), func(call string) bool {
 		return !slices.Contains([]string{
 			"TakeRun", "EndLiveChange", "DeletePending", "InsertMoving", "MoveProvisioning", "Prepare", "Insert",
+			"TakeSelfTest",
 		}, call)
 	})
 }

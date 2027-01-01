@@ -41,7 +41,7 @@ func (w *Worker) changeManifest(ctx context.Context, frame announcement) (*pairi
 			return nil, werr.Wrapf(errorz.BackendFailure, "a repeated change came back without its run")
 		}
 
-		return w.repeatChange(ctx, admitted.Run, frame)
+		return w.repeatRun(ctx, admitted.Run, pairing.ResponseKeyAttestation, frame)
 	case transfer.OutcomeAdmitted:
 		if admitted.Replaced != nil {
 			w.relay.Abort(*admitted.Replaced)
@@ -81,18 +81,18 @@ func changeFrameOf(frame announcement) transfer.ChangeFrame {
 	}
 }
 
-// repeatChange answers a frame that repeats the request of the node's run:
-// its stored attestation byte for byte once it succeeded, the verdict of its
-// failure once it ended, and silence while it is pending or running. A
-// repeat never runs a run again: one a transient failure left pending or
-// running without a registration in this process stays silent until its
-// stored deadline, and a repeat after that ends it expired and tells the
-// frame so. A run registered in this process is silence whatever its
+// repeatRun answers a frame that repeats the request of the node's run or
+// self-test: its stored answer of class byte for byte once it succeeded, the
+// verdict of its failure once it ended, and silence while it is pending or
+// running. A repeat never runs it again: one a transient failure left
+// pending or running without a registration in this process stays silent
+// until its stored deadline, and a repeat after that ends it expired and
+// tells the frame so. One registered in this process is silence whatever its
 // deadline says: its own lease ends it.
-func (w *Worker) repeatChange(
-	ctx context.Context, run *account.Attempt, frame announcement,
+func (w *Worker) repeatRun(
+	ctx context.Context, run *account.Attempt, class pairing.ResponseClass, frame announcement,
 ) (*pairing.SignerFrame, error) {
-	answered, live, err := settle(run, pairing.ResponseKeyAttestation, frame)
+	answered, live, err := settle(run, class, frame)
 	if err != nil || !live || w.relay.Registered(run.AttemptID) {
 		return answered, err
 	}
@@ -108,7 +108,7 @@ func (w *Worker) repeatChange(
 		return nil, err
 	}
 
-	return answerFrame(frame.subject, failureVerdict(account.AttemptFailureDeadlinePassed, frameChange)), nil
+	return answerFrame(frame.subject, failureVerdict(account.AttemptFailureDeadlinePassed, frameOf(run))), nil
 }
 
 // runChange runs a run the admission stored and answers what it came to:

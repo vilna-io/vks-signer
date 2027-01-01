@@ -225,6 +225,7 @@ func newChangeNode(t *testing.T, hub *relayhubtest.Hub, party worldtest.Party, d
 		Ceremonies:     signer.ProvideCeremonies(ceremonies),
 		Evidence:       auditservice.NewRecords(manager, auditor),
 		Execution:      execution,
+		Identity:       party.Custodian,
 		Relay:          relay,
 		Chains:         testChains,
 		Now:            now,

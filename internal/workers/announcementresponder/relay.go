@@ -389,7 +389,7 @@ func (r *Relay) Open(
 	ctx context.Context, binding mpc.AttemptBinding, roster pairing.Roster, self ids.SignerID,
 ) (OpenedAttempt, error) {
 	// Read outside r.mu; repository I/O must not hold the registry lock.
-	refusal := r.refuseSettledRow(ctx, binding.AttemptID)
+	refusal := r.refuseSettledRow(ctx, binding.AttemptID, "reading the attempt row before registering it")
 	if refusal != nil {
 		return OpenedAttempt{Transport: nil, Context: ctx, Quiesce: nil, Release: nil}, refusal
 	}
@@ -483,7 +483,7 @@ func (r *Relay) Directory() (Directory, error) {
 // is aborted and refused, and never runs beside the run that replaced it.
 // An Abort after the registration finds it registered.
 func (r *Relay) settledOnceRegistered(ctx context.Context, attemptID ids.AttemptID) error {
-	refusal := r.refuseSettledRow(ctx, attemptID)
+	refusal := r.refuseSettledRow(ctx, attemptID, "reading the attempt row again once it is registered")
 	if refusal != nil {
 		r.Abort(attemptID)
 	}
@@ -494,11 +494,12 @@ func (r *Relay) settledOnceRegistered(ctx context.Context, attemptID ids.Attempt
 // refuseSettledRow checks for an outcome committed since admission. The registry
 // membership check cannot detect a completed run whose slot was already freed.
 // Keep database IO outside the relay lock so it cannot block envelope delivery.
-// A missing row is not treated as a terminal outcome.
-func (r *Relay) refuseSettledRow(ctx context.Context, attemptID ids.AttemptID) error {
+// A missing row is not treated as a terminal outcome. read names which of
+// Open's two reads this is, for the error of a read that fails.
+func (r *Relay) refuseSettledRow(ctx context.Context, attemptID ids.AttemptID, read string) error {
 	fresh, present, err := r.adopted.Attempt(ctx, attemptID)
 	if err != nil {
-		return werr.Wrapf(err, "reading the attempt row before opening it")
+		return werr.Wrapf(err, "%s", read)
 	}
 
 	if present && fresh.State.Terminal() {

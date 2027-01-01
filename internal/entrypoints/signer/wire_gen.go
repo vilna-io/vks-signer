@@ -230,6 +230,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	attestor := ProvideAttestor(custodian)
 	attemptExecution := ProvideAttemptExecution(mpc, mpcattemptAttempts, bindings, materialCustody, attestor, chains, v)
 	closer := ProvideCloser(lifecycle)
+	announcementresponderIdentity := announcementresponder2.ProvideIdentity(custodian)
 	dependencies := announcementresponder2.Dependencies{
 		Vaults:         vaults,
 		Versions:       vaultVersions,
@@ -242,6 +243,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 		Evidence:       evidence,
 		Execution:      attemptExecution,
 		Closer:         closer,
+		Identity:       announcementresponderIdentity,
 		Relay:          relay,
 		Chains:         chains,
 		Now:            v,

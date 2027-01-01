@@ -28,6 +28,7 @@ var ProviderSet = wire.NewSet(
 	ProvideTransfers,
 	ProvideEvidence,
 	ProvideEnvelopes,
+	ProvideIdentity,
 
 	ProvideVaultPlaneStore,
 

@@ -15,6 +15,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
 	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
@@ -102,9 +103,25 @@ type Admissions interface {
 // the run may still store it, and returns the run's row as it left it: the
 // run succeeded with its attestation, ended with the failure of that
 // judgement, or ended meanwhile by something else.
+//
+// JudgeSelfTest judges a request for the self-test of a change's new shares
+// on the node's records with nothing locked or written, up to the rules the
+// process's own bounds come after; AdmitSelfTest judges it again under the
+// locks and stores the self-test it admits. Each reports a refusal, a repeat
+// answered from the stored self-test, a live self-test of the account at the
+// same key epoch, or, from AdmitSelfTest only, the self-test it stored.
 type Transfers interface {
 	AdmitChange(ctx context.Context, frame transfer.ChangeFrame) (transfer.Admitted, error)
 	StoreChange(ctx context.Context, outcome transfer.ChangeOutcome) (*account.Attempt, error)
+	JudgeSelfTest(ctx context.Context, request transfer.SelfTestRequest) (transfer.SelfTestAdmitted, error)
+	AdmitSelfTest(ctx context.Context, request transfer.SelfTestRequest) (transfer.SelfTestAdmitted, error)
+}
+
+// Identity is the node's own public identity; the worker reads its signer id
+// to refuse a self-test whose quorum does not name the node before anything
+// of it is stored.
+type Identity interface {
+	Metadata(ctx context.Context) (domainsigner.Identity, error)
 }
 
 // Attempts is one adopted attempt's life, from the Hub's identifier to the
@@ -204,9 +221,16 @@ type Worker struct {
 	evidence       Evidence
 	execution      AttemptExecution
 	closer         Closer
+	identity       Identity
 	relay          *Relay
 	chains         chain.Set
 	now            func() time.Time
+
+	// selfTestGate and selfTestWindow are the process's bounds on the
+	// self-tests of changes: one at a time, and a budget of admissions per
+	// interval (selftest.go).
+	selfTestGate   selfTestGate
+	selfTestWindow *frameWindow
 
 	// vaultFrames counts the vault-version frames not taken as ordinary
 	// work, for the budget of their log lines.
@@ -232,6 +256,7 @@ type Dependencies struct {
 	Evidence       Evidence
 	Execution      AttemptExecution
 	Closer         Closer
+	Identity       Identity
 	Relay          *Relay
 	Chains         chain.Set
 	Now            func() time.Time
@@ -250,12 +275,18 @@ func New(deps Dependencies) *Worker {
 		evidence:       deps.Evidence,
 		execution:      deps.Execution,
 		closer:         deps.Closer,
+		identity:       deps.Identity,
 		relay:          deps.Relay,
 		chains:         deps.Chains,
 		now:            deps.Now,
 
-		vaultFrames:   atomic.Int64{},
-		selfTestDrops: selfTestDrops{undecodable: atomic.Int64{}, intents: atomic.Int64{}},
+		selfTestGate:   newSelfTestGate(),
+		selfTestWindow: newFrameWindow(changeSelfTestBudget, changeSelfTestInterval),
+
+		vaultFrames: atomic.Int64{},
+		selfTestDrops: selfTestDrops{
+			undecodable: atomic.Int64{}, intents: atomic.Int64{}, dropped: atomic.Int64{},
+		},
 	}
 }
 
