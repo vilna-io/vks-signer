@@ -56,6 +56,8 @@ type changeNode struct {
 	library    *libraryKeys
 	// transactions is the node's store of the intents the hub announces.
 	transactions *transactionservice.Announcements
+	// decisions is its managers' decision service, made on first use.
+	decisions *managerDecisions
 }
 
 // libraryKeys keeps the account key each change of access the node's library

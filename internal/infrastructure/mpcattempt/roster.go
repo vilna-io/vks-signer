@@ -36,21 +36,24 @@ type commitment struct {
 }
 
 // admittedSession is a signer set this signer agreed to run a session with:
-// the participants of the account's vault version it names, none of them
-// removed from the vault, in a vault where this signer still holds a seat.
-// Only admitSession builds one with admitted set, and attempt refuses any
-// other, so no peer is resolved and no attempt registered for a set that did
-// not pass both checks.
+// the participants of the vault version the session runs under that it
+// names, and, for every session but a signature, none of them removed from
+// the vault, in a vault where this signer still holds a seat. Only
+// admitSession and admitSigners build one with admitted set, and attempt
+// refuses any other, so no peer is resolved and no attempt registered for a
+// set that did not pass its checks.
 type admittedSession struct {
 	admitted bool
 	expected []artifacts.Participant
 }
 
-// admitSession checks the signer set of one session against the account's
-// vault version (expectedParticipants) and against the vault itself (seated),
-// and is the first thing every run does with its signer set once the
-// commitment is read: before this signer's share is opened, before any peer
-// is resolved and before any frame is sent.
+// admitSession checks the signer set of one session against the vault
+// version it runs under (expectedParticipants) and against the vault itself
+// (seated). It is the first thing a key generation, the self-test of an
+// account or of a change run, and a change run do with their signer set
+// once the commitment is read: before this signer's share is opened, before
+// any peer is resolved and before any frame is sent. A signature admits its
+// signer set by admitSigners instead.
 func (e *Execution) admitSession(
 	ctx context.Context, committed commitment, participants []ids.SignerID,
 ) (admittedSession, error) {
@@ -69,6 +72,33 @@ func (e *Execution) admitSession(
 	return admittedSession{admitted: true, expected: expected}, nil
 }
 
+// admitSigners checks the signer set of a signature against the vault
+// version the account stands on, the version of its active certificate, and
+// nothing else (expectedParticipants).
+//
+// That version is the whole rule of a signature: this signer signs for the
+// account while that version seats it, with the signers that version names,
+// whether or not a later version of the vault removed this signer or one of
+// them. An account is moved to the vault's current version only by a change
+// of access, which gives its new holders new shares and erases the old ones
+// at every holder that moves; until it is moved its key exists only as the
+// shares of the version it stands on, so those holders, removed ones
+// included, are the only ones that can sign for it, and an account that
+// cannot be moved, because too few of its holders remain in the current
+// version, stays usable only through them. A removed holder gains nothing by
+// being named: every honest signer still decides by its own rules what it
+// signs, and fewer shares than the threshold sign nothing. Once the account
+// is switched it stands on the later version, which does not name the
+// removed holder, and expectedParticipants refuses it.
+func admitSigners(committed commitment, quorum []ids.SignerID) (admittedSession, error) {
+	expected, err := expectedParticipants(committed.vault, quorum)
+	if err != nil {
+		return admittedSession{}, err
+	}
+
+	return admittedSession{admitted: true, expected: expected}, nil
+}
+
 // quorumUnder reads what a signing attempt runs under and
 // admits the Hub's quorum for it, before anything else of the run.
 func (e *Execution) quorumUnder(
@@ -79,7 +109,7 @@ func (e *Execution) quorumUnder(
 		return commitment{}, admittedSession{}, err
 	}
 
-	session, err := e.admitSession(ctx, committed, quorum)
+	session, err := admitSigners(committed, quorum)
 	if err != nil {
 		return commitment{}, admittedSession{}, err
 	}
@@ -144,16 +174,19 @@ func (e *Execution) attempt(
 	return opened, nil
 }
 
-// seated refuses a session of a vault this signer no longer holds a seat in,
-// and one that names a participant this signer knows a version of the vault
-// removed, before its share is opened, any peer resolved or any frame sent.
+// seated refuses a key generation, a self-test or a change run in a vault
+// this signer no longer holds a seat in, and one that names a participant
+// this signer knows a version of the vault removed, before its share is
+// opened, any peer resolved or any frame sent. A signature is not asked
+// (admitSigners).
 //
 // Both are refused exactly as a signer the account's vault version never
 // named is (expectedParticipants): an untrusted roster, with nothing in the
-// answer saying which participant it was or why. A removed participant still
-// holds a working share of every account created before its removal, and so
-// does this signer when it is the one removed; these refusals, on every node
-// that remains, are what keep such a holder out of the session.
+// answer saying which participant it was or why. These sessions make a new
+// share or test one before any certificate stands on it, and a removed
+// participant takes part in neither; these refusals, on every node that
+// remains, keep such a holder out of them, a holder a conflicting version
+// removed included.
 //
 // A conflict between two versions the vault recorded refuses nothing here by
 // itself: what it changes for a session is the participants it removed.

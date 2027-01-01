@@ -150,10 +150,11 @@ type Bindings interface {
 	Material(ctx context.Context, accountID ids.AccountID, keyEpoch int64) (*account.Material, bool, error)
 }
 
-// SeatReader is what decides whether this signer may take part in a session
-// of a vault at all, beyond the version the account names: whether it still
-// holds a seat in the vault, and the participants it knows a version of the
-// vault removed.
+// SeatReader is what decides whether this signer may take part in a key
+// generation, a self-test or a change run of a vault at all, beyond the
+// version the session runs under: whether it still holds a seat in the
+// vault, and the participants it knows a version of the vault removed. A
+// signature reads neither.
 type SeatReader interface {
 	Membership(ctx context.Context, vaultID ids.VaultID) (vault.Membership, bool, error)
 	RemovedParticipants(ctx context.Context, vaultID ids.VaultID) ([]vault.RemovedParticipant, error)

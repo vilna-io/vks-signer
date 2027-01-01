@@ -24,11 +24,13 @@ import (
 	"github.com/vilna-io/vks-signer/internal/infrastructure/mpcattempt"
 )
 
-// A participant a final version of the vault removed still holds a working
-// share of every account created before its removal, and so does this node
-// when it is the one removed. The refusals below, on every node that remains,
-// are what keep such a holder out of a session; each must come before any peer
-// is resolved, and must look to the Hub exactly like an untrusted roster.
+// A participant a final version of the vault removed takes part in no key
+// generation or self-test of the vault, and the refusals below, on every node
+// that remains, keep it out of them; each comes before any peer is resolved,
+// and looks to the Hub exactly like an untrusted roster. A signature is judged
+// against the version the account stands on and nothing else: a removed
+// holder of that version still signs for it, and a signer that version does
+// not name is refused.
 
 // countingDirectory is the untrusted Hub directory, counting every resolve.
 type countingDirectory struct {
@@ -173,6 +175,17 @@ func sessions() []session {
 	}
 }
 
+// requireSignedUnder checks a session was admitted, resolved its peers and
+// signed under version.
+func requireSignedUnder(t *testing.T, p *sessionParty, err error, version artifacts.VaultManifest, what string) {
+	t.Helper()
+
+	require.NoError(t, err, "%s was refused", what)
+	require.Positive(t, p.lookups.Load(), "%s never resolved its peers", what)
+	require.Equal(t, []artifacts.VaultManifest{version}, *p.signedAs, "%s did not sign under the account's version",
+		what)
+}
+
 // requireUntrusted checks a refusal is the one an untrusted roster gets, and
 // that the node neither resolved a peer nor reached the computation.
 func requireUntrusted(t *testing.T, p *sessionParty, err error) {
@@ -196,14 +209,13 @@ func removedRecord(party *mpcParty) vault.RemovedParticipant {
 }
 
 // TestAnAttemptNamingARemovedParticipantIsRefused checks that a key
-// generation, an activation self-test and a signature naming a participant
-// the node knows was removed from the vault are refused before the directory
-// is asked anything, with exactly the answer a signer the vault never named
-// gets.
+// generation and an activation self-test naming a participant the node knows
+// was removed from the vault are refused before the directory is asked
+// anything, with exactly the answer a signer the vault never named gets.
 func TestAnAttemptNamingARemovedParticipantIsRefused(t *testing.T) {
 	t.Parallel()
 
-	for _, kind := range sessions() {
+	for _, kind := range sessions()[:2] {
 		t.Run(kind.name, func(t *testing.T) {
 			t.Parallel()
 
@@ -234,9 +246,9 @@ func TestAnAttemptNamingARemovedParticipantIsRefused(t *testing.T) {
 
 // TestAnAccountSignsWithTheHoldersOfItsOwnVersionAfterASeatIsReplaced checks that an
 // account created before a later version replaced one of its holders keeps
-// signing with the holders of its own version who remain, and with no one
-// else: the holder that took the replaced seat holds no share of it, and the
-// holder that left is refused.
+// signing with the holders of its own version, the one that left included,
+// and with no one else: the holder that took the replaced seat holds no
+// share of it and is refused. A self-test refuses the holder that left.
 func TestAnAccountSignsWithTheHoldersOfItsOwnVersionAfterASeatIsReplaced(t *testing.T) {
 	t.Parallel()
 
@@ -262,7 +274,7 @@ func TestAnAccountSignsWithTheHoldersOfItsOwnVersionAfterASeatIsReplaced(t *test
 					"the holder that took the replaced seat",
 					[]ids.SignerID{live.parties[0].signerID, newcomer.signerID}, false,
 				},
-				{"the holder that was replaced", live.quorum(0, 2), false},
+				{"the holder that was replaced", live.quorum(0, 2), kind.name == "signing"},
 			}
 
 			for _, tc := range cases {
@@ -270,10 +282,7 @@ func TestAnAccountSignsWithTheHoldersOfItsOwnVersionAfterASeatIsReplaced(t *test
 
 				err := kind.run(t, party, tc.members)
 				if tc.admits {
-					require.NoError(t, err, "%s were refused", tc.name)
-					require.Positive(t, party.lookups.Load(), "%s never resolved its peers", tc.name)
-					require.Equal(t, []artifacts.VaultManifest{live.vault}, *party.signedAs,
-						"%s did not sign under the account's own version", tc.name)
+					requireSignedUnder(t, party, err, live.vault, tc.name)
 
 					continue
 				}
@@ -284,11 +293,12 @@ func TestAnAccountSignsWithTheHoldersOfItsOwnVersionAfterASeatIsReplaced(t *test
 	}
 }
 
-// TestAReplacedNodeTakesPartInNoSessionOfItsVault checks that a node a final
-// version of the vault replaced refuses every session of that vault, for
-// accounts of its old version too: whether it reads the refusal from its
-// own seat or from its own record among the removed participants.
-func TestAReplacedNodeTakesPartInNoSessionOfItsVault(t *testing.T) {
+// TestAReplacedNodeSignsForAccountsOfItsVersionAndRunsNoOtherSession checks
+// that a node a final version of the vault replaced still signs for an
+// account of the version that seats it, under that version, and refuses a
+// key generation and a self-test of the vault, whether it reads the refusal
+// from its own seat or from its own record among the removed participants.
+func TestAReplacedNodeSignsForAccountsOfItsVersionAndRunsNoOtherSession(t *testing.T) {
 	t.Parallel()
 
 	marks := map[string]func(live *mpcVault){
@@ -313,6 +323,12 @@ func TestAReplacedNodeTakesPartInNoSessionOfItsVault(t *testing.T) {
 				party.reset()
 
 				err := kind.run(t, party, live.quorum(0, 1))
+				if kind.name == "signing" {
+					requireSignedUnder(t, party, err, live.vault, "a signature by the replaced node")
+
+					return
+				}
+
 				requireUntrusted(t, party, err)
 			})
 		}

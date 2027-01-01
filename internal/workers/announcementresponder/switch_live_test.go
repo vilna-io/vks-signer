@@ -19,13 +19,16 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/app/auditservice"
 	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
+	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
+	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 	"github.com/vilna-io/vks-signer/internal/testutil/authtest"
+	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
 	"github.com/vilna-io/vks-signer/internal/testutil/worldtest"
 )
 
@@ -488,33 +491,113 @@ func (a approvals) SignTransactionDecisionCanonical(
 	return a.party.SignTransactionApproval(ctx, value)
 }
 
+// managerDecisions is a node's decision service, as the API process runs it
+// over the node's database, with the manager it decides as.
+type managerDecisions struct {
+	service   *transactionservice.Service
+	principal auth.Principal
+}
+
 // approve has node's manager approve intent, through the API process's own
 // decision service over the node's database.
 func (n *changeNode) approve(t *testing.T, intent *artifacts.TransactionIntent) {
 	t.Helper()
 
-	now := func() time.Time { return time.Now().UTC() }
-	handle := postgres.NewHandle(n.fixtures)
-	manager := postgres.NewManager(handle)
-	users, principal := authtest.SeedPostgres(t, handle, manager, now)
+	if n.decisions == nil {
+		now := func() time.Time { return time.Now().UTC() }
+		handle := postgres.NewHandle(n.fixtures)
+		manager := postgres.NewManager(handle)
+		users, principal := authtest.SeedPostgres(t, handle, manager, now)
 
-	decisions, err := transactionservice.New(transactionservice.Params{
-		Authorizer:   authtest.NewAuthorizer(users, manager, now),
-		Auditor:      auditservice.NewChain(postgres.NewAuditEventRepo(handle), n.party.Custodian),
-		DomainMapper: transactionservice.NewDomainMapper(),
-		Identity:     approvals{party: n.party},
-		Manager:      manager,
-		Repo:         postgres.NewTransactionRepo(handle),
-		RespMapper:   transactionservice.NewRespMapper(),
-		Now:          now,
-	})
-	require.NoError(t, err)
+		service, err := transactionservice.New(transactionservice.Params{
+			Authorizer:   authtest.NewAuthorizer(users, manager, now),
+			Auditor:      auditservice.NewChain(postgres.NewAuditEventRepo(handle), n.party.Custodian),
+			DomainMapper: transactionservice.NewDomainMapper(),
+			Identity:     approvals{party: n.party},
+			Manager:      manager,
+			Repo:         postgres.NewTransactionRepo(handle),
+			RespMapper:   transactionservice.NewRespMapper(),
+			Now:          now,
+		})
+		require.NoError(t, err)
 
-	decided, err := decisions.DecideAuthenticated(t.Context(), principal, transactionservice.DecideDTO{
-		TransactionID: intent.IntentID, Decision: string(transactiondomain.DecisionApproved),
-	})
+		n.decisions = &managerDecisions{service: service, principal: principal}
+	}
+
+	decided, err := n.decisions.service.DecideAuthenticated(t.Context(), n.decisions.principal,
+		transactionservice.DecideDTO{
+			TransactionID: intent.IntentID, Decision: string(transactiondomain.DecisionApproved),
+		})
 	require.NoError(t, err)
 	require.Equal(t, string(transactiondomain.StateApproved), decided.Item.State)
+}
+
+// signingQuorum is the nodes of ids as a signing quorum: ascending by signer
+// id, as the hub names it.
+func signingQuorum(nodes ...*changeNode) ([]ids.SignerID, []*changeNode) {
+	slices.SortFunc(nodes, func(x, y *changeNode) int { return x.party.ID.Compare(y.party.ID) })
+
+	quorum := make([]ids.SignerID, len(nodes))
+	for index, node := range nodes {
+		quorum[index] = node.party.ID
+	}
+
+	return quorum, nodes
+}
+
+// signingControl is the hub's signing attempt of intent by quorum.
+func signingControl(intent *artifacts.TransactionIntent, quorum []ids.SignerID) pairing.Control {
+	now := time.Now().UTC()
+
+	return pairing.Control{
+		Class: pairing.ControlSigningAttempt, Canonical: intent.Canonical(), QuorumSignerIDs: quorum,
+		AttemptID: ids.AttemptID(uuid.Must(uuid.NewV7())), StartsAtUnixMs: now.UnixMilli(),
+		DeadlineUnixMs: now.Add(10 * time.Minute).UnixMilli(),
+	}
+}
+
+// requireSignedByTheAccount has members, a signing quorum, store, approve
+// and sign intent, and holds when the transaction the first of them
+// assembles names the intent's key epoch and manifest and recovers to the
+// address of the account's key.
+func (w *changeWorld) requireSignedByTheAccount(
+	t *testing.T, intent *artifacts.TransactionIntent, members ...*changeNode,
+) {
+	t.Helper()
+
+	quorum, ordered := signingQuorum(members...)
+
+	for _, member := range ordered {
+		announceIntent(t, member, intent)
+		member.approve(t, intent)
+	}
+
+	answers := announceAll(t, signingControl(intent, quorum), ordered...)
+
+	response := requireResponse(t, answers[0], pairing.ResponseTransactionResult)
+
+	for _, answer := range answers[1:] {
+		require.Nil(t, answer, "a participant answered a result it did not assemble")
+	}
+
+	result, err := artifacts.DecodeTransactionResult(response.Artifact.Canonical)
+	require.NoError(t, err)
+	require.Equal(t, intent.KeyEpoch, result.KeyEpoch)
+	require.Equal(t, intent.AccountManifestHash, result.AccountManifestHash)
+
+	var signed types.Transaction
+
+	require.NoError(t, signed.UnmarshalBinary(result.RawTransaction))
+
+	sender, err := types.Sender(types.LatestSignerForChainID(signed.ChainId()), &signed)
+	require.NoError(t, err)
+
+	chainAccount, err := chain.NewAccount(w.account.Manifest.AddressFormat, w.account.Certificate.PublicKey)
+	require.NoError(t, err)
+
+	address, err := evm.DeriveAddress(chainAccount)
+	require.NoError(t, err)
+	require.Equal(t, address, sender.Hex(), "the signature does not verify under the account's key")
 }
 
 // After the switch the account signs with the new shares: three signers
@@ -536,46 +619,63 @@ func TestAfterTheSwitchTheAccountSignsWithTheNewShares(t *testing.T) {
 		requireStatedFinal(t, nodes[index], frame, draft)
 	}
 
-	quorum := []ids.SignerID{a.ID, newcomer.ID}
-	if newcomer.ID.Compare(a.ID) < 0 {
-		quorum = []ids.SignerID{newcomer.ID, a.ID}
-	}
-
-	members := []*changeNode{world.nodes[quorum[0]], world.nodes[quorum[1]]}
-	intent := world.changeIntent(t, draft.KeyEpoch, draft.AccountManifestHash)
-
-	for _, member := range members {
-		announceIntent(t, member, intent)
-		member.approve(t, intent)
-	}
-
-	now := time.Now().UTC()
-	answers := announceAll(t, pairing.Control{
-		Class: pairing.ControlSigningAttempt, Canonical: intent.Canonical(), QuorumSignerIDs: quorum,
-		AttemptID: ids.AttemptID(uuid.Must(uuid.NewV7())), StartsAtUnixMs: now.UnixMilli(),
-		DeadlineUnixMs: now.Add(10 * time.Minute).UnixMilli(),
-	}, members...)
-
-	response := requireResponse(t, answers[0], pairing.ResponseTransactionResult)
-	require.Nil(t, answers[1], "a participant answered a result it did not assemble")
-
-	result, err := artifacts.DecodeTransactionResult(response.Artifact.Canonical)
-	require.NoError(t, err)
-	require.Equal(t, draft.KeyEpoch, result.KeyEpoch)
-	require.Equal(t, draft.AccountManifestHash, result.AccountManifestHash)
-
-	var signed types.Transaction
-
-	require.NoError(t, signed.UnmarshalBinary(result.RawTransaction))
-
-	sender, err := types.Sender(types.LatestSignerForChainID(signed.ChainId()), &signed)
-	require.NoError(t, err)
-
-	chainAccount, err := chain.NewAccount(world.account.Manifest.AddressFormat, draft.PublicKey)
-	require.NoError(t, err)
-
-	address, err := evm.DeriveAddress(chainAccount)
-	require.NoError(t, err)
-	require.Equal(t, address, sender.Hex(), "the signature does not verify under the account's key")
 	require.Equal(t, world.account.Certificate.PublicKey, draft.PublicKey)
+	world.requireSignedByTheAccount(t, world.changeIntent(t, draft.KeyEpoch, draft.AccountManifestHash),
+		world.nodes[a.ID], world.nodes[newcomer.ID])
+}
+
+// removedNode is the node of the party a later version of the world's vault
+// removed: it holds the vault's first version and the account's final at
+// key epoch 0 with its share, and has given up its seat for the later
+// version, as a node shown that version records it.
+func (w *changeWorld) removedNode(t *testing.T, party worldtest.Party) *changeNode {
+	t.Helper()
+
+	database := pgtest.Clone(t)
+	worldtest.StoreNode(t, database, party, w.account.Certificate.VaultManifest, &w.account)
+	worldtest.GiveUpSeat(t, database, party, w.lineage[len(w.lineage)-1])
+
+	node := newChangeNode(t, w.hub, party, database)
+	node.storeFinal(t, w.account.Certificate)
+
+	return node
+}
+
+// A node a later version of the vault removed keeps signing for an account
+// that stands on the earlier version: with that version final at every
+// other node and the removed node's seat given up, the removed node and a
+// holder that stays sign a transfer of the account at key epoch 0, and the
+// transaction recovers to the account's address. Once the account is
+// switched to the later version, a signing session that names the removed
+// node is refused by the holder that stays, and nothing is signed.
+func TestARemovedNodeKeepsSigningForAnAccountOnItsVersion(t *testing.T) {
+	t.Parallel()
+
+	world, parties := twoOfThree(t)
+	a, b, lost := parties[0], parties[1], parties[2]
+	removed := world.removedNode(t, lost)
+	stayer := world.nodes[a.ID]
+
+	world.requireSignedByTheAccount(t, world.changeIntent(t, 0, world.account.Manifest.Hash()), stayer, removed)
+
+	_, draft, _ := world.acceptedChange(t, 1, a.ID, b.ID)
+	final := world.finalControl(t, draft)
+	nodes := world.all()
+
+	for index, frame := range announceAll(t, final, nodes...) {
+		requireStatedFinal(t, nodes[index], frame, draft)
+	}
+
+	intent := world.changeIntent(t, draft.KeyEpoch, draft.AccountManifestHash)
+	announceIntent(t, stayer, intent)
+	stayer.approve(t, intent)
+
+	quorum, _ := signingQuorum(stayer, removed)
+	control := signingControl(intent, quorum)
+
+	requireRefused(t, announceOne(t, stayer, control), pairing.RefusalReasonAttemptFailed)
+	require.Equal(t, 1, stayer.count(t, `SELECT count(*) FROM ceremony_attempts WHERE attempt_id = $1
+		AND state = 'failed' AND error_code = $2`, control.AttemptID.UUID(),
+		string(account.AttemptFailureRosterUntrusted)), "the session naming the removed node was not refused")
+	require.NotEqual(t, string(transactiondomain.StateSigned), stayer.stateOfIntent(t, intent).state)
 }
