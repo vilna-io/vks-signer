@@ -23,8 +23,9 @@ type AccountRepository interface {
 	GetLockByAccountID(ctx context.Context, accountID ids.AccountID) (*account.Account, bool, error)
 	UpdateProjection(ctx context.Context, value *account.Account) (int64, error)
 	// CountNonterminal is the signer-wide admission ceiling's read: the
-	// accounts in provisioning or active. Failed accounts remain history but
-	// do not consume a live-account slot.
+	// accounts in provisioning or active, those being moved in included, the
+	// same count a change of access is admitted under. Failed accounts remain
+	// history but do not consume a live-account slot.
 	CountNonterminal(ctx context.Context) (int64, error)
 	// HasCertificate reports whether the node stores any certificate of the
 	// account: such an account exists elsewhere or existed here, and a

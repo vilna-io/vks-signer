@@ -94,6 +94,8 @@ type meetingAccounts struct {
 // errSeedRows is the leaf of a seeding step that did not touch exactly one row.
 var errSeedRows = errors.New("seeding the accepted vault touched an unexpected number of rows")
 
+var errNotMovedIn = errors.New("the row of the account being moved in was not inserted")
+
 func (m *meetingAccounts) CountNonterminal(ctx context.Context) (int64, error) {
 	meet(m.gates().counts, m.deadline)
 
@@ -488,6 +490,90 @@ func TestClosedAccountReleasesItsCeilingSlotForASuccessor(t *testing.T) {
 	require.Equal(t, ids.AccountID(successor.AccountID), admitted.AccountID)
 	require.Equal(t, account.StateProvisioning, admitted.State)
 	require.Equal(t, int64(2), live.count(t), "the failed predecessor was not retained in listing totals")
+}
+
+// Key generation and a change of access that makes this node a holder count
+// the same rows under one limit: with a limit of two accounts, one active and
+// one being moved in, a key generation is refused at the limit.
+func TestKeyGenerationAndMovesShareOneLimit(t *testing.T) {
+	t.Parallel()
+
+	live := newAdmitLive(t, 2)
+
+	generated, err := live.service.Admit(t.Context(), live.manifestFor(t, live.vaultHash))
+	require.NoError(t, err)
+	live.activate(t, generated)
+
+	moved := liveVaultManifest()
+	movedHash := seedAcceptedVault(t, live.handle, live.manager, moved)
+	live.moveIn(t, ids.VaultID(moved.VaultID), movedHash)
+
+	_, err = live.service.Admit(t.Context(), live.manifestFor(t, live.vaultHash))
+	require.ErrorIs(t, err, errorz.SignerMaxAccountsReached,
+		"an active account and one being moved in left room for a key generation")
+}
+
+// activate moves an admitted account to active at its key epoch, with the
+// certificate row an active account references; the row carries no key.
+func (l *admitLive) activate(t *testing.T, admitted *account.Account) {
+	t.Helper()
+
+	hash := artifact.Hash([]byte(admitted.AccountID.String()))
+
+	require.NoError(t, l.manager.Do(t.Context(), func(ctx context.Context) error {
+		client := l.handle.TxClient(ctx)
+
+		_, execErr := client.Exec(ctx, `INSERT INTO account_certificates (account_id, key_epoch, vault_id,
+			vault_hash, certificate_hash, acceptance_bytes, acceptance_hash, accepted_at)
+			VALUES ($1, $2, $3, $4, $5, '\x01'::bytea, $5, $6)`,
+			admitted.AccountID.UUID(), admitted.KeyEpoch, admitted.VaultID.UUID(), admitted.Manifest.VaultHash,
+			hash, liveNow())
+		if execErr != nil {
+			return execErr
+		}
+
+		_, execErr = client.Exec(ctx, `UPDATE account_epochs SET state = 'active' WHERE account_id = $1`,
+			admitted.AccountID.UUID())
+		if execErr != nil {
+			return execErr
+		}
+
+		_, execErr = client.Exec(ctx, `UPDATE accounts SET state = 'active', public_key = '\x02'::bytea,
+			address = 'stand-in', active_certificate_hash = $2 WHERE account_id = $1`,
+			admitted.AccountID.UUID(), hash)
+
+		return execErr
+	}))
+}
+
+// moveIn stores the row of an account this node is being moved into, as the
+// admission of a change of access stores it: provisioning at key epoch one,
+// with the base's key and address, and its epoch preparing.
+func (l *admitLive) moveIn(t *testing.T, vaultID ids.VaultID, vaultHash string) {
+	t.Helper()
+
+	manifest := l.manifestFor(t, vaultHash)
+	manifest.KeyEpoch = 1
+
+	moving, err := account.NewAccount(vaultID, manifest, liveNow())
+	require.NoError(t, err)
+
+	moving.PublicKey = []byte{0x02}
+	moving.Address = null.From("stand-in")
+
+	require.NoError(t, l.manager.Do(t.Context(), func(ctx context.Context) error {
+		movedIn, insertErr := postgres.NewAccountRepo(l.handle).InsertMoving(ctx, moving)
+		if insertErr != nil || !movedIn {
+			return errors.Join(insertErr, errNotMovedIn)
+		}
+
+		_, insertErr = postgres.NewEpochRepo(l.handle).Insert(ctx, &account.Epoch{
+			AccountID: moving.AccountID, KeyEpoch: 1, State: account.EpochStatePreparing,
+			CreatedAt: liveNow(), UpdatedAt: liveNow(),
+		})
+
+		return insertErr
+	}))
 }
 
 // Two announcements of ONE manifest, at once: both answer with the same

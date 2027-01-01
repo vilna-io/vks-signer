@@ -578,15 +578,17 @@ func TestAccountRepo_UpdateProjectionWritesTheActiveHalf(t *testing.T) {
 	require.Equal(t, int64(0), affected)
 }
 
-// SelectByVaultID reads the accounts of one vault that can still be signed or
-// are about to be: provisioning and active. A failed account holds no key to
-// lose. Every declared state must be decided here, so a state added later
-// fails this test until someone says whether the read returns it.
-func TestSelectByVaultIDSkipsFailedAccounts(t *testing.T) {
+// SelectByVaultID, the at-risk reader, reads only the active accounts of one
+// vault: an account the node is being moved into is provisioning above key
+// epoch zero with the base's key and address, and is not at risk, like a key
+// generation's provisioning account and a failed one. Every declared state
+// must be decided here, so a state added later fails this test until someone
+// says whether the read returns it.
+func TestAMovingAccountIsNotAtRisk(t *testing.T) {
 	t.Parallel()
 
 	returned := map[account.State]bool{
-		account.StateProvisioning: true,
+		account.StateProvisioning: false,
 		account.StateActive:       true,
 		account.StateFailed:       false,
 	}
@@ -601,8 +603,9 @@ func TestSelectByVaultIDSkipsFailedAccounts(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, inserted)
 
-	// A vault holds one provisioning account at a time, so that one is born
-	// last; every other state is reached from provisioning first.
+	// A vault holds one provisioning account of a key generation at a time,
+	// so that one is born last; every other state is reached from
+	// provisioning first.
 	states := account.StateValues()
 	slices.SortStableFunc(states, func(a, b account.State) int {
 		return compareBool(a == account.StateProvisioning, b == account.StateProvisioning)
@@ -652,6 +655,29 @@ func TestSelectByVaultIDSkipsFailedAccounts(t *testing.T) {
 			want = append(want, value)
 		}
 	}
+
+	manifest := repositoryTestAccountManifest(parent)
+	manifest.KeyEpoch = 1
+	moving, err := account.NewAccount(parent.VaultID, manifest, repositoryTestTime())
+	require.NoError(t, err)
+
+	moving.PublicKey = []byte{0x04, 0x01}
+	moving.Address = null.From("0x9f26238F0e11D91603d3c1a0A11aDB8a3Bd3b2f6")
+
+	errNotMovedIn := errors.New("the moving row was not inserted")
+	require.NoError(t, manager.Do(t.Context(), func(ctx context.Context) error {
+		movedIn, insertErr := repo.InsertMoving(ctx, moving)
+		if insertErr != nil || !movedIn {
+			return errors.Join(insertErr, errNotMovedIn)
+		}
+
+		_, insertErr = postgres.NewEpochRepo(database).Insert(ctx, &account.Epoch{
+			AccountID: moving.AccountID, KeyEpoch: 1, State: account.EpochStatePreparing,
+			CreatedAt: repositoryTestTime(), UpdatedAt: repositoryTestTime(),
+		})
+
+		return insertErr
+	}))
 
 	slices.SortFunc(want, func(a, b *account.Account) int { return a.AccountID.Compare(b.AccountID) })
 

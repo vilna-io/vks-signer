@@ -31,8 +31,12 @@ WHERE state IN ('provisioning', 'active')
 `
 
 // Counts the accounts which consume one of the manager's admission slots:
-// those in provisioning or active. Failed accounts remain retained and
-// visible in listing totals.
+// those in provisioning or active. It is the one count of the account limit,
+// read by the admission of a key generation and by the admission of a change
+// of access that makes the node a holder, each under the settings row lock.
+// The node holds one row per account, so an account being moved in counts
+// once, and an active account the node keeps holding through a change counts
+// once too. Failed accounts remain retained and visible in listing totals.
 func (q *Queries) AccountCountNonterminal(ctx context.Context, db DBTX) (int64, error) {
 	row := db.QueryRow(ctx, accountCountNonterminal)
 	var count int64
@@ -478,13 +482,16 @@ func (q *Queries) AccountSelectAll(ctx context.Context, db DBTX, arg AccountSele
 const accountSelectByVaultID = `-- name: AccountSelectByVaultID :many
 SELECT account_id, vault_id, address_format, chain_family, suite, key_epoch, state, manifest_canonical, account_manifest_hash, public_key, address, active_certificate_hash, failure_code, created_at, updated_at
 FROM accounts
-WHERE vault_id = $1 AND state IN ('provisioning', 'active')
+WHERE vault_id = $1 AND state = 'active'
 ORDER BY account_id
 `
 
-// Lists the accounts of one vault that hold or are generating a key:
-// provisioning and active. A failed account has no key a later vault version
-// could leave unsigned. Ordered by account id so every reader sees one order.
+// Lists the active accounts of one vault: the accounts a later vault version
+// could leave unsigned, each standing on the version its manifest names. A
+// provisioning account holds no key of its own version yet, whether its key
+// generation is running or the node is becoming a holder of it through a
+// change of access, and a failed account holds none. Ordered by account id
+// so every reader sees one order.
 func (q *Queries) AccountSelectByVaultID(ctx context.Context, db DBTX, vaultID uuid.UUID) ([]Account, error) {
 	rows, err := db.Query(ctx, accountSelectByVaultID, vaultID)
 	if err != nil {

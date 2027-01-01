@@ -357,7 +357,7 @@ Table "accounts" {
 
   Indexes {
     (created_at, account_id) [type: btree, name: "accounts_page_idx"]
-    (vault_id, account_id) [type: btree, name: "accounts_vault_live_idx"]
+    (vault_id, account_id) [type: btree, name: "accounts_vault_active_idx"]
   }
 }
 

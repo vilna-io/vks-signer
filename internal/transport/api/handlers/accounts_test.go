@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/gokern/paging"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -127,4 +128,31 @@ func TestHandler_ListAccounts(t *testing.T) {
 	require.True(t, ok, "unexpected response %T", answer)
 	require.Len(t, got.Items, 1)
 	require.Equal(t, int64(parityTotal), got.Pager.Total)
+}
+
+// An account this signer is being moved into is shown as the row holds it:
+// provisioning at the key epoch of the session that brings it in, with the
+// public key and address of the certificate the session starts from, which
+// the session keeps, and no certificate of its own until the switch.
+func TestAnAccountBeingMovedInIsProvisioning(t *testing.T) {
+	t.Parallel()
+
+	accountID := uuid.MustParse("01993c3c-0000-7000-8000-000000000602")
+	moving := parityAccount(accountID)
+	moving.State = "provisioning"
+	moving.KeyEpoch = 3
+	moving.Address = null.From("0x9f26238F0e11D91603d3c1a0A11aDB8a3Bd3b2f6")
+
+	handler := handlers.New(handlers.Dependencies{Accounts: &stubAccounts{item: moving}})
+
+	answer, err := handler.GetAccount(t.Context(), oas.GetAccountParams{AccountID: accountID})
+	require.NoError(t, err)
+
+	got, ok := answer.(*oas.AccountResponse)
+	require.True(t, ok, "unexpected response %T", answer)
+	require.Equal(t, oas.AccountState("provisioning"), got.Item.State)
+	require.Equal(t, int64(3), got.Item.KeyEpoch)
+	require.Equal(t, moving.PublicKey, got.Item.PublicKey)
+	require.Equal(t, oas.NewOptString("0x9f26238F0e11D91603d3c1a0A11aDB8a3Bd3b2f6"), got.Item.Address)
+	require.False(t, got.Item.CertificateHash.Set, "an account being moved in has no certificate of its own yet")
 }

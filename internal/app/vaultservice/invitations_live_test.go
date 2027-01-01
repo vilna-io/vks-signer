@@ -522,7 +522,7 @@ func TestTheAccountsAtRiskAreComputedAtReadTimeAndAFailedReadFails(t *testing.T)
 	live.invited(t, next)
 	require.NoError(t, live.makeFinal(t, live.entry(t, next)))
 
-	onFirst := live.account(t, member.vaultID, member.first.Hash())
+	onFirst := live.accountsOn(t, member.vaultID, member.first.Hash(), 1)[0]
 	losing := live.invited(t, successor(t, next, live.now, map[uuid.UUID]chainHolder{member.b.id: live.holder(t)}))
 	keeping := live.invited(t,
 		successor(t, next, live.now.Add(time.Second), map[uuid.UUID]chainHolder{newcomer.id: live.holder(t)}))
@@ -544,30 +544,6 @@ func TestTheAccountsAtRiskAreComputedAtReadTimeAndAFailedReadFails(t *testing.T)
 	first, err := failing.service.FindInvitation(t.Context(), failing.principal, ids.InvitationID(member.vaultID))
 	require.NoError(t, err, "a first version reads no accounts")
 	require.Empty(t, first.Item.AccountsAtRisk)
-}
-
-// account stores an account of the vault created under the version with this
-// hash, as key generation stores one.
-func (l *chainLive) account(t *testing.T, vaultID ids.VaultID, versionHash string) ids.AccountID {
-	t.Helper()
-
-	manifest := fakeaccount.Manifest()
-	manifest.VaultHash = versionHash
-	require.NoError(t, manifest.Validate())
-
-	value, err := account.NewAccount(vaultID, *manifest, l.now)
-	require.NoError(t, err)
-
-	require.NoError(t, l.ownerUnit.Do(t.Context(), func(ctx context.Context) error {
-		_, _, createErr := postgres.NewAccountRepo(l.owner).Create(ctx, value, &account.Epoch{
-			AccountID: value.AccountID, KeyEpoch: value.KeyEpoch,
-			State: account.EpochStatePreparing, CreatedAt: l.now, UpdatedAt: l.now,
-		})
-
-		return createErr
-	}))
-
-	return value.AccountID
 }
 
 // failingAccounts is an accounts table that cannot be read.

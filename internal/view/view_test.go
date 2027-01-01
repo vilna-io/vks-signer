@@ -935,6 +935,34 @@ func TestAnInvitedVaultIsShownAtItsFirstVersion(t *testing.T) {
 	}
 }
 
+// The node's own seat is its seat in the version shown: a newcomer that took
+// another holder's seat shows that seat, and a vault whose version shown
+// seats the node nowhere is shown at its first version with no seat.
+func TestTheOwnSeatIsTheSeatOfTheVersionShown(t *testing.T) {
+	t.Parallel()
+
+	cast := newVersionCast(t)
+
+	joined := view.ToVaultView(view.VaultStandingInput{
+		Memory: cast.laterChain(vault.StateJoined, vault.MembershipMember),
+		Self:   ids.SignerID(cast.c.SignerID), ReplacementOpen: false,
+	})
+
+	requireShownAt(t, joined, cast.next, 1, cast.c)
+	require.Equal(t, artifacts.NewSeat(cast.b.SignerID), joined.OwnSeat, "the newcomer holds the seat it took")
+
+	invited := cast.laterChain(vault.StateInvited, vault.MembershipMember)
+	invited.Vault.FinalSequence = 0
+
+	unseated := view.ToVaultView(view.VaultStandingInput{
+		Memory: invited, Self: ids.SignerID(cast.c.SignerID), ReplacementOpen: false,
+	})
+
+	require.Equal(t, cast.first.Hash(), unseated.VaultHash)
+	require.Zero(t, unseated.Sequence)
+	require.Empty(t, unseated.OwnSeat)
+}
+
 // The vault shows the removal offers that follow its current version, with
 // the seats each one changes; an offer on a version the chain has left
 // behind is not one the owner can confirm, and is not shown.

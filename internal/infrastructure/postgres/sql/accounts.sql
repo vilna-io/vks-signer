@@ -175,8 +175,12 @@ FROM accounts;
 
 -- name: AccountCountNonterminal :one
 -- Counts the accounts which consume one of the manager's admission slots:
--- those in provisioning or active. Failed accounts remain retained and
--- visible in listing totals.
+-- those in provisioning or active. It is the one count of the account limit,
+-- read by the admission of a key generation and by the admission of a change
+-- of access that makes the node a holder, each under the settings row lock.
+-- The node holds one row per account, so an account being moved in counts
+-- once, and an active account the node keeps holding through a change counts
+-- once too. Failed accounts remain retained and visible in listing totals.
 SELECT count(*)
 FROM accounts
 WHERE state IN ('provisioning', 'active');
@@ -202,12 +206,15 @@ FROM accounts
 WHERE vault_id = sqlc.arg('vault_id') AND state = 'provisioning' AND key_epoch = 0;
 
 -- name: AccountSelectByVaultID :many
--- Lists the accounts of one vault that hold or are generating a key:
--- provisioning and active. A failed account has no key a later vault version
--- could leave unsigned. Ordered by account id so every reader sees one order.
+-- Lists the active accounts of one vault: the accounts a later vault version
+-- could leave unsigned, each standing on the version its manifest names. A
+-- provisioning account holds no key of its own version yet, whether its key
+-- generation is running or the node is becoming a holder of it through a
+-- change of access, and a failed account holds none. Ordered by account id
+-- so every reader sees one order.
 SELECT *
 FROM accounts
-WHERE vault_id = sqlc.arg('vault_id') AND state IN ('provisioning', 'active')
+WHERE vault_id = sqlc.arg('vault_id') AND state = 'active'
 ORDER BY account_id;
 
 -- The projection update names the projection columns the signer process

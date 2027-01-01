@@ -245,10 +245,11 @@ func (r *AccountRepo) CountUnfinishedByVault(ctx context.Context, vaultID ids.Va
 	return count, nil
 }
 
-// SelectByVaultID lists the accounts of one vault in state provisioning or
-// active, ordered by account id. A failed account is left out: it holds no
-// key a later version of the vault could leave unsigned. It reads under the
-// caller's unit, like the other account reads.
+// SelectByVaultID lists the active accounts of one vault, ordered by account
+// id: the accounts a later version of the vault could leave unsigned. A
+// provisioning account, a key generation's or one the node is being moved
+// into, and a failed account hold no key of their own version and are left
+// out. It reads under the caller's unit, like the other account reads.
 func (r *AccountRepo) SelectByVaultID(ctx context.Context, vaultID ids.VaultID) ([]*account.Account, error) {
 	rows, err := r.sql.AccountSelectByVaultID(ctx, r.Client(ctx), vaultID.UUID())
 	if err != nil {

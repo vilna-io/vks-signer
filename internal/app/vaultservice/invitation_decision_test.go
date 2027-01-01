@@ -451,7 +451,7 @@ func TestAcceptanceRequiresTheAtRiskHashEvenWhenTheHubNamedNone(t *testing.T) {
 	live.invited(t, next)
 	require.NoError(t, live.makeFinal(t, live.entry(t, next)))
 
-	onFirst := live.account(t, member.vaultID, member.first.Hash())
+	onFirst := live.accountsOn(t, member.vaultID, member.first.Hash(), 1)[0]
 	losing := live.invited(t, successor(t, next, live.now, map[uuid.UUID]chainHolder{member.b.id: live.holder(t)}))
 	keeping := live.invited(t,
 		successor(t, next, live.now.Add(time.Second), map[uuid.UUID]chainHolder{newcomer.id: live.holder(t)}))

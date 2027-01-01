@@ -39,8 +39,8 @@ type InvitationStore interface {
 	AddKnown(ctx context.Context, vaultID ids.VaultID, p []vault.KnownParticipant, changedAt time.Time) error
 }
 
-// VaultAccounts is the accounts of a vault that can still sign or are being
-// created: the ones a later version could leave unable to sign.
+// VaultAccounts is the active accounts of a vault: the ones a later version
+// could leave unable to sign.
 type VaultAccounts interface {
 	SelectByVaultID(ctx context.Context, vaultID ids.VaultID) ([]*account.Account, error)
 }
@@ -345,7 +345,8 @@ func (r *invitationReader) accountsAtRisk(
 	return list, nil
 }
 
-// heldAccounts is the vault's accounts the node holds, read once per vault.
+// heldAccounts is the vault's active accounts the node holds, read once per
+// vault.
 func (r *invitationReader) heldAccounts(ctx context.Context, vaultID ids.VaultID) ([]*account.Account, error) {
 	held, read := r.accounts[vaultID]
 	if read {

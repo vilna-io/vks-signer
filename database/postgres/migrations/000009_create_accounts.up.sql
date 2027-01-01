@@ -45,9 +45,9 @@ CREATE INDEX accounts_page_idx ON public.accounts USING btree (created_at DESC, 
 
 COMMENT ON INDEX public.accounts_page_idx IS 'Serves deterministic manager account pages ordered by creation time and identifier.';
 
-CREATE INDEX accounts_vault_live_idx ON public.accounts USING btree (vault_id, account_id) WHERE (state = ANY (ARRAY['provisioning'::text, 'active'::text]));
+CREATE INDEX accounts_vault_active_idx ON public.accounts USING btree (vault_id, account_id) WHERE (state = 'active'::text);
 
-COMMENT ON INDEX public.accounts_vault_live_idx IS 'Serves the provisioning and active accounts of one vault, by account.';
+COMMENT ON INDEX public.accounts_vault_active_idx IS 'Serves the active accounts of one vault, by account.';
 
 GRANT SELECT ON TABLE public.accounts TO vks_signer_api;
 GRANT SELECT,INSERT ON TABLE public.accounts TO vks_signer_signer;

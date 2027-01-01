@@ -14,6 +14,7 @@ import (
 	"github.com/vilna-io/vks-core/artifacts"
 
 	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
+	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
@@ -543,6 +544,31 @@ func TestAVersionRemovingThisNodeLeavesItReplaced(t *testing.T) {
 		event(audit.EventTypeVaultReplaced, removing.Hash(), vlt.vaultID),
 		event(audit.EventTypeVaultVersionFinal, removing.Hash(), vlt.vaultID),
 	}, live.events(t))
+}
+
+// An account of a vault that removed this node stays active on the version
+// it stands on: giving up the seat leaves the node's rows of the vault's
+// accounts as they were, and the node keeps signing with its share.
+func TestAnAccountOfAReplacedVaultStaysActive(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	vlt, removing := live.removingVault(t)
+	accountID := live.accountsOn(t, vlt.vaultID, vlt.first.Hash(), 1)[0]
+
+	accounts := postgres.NewAccountRepo(live.owner)
+	before, found, err := accounts.GetByAccountID(t.Context(), accountID)
+	require.NoError(t, err)
+	require.True(t, found)
+
+	require.NoError(t, live.makeFinal(t, live.entry(t, removing)))
+	require.Equal(t, vault.MembershipReplaced, live.vault(t, vlt.vaultID).Membership)
+
+	after, found, err := accounts.GetByAccountID(t.Context(), accountID)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, account.StateActive, after.State)
+	require.Equal(t, before, after, "giving up the seat changed the account's row")
 }
 
 // failingFinality appends for real and then fails the link that records a
