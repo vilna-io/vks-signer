@@ -256,9 +256,9 @@ func newWireSignerWith(t *testing.T, attemptID ids.AttemptID, deliveries deliver
 		ExpiresAtUnixMs:     testNow().Add(time.Hour).UnixMilli(),
 	}
 
-	// Consume only Open's initial lookup; later row expectations must not be
-	// shadowed by a permissive catch-all.
-	harness.ceremonies.EXPECT().Attempt(mock.Anything, attemptID).Return(nil, false, nil).Once()
+	// Consume only Open's two lookups, before and after it registers; later
+	// row expectations must not be shadowed by a permissive catch-all.
+	harness.ceremonies.EXPECT().Attempt(mock.Anything, attemptID).Return(nil, false, nil).Twice()
 
 	opened, err := relay.Open(t.Context(), binding, pairing.Roster{
 		peer.signerID: {IdentityPublicKey: peer.public, EncryptionPublicKey: peer.encPublic},

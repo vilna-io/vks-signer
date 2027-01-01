@@ -82,7 +82,6 @@ SELECT *
 FROM audit_events
 WHERE event_type = sqlc.arg('event_type')
   AND event_payload_hash = sqlc.arg('event_payload_hash')
-  AND event_type IN ('account_refused_max_accounts', 'transfer_key_attested', 'transfer_certificate_accepted',
-                     'account_switched')
+  AND event_type IN ('account_refused_max_accounts', 'transfer_certificate_accepted', 'account_switched')
 ORDER BY sequence
 LIMIT 1;

@@ -218,8 +218,9 @@ func (w *Worker) refuseExecution(
 	outcome, classified := classifyExecution(cause)
 	if !classified {
 		// No terminal write is coming for this failure -- the row is left
-		// exactly as Begin left it, for the hub's next announcement to run
-		// again (classifyExecution's own doc). Nothing to release here
+		// exactly as Begin left it (classifyExecution's own doc). A key
+		// generation's next announcement runs it again; a change run is not
+		// run again and ends at its deadline (repeatChange). Nothing to release here
 		// either: the caller's own defer (releaseAttempt's doc) already
 		// covers this branch, at the moment it returns, and does so whether
 		// this cause carries a registration to free or not.

@@ -83,9 +83,12 @@ func changeFrameOf(frame announcement) transfer.ChangeFrame {
 
 // repeatChange answers a frame that repeats the request of the node's run:
 // its stored attestation byte for byte once it succeeded, the verdict of its
-// failure once it ended, and silence while it is pending or running. A run
-// this process does not run whose deadline passed is ended here, and the
-// frame is told so.
+// failure once it ended, and silence while it is pending or running. A
+// repeat never runs a run again: one a transient failure left pending or
+// running without a registration in this process stays silent until its
+// stored deadline, and a repeat after that ends it expired and tells the
+// frame so. A run registered in this process is silence whatever its
+// deadline says: its own lease ends it.
 func (w *Worker) repeatChange(
 	ctx context.Context, run *account.Attempt, frame announcement,
 ) (*pairing.SignerFrame, error) {

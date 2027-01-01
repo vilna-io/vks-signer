@@ -14,6 +14,7 @@ import (
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/protocol"
 
+	"github.com/vilna-io/vks-signer/internal/app/auditservice"
 	"github.com/vilna-io/vks-signer/internal/app/transferservice"
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
@@ -85,6 +86,7 @@ func certificateUnder(version artifacts.VaultManifest, accountID ids.AccountID) 
 // liveNode is one node's database and the admission over it.
 type liveNode struct {
 	self     worldtest.Party
+	database *pgtest.Database
 	fixtures *pgxpool.Pool
 	handle   postgres.Handle
 	service  *transferservice.Transfers
@@ -98,7 +100,7 @@ func newLiveNode(
 	t.Helper()
 
 	handle := postgres.NewHandle(db.Pool(t, pgtest.Worker, 3))
-	node := &liveNode{self: self, fixtures: db.Fixtures(t), handle: handle}
+	node := &liveNode{self: self, database: db, fixtures: db.Fixtures(t), handle: handle}
 
 	if vaults == nil {
 		vaults = postgres.NewVaultRepo(handle)
@@ -110,7 +112,8 @@ func newLiveNode(
 		Epochs: postgres.NewEpochRepo(handle), Shares: postgres.NewKeyShareRepo(handle),
 		Certificates: postgres.NewCertificateRepo(handle), Counts: postgres.NewCountRepo(handle),
 		Runs: postgres.NewCeremonyAttemptRepo(handle), Identity: self.Custodian, Descriptors: self.Backend,
-		Now: func() time.Time { return time.Now().UTC() },
+		Auditor: auditservice.NewChain(postgres.NewAuditEventRepo(handle), self.Custodian),
+		Now:     func() time.Time { return time.Now().UTC() },
 	})
 
 	fixtures := postgres.NewSettingsRepo(postgres.NewHandle(node.fixtures))

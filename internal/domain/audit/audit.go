@@ -36,18 +36,15 @@ import (
 // key_attestation_emitted. The security findings are mismatch_detected and replay_detected,
 // startup_integrity_failure is the startup one, and
 // transaction_received records admission, with the related transaction events
-// preserving refusals, decisions and results across redelivery. Of the
-// transfer events, transfer_key_attested records a key attestation the node
-// signed for a try, once per account, target version, seat, origin, own
-// public share and base certificate, however often the hub opens a try of the
-// same facts, at whatever key epoch.
-// transfer_certificate_accepted records the node's acceptance of a draft of
-// a certificate that moves an account to a later key epoch, once per
-// account, key epoch and certificate, and account_switched the node's switch
-// of an account to such a certificate, once per account, key epoch and
-// certificate. A try refused at the account limit is
-// recorded with account_refused_max_accounts once per account and target
-// version; no event records an admitted try, a self-test or an abort.
+// preserving refusals, decisions and results across redelivery. A run of a
+// change of access is recorded as a key generation's attempt is, under its
+// account: ceremony_started when the node admits it, material_persisted and
+// key_attestation_emitted when it stores the run's new share, and
+// ceremony_failed when the run ends without one. transfer_certificate_accepted
+// records the node's acceptance of a draft of a certificate that moves an
+// account to a later key epoch, once per account, key epoch and certificate, and
+// account_switched the node's switch of an account to such a certificate,
+// once per account, key epoch and certificate.
 //
 // ENUM(SignerInitialized=signer_initialized, HubPaired=hub_paired, HubUnpaired=hub_unpaired,
 // RPCSourceReplaced=rpc_source_replaced, RPCSourceDeleted=rpc_source_deleted,
@@ -70,7 +67,6 @@ import (
 // CertificateAccepted=certificate_accepted, StartupIntegrityFailure=startup_integrity_failure,
 // TransactionReceived=transaction_received, TransactionRefused=transaction_refused,
 // TransactionDecided=transaction_decided, TransactionSigned=transaction_signed,
-// TransferKeyAttested=transfer_key_attested,
 // TransferCertificateAccepted=transfer_certificate_accepted, AccountSwitched=account_switched)
 //
 //go:generate go tool go-enum --values
@@ -82,8 +78,8 @@ type EventType string
 // exactly these types, so a type joins this set together with the index and
 // the statement that find it.
 func RecordedOnceTypes() []EventType {
-	return []EventType{EventTypeAccountRefusedMaxAccounts, EventTypeTransferKeyAttested,
-		EventTypeTransferCertificateAccepted, EventTypeAccountSwitched}
+	return []EventType{EventTypeAccountRefusedMaxAccounts, EventTypeTransferCertificateAccepted,
+		EventTypeAccountSwitched}
 }
 
 // RecordedOnce reports whether the chain records events of this type once

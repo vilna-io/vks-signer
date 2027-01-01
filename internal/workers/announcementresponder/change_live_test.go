@@ -52,6 +52,37 @@ type changeNode struct {
 	ceremonies *accountservice.Ceremonies
 	received   *receivedCount
 	plane      *gatedPlane
+	library    *libraryKeys
+}
+
+// libraryKeys keeps the account key each change of access the node's library
+// finished returned, the public value the node compares with the base's.
+type libraryKeys struct {
+	mpcattempt.MPC
+
+	mu   sync.Mutex
+	last []byte
+}
+
+func (k *libraryKeys) ChangeAccess(
+	ctx context.Context, req mpc.ChangeAccessRequest, old mpc.Material, transport mpcattempt.Transport,
+) (mpc.ChangeAccessResult, error) {
+	result, err := k.MPC.ChangeAccess(ctx, req, old, transport)
+	if err == nil {
+		k.mu.Lock()
+		k.last = slices.Clone(result.PublicKey)
+		k.mu.Unlock()
+	}
+
+	return result, err
+}
+
+// lastKey is the account key the node's library returned last.
+func (k *libraryKeys) lastKey() []byte {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+
+	return k.last
 }
 
 // receivedCount counts the messages a node's library received, per attempt.
@@ -171,14 +202,15 @@ func newChangeNode(t *testing.T, hub *relayhubtest.Hub, party worldtest.Party, d
 		Settings: postgres.NewSettingsRepo(handle), Accounts: accounts, Epochs: postgres.NewEpochRepo(handle),
 		Shares: shares, Certificates: postgres.NewCertificateRepo(handle), Counts: postgres.NewCountRepo(handle),
 		Runs: postgres.NewCeremonyAttemptRepo(handle), Identity: party.Custodian, Descriptors: party.Backend,
-		Now: now,
+		Auditor: auditor, Now: now,
 	})
 
 	relay := workersannouncementresponder.NewRelay(party.Custodian, ceremonies, now)
 	received := &receivedCount{counts: map[ids.AttemptID]int{}}
 
+	library := &libraryKeys{MPC: signer.ProvideMPCBackend(party.Backend)}
 	execution := signer.ProvideAttemptExecution(
-		signer.ProvideMPCBackend(party.Backend),
+		library,
 		countedAttempts{Attempts: signer.ProvideNativeAttempts(relay), received: received},
 		signer.ProvideAttemptBindings(accounts, versions, shares),
 		signer.ProvideMaterialCustody(party.Custodian),
@@ -201,6 +233,7 @@ func newChangeNode(t *testing.T, hub *relayhubtest.Hub, party worldtest.Party, d
 	node := &changeNode{
 		party: party, fixtures: database.Fixtures(t), handle: handle, worker: worker, relay: relay,
 		ceremonies: ceremonies, received: received, plane: &gatedPlane{inner: worker},
+		library: library,
 	}
 
 	settings := postgres.NewSettingsRepo(postgres.NewHandle(node.fixtures))
@@ -391,11 +424,12 @@ func (n *changeNode) count(t *testing.T, query string, arguments ...any) int {
 }
 
 // requireChanged holds when every node answered a key attestation of the new
-// share at keyEpoch that verifies under its identity key, names the
-// account's public key, the base and the node's seat in the target version,
-// and carries one 32-byte session id equal at every node; and each node
-// holds one pending share, at keyEpoch, of that run, its epoch attested, and
-// its active share, if it held one, as it was.
+// share at keyEpoch that verifies under its identity key, names the base and
+// the node's seat in the target version, and carries one 32-byte session id
+// equal at every node; when the key each node's library returned is the
+// account's; and when each node holds one pending share, at keyEpoch, of
+// that run, its epoch attested, and its active share, if it held one, as it
+// was.
 func requireChanged(
 	t *testing.T, world *changeWorld, nodes []*changeNode, answers []*pairing.SignerFrame,
 	attemptID ids.AttemptID, before map[ids.SignerID][]byte,
@@ -419,8 +453,10 @@ func requireChanged(
 		require.NoErrorf(t, attestation.Verify(node.party.Identity.IdentityPublicKey, profile),
 			"node %s's attestation does not verify", node.party.ID)
 
-		require.Truef(t, bytes.Equal(world.account.Certificate.PublicKey, attestation.PublicKey),
-			"node %s attested another key than the account's", node.party.ID)
+		// The attestation names the base's key by construction; what the
+		// library returned at the node is the value the run compared.
+		require.Truef(t, bytes.Equal(world.account.Certificate.PublicKey, node.library.lastKey()),
+			"node %s's library returned another key than the account's", node.party.ID)
 		require.Equal(t, world.account.Certificate.Hash(), attestation.BaseCertificateHash)
 		require.Equal(t, keyEpoch, attestation.KeyEpoch)
 		require.Equal(t, attemptID.UUID(), attestation.AttemptID)

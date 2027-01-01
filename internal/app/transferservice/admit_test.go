@@ -10,6 +10,7 @@ import (
 	"github.com/vilna-io/vks-core/artifacts"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
+	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/domain/transfer"
@@ -42,6 +43,9 @@ func TestAnAdmittedRunIsWrittenUnderTheLocks(t *testing.T) {
 	require.Nil(t, admitted.Replaced)
 	require.Equal(t, []string{"lock vault", "lock account"}, node.locks())
 	require.Equal(t, stayerWrites(), node.writes())
+	require.Equal(t, "audit ceremony_started", node.calls[len(node.calls)-1], "the run was not recorded last")
+	require.Equal(t, []recordedEvent{{subject: audit.AccountSubject(scene.accountID),
+		eventType: audit.EventTypeCeremonyStarted, payloadHash: transfer.ChangeRequestHash(frame)}}, node.events)
 
 	require.NotNil(t, admitted.Run)
 	require.Equal(t, frame.AttemptID, admitted.Run.AttemptID)
@@ -79,6 +83,7 @@ func TestARefusalWritesNothing(t *testing.T) {
 	require.Nil(t, admitted.Run)
 	require.Empty(t, node.locks())
 	require.Empty(t, node.writes())
+	require.Empty(t, node.events, "a refusal was recorded on the chain")
 }
 
 // A frame of the node's run of the same request is answered from that run,

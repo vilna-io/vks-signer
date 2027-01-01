@@ -184,7 +184,9 @@ func TestANewChangeRunIsAnsweredFromTheRowItsStoreLeft(t *testing.T) {
 
 	require.Len(t, self.transfers.outcomes, 1)
 	require.Equal(t, attempt, self.transfers.outcomes[0].AttemptID)
-	require.Same(t, material, self.transfers.outcomes[0].Material)
+	// Compared to a bool: a failing assertion never prints a share.
+	handed := material == self.transfers.outcomes[0].Material
+	require.True(t, handed, "the store was handed another share")
 	require.Equal(t, artifact.SignedResponse(attestation), self.transfers.outcomes[0].Response)
 }
 
@@ -332,4 +334,67 @@ func changeRun(attempt ids.AttemptID, state account.AttemptState) *account.Attem
 		AttemptID: attempt, Kind: account.AttemptKindChange, KeyEpoch: 2, State: state,
 		ExpiresAt: testNow().Add(time.Hour),
 	}
+}
+
+// A change run keeps the deadline of the frame that admitted it: a later
+// deadline announced for it moves nothing and reads no row.
+func TestALeaseExtensionDoesNothingForAChangeRun(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	sample := newFixture(t)
+	attempt := attemptID(t)
+	originalMs := testNow().Add(time.Minute).UnixMilli()
+	openLeaseTestAttempt(t, h, ids.AccountID(sample.accountID), attempt, account.AttemptKindChange, originalMs)
+
+	require.NoError(t, h.worker.ExtendLease(t.Context(), attempt, testNow().Add(time.Hour).UnixMilli()))
+
+	deadline, live := h.relay.DeadlineUnixMsForTest(attempt)
+	require.True(t, live)
+	require.Equal(t, originalMs, deadline)
+}
+
+// A repeat of a run this process runs is silence, and does not end it, even
+// when the run's stored deadline has passed: the run's own lease ends it.
+func TestARepeatOfARegisteredRunIsSilentAndEndsNothing(t *testing.T) {
+	t.Parallel()
+
+	self := newHarness(t)
+	sample := newFixture(t)
+	attempt := attemptID(t)
+	binding := abortTestBinding(attempt)
+	binding.Kind = account.AttemptKindChange
+	openAbortTestAttempt(t, self, binding)
+
+	run := changeRun(attempt, account.AttemptStateRunning)
+	run.ExpiresAt = testNow().Add(-time.Minute)
+	self.transfers.admitted = transfer.Admitted{
+		Decision: transfer.ChangeDecision{Outcome: transfer.OutcomeRepeat},
+		Run:      run,
+	}
+
+	require.Nil(t, self.announce(t, sample.changeControl(attempt)))
+	require.True(t, self.relay.Registered(attempt), "a repeat ended a run this process runs")
+}
+
+// A run whose row a unit ended between the relay's first read and its
+// registration is refused once registered, and does not stay registered:
+// an Abort that found nothing to end cannot leave it running beside the run
+// that replaced it.
+func TestARunEndedBeforeItRegistersIsRefusedAfterRegistering(t *testing.T) {
+	t.Parallel()
+
+	self := newHarness(t)
+	attempt := attemptID(t)
+	binding := abortTestBinding(attempt)
+	binding.Kind = account.AttemptKindChange
+
+	replaced := changeRun(attempt, account.AttemptStateFailed)
+	replaced.ErrorCode = null.From(string(account.AttemptFailureReplaced))
+	self.ceremonies.EXPECT().Attempt(mock.Anything, attempt).Return(nil, false, nil).Once()
+	self.ceremonies.EXPECT().Attempt(mock.Anything, attempt).Return(replaced, true, nil).Once()
+
+	_, err := self.relay.Open(t.Context(), binding, pairing.Roster{}, ids.NewSignerID())
+	require.ErrorIs(t, err, workersannouncementresponder.ErrAttemptRowSettled)
+	require.False(t, self.relay.Registered(attempt))
 }

@@ -54,9 +54,9 @@ CREATE INDEX audit_events_account_sequence_idx ON public.audit_events USING btre
 
 COMMENT ON INDEX public.audit_events_account_sequence_idx IS 'Serves AuditEventFindLatestByAccountID, the newest event of an account by sequence. Events without an account are not held.';
 
-CREATE INDEX audit_events_once_fact_idx ON public.audit_events USING btree (event_type, event_payload_hash) WHERE (event_type = ANY (ARRAY['account_refused_max_accounts'::text, 'transfer_key_attested'::text, 'transfer_certificate_accepted'::text, 'account_switched'::text]));
+CREATE INDEX audit_events_once_fact_idx ON public.audit_events USING btree (event_type, event_payload_hash) WHERE (event_type = ANY (ARRAY['account_refused_max_accounts'::text, 'transfer_certificate_accepted'::text, 'account_switched'::text]));
 
-COMMENT ON INDEX public.audit_events_once_fact_idx IS 'Serves the once-per-fact lookup of the account_refused_max_accounts, transfer_key_attested, transfer_certificate_accepted and account_switched events by type and payload hash.';
+COMMENT ON INDEX public.audit_events_once_fact_idx IS 'Serves the once-per-fact lookup of the account_refused_max_accounts, transfer_certificate_accepted and account_switched events by type and payload hash.';
 
 CREATE INDEX audit_events_page_idx ON public.audit_events USING btree (created_at DESC, event_id DESC);
 

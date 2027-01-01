@@ -9,6 +9,7 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/app/transferservice"
 	"github.com/vilna-io/vks-signer/internal/domain/account"
+	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
 	domainsettings "github.com/vilna-io/vks-signer/internal/domain/settings"
@@ -42,6 +43,16 @@ type store struct {
 	// vault's memory in place of memory; the last one is answered again.
 	memories   []vault.Memory
 	memoriesAt int
+	// events are the audit events appended, in order.
+	events []recordedEvent
+}
+
+// recordedEvent is one event the unit appended: its subject, type and
+// payload hash.
+type recordedEvent struct {
+	subject     audit.Subject
+	eventType   audit.EventType
+	payloadHash string
 }
 
 // newStore is the node a of the world: a holder that stays, with its active
@@ -272,6 +283,15 @@ func (s *store) Insert(_ context.Context, value *account.Attempt) (bool, error) 
 	return true, nil
 }
 
+func (s *store) Append(
+	_ context.Context, subject audit.Subject, eventType audit.EventType, payloadHash string, _ time.Time,
+) (*audit.Event, error) {
+	s.log("audit " + string(eventType))
+	s.events = append(s.events, recordedEvent{subject: subject, eventType: eventType, payloadHash: payloadHash})
+
+	return &audit.Event{}, nil
+}
+
 func (s *store) Metadata(context.Context) (domainsigner.Identity, error) { return s.self, nil }
 
 func (*store) Descriptors() []mpc.Descriptor {
@@ -281,7 +301,7 @@ func (*store) Descriptors() []mpc.Descriptor {
 func (s *store) service() *transferservice.Transfers {
 	return transferservice.New(transferservice.Params{
 		Manager: s, Vaults: s, Versions: s, Settings: s, Accounts: s, Epochs: s, Shares: shareStore{s},
-		Certificates: certificateStore{s}, Counts: countStore{s}, Runs: s, Identity: s, Descriptors: s,
+		Certificates: certificateStore{s}, Counts: countStore{s}, Runs: s, Identity: s, Descriptors: s, Auditor: s,
 		Now: func() time.Time { return time.Now().UTC() },
 	})
 }

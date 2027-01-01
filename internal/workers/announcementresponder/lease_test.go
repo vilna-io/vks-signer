@@ -37,9 +37,10 @@ func openLeaseTestAttempt(
 		ExpiresAtUnixMs: originalUnixMs,
 	}
 
-	// Consume only the initial Open lookup. Later expectations must answer the
-	// renewal's own row read rather than being shadowed by a catch-all.
-	h.ceremonies.EXPECT().Attempt(mock.Anything, attemptID).Return(nil, false, nil).Once()
+	// Consume only Open's two lookups, before and after it registers. Later
+	// expectations must answer the renewal's own row read rather than being
+	// shadowed by a catch-all.
+	h.ceremonies.EXPECT().Attempt(mock.Anything, attemptID).Return(nil, false, nil).Twice()
 
 	opened, err := h.relay.Open(t.Context(), binding, pairing.Roster{}, ids.SignerID(uuid.New()))
 	require.NoError(t, err)

@@ -110,7 +110,9 @@ func TestAHolderWhoseNewKeyDiffersStoresNothing(t *testing.T) {
 
 	require.ErrorIs(t, err, mpc.ErrPublicKeyMismatch)
 	require.NotErrorIs(t, err, mpc.ErrLibraryFailed)
-	require.Nil(t, result.Material, "a share of another key came back to be stored")
+	// Compared to a bool: a failing assertion never prints a share.
+	returned := result.Material != nil
+	require.False(t, returned, "a share of another key came back to be stored")
 	require.Empty(t, result.Attestation.Canonical, "a share of another key was attested")
 	require.True(t, zeroed(newShare), "the new share was not zeroed")
 	require.True(t, zeroed(backend.old), "the old share was not zeroed")
@@ -162,8 +164,8 @@ func TestAChangeRunIsRegisteredUnderItsOwnBinding(t *testing.T) {
 	}, taken[0])
 }
 
-// A holder new to the account passes no share, and a run whose version is no
-// longer the node's current one never reaches the library.
+// A holder new to the account passes no share, and a run of a version that is
+// not the node's current one never reaches the library.
 func TestANewHolderPassesNoShareAndALeftVersionRunsNothing(t *testing.T) {
 	t.Parallel()
 

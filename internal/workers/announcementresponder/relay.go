@@ -376,7 +376,8 @@ func (r *Relay) LiveDeadline(attemptID ids.AttemptID) (time.Time, bool) {
 }
 
 // Open registers an attempt over a verified roster after a fresh persisted-state
-// check. Duplicate registrations are refused, including while results commit.
+// check, made before the registration and again after it. Duplicate
+// registrations are refused, including while results commit.
 //
 // Quiesce ends native transport activity; Release frees the registry slot after
 // outcome handling. Keeping these separate prevents both duplicate execution
@@ -439,6 +440,11 @@ func (r *Relay) Open(
 	r.addRetryAttempt(attempt)
 	r.mu.Unlock()
 
+	refusal = r.settledOnceRegistered(ctx, binding.AttemptID)
+	if refusal != nil {
+		return OpenedAttempt{Transport: nil, Context: ctx, Quiesce: nil, Release: nil}, refusal
+	}
+
 	// Stop transport, lease and context when native execution returns, without
 	// releasing its registry slot during the caller's outcome handling.
 	quiesce := sync.OnceFunc(func() {
@@ -469,6 +475,20 @@ func (r *Relay) Directory() (Directory, error) {
 	}
 
 	return r.link.Directory, nil
+}
+
+// settledOnceRegistered reads the row again once the attempt is registered.
+// A unit that ended the row between Open's first read and the registration,
+// and whose caller's Abort found nothing to end, is seen here: the attempt
+// is aborted and refused, and never runs beside the run that replaced it.
+// An Abort after the registration finds it registered.
+func (r *Relay) settledOnceRegistered(ctx context.Context, attemptID ids.AttemptID) error {
+	refusal := r.refuseSettledRow(ctx, attemptID)
+	if refusal != nil {
+		r.Abort(attemptID)
+	}
+
+	return refusal
 }
 
 // refuseSettledRow checks for an outcome committed since admission. The registry

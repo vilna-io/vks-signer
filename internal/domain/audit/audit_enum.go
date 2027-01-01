@@ -133,8 +133,6 @@ const (
 	EventTypeTransactionDecided EventType = "transaction_decided"
 	// EventTypeTransactionSigned is a EventType of type TransactionSigned.
 	EventTypeTransactionSigned EventType = "transaction_signed"
-	// EventTypeTransferKeyAttested is a EventType of type TransferKeyAttested.
-	EventTypeTransferKeyAttested EventType = "transfer_key_attested"
 	// EventTypeTransferCertificateAccepted is a EventType of type TransferCertificateAccepted.
 	EventTypeTransferCertificateAccepted EventType = "transfer_certificate_accepted"
 	// EventTypeAccountSwitched is a EventType of type AccountSwitched.
@@ -186,7 +184,6 @@ func EventTypeValues() []EventType {
 		EventTypeTransactionRefused,
 		EventTypeTransactionDecided,
 		EventTypeTransactionSigned,
-		EventTypeTransferKeyAttested,
 		EventTypeTransferCertificateAccepted,
 		EventTypeAccountSwitched,
 	}
@@ -245,7 +242,6 @@ var _EventTypeValue = map[string]EventType{
 	"transaction_refused":           EventTypeTransactionRefused,
 	"transaction_decided":           EventTypeTransactionDecided,
 	"transaction_signed":            EventTypeTransactionSigned,
-	"transfer_key_attested":         EventTypeTransferKeyAttested,
 	"transfer_certificate_accepted": EventTypeTransferCertificateAccepted,
 	"account_switched":              EventTypeAccountSwitched,
 }

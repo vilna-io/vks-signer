@@ -10,6 +10,7 @@ import (
 	"github.com/vilna-io/vks-core/protocol"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
+	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/domain/transfer"
@@ -33,6 +34,7 @@ type Transfers struct {
 	runs         Runs
 	identity     Identity
 	descriptors  Descriptors
+	auditor      Auditor
 	now          func() time.Time
 }
 
@@ -52,6 +54,7 @@ type Params struct {
 	Runs         Runs
 	Identity     Identity
 	Descriptors  Descriptors
+	Auditor      Auditor
 	Now          func() time.Time
 }
 
@@ -69,6 +72,7 @@ func New(params Params) *Transfers {
 		runs:         params.Runs,
 		identity:     params.Identity,
 		descriptors:  params.Descriptors,
+		auditor:      params.Auditor,
 		now:          params.Now,
 	}
 }
@@ -94,7 +98,8 @@ var errRoleChanged = errors.New("the node's role in the change moved between the
 // live change run ended as replaced; the account's pending share erased,
 // never an accepted or active one; for a new holder, its provisioning row of
 // the account inserted, or moved onto this run; the epoch row of the run's
-// key epoch preparing; and the run itself, pending.
+// key epoch preparing; the run itself, pending; and the run's
+// ceremony_started event on the audit chain.
 //
 // The proofs of a spent key epoch the frame lists are verified only when a
 // judgement asks for them, once every rule before the proof rule passed,
@@ -437,6 +442,14 @@ func (t *Transfers) insertRun(ctx context.Context, request admission) (*account.
 
 	if !found {
 		return nil, werr.Wrapf(errorz.StorageFailure, "the run stored no row")
+	}
+
+	// The run is recorded started as a key generation's attempt is at its
+	// adoption: under the account, with the hash of its request.
+	_, err = t.auditor.Append(ctx, audit.AccountSubject(stored.AccountID), audit.EventTypeCeremonyStarted,
+		stored.RequestHash, stored.CreatedAt)
+	if err != nil {
+		return nil, werr.Wrapf(err, "recording the admitted run")
 	}
 
 	return stored, nil

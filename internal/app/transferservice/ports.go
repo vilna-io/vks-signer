@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
+	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
 	domainsettings "github.com/vilna-io/vks-signer/internal/domain/settings"
@@ -148,4 +149,14 @@ type Identity interface {
 // Implemented by the crypto backend the signer process links.
 type Descriptors interface {
 	Descriptors() []mpc.Descriptor
+}
+
+// Auditor appends one event to the node's audit chain in the caller's unit,
+// the last thing the unit writes.
+//
+// Implemented by internal/app/auditservice.Chain.
+type Auditor interface {
+	Append(
+		ctx context.Context, subject audit.Subject, eventType audit.EventType, payloadHash string, occurredAt time.Time,
+	) (*audit.Event, error)
 }

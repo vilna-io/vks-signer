@@ -38,8 +38,7 @@ SELECT event_id, signer_id, vault_id, account_id, sequence, previous_event_hash,
 FROM audit_events
 WHERE event_type = $1
   AND event_payload_hash = $2
-  AND event_type IN ('account_refused_max_accounts', 'transfer_key_attested', 'transfer_certificate_accepted',
-                     'account_switched')
+  AND event_type IN ('account_refused_max_accounts', 'transfer_certificate_accepted', 'account_switched')
 ORDER BY sequence
 LIMIT 1
 `

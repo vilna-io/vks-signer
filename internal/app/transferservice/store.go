@@ -9,6 +9,7 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
+	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/errorz"
@@ -21,7 +22,8 @@ import (
 //
 // One unit, under the locks in the node's order: the vault row of the run's
 // version, the account row, the run row, then every share row of the
-// account. Under them it judges again:
+// account; the audit chain is the last thing it writes. Under them it judges
+// again:
 //
 //   - the run row must still be running: a run ended meanwhile (replaced by
 //     a later admission, lost, expired) stores nothing and is returned as it
@@ -32,10 +34,13 @@ import (
 //     the account, and the run's key epoch above the key epoch of the node's
 //     active share of it, if any: else the run ends superseded.
 //
-// Only then it stores the pending share, with the run that produced it and
-// its own public part, the run succeeded with the attestation as its
-// response, and the run's epoch row attested. A run that loses the
-// judgement stores nothing of the new share.
+// Only then it stores, in the order a key generation stores its outcome: the
+// run succeeded with the attestation as its response; the pending share,
+// with the run that produced it and its own public part, recorded
+// material_persisted with the share's sealed hash; the run's epoch row
+// attested; and key_attestation_emitted with the hash of the response. A
+// run that loses the judgement stores nothing of the new share: its end is
+// written and recorded ceremony_failed, with the hash of its request.
 //
 // The account holds one pending share at most, and the table enforces it.
 // The admission of this run erased the account's pending share and any later
@@ -89,7 +94,7 @@ func (t *Transfers) storeLocked(
 			return nil, werr.Wrapf(errors.Join(errorz.BackendFailure, err), "ending the run")
 		}
 
-		return locked.run, t.writeRun(ctx, locked.run)
+		return locked.run, t.endRun(ctx, locked.run, now)
 	}
 
 	return locked.run, t.storeShare(ctx, outcome, locked.run, now)
@@ -211,17 +216,28 @@ func (t *Transfers) baseIsLatest(
 		latest.CertificateHash == base.Hash(), nil
 }
 
-// storeShare writes a run's outcome: the pending share, the run succeeded
-// with its response, and the run's epoch row attested.
+// storeShare writes a run's outcome in StoreChange's order: the run
+// succeeded with its response, the pending share and material_persisted, the
+// epoch row attested and key_attestation_emitted.
 func (t *Transfers) storeShare(
 	ctx context.Context, outcome transfer.ChangeOutcome, run *account.Attempt, now time.Time,
 ) error {
-	material := outcome.Material.Clone()
-	if material.AccountID != run.AccountID || material.KeyEpoch != run.KeyEpoch ||
-		material.AttemptID != run.AttemptID ||
-		material.State != account.MaterialStatePending {
-		return werr.Wrapf(errorz.BackendFailure, "the share of the outcome is not the pending share of run %s",
-			run.AttemptID)
+	material, err := pendingShareOf(outcome, run)
+	if err != nil {
+		return err
+	}
+
+	response := outcome.Response.Encode()
+	responseHash := artifact.Hash(response)
+
+	err = run.Succeed(response, responseHash, now)
+	if err != nil {
+		return werr.Wrapf(errors.Join(errorz.BackendFailure, err), "marking the run succeeded")
+	}
+
+	err = t.writeRun(ctx, run)
+	if err != nil {
+		return err
 	}
 
 	material.Persisted(now)
@@ -235,19 +251,54 @@ func (t *Transfers) storeShare(
 		return werr.Wrapf(errorz.StorageFailure, "the key epoch of run %s holds a share already", run.AttemptID)
 	}
 
-	response := outcome.Response.Encode()
-
-	err = run.Succeed(response, artifact.Hash(response), now)
-	if err != nil {
-		return werr.Wrapf(errors.Join(errorz.BackendFailure, err), "marking the run succeeded")
-	}
-
-	err = t.writeRun(ctx, run)
+	err = t.record(ctx, run, audit.EventTypeMaterialPersisted, material.SealedHash, now)
 	if err != nil {
 		return err
 	}
 
-	return t.attestEpoch(ctx, run, now)
+	err = t.attestEpoch(ctx, run, now)
+	if err != nil {
+		return err
+	}
+
+	return t.record(ctx, run, audit.EventTypeKeyAttestationEmitted, responseHash, now)
+}
+
+// pendingShareOf is a copy of the outcome's share, which must be the pending
+// share of the run.
+func pendingShareOf(outcome transfer.ChangeOutcome, run *account.Attempt) (*account.Material, error) {
+	material := outcome.Material.Clone()
+	if material.AccountID != run.AccountID || material.KeyEpoch != run.KeyEpoch ||
+		material.AttemptID != run.AttemptID || material.State != account.MaterialStatePending {
+		return nil, werr.Wrapf(errorz.BackendFailure, "the share of the outcome is not the pending share of run %s",
+			run.AttemptID)
+	}
+
+	return material, nil
+}
+
+// endRun writes the end the judgement under the locks gave the run, and
+// records it as every other end of a run is recorded: ceremony_failed, with
+// the hash of the run's request.
+func (t *Transfers) endRun(ctx context.Context, run *account.Attempt, now time.Time) error {
+	err := t.writeRun(ctx, run)
+	if err != nil {
+		return err
+	}
+
+	return t.record(ctx, run, audit.EventTypeCeremonyFailed, run.RequestHash, now)
+}
+
+// record appends one event of the run to the audit chain, under its account.
+func (t *Transfers) record(
+	ctx context.Context, run *account.Attempt, eventType audit.EventType, payloadHash string, now time.Time,
+) error {
+	_, err := t.auditor.Append(ctx, audit.AccountSubject(run.AccountID), eventType, payloadHash, now)
+	if err != nil {
+		return werr.Wrapf(err, "recording %s of the run", eventType)
+	}
+
+	return nil
 }
 
 // attestEpoch moves the run's epoch row to attested.

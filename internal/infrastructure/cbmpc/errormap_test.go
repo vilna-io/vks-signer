@@ -8,6 +8,7 @@ import (
 	cbmpc "github.com/coinbase/cb-mpc-go/pkg/mpc"
 	"github.com/stretchr/testify/require"
 
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
 )
 
@@ -138,4 +139,25 @@ func TestAChangesLibraryFailureIsNoKeyMismatch(t *testing.T) {
 	}
 
 	require.NotErrorIs(t, backendError(opChangeAccess, cbmpc.ErrTransportClosed), mpc.ErrLibraryFailed)
+}
+
+// A result of a change of access that fails the adapter's own checks after
+// the library returned is the library failing the run, not a lost one: a
+// session id of another length, and no share.
+func TestAChangeResultThatFailsItsChecksIsALibraryFailure(t *testing.T) {
+	t.Parallel()
+
+	req := ChangeAccessRequest{Self: ids.NewSignerID()}
+
+	for name, changed := range map[string]sessionShare{
+		"a short session id": {keyBlob: []byte{0x01}, sessionID: make([]byte, 31)},
+		"no share":           {keyBlob: nil, sessionID: make([]byte, librarySessionIDLen)},
+	} {
+		result, err := accessChanged(req, ecdsaSecp256k1{}, accessStructure{}, changed)
+
+		require.ErrorIs(t, err, mpc.ErrLibraryFailed, name)
+		require.NotErrorIs(t, err, mpc.ErrPublicKeyMismatch, name)
+		returned := result.Material != nil
+		require.False(t, returned, name)
+	}
 }

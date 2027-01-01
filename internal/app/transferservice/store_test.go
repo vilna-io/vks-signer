@@ -2,6 +2,7 @@ package transferservice_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -9,8 +10,10 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
+	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/transfer"
+	"github.com/vilna-io/vks-signer/internal/errorz"
 )
 
 // outcomeOf is what the run of frame produced at node a: its attestation and
@@ -50,7 +53,8 @@ func outcomeOf(t *testing.T, scene world, node *store) transfer.ChangeOutcome {
 // storeWrites are the calls of the log that write a run's outcome.
 func (s *store) storeWrites() []string {
 	return slices.DeleteFunc(slices.Clone(s.calls), func(call string) bool {
-		return !slices.Contains([]string{"insert share", "UpdateOutcome", "UpdateState"}, call)
+		return !slices.Contains([]string{"insert share", "UpdateOutcome", "UpdateState"}, call) &&
+			!strings.HasPrefix(call, "audit ")
 	})
 }
 
@@ -68,7 +72,15 @@ func TestARunStoresItsShareUnderTheLocks(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Equal(t, []string{"lock vault", "lock account", "lock run", "lock shares"}, node.locks())
-	require.Equal(t, []string{"insert share", "UpdateOutcome", "UpdateState"}, node.storeWrites())
+	require.Equal(t, []string{
+		"UpdateOutcome", "insert share", "audit material_persisted", "UpdateState", "audit key_attestation_emitted",
+	}, node.storeWrites())
+	require.Equal(t, []recordedEvent{
+		{subject: audit.AccountSubject(scene.accountID), eventType: audit.EventTypeMaterialPersisted,
+			payloadHash: outcome.Material.SealedHash},
+		{subject: audit.AccountSubject(scene.accountID), eventType: audit.EventTypeKeyAttestationEmitted,
+			payloadHash: artifact.Hash(outcome.Response.Encode())},
+	}, node.events)
 	require.Equal(t, account.AttemptStateSucceeded, stored.State)
 	require.Equal(t, outcome.Response.Encode(), stored.ResponseBytes)
 	require.Equal(t, account.MaterialStatePending, node.shares[1].State)
@@ -92,7 +104,7 @@ func TestNoAttestationWhenTheRunRowEndedMeanwhile(t *testing.T) {
 	require.Equal(t, account.AttemptStateFailed, stored.State)
 	require.Equal(t, string(account.AttemptFailureReplaced), stored.ErrorCode.Val)
 	require.Empty(t, stored.ResponseBytes)
-	require.Empty(t, node.storeWrites())
+	require.Empty(t, node.storeWrites(), "a run ended meanwhile was written or recorded again")
 	require.NotContains(t, node.shares, int64(1))
 }
 
@@ -129,7 +141,9 @@ func TestARunWhoseVersionWasLeftEndsVersionLeft(t *testing.T) {
 
 			require.Equal(t, account.AttemptStateFailed, stored.State)
 			require.Equal(t, string(account.AttemptFailureVersionLeft), stored.ErrorCode.Val)
-			require.Equal(t, []string{"UpdateOutcome"}, node.storeWrites())
+			require.Equal(t, []string{"UpdateOutcome", "audit ceremony_failed"}, node.storeWrites())
+			require.Equal(t, []recordedEvent{{subject: audit.AccountSubject(scene.accountID),
+				eventType: audit.EventTypeCeremonyFailed, payloadHash: stored.RequestHash}}, node.events)
 			require.NotContains(t, node.shares, int64(1))
 		})
 	}
@@ -166,14 +180,16 @@ func TestARunWhoseBaseMovedEndsSuperseded(t *testing.T) {
 
 			require.Equal(t, account.AttemptStateFailed, stored.State)
 			require.Equal(t, string(account.AttemptFailureSuperseded), stored.ErrorCode.Val)
-			require.Equal(t, []string{"UpdateOutcome"}, node.storeWrites())
+			require.Equal(t, []string{"UpdateOutcome", "audit ceremony_failed"}, node.storeWrites())
+			require.Equal(t, []recordedEvent{{subject: audit.AccountSubject(scene.accountID),
+				eventType: audit.EventTypeCeremonyFailed, payloadHash: stored.RequestHash}}, node.events)
 		})
 	}
 }
 
 // A share the insert meets at the run's key epoch is the node's records
-// disagreeing with themselves: the unit fails and the run is not marked
-// succeeded.
+// disagreeing with themselves: the unit fails there and records nothing (the
+// database rolls the run's write back: TestAStoreThatMeetsAShareRollsBack).
 func TestAShareTheInsertMeetsFailsTheUnit(t *testing.T) {
 	t.Parallel()
 
@@ -184,8 +200,8 @@ func TestAShareTheInsertMeetsFailsTheUnit(t *testing.T) {
 		AttemptID: ids.AttemptID(uuid.New())}
 
 	_, err := node.service().StoreChange(t.Context(), outcome)
-	require.Error(t, err)
+	require.ErrorIs(t, err, errorz.StorageFailure)
 
-	require.Equal(t, []string{"insert share"}, node.storeWrites())
-	require.Equal(t, account.AttemptStateRunning, node.runs[outcome.AttemptID].State)
+	require.Equal(t, []string{"UpdateOutcome", "insert share"}, node.storeWrites())
+	require.Empty(t, node.events)
 }

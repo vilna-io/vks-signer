@@ -163,8 +163,8 @@ node's identity key, with its sequence, the hash of the event before it, the
 vault and account it is about and who caused it. Both roles may read and
 append; neither may update or delete an event. The partial index
 `audit_events_once_fact_idx` covers the `account_refused_max_accounts`,
-`transfer_key_attested`, `transfer_certificate_accepted` and
-`account_switched` events, which the chain records once per fact.
+`transfer_certificate_accepted` and `account_switched` events, which the
+chain records once per fact.
 
 **Account counts** (000013). `account_counts`, one row per account: the
 change-of-access runs the node admitted (at most 32), the self-tests it

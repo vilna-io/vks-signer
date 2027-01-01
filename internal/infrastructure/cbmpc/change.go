@@ -201,7 +201,22 @@ func oldShareOf(req ChangeAccessRequest, old Material, oldAccess accessStructure
 // framed copy of the library's new key blob, the account's public key and the
 // share's own public part, each checked against the suite's key profile, and
 // a copy of the session id. The key blob stays the caller's to zeroize.
+//
+// A result that fails these checks is the library failing the run, and its
+// error carries mpc.ErrLibraryFailed as the library's own failures do.
 func accessChanged(
+	req ChangeAccessRequest, scheme scheme, newAccess accessStructure, changed sessionShare,
+) (ChangeAccessResult, error) {
+	result, err := checkedChange(req, scheme, newAccess, changed)
+	if err != nil {
+		return result, werr.Wrap(errors.Join(mpc.ErrLibraryFailed, err))
+	}
+
+	return result, nil
+}
+
+// checkedChange is accessChanged's checks and copies.
+func checkedChange(
 	req ChangeAccessRequest, scheme scheme, newAccess accessStructure, changed sessionShare,
 ) (ChangeAccessResult, error) {
 	empty := ChangeAccessResult{Material: nil, PublicKey: nil, OwnPublicShare: nil, LibrarySessionID: nil}
