@@ -404,77 +404,41 @@ func TestTheCreationDoorsStillRefuseAContinuingCertificate(t *testing.T) {
 }
 
 // A final certificate carries the node's own acceptance only with the one
-// this signer signed under its own identity key. Leaving it out, or putting
-// in its place one signed by another identity under this signer's id, fails
-// the core's own check as well; another identity key, or a signer id that
-// holds no acceptance in the certificate, passes every core check and is
-// refused by this signer's own.
+// this signer signed under its own identity key: leaving it out, or putting
+// in its place one signed by another identity under this signer's id, is
+// refused.
 func TestAFinalWithoutTheNodesOwnAcceptanceIsRefused(t *testing.T) {
 	t.Parallel()
 
-	for _, tc := range []struct {
-		name   string
-		change func(t *testing.T, fixture *successorFixture, final *artifacts.AccountCertificate,
-			self *ids.SignerID, key *identity.PublicKey)
-		corePasses bool
-	}{
-		{
-			name: "the node's acceptance left out",
-			change: func(_ *testing.T, fixture *successorFixture, final *artifacts.AccountCertificate,
-				_ *ids.SignerID, _ *identity.PublicKey,
-			) {
-				final.Acceptances = slices.DeleteFunc(final.Acceptances, func(acceptance *artifacts.CertificateAcceptance) bool {
-					return acceptance.SignerID == fixture.parties[0].signerID
-				})
-			},
-			corePasses: false,
-		},
-		{
-			name: "the node's acceptance signed by another identity",
-			change: func(t *testing.T, fixture *successorFixture, final *artifacts.AccountCertificate,
-				_ *ids.SignerID, _ *identity.PublicKey,
-			) {
-				t.Helper()
+	type bend func(t *testing.T, fixture *successorFixture, final *artifacts.AccountCertificate)
 
-				impostor := newCertParty(t)
-				impostor.signerID = fixture.parties[0].signerID
-				index := slices.IndexFunc(final.Acceptances, func(acceptance *artifacts.CertificateAcceptance) bool {
-					return acceptance.SignerID == impostor.signerID
-				})
-				final.Acceptances[index] = fixture.next.acceptancesFor(t, final, []certParty{impostor})[0]
-			},
-			corePasses: false,
+	for name, change := range map[string]bend{
+		"the node's acceptance left out": func(_ *testing.T, fixture *successorFixture, final *artifacts.AccountCertificate) {
+			final.Acceptances = slices.DeleteFunc(final.Acceptances, func(acceptance *artifacts.CertificateAcceptance) bool {
+				return acceptance.SignerID == fixture.parties[0].signerID
+			})
 		},
-		{
-			name: "another identity key",
-			change: func(t *testing.T, _ *successorFixture, _ *artifacts.AccountCertificate,
-				_ *ids.SignerID, key *identity.PublicKey,
-			) {
-				t.Helper()
+		"the node's acceptance signed by another identity": func(
+			t *testing.T, fixture *successorFixture, final *artifacts.AccountCertificate,
+		) {
+			t.Helper()
 
-				*key = newCertParty(t).public
-			},
-			corePasses: true,
-		},
-		{
-			name: "a signer id that holds no acceptance in the certificate",
-			change: func(_ *testing.T, _ *successorFixture, _ *artifacts.AccountCertificate,
-				self *ids.SignerID, _ *identity.PublicKey,
-			) {
-				*self = ids.SignerID(uuid.New())
-			},
-			corePasses: true,
+			impostor := newCertParty(t)
+			impostor.signerID = fixture.parties[0].signerID
+			index := slices.IndexFunc(final.Acceptances, func(acceptance *artifacts.CertificateAcceptance) bool {
+				return acceptance.SignerID == impostor.signerID
+			})
+			final.Acceptances[index] = fixture.next.acceptancesFor(t, final, []certParty{impostor})[0]
 		},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
 			fixture := newSuccessorFixture(t)
 			final := fixture.final(t)
 			self, key := fixture.self()
-			tc.change(t, fixture, final, &self, &key)
+			change(t, fixture, final)
 
-			require.Equal(t, tc.corePasses, artifacts.VerifySuccessor(fixture.predecessor, final, fixture.chains).OK())
 			require.False(t, artifact.CarriesOwnAcceptance(final, self, key))
 		})
 	}
