@@ -223,17 +223,56 @@ func VerifySuccessorFinal(
 			"the binding names no account, no verified vault version or no identity of this signer")
 	}
 
-	err := coreVerified(artifacts.VerifySuccessor(predecessor, final, chains))
-	if err != nil {
-		return nil, err
-	}
-
-	err = boundToChain(final, FinalBinding{AccountID: bound.AccountID, Chain: bound.Chain})
+	err := VerifyContinuingFinal(predecessor, final, FinalBinding{AccountID: bound.AccountID, Chain: bound.Chain},
+		chains)
 	if err != nil {
 		return nil, err
 	}
 
 	return ownAcceptance(final, bound)
+}
+
+// VerifyContinuingFinal is VerifySuccessorFinal without this node's own
+// acceptance: vks-core's VerifySuccessor, every one of whose checks must
+// pass, then the binding of final to bound.AccountID, a vault version on
+// bound.Chain and a lineage that is bound.Chain or a start of it (onChain).
+// It is what a final this node stores without making it the account's
+// state is verified with, when the node stores its predecessor. A binding
+// with no account or no version refuses. Every refusal wraps
+// ErrCertificateInvalid, names the check that failed and quotes no byte of
+// either certificate.
+func VerifyContinuingFinal(
+	predecessor, final *artifacts.AccountCertificate, bound FinalBinding, chains chain.Set,
+) error {
+	if predecessor == nil || final == nil {
+		return werr.Wrapf(ErrCertificateInvalid, "no predecessor or no final certificate was given")
+	}
+
+	if len(bound.Chain) == 0 || bound.AccountID.IsZero() {
+		return werr.Wrapf(ErrCertificateInvalid, "the binding names no account or no verified vault version")
+	}
+
+	err := coreVerified(artifacts.VerifySuccessor(predecessor, final, chains))
+	if err != nil {
+		return err
+	}
+
+	return boundToChain(final, bound)
+}
+
+// CarriesOwnAcceptance reports whether final carries exactly one acceptance
+// under self that names final's own hash, account, account manifest hash and
+// key epoch and verifies under key: the last check of VerifySuccessorFinal,
+// asked on its own of a final the caller verified.
+func CarriesOwnAcceptance(final *artifacts.AccountCertificate, self ids.SignerID, key identity.PublicKey) bool {
+	if len(key) == 0 || final == nil || self.IsZero() {
+		return false
+	}
+
+	_, err := ownAcceptance(final, SuccessorBinding{AccountID: ids.AccountID(final.AccountID), Chain: nil,
+		SelfID: self, SelfKey: key})
+
+	return err == nil
 }
 
 // ownAcceptance is final's one acceptance under bound.SelfID, about final

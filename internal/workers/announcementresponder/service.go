@@ -115,6 +115,10 @@ type Admissions interface {
 // zero and answers the rule it failed or the node's acceptance of it, the
 // bytes of the acceptance it stored, after the unit that stored it
 // committed.
+//
+// TakeFinal judges a final certificate of an account at any key epoch and
+// answers the reason it is not stored or the node's statement that it stored
+// it, as the unit that stored it committed it.
 type Transfers interface {
 	AdmitChange(ctx context.Context, frame transfer.ChangeFrame) (transfer.Admitted, error)
 	StoreChange(ctx context.Context, outcome transfer.ChangeOutcome) (*account.Attempt, error)
@@ -123,6 +127,9 @@ type Transfers interface {
 	AcceptDraft(
 		ctx context.Context, accountID ids.AccountID, draft *artifacts.AccountCertificate,
 	) (transfer.Accepted, error)
+	TakeFinal(
+		ctx context.Context, accountID ids.AccountID, final *artifacts.AccountCertificate,
+	) (transfer.Final, error)
 }
 
 // Identity is the node's own public identity; the worker reads its signer id

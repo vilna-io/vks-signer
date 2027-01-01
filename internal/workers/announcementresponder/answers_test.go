@@ -158,7 +158,10 @@ func TestAnAnswerFrameNamesACompleteSubjectOrNothing(t *testing.T) {
 	require.Nil(t, answerFrame(pairing.AnswerSubject{}, pairing.Refused(pairing.RefusalReasonCheckFailed)),
 		"an answer naming no subject was built")
 
-	stored := pairing.SignedArtifact{Canonical: []byte("stored"), IdentitySignature: []byte("signature")}
+	stored := pairing.SignedArtifact{
+		Canonical:         make([]byte, pairing.StoredCanonicalBytes),
+		IdentitySignature: make([]byte, pairing.StoredSignatureBytes),
+	}
 	require.Nil(t, storedFrame(subject, stored), "a stored statement answered an attempt")
 
 	certificate, err := pairing.CertificateSubject(accountID, 0,
@@ -660,6 +663,61 @@ func TestEveryDraftReasonHasOneVerdict(t *testing.T) {
 	}
 
 	frame, err := refuseDraft("", about)
+	require.ErrorIs(t, err, errorz.BackendFailure)
+	require.Nil(t, frame)
+}
+
+// Every reason a final certificate is not stored for earns exactly one
+// verdict, and each is one the final row of an account certificate lists;
+// a reason outside the table is the caller's defect.
+func TestEveryFinalReasonHasOneVerdict(t *testing.T) {
+	t.Parallel()
+
+	// The row of the contract's table, written out here and not read from
+	// the code.
+	contractRow := []pairing.Verdict{
+		pairing.NotYet(pairing.NotYetReasonVaultVersionBehind),
+		pairing.NotYet(pairing.NotYetReasonAccountStateBehind),
+		pairing.Refused(pairing.RefusalReasonNotParticipant),
+		pairing.Refused(pairing.RefusalReasonNoShare),
+		pairing.Refused(pairing.RefusalReasonCheckFailed),
+	}
+
+	checkFailed := pairing.Refused(pairing.RefusalReasonCheckFailed)
+	want := map[transfer.FinalReason]pairing.Verdict{
+		transfer.FinalReasonUnknownVault:      pairing.Refused(pairing.RefusalReasonNotParticipant),
+		transfer.FinalReasonVersionNotYet:     pairing.NotYet(pairing.NotYetReasonVaultVersionBehind),
+		transfer.FinalReasonVersionOffChain:   checkFailed,
+		transfer.FinalReasonAccountElsewhere:  checkFailed,
+		transfer.FinalReasonFinalInvalid:      checkFailed,
+		transfer.FinalReasonStoredOther:       checkFailed,
+		transfer.FinalReasonPredecessorNotYet: pairing.NotYet(pairing.NotYetReasonAccountStateBehind),
+		transfer.FinalReasonNoSeat:            pairing.Refused(pairing.RefusalReasonNotParticipant),
+		transfer.FinalReasonNoShare:           pairing.Refused(pairing.RefusalReasonNoShare),
+		transfer.FinalReasonNotAccepted:       checkFailed,
+		transfer.FinalReasonSwitch:            checkFailed,
+	}
+
+	require.Len(t, want, len(transfer.FinalReasonValues()), "a reason has no case here")
+	require.Equal(t, want, finalVerdicts)
+
+	subject, err := pairing.CertificateSubject(ids.AccountID(uuid.New()), 1, artifact.Hash([]byte("a final")))
+	require.NoError(t, err)
+
+	about := announcement{Control: pairing.Control{Class: pairing.ControlAccountCertificate}, subject: subject}
+
+	for _, reason := range transfer.FinalReasonValues() {
+		verdict := want[reason]
+		require.NoError(t, verdict.Validate(), "reason %s", reason)
+		require.Contains(t, contractRow, verdict, "reason %s earns a verdict its row does not list", reason)
+
+		frame, err := refuseFinal(reason, about)
+		require.NoError(t, err, "reason %s", reason)
+		require.Equal(t, subject, frame.Answer.Subject, "reason %s", reason)
+		require.Equal(t, verdict, frame.Answer.Verdict, "reason %s", reason)
+	}
+
+	frame, err := refuseFinal("", about)
 	require.ErrorIs(t, err, errorz.BackendFailure)
 	require.Nil(t, frame)
 }

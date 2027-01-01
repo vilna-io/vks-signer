@@ -393,6 +393,47 @@ func refuseDraft(reason transfer.DraftReason, about announcement) (*pairing.Sign
 	return answerFrame(about.subject, verdict), nil
 }
 
+// finalVerdicts is the verdict each reason a final certificate is not
+// stored for earns, every one a reason the final row of an account
+// certificate lists. A version the node does not hold as final yet and a
+// predecessor it does not hold yet rest on the node's own state, which can
+// still move: the node does not take part yet. A vault it does not know and
+// a version that gives it no seat are NOT_PARTICIPANT, a share it does not
+// hold NO_SHARE; every other reason is a check the final failed: the
+// core's, the binding to the node's chain, the node's own records of the
+// account, the row it stores at the key epoch, its own acceptance, or a
+// final the node would switch to and does not take.
+//
+//nolint:gochecknoglobals // an immutable table from one closed set to another.
+var finalVerdicts = map[transfer.FinalReason]pairing.Verdict{
+	transfer.FinalReasonUnknownVault:      pairing.Refused(pairing.RefusalReasonNotParticipant),
+	transfer.FinalReasonVersionNotYet:     pairing.NotYet(pairing.NotYetReasonVaultVersionBehind),
+	transfer.FinalReasonVersionOffChain:   pairing.Refused(pairing.RefusalReasonCheckFailed),
+	transfer.FinalReasonAccountElsewhere:  pairing.Refused(pairing.RefusalReasonCheckFailed),
+	transfer.FinalReasonFinalInvalid:      pairing.Refused(pairing.RefusalReasonCheckFailed),
+	transfer.FinalReasonStoredOther:       pairing.Refused(pairing.RefusalReasonCheckFailed),
+	transfer.FinalReasonPredecessorNotYet: pairing.NotYet(pairing.NotYetReasonAccountStateBehind),
+	transfer.FinalReasonNoSeat:            pairing.Refused(pairing.RefusalReasonNotParticipant),
+	transfer.FinalReasonNoShare:           pairing.Refused(pairing.RefusalReasonNoShare),
+	transfer.FinalReasonNotAccepted:       pairing.Refused(pairing.RefusalReasonCheckFailed),
+	transfer.FinalReasonSwitch:            pairing.Refused(pairing.RefusalReasonCheckFailed),
+}
+
+// refuseFinal answers a final's certificate subject with the verdict its
+// refusal earns. A reason this table does not name is the caller's defect,
+// returned as such.
+func refuseFinal(reason transfer.FinalReason, about announcement) (*pairing.SignerFrame, error) {
+	verdict, known := finalVerdicts[reason]
+	if !known {
+		return nil, werr.Wrapf(errorz.BackendFailure, "a final refused for %q, a reason with no verdict", reason)
+	}
+
+	log.Debug().Str("subject", string(about.subject.Kind)).Str("verdict", verdict.String()).
+		Str("reason", reason.String()).Msg("refusing the subject of a hub frame")
+
+	return answerFrame(about.subject, verdict), nil
+}
+
 // heldState names what this node lacks of the state a key generation, a
 // self-test, a signing attempt or a certificate of an account needs.
 type heldState int

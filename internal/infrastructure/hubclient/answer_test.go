@@ -2,6 +2,7 @@
 package hubclient
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 
@@ -124,11 +125,12 @@ func TestAnAnswerEncodesSubjectAndOutcome(t *testing.T) {
 	certificate, err := subjects[pairing.AnswerSubjectKindCertificate]()
 	require.NoError(t, err)
 
+	statement := bytes.Repeat([]byte{0x5c}, pairing.StoredCanonicalBytes)
 	storedAnswer, err := pairing.NewStoredAnswer(certificate, pairing.SignedArtifact{
-		Canonical: []byte("stored"), IdentitySignature: signature(3),
+		Canonical: statement, IdentitySignature: signature(3),
 	})
 	stored := encodedAnswer(t, storedAnswer, err)
-	require.Equal(t, []byte("stored"), stored.GetStored().GetCanonical())
+	require.Equal(t, statement, stored.GetStored().GetCanonical())
 	require.Equal(t, signature(3), stored.GetStored().GetIdentitySignature())
 	requireSubject(t, stored, certificate)
 

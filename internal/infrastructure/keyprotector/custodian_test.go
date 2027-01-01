@@ -627,6 +627,39 @@ func TestOwnKeyAttestationIsSignedByThisSigner(t *testing.T) {
 	require.ErrorIs(t, err, errorz.BackendFailure, "a generated key naming a base certificate was signed")
 }
 
+// A stored statement is signed with this signer's identity key and names
+// this signer whatever value names; one the statement's own rules refuse is
+// not signed.
+func TestOwnCertificateStoredIsSignedByThisSigner(t *testing.T) {
+	t.Parallel()
+
+	custodian, bundle := openTestSigner(t, newSignerDataDir(t))
+
+	value := artifacts.CertificateStored{
+		SignerID: uuid.New(), AccountID: uuid.New(), KeyEpoch: 3,
+		CertificateHash: artifact.Hash([]byte("a final certificate")), CreatedAtUnixMs: 1,
+	}
+
+	signed, err := custodian.SignCertificateStored(t.Context(), value)
+	require.NoError(t, err)
+	require.Len(t, signed.Canonical, 134)
+
+	stored, err := artifacts.DecodeCertificateStored(signed.Canonical)
+	require.NoError(t, err)
+	stored.IdentitySignature = signed.IdentitySignature
+
+	require.NoError(t, stored.Verify(bundle.IdentityPublicKey))
+	require.Equal(t, bundle.SignerID.UUID(), stored.SignerID)
+	require.Equal(t, value.AccountID, stored.AccountID)
+	require.Equal(t, value.KeyEpoch, stored.KeyEpoch)
+	require.Equal(t, value.CertificateHash, stored.CertificateHash)
+
+	refused := value
+	refused.CertificateHash = "not a hash"
+	_, err = custodian.SignCertificateStored(t.Context(), refused)
+	require.ErrorIs(t, err, errorz.BackendFailure, "a statement about no certificate was signed")
+}
+
 // The API process never seals or opens a share: its custodian has no
 // material capability, which the signer custodian alone carries.
 func TestTheAPICustodianHasNoMaterialCapability(t *testing.T) {

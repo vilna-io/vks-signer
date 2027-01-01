@@ -139,7 +139,8 @@ func TestControlAccountCertificateAcceptsADraftAndAnswersTheAcceptance(t *testin
 
 // The complete round: all acceptances present, all fifteen checks run, and
 // only NOW does the epoch activate -- with the certificate's own public key
-// and address, not anything read back from storage.
+// and address, not anything read back from storage. The final is then stored
+// and stated by the change's service, and the answer is its statement.
 func TestControlAccountCertificateActivatesOnTheCompleteRound(t *testing.T) {
 	t.Parallel()
 
@@ -157,16 +158,47 @@ func TestControlAccountCertificateActivatesOnTheCompleteRound(t *testing.T) {
 		nil,
 	)
 	activated := self.activate(t, nil)
+	stored := statedBy(self)
 
 	frame := self.announce(t, sample.certificateControl(certificate, acceptances))
 
-	requireResponse(t, frame, pairing.ResponseCertificateAcceptance)
+	requireStored(t, frame, certificate, stored)
 
 	waittest.Within(t, accepted, recordWait, "the acceptance was never recorded")
 	activation := waittest.Within(t, activated, recordWait, "the epoch was never activated")
 	require.Equal(t, certificate.PublicKey, activation.PublicKey)
 	require.Equal(t, certificate.Address, activation.Address)
 	require.Equal(t, certificate.Hash(), activation.CertificateHash)
+	require.Len(t, self.transfers.finals, 1, "the activated final was not stored and stated")
+	require.Len(t, self.transfers.finals[0].Acceptances, len(acceptances))
+}
+
+// statedBy arms the change's service to answer a final with a statement,
+// and returns it.
+func statedBy(self *harness) *account.SignedArtifact {
+	stored := &account.SignedArtifact{
+		Canonical: bytes.Repeat([]byte{5}, pairing.StoredCanonicalBytes),
+		Signature: bytes.Repeat([]byte{6}, pairing.StoredSignatureBytes),
+	}
+	self.transfers.taken = transfer.Final{Stored: stored}
+
+	return stored
+}
+
+// requireStored requires frame to answer certificate with stored, byte for
+// byte.
+func requireStored(
+	t *testing.T, frame *pairing.SignerFrame, certificate *artifacts.AccountCertificate,
+	stored *account.SignedArtifact,
+) {
+	t.Helper()
+
+	require.NotNil(t, frame, "expected a stored statement, got silence")
+	require.Equal(t, pairing.SignerFrameAnswer, frame.Kind)
+	requireSubject(t, frame.Answer, certificateSubjectOf(t, certificate))
+	require.NotNil(t, frame.Answer.Stored)
+	require.True(t, bytes.Equal(stored.Canonical, frame.Answer.Stored.Canonical))
+	require.True(t, bytes.Equal(stored.Signature, frame.Answer.Stored.IdentitySignature))
 }
 
 // A certificate of another format version does not decode, so the door
@@ -290,7 +322,8 @@ func withCertificateFixture(t *testing.T, deliveries int) (*harness, *fixture, a
 
 // A certificate that carries this signer's own attestation and a lineage that
 // is its chain of the vault is accepted in the draft round and makes the
-// account active in the complete round.
+// account active in the complete round, which answers the statement that the
+// final is stored.
 func TestACertificateIsAcceptedAndActivatesTheAccount(t *testing.T) {
 	t.Parallel()
 
@@ -312,10 +345,11 @@ func TestACertificateIsAcceptedAndActivatesTheAccount(t *testing.T) {
 
 	completeAccepted := self.acceptCertificate(t, stored, nil)
 	activated := self.activate(t, nil)
+	statement := statedBy(self)
 
 	complete := self.announce(t,
 		sample.certificateControl(certificate, sample.acceptancesFor(t, certificate, sample.roster)))
-	requireResponse(t, complete, pairing.ResponseCertificateAcceptance)
+	requireStored(t, complete, certificate, statement)
 
 	waittest.Within(t, completeAccepted, recordWait, "the complete round's acceptance was never recorded")
 	activation := waittest.Within(t, activated, recordWait, "the account was never activated")
@@ -437,34 +471,69 @@ func TestARefusedCompleteCertificateIsAnsweredWithItsRefusal(t *testing.T) {
 	}
 }
 
-// A complete certificate above key epoch 0 is refused whether or not the
-// signer holds the account, and nothing is accepted, activated or recorded:
-// every account the signer holds is active at key epoch 0, and the
-// certificate fails the local check of one it holds. No Accept or Activate
-// expectation is armed, so either call fails the test by name.
-func TestACompleteCertificateAboveKeyEpochZeroIsRefusedAndStoresNothing(t *testing.T) {
+// A final certificate goes to the change's service, whatever its key epoch,
+// when the signer holds no row of its account, and above key epoch 0 when it
+// holds one; the key generation's path is not taken. It is handed on with
+// the frame's acceptances attached, and answered by what the service came
+// to: its refusal's verdict about the certificate, or the statement it
+// stored, byte for byte. A final whose acceptances do not decode is refused
+// check_failed and not handed on. No Accept or Activate expectation is
+// armed, so either call fails the test by name.
+func TestAFinalIsAnsweredByTheChangesService(t *testing.T) {
 	t.Parallel()
 
-	for _, held := range []bool{false, true} {
-		self := newHarness(t)
+	for _, tc := range []struct {
+		held     bool
+		keyEpoch uint64
+	}{{held: false, keyEpoch: 0}, {held: false, keyEpoch: 1}, {held: true, keyEpoch: 1}} {
 		sample := newFixture(t)
-		self.accounts.value = nil
+		certificate := sample.certificate(t)
+		certificate.KeyEpoch = tc.keyEpoch
+		acceptances := sample.acceptancesFor(t, certificate, sample.roster)
 
-		if held {
-			self.accounts.value = sample.accountRow(account.StateActive)
-			withAcceptedVault(self, sample)
-			withDKGAttempt(t, self, sample, 1)
+		holding := func(self *harness) *harness {
+			self.accounts.value = nil
+			if tc.held {
+				self.accounts.value = sample.accountRow(account.StateActive)
+			}
+
+			return self
 		}
 
-		certificate := sample.certificate(t)
-		certificate.KeyEpoch = 1
+		refused := holding(newHarness(t))
+		refused.transfers.taken = transfer.Final{Refused: transfer.FinalReasonPredecessorNotYet}
 
-		frame := self.announce(t, sample.certificateControl(certificate,
-			sample.acceptancesFor(t, certificate, sample.roster)))
+		answer := requireNotYet(t, refused.announce(t, sample.certificateControl(certificate, acceptances)),
+			pairing.NotYetReasonAccountStateBehind)
+		requireSubject(t, answer, certificateSubjectOf(t, certificate))
+		require.Len(t, refused.transfers.finals, 1, "%+v", tc)
+		require.Equal(t, certificate.Hash(), refused.transfers.finals[0].Hash())
+		require.Len(t, refused.transfers.finals[0].Acceptances, len(acceptances))
+		require.Empty(t, refused.transfers.drafts, "%+v: a final was judged as a draft", tc)
 
-		requireRefused(t, frame, pairing.RefusalReasonCheckFailed)
-		require.Empty(t, self.evidence.recorded, "held %v: evidence was recorded", held)
-		require.Empty(t, self.transfers.drafts, "held %v: a complete certificate was judged as a draft", held)
+		stored := &account.SignedArtifact{
+			Canonical: bytes.Repeat([]byte{3}, pairing.StoredCanonicalBytes),
+			Signature: bytes.Repeat([]byte{4}, pairing.StoredSignatureBytes),
+		}
+
+		taken := holding(newHarness(t))
+		taken.transfers.taken = transfer.Final{Stored: stored}
+
+		frame := taken.announce(t, sample.certificateControl(certificate, acceptances))
+		require.NotNil(t, frame)
+		require.Equal(t, pairing.SignerFrameAnswer, frame.Kind)
+		requireSubject(t, frame.Answer, certificateSubjectOf(t, certificate))
+		require.NotNil(t, frame.Answer.Stored, "%+v", tc)
+		require.True(t, bytes.Equal(stored.Canonical, frame.Answer.Stored.Canonical), "%+v", tc)
+		require.True(t, bytes.Equal(stored.Signature, frame.Answer.Stored.IdentitySignature), "%+v", tc)
+
+		broken := holding(newHarness(t))
+		undecodable := slices.Clone(acceptances)
+		undecodable[0] = pairing.SignedArtifact{Canonical: []byte("no acceptance"), IdentitySignature: []byte{1}}
+
+		requireRefused(t, broken.announce(t, sample.certificateControl(certificate, undecodable)),
+			pairing.RefusalReasonCheckFailed)
+		require.Empty(t, broken.transfers.finals, "%+v: a final whose acceptances did not decode was handed on", tc)
 	}
 }
 
@@ -520,35 +589,27 @@ func TestADraftAboveKeyEpochZeroIsAnsweredByTheChangesService(t *testing.T) {
 // A certificate at key epoch zero this node lacks the state of.
 // ---------------------------------------------------------------------------
 
-// A certificate of an account this signer holds no row of, under a vault it
-// holds no version of, is refused not_participant; under a vault version it
-// does not hold as final it is not yet taken; under a version it holds as
-// final it names a key generation the node holds no share of. Nothing is
-// stored in any case.
+// A draft at key epoch 0 of an account this signer holds no row of, under a
+// vault it holds no version of, is refused not_participant, and nothing is
+// stored. A final goes to the change's service
+// (TestAFinalIsAnsweredByTheChangesService).
 func TestACertificateOfAnUnknownVaultIsNotParticipant(t *testing.T) {
 	t.Parallel()
 
-	for _, complete := range []bool{false, true} {
-		self := newHarness(t)
-		sample := newFixture(t)
-		self.accounts.value = nil
-		self.acceptedVaults.byHash = map[string]*vault.Vault{}
+	self := newHarness(t)
+	sample := newFixture(t)
+	self.accounts.value = nil
+	self.acceptedVaults.byHash = map[string]*vault.Vault{}
 
-		certificate := sample.certificate(t)
+	certificate := sample.certificate(t)
 
-		var acceptances []pairing.SignedArtifact
-		if complete {
-			acceptances = sample.acceptancesFor(t, certificate, sample.roster)
-		}
+	frame := self.announce(t, sample.certificateControl(certificate, nil))
 
-		frame := self.announce(t, sample.certificateControl(certificate, acceptances))
-
-		refusal := requireRefused(t, frame, pairing.RefusalReasonNotParticipant)
-		requireSubject(t, refusal, certificateSubjectOf(t, certificate))
-		require.Empty(t, self.evidence.recorded, "complete %v: evidence was recorded", complete)
-		// No Accept expectation is armed: an unexpected call fails the test
-		// by name.
-	}
+	refusal := requireRefused(t, frame, pairing.RefusalReasonNotParticipant)
+	requireSubject(t, refusal, certificateSubjectOf(t, certificate))
+	require.Empty(t, self.evidence.recorded, "evidence was recorded")
+	// No Accept expectation is armed: an unexpected call fails the test by
+	// name.
 }
 
 // A certificate of an account this signer holds no row of, under a vault

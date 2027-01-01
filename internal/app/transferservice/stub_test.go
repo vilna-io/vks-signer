@@ -3,15 +3,19 @@ package transferservice_test
 import (
 	"bytes"
 	"context"
+	"maps"
 	"slices"
 	"time"
 
+	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/chain"
 	"github.com/vilna-io/vks-core/chain/evm"
+	"github.com/vilna-io/vks-core/identity"
 	"github.com/vilna-io/vks-core/protocol"
 
 	"github.com/vilna-io/vks-signer/internal/app/transferservice"
 	"github.com/vilna-io/vks-signer/internal/domain/account"
+	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
@@ -64,8 +68,13 @@ type store struct {
 	// lock: what another unit committed between the two judgements.
 	onUnit func()
 	// failUnit, when set, is the error the read-write unit ends with after
-	// its body ran: a commit that fails.
+	// its body ran: a commit that fails, which leaves the certificate rows
+	// as they were before the unit.
 	failUnit error
+	// signerKey is the node's identity key, which its stored statements are
+	// signed with; statements counts them.
+	signerKey  identity.PrivateKey
+	statements int
 }
 
 // recordedEvent is one event the unit appended: its subject, type and
@@ -81,6 +90,7 @@ type recordedEvent struct {
 func newStore(scene world) *store {
 	return &store{
 		self:         identityOf(scene.a),
+		signerKey:    scene.a.private,
 		memory:       scene.memory,
 		settings:     &domainsettings.Settings{MaxAccounts: 10},
 		counted:      1,
@@ -98,12 +108,18 @@ func (s *store) DoOutermost(ctx context.Context, fn func(ctx context.Context) er
 		s.onUnit()
 	}
 
+	before := maps.Clone(s.certificates)
+
 	err := fn(ctx)
-	if err != nil {
-		return err
+	if err == nil {
+		err = s.failUnit
 	}
 
-	return s.failUnit
+	if err != nil {
+		s.certificates = before
+	}
+
+	return err
 }
 
 func (s *store) DoConsistentRead(ctx context.Context, fn func(ctx context.Context) error) error {
@@ -309,6 +325,29 @@ func (s certificateStore) PutAcceptance(_ context.Context, row *account.Certific
 	return true, nil
 }
 
+// PutFinal stores the row as the table does: a new row, or the file and the
+// statement on the row of the same certificate that holds no file yet.
+func (s certificateStore) PutFinal(_ context.Context, row *account.CertificateRow) (bool, error) {
+	s.log("PutFinal")
+
+	held, found := s.certificates[row.KeyEpoch]
+	if !found {
+		s.certificates[row.KeyEpoch] = row
+
+		return true, nil
+	}
+
+	if held.File != nil || held.CertificateHash != row.CertificateHash || held.VaultID != row.VaultID {
+		return false, nil
+	}
+
+	merged := *held
+	merged.File, merged.Stored, merged.StoredAt = row.File, row.Stored, row.StoredAt
+	s.certificates[row.KeyEpoch] = &merged
+
+	return true, nil
+}
+
 func (s certificateStore) LatestFinal(context.Context, ids.AccountID) (*account.CertificateRow, bool, error) {
 	var latest *account.CertificateRow
 
@@ -421,6 +460,24 @@ func (s *store) SignCertificateAcceptance(
 	return bytes.Repeat([]byte{byte(s.signatures)}, 64), nil
 }
 
+// SignCertificateStored signs the statement with the node's identity key,
+// as the custodian does, under the node's own signer id.
+func (s *store) SignCertificateStored(
+	_ context.Context, value artifacts.CertificateStored,
+) (artifact.Signed, error) {
+	s.log("sign stored")
+	s.statements++
+
+	value.SignerID = s.self.SignerID.UUID()
+
+	signed, err := artifacts.NewCertificateStored(s.signerKey, value)
+	if err != nil {
+		return artifact.Signed{}, err
+	}
+
+	return artifact.Signed{Canonical: signed.Canonical(), IdentitySignature: signed.IdentitySignature}, nil
+}
+
 func (*store) Descriptors() []mpc.Descriptor {
 	return []mpc.Descriptor{{Suite: protocol.SuiteCBMPCEcdsaMPACv1}}
 }
@@ -440,7 +497,7 @@ func (s *store) writes() []string {
 	return slices.DeleteFunc(slices.Clone(s.calls), func(call string) bool {
 		return !slices.Contains([]string{
 			"TakeRun", "EndLiveChange", "DeletePending", "InsertMoving", "MoveProvisioning", "Prepare", "Insert",
-			"TakeSelfTest", "TakeAcceptance", "PutAcceptance", "SetState",
+			"TakeSelfTest", "TakeAcceptance", "PutAcceptance", "SetState", "PutFinal",
 		}, call)
 	})
 }

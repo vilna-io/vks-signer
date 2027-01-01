@@ -203,8 +203,19 @@ func NewAnswer(subject AnswerSubject, verdict Verdict) (*Answer, error) {
 	return answer, nil
 }
 
+// The sizes of the one stored statement there is, the core's
+// CertificateStored: its canonical form is six fixed-size fields, and the
+// identity signature over it is an Ed25519 signature. The relay contract
+// bounds both, and so does the node's row of the statement.
+const (
+	StoredCanonicalBytes = 134
+	StoredSignatureBytes = 64
+)
+
 // NewStoredAnswer builds the answer that carries this node's signed statement
-// that it verified and stored the final certificate the subject names.
+// that it verified and stored the final certificate the subject names. A
+// statement of another size than StoredCanonicalBytes and
+// StoredSignatureBytes is refused.
 func NewStoredAnswer(subject AnswerSubject, stored SignedArtifact) (*Answer, error) {
 	answer := &Answer{
 		Subject:        subject,
@@ -241,8 +252,10 @@ func (a *Answer) Validate() error {
 		return werr.Wrapf(ErrInvalidAnswer, "an answer carries a verdict or a stored statement, never both")
 	case a.Subject.Kind != AnswerSubjectKindCertificate:
 		return werr.Wrapf(ErrInvalidAnswer, "a stored statement answers a certificate, not a %s", a.Subject.Kind)
-	case len(a.Stored.Canonical) == 0 || len(a.Stored.IdentitySignature) == 0:
-		return werr.Wrapf(ErrInvalidAnswer, "a stored statement carries no signed artifact")
+	case len(a.Stored.Canonical) != StoredCanonicalBytes || len(a.Stored.IdentitySignature) != StoredSignatureBytes:
+		return werr.Wrapf(ErrInvalidAnswer,
+			"a stored statement is %d canonical bytes and a %d-byte signature", StoredCanonicalBytes,
+			StoredSignatureBytes)
 	default:
 		return nil
 	}

@@ -1,6 +1,7 @@
 package pairing_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
@@ -113,13 +114,17 @@ func TestAVerdictCarriesExactlyOneDefinedReason(t *testing.T) {
 	}
 }
 
-// A stored statement answers a certificate subject only, and never beside a
-// verdict: the contract's rule answer.stored_names_certificate.
+// A stored statement answers a certificate subject only, never beside a
+// verdict (the contract's rule answer.stored_names_certificate), and is
+// exactly the size of the core's statement.
 func TestStoredAnswersOnlyACertificate(t *testing.T) {
 	t.Parallel()
 
 	accountID := ids.AccountID(uuid.New())
-	stored := pairing.SignedArtifact{Canonical: []byte{1}, IdentitySignature: []byte{2}}
+	stored := pairing.SignedArtifact{
+		Canonical:         make([]byte, pairing.StoredCanonicalBytes),
+		IdentitySignature: make([]byte, pairing.StoredSignatureBytes),
+	}
 
 	certificate, err := pairing.CertificateSubject(accountID, 1, answerHash)
 	require.NoError(t, err)
@@ -136,6 +141,20 @@ func TestStoredAnswersOnlyACertificate(t *testing.T) {
 
 	_, err = pairing.NewStoredAnswer(certificate, pairing.SignedArtifact{})
 	require.ErrorIs(t, err, pairing.ErrInvalidAnswer, "a stored statement without its artifact was accepted")
+
+	for name, sized := range map[string]pairing.SignedArtifact{
+		"a short canonical form": {Canonical: stored.Canonical[1:], IdentitySignature: stored.IdentitySignature},
+		"a long canonical form": {
+			Canonical: append(slices.Clone(stored.Canonical), 0), IdentitySignature: stored.IdentitySignature,
+		},
+		"a short signature": {Canonical: stored.Canonical, IdentitySignature: stored.IdentitySignature[1:]},
+		"a long signature": {
+			Canonical: stored.Canonical, IdentitySignature: append(slices.Clone(stored.IdentitySignature), 0),
+		},
+	} {
+		_, err = pairing.NewStoredAnswer(certificate, sized)
+		require.ErrorIs(t, err, pairing.ErrInvalidAnswer, "%s was accepted", name)
+	}
 
 	both := &pairing.Answer{
 		Subject: certificate,

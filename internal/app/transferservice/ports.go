@@ -4,7 +4,10 @@ import (
 	"context"
 	"time"
 
+	"github.com/vilna-io/vks-core/artifacts"
+
 	"github.com/vilna-io/vks-signer/internal/domain/account"
+	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
@@ -109,7 +112,9 @@ type Shares interface {
 // key epoch, the one of a certificate hash, the final at its greatest key
 // epoch, and the greatest key epoch it signed an acceptance of. Each answers
 // false when there is none. PutAcceptance stores the node's acceptance as a
-// new row, inside the unit that holds the vault row, and reports whether it
+// new row, and PutFinal a final's file and the node's statement, as a new
+// row or on the row of the same certificate that holds no file yet, each
+// inside the unit that holds the vault row, and each reports whether it
 // did.
 //
 // Implemented by internal/infrastructure/postgres.CertificateRepo.
@@ -119,6 +124,7 @@ type Certificates interface {
 	LatestFinal(ctx context.Context, accountID ids.AccountID) (*account.CertificateRow, bool, error)
 	GreatestAccepted(ctx context.Context, accountID ids.AccountID) (uint64, bool, error)
 	PutAcceptance(ctx context.Context, row *account.CertificateRow) (bool, error)
+	PutFinal(ctx context.Context, row *account.CertificateRow) (bool, error)
 }
 
 // Counts reads the account's window counts at an instant and takes one more
@@ -162,12 +168,15 @@ type Identity interface {
 	Metadata(ctx context.Context) (domainsigner.Identity, error)
 }
 
-// Signer signs the node's acceptance of a certificate under its identity key:
-// one signature over the canonical acceptance body, and no other domain.
+// Signer signs under the node's identity key its acceptance of a
+// certificate, one signature over the canonical acceptance body, and its
+// statement that it stored a final certificate, which it builds itself
+// under the node's own signer id.
 //
 // Implemented by internal/infrastructure/keyprotector.SignerCustodian.
 type Signer interface {
 	SignCertificateAcceptance(ctx context.Context, value domainsigner.CertificateAcceptanceCanonical) ([]byte, error)
+	SignCertificateStored(ctx context.Context, value artifacts.CertificateStored) (artifact.Signed, error)
 }
 
 // Descriptors are the suites this build runs, one descriptor each.

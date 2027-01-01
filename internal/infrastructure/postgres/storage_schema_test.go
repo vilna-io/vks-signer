@@ -322,6 +322,48 @@ func TestAStoredStatementNeedsTheFinalFile(t *testing.T) {
 	}), "a final with its statement was refused")
 }
 
+// A stored statement is held to its size by its own checks: a signature of
+// another length than 64 bytes by the signature's, a canonical form of
+// another length than 134 bytes by the canonical form's.
+func TestAStoredStatementIsHeldToItsSize(t *testing.T) {
+	t.Parallel()
+
+	testDB := newTestDatabaseOnShared(t)
+	accountID, err := insertAccount(t, testDB.owner, freshVault(t, testDB.owner, time.Now().UTC()), time.Now().UTC())
+	require.NoError(t, err)
+
+	now := time.Now().UTC()
+	statement := func(canonical, signature int) map[string]any {
+		return map[string]any{
+			"certificate_file": []byte("file"), "stored_at": now,
+			"stored_canonical": make([]byte, canonical), "stored_signature": make([]byte, signature),
+		}
+	}
+
+	for name, tc := range map[string]struct {
+		columns    map[string]any
+		constraint string
+	}{
+		"a short signature": {statement(134, 63), "account_certificates_stored_signature_check"},
+		"a long signature":  {statement(134, 65), "account_certificates_stored_signature_check"},
+		"a short canonical": {statement(133, 64), "account_certificates_stored_canonical_check"},
+		"a long canonical":  {statement(135, 64), "account_certificates_stored_canonical_check"},
+	} {
+		err = inRollback(t, testDB.owner, func(tx pgx.Tx) error {
+			return insertCertificateRow(t, tx, accountID, 0, hashValue('1'), tc.columns)
+		})
+
+		var postgresError *pgconn.PgError
+		require.ErrorAs(t, err, &postgresError, "%s was stored", name)
+		require.Equal(t, "23514", postgresError.Code, "%s", name)
+		require.Equal(t, tc.constraint, postgresError.ConstraintName, "%s", name)
+	}
+
+	require.NoError(t, inRollback(t, testDB.owner, func(tx pgx.Tx) error {
+		return insertCertificateRow(t, tx, accountID, 0, hashValue('1'), statement(134, 64))
+	}), "a statement of its size was refused")
+}
+
 // The node's acceptance is stored whole or not at all: its bytes, their hash
 // and the instant it was signed are set together, and a row with any of them
 // alone is refused by the acceptance's shape.

@@ -664,3 +664,32 @@ func TestASuccessorOfAPredecessorOfAnotherVersionIsRefused(t *testing.T) {
 		require.Nil(t, own)
 	}
 }
+
+// A final this node stores without taking it is verified against its
+// predecessor and bound to the account and the node's chain, whether or not
+// it carries the node's own acceptance, which is asked on its own.
+func TestAContinuingFinalIsVerifiedApartFromTheNodesOwnAcceptance(t *testing.T) {
+	t.Parallel()
+
+	fixture := newSuccessorFixture(t)
+	bound := fixture.successorBinding()
+	final := fixture.final(t)
+	binding := artifact.FinalBinding{AccountID: bound.AccountID, Chain: bound.Chain}
+
+	require.NoError(t, artifact.VerifyContinuingFinal(fixture.predecessor, final, binding, fixture.chains))
+	require.True(t, artifact.CarriesOwnAcceptance(final, bound.SelfID, bound.SelfKey))
+	require.False(t, artifact.CarriesOwnAcceptance(final, bound.SelfID, newCertParty(t).public),
+		"an acceptance under another identity key counted as the node's own")
+	require.False(t, artifact.CarriesOwnAcceptance(final, ids.SignerID(uuid.New()), bound.SelfKey),
+		"a signer without an acceptance in the final counted as accepting it")
+
+	other := binding
+	other.AccountID = ids.AccountID(uuid.New())
+	require.ErrorIs(t, artifact.VerifyContinuingFinal(fixture.predecessor, final, other, fixture.chains),
+		artifact.ErrCertificateInvalid, "a final of another account was bound")
+
+	renamed := fixture.final(t)
+	renamed.PreviousCertificateHash = artifact.Hash([]byte("another predecessor"))
+	require.ErrorIs(t, artifact.VerifyContinuingFinal(fixture.predecessor, renamed, binding, fixture.chains),
+		artifact.ErrCertificateInvalid, "a final naming another predecessor was taken")
+}

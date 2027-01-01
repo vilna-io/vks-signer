@@ -126,6 +126,14 @@ func (p Party) SignTransactionApproval(ctx context.Context, canonical []byte) ([
 	return p.decisions.SignTransactionDecisionCanonical(ctx, domainsigner.TransactionDecisionCanonical(canonical))
 }
 
+// Lineage is the lineage the party holds from the vault's first version up
+// to the version with vaultHash, each entry with the acceptances that made it
+// final, as a certificate made under that version carries it; false when the
+// party holds no such version.
+func (p Party) Lineage(vaultHash string) ([]artifacts.LineageEntry, bool) {
+	return p.lineages.lineageOf(vaultHash)
+}
+
 // createShare runs the party's side of a key generation on its own backend.
 // Every ceremony of the fixture reaches a backend through these two methods
 // only, so no party can run on another's.

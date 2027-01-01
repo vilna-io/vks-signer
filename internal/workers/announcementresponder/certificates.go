@@ -27,14 +27,16 @@ import (
 // plus this signer's own local ones); a draft above it continues a final
 // certificate the node stores after a change of access, and the change's
 // service judges and accepts it (Transfers.AcceptDraft). Round two is the
-// complete certificate: the full verification runs with every participant's
-// acceptance in place, and only then does this signer make the epoch active.
-// Nothing is signed or stored for a certificate that failed any check, and a
-// complete certificate above key epoch 0 fails the local check of every
-// account this signer holds, all of which are active at key epoch 0. The
-// rounds exist because a CertificateAcceptance binds the certificate's own
-// hash, which AccountCertificate.Canonical is built to make computable before
-// any acceptance exists (the fixpoint, kept).
+// final certificate, with every participant's acceptance in place, and the
+// change's service judges it, stores it and states that it did
+// (Transfers.TakeFinal), whatever its key epoch. The final of a key
+// generation the node took part in first runs the full verification against
+// the node's own key generation and makes the epoch active; only then is it
+// handed on to be stored and stated. Nothing is signed or stored for a
+// certificate that failed any check. The rounds exist because a
+// CertificateAcceptance binds the certificate's own hash, which
+// AccountCertificate.Canonical is built to make computable before any
+// acceptance exists (the fixpoint, kept).
 func (w *Worker) certificate(ctx context.Context, frame announcement) (*pairing.SignerFrame, error) {
 	certificate, err := artifacts.DecodeAccountCertificate(frame.Canonical)
 	if err != nil {
@@ -46,9 +48,10 @@ func (w *Worker) certificate(ctx context.Context, frame announcement) (*pairing.
 	// The certificate frame carries nothing outside its artifact; the answer
 	// names the certificate: its account, key epoch and hash.
 	control := frame.forCertificate(certificate)
+	draft := len(control.Acceptances) == 0
 
-	if certificate.KeyEpoch > 0 && len(control.Acceptances) == 0 {
-		return w.acceptDraft(ctx, certificate, control)
+	if certificate.KeyEpoch > 0 {
+		return w.changeCertificate(ctx, certificate, control)
 	}
 
 	existing, admitted, err := w.accounts.Account(ctx, accountID)
@@ -56,18 +59,32 @@ func (w *Worker) certificate(ctx context.Context, frame announcement) (*pairing.
 		return nil, werr.Wrapf(err, "reading the account this certificate names")
 	}
 
-	if !admitted {
+	switch {
+	case !admitted && draft:
 		return w.unheldCertificate(ctx, certificate, control)
+	case !admitted:
+		return w.assembleFinal(ctx, control)
 	}
 
-	if certificate.KeyEpoch == 0 {
-		lack, held, vaultErr := w.certificateVault(ctx, certificate)
-		if vaultErr != nil || !held {
-			return lackingCertificateVault(lack, control, vaultErr)
-		}
+	lack, held, err := w.certificateVault(ctx, certificate)
+	if err != nil || !held {
+		return lackingCertificateVault(lack, control, err)
 	}
 
 	return w.ceremonyCertificate(ctx, accountID, existing, certificate, control)
+}
+
+// changeCertificate answers a certificate above key epoch zero, which a
+// change of access made: a draft is judged for the node's acceptance, a
+// final for storing.
+func (w *Worker) changeCertificate(
+	ctx context.Context, certificate *artifacts.AccountCertificate, control announcement,
+) (*pairing.SignerFrame, error) {
+	if len(control.Acceptances) == 0 {
+		return w.acceptDraft(ctx, certificate, control)
+	}
+
+	return w.assembleFinal(ctx, control)
 }
 
 // acceptDraft answers a draft above key epoch zero: the node's acceptance as
@@ -87,24 +104,55 @@ func (w *Worker) acceptDraft(
 	return answer(pairing.ResponseCertificateAcceptance, accepted.Acceptance)
 }
 
-// unknownAccountRefusal is the answer to a complete certificate above key
-// epoch zero of an account this signer never admitted.
-const unknownAccountRefusal = "this signer never admitted the account this certificate names"
+// assembleFinal attaches the frame's acceptances to the certificate it
+// carries and hands the final on to be judged, stored and stated. A final
+// whose acceptances do not decode, or that carries more than a vault has
+// participants, fails its checks.
+func (w *Worker) assembleFinal(ctx context.Context, control announcement) (*pairing.SignerFrame, error) {
+	acceptances := make([]artifact.Signed, 0, len(control.Acceptances))
+	for _, announced := range control.Acceptances {
+		acceptances = append(acceptances, artifact.Signed{
+			Canonical: announced.Canonical, IdentitySignature: announced.IdentitySignature,
+		})
+	}
 
-// unheldCertificate answers a certificate of an account this signer holds no
-// row of, and stores nothing. At key epoch zero every holder of the version
+	final, err := artifact.AssembleCertificate(control.Canonical, acceptances)
+	if err != nil {
+		//nolint:nilerr // the refusal IS the answer: the hub sent acceptances that do not decode.
+		return refuse(pairing.RefusalReasonCheckFailed, "the final certificate's acceptances did not decode",
+			control), nil
+	}
+
+	return w.takeFinal(ctx, final, control)
+}
+
+// takeFinal answers a final certificate: the node's statement that it stored
+// it, as it stored it, or the verdict of the rule the final failed.
+func (w *Worker) takeFinal(
+	ctx context.Context, final *artifacts.AccountCertificate, control announcement,
+) (*pairing.SignerFrame, error) {
+	taken, err := w.transfers.TakeFinal(ctx, ids.AccountID(final.AccountID), final)
+	if err != nil {
+		return nil, werr.Wrapf(err, "storing the final certificate of the account")
+	}
+
+	if taken.Refused != "" || taken.Stored == nil {
+		return refuseFinal(taken.Refused, control)
+	}
+
+	return storedFrame(control.subject, pairing.SignedArtifact{
+		Canonical: taken.Stored.Canonical, IdentitySignature: taken.Stored.Signature,
+	}), nil
+}
+
+// unheldCertificate answers a draft at key epoch zero of an account this
+// signer holds no row of, and stores nothing. Every holder of the version
 // took part in the key generation, so a node without the account holds no
 // share of it: the answer says what it lacks, from its own record of the
-// vault version the certificate names. A complete certificate above key
-// epoch zero continues a state this signer never took part in and is refused
-// as one it cannot check.
+// vault version the certificate names.
 func (w *Worker) unheldCertificate(
 	ctx context.Context, certificate *artifacts.AccountCertificate, control announcement,
 ) (*pairing.SignerFrame, error) {
-	if certificate.KeyEpoch > 0 {
-		return refuse(pairing.RefusalReasonCheckFailed, unknownAccountRefusal, control), nil
-	}
-
 	lack, held, err := w.certificateVault(ctx, certificate)
 	if err != nil || !held {
 		return lackingCertificateVault(lack, control, err)
@@ -157,9 +205,11 @@ func lackingCertificateVault(
 	return lacking(lack, "this signer does not hold the vault version this certificate names as final", control), nil
 }
 
-// ceremonyCertificate is the reaction to a certificate of an account this
-// signer admitted, in either round. existing is the signer's account row the
-// announcement was routed on.
+// ceremonyCertificate is the reaction to a certificate at key epoch zero of
+// an account this signer admitted, in either round: the draft is answered
+// with the node's acceptance, and the final, once the account is active at
+// it, is stored and stated by the one path every final takes (takeFinal).
+// existing is the signer's account row the announcement was routed on.
 func (w *Worker) ceremonyCertificate(
 	ctx context.Context,
 	accountID ids.AccountID,
@@ -188,15 +238,17 @@ func (w *Worker) ceremonyCertificate(
 			ctx, control, audit.AccountSubject(ids.AccountID(certificate.AccountID)), certificate.Hash(), err)
 	}
 
-	if final {
-		err = w.activate(ctx, certificate)
-		if err != nil {
-			return w.refuseCertificate(
-				ctx, control, audit.AccountSubject(accountID), certificate.Hash(), err)
-		}
+	if !final {
+		return answer(pairing.ResponseCertificateAcceptance, stored.Acceptance.Bytes)
 	}
 
-	return answer(pairing.ResponseCertificateAcceptance, stored.Acceptance.Bytes)
+	err = w.activate(ctx, certificate)
+	if err != nil {
+		return w.refuseCertificate(
+			ctx, control, audit.AccountSubject(accountID), certificate.Hash(), err)
+	}
+
+	return w.takeFinal(ctx, certificate, control)
 }
 
 // resolveCertificateLocal builds the local half every certificate check

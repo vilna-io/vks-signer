@@ -570,6 +570,35 @@ func (c *SignerCustodian) SignKeyAttestation(
 	return signKeyAttestation(ctx, c.keys, c.metadata.SignerID, value)
 }
 
+// SignCertificateStored signs this signer's statement that it verified and
+// stored a final account certificate. The signer id in value is replaced
+// with this signer's, so a caller names only the account, the key epoch,
+// the certificate hash and the instant. It is on the signer custodian alone:
+// the statement follows from a certificate this process verified and
+// stored, and from nothing a manager said. Which finals it states, and when,
+// the caller decides; a value the statement's own rules refuse is not
+// signed.
+func (c *SignerCustodian) SignCertificateStored(
+	ctx context.Context,
+	value artifacts.CertificateStored,
+) (artifact.Signed, error) {
+	if c == nil || c.keys == nil {
+		return artifact.Signed{}, closedError()
+	}
+
+	value.SignerID = c.metadata.SignerID.UUID()
+
+	return signArtifact(ctx, c.keys, func(private identity.PrivateKey) (artifact.Signed, error) {
+		signed, err := artifacts.NewCertificateStored(private, value)
+		if err != nil {
+			return artifact.Signed{}, werr.Wrapf(errors.Join(errorz.BackendFailure, err),
+				"signing own certificate stored statement")
+		}
+
+		return artifact.Signed{Canonical: signed.Canonical(), IdentitySignature: signed.IdentitySignature}, nil
+	})
+}
+
 // signKeyAttestation signs value as signerID with keys, whatever signer
 // value names.
 func signKeyAttestation(

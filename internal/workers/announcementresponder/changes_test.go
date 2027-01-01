@@ -42,6 +42,21 @@ type stubTransfers struct {
 	// drafts it was asked about.
 	accepted transfer.Accepted
 	drafts   []*artifacts.AccountCertificate
+	// taken answers the final certificates, and finals are the finals it was
+	// asked about.
+	taken  transfer.Final
+	finals []*artifacts.AccountCertificate
+}
+
+func (s *stubTransfers) TakeFinal(
+	_ context.Context, _ ids.AccountID, final *artifacts.AccountCertificate,
+) (transfer.Final, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.finals = append(s.finals, final)
+
+	return s.taken, nil
 }
 
 func (s *stubTransfers) AcceptDraft(

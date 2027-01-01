@@ -325,7 +325,7 @@ func (t *Transfers) continuesPredecessor(
 func (t *Transfers) storedPredecessor(ctx context.Context, hash string) (*artifacts.AccountCertificate, error) {
 	row, found, err := t.certificates.ByHash(ctx, hash)
 	if err != nil {
-		return nil, werr.Wrapf(err, "reading the draft's predecessor")
+		return nil, werr.Wrapf(err, "reading the predecessor the certificate names")
 	}
 
 	if !found {
