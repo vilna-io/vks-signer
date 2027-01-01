@@ -322,6 +322,43 @@ func TestAStoredStatementNeedsTheFinalFile(t *testing.T) {
 	}), "a final with its statement was refused")
 }
 
+// The node's acceptance is stored whole or not at all: its bytes, their hash
+// and the instant it was signed are set together, and a row with any of them
+// alone is refused by the acceptance's shape.
+func TestAnAcceptanceIsStoredWithItsHashAndInstant(t *testing.T) {
+	t.Parallel()
+
+	testDB := newTestDatabaseOnShared(t)
+	accountID, err := insertAccount(t, testDB.owner, freshVault(t, testDB.owner, time.Now().UTC()), time.Now().UTC())
+	require.NoError(t, err)
+
+	now := time.Now().UTC()
+	whole := map[string]any{
+		"acceptance_bytes": []byte("acceptance"), "acceptance_hash": hashValue('a'), "accepted_at": now,
+	}
+
+	for name, columns := range map[string]map[string]any{
+		"the bytes alone":              {"acceptance_bytes": []byte("acceptance")},
+		"the hash alone":               {"acceptance_hash": hashValue('a')},
+		"the instant alone":            {"accepted_at": now},
+		"the bytes without an instant": {"acceptance_bytes": []byte("acceptance"), "acceptance_hash": hashValue('a')},
+		"the bytes without a hash":     {"acceptance_bytes": []byte("acceptance"), "accepted_at": now},
+	} {
+		err = inRollback(t, testDB.owner, func(tx pgx.Tx) error {
+			return insertCertificateRow(t, tx, accountID, 1, hashValue('1'), columns)
+		})
+
+		var postgresError *pgconn.PgError
+		require.ErrorAs(t, err, &postgresError, "%s was stored", name)
+		require.Equal(t, "23514", postgresError.Code, "%s", name)
+		require.Equal(t, "account_certificates_acceptance_shape_check", postgresError.ConstraintName, "%s", name)
+	}
+
+	require.NoError(t, inRollback(t, testDB.owner, func(tx pgx.Tx) error {
+		return insertCertificateRow(t, tx, accountID, 1, hashValue('1'), whole)
+	}), "a whole acceptance was refused")
+}
+
 // changeRun inserts a pending change run of the account at the key epoch in
 // the caller's transaction.
 func changeRun(t *testing.T, tx pgx.Tx, accountID uuid.UUID, keyEpoch int64) error {

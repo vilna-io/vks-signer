@@ -110,11 +110,19 @@ type Admissions interface {
 // locks and stores the self-test it admits. Each reports a refusal, a repeat
 // answered from the stored self-test, a live self-test of the account at the
 // same key epoch, or, from AdmitSelfTest only, the self-test it stored.
+//
+// AcceptDraft judges a draft of an account's certificate above key epoch
+// zero and answers the rule it failed or the node's acceptance of it, the
+// bytes of the acceptance it stored, after the unit that stored it
+// committed.
 type Transfers interface {
 	AdmitChange(ctx context.Context, frame transfer.ChangeFrame) (transfer.Admitted, error)
 	StoreChange(ctx context.Context, outcome transfer.ChangeOutcome) (*account.Attempt, error)
 	JudgeSelfTest(ctx context.Context, request transfer.SelfTestRequest) (transfer.SelfTestAdmitted, error)
 	AdmitSelfTest(ctx context.Context, request transfer.SelfTestRequest) (transfer.SelfTestAdmitted, error)
+	AcceptDraft(
+		ctx context.Context, accountID ids.AccountID, draft *artifacts.AccountCertificate,
+	) (transfer.Accepted, error)
 }
 
 // Identity is the node's own public identity; the worker reads its signer id

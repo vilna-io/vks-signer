@@ -23,6 +23,7 @@ var (
 	_ Counts       = (*postgres.CountRepo)(nil)
 	_ Runs         = (*postgres.CeremonyAttemptRepo)(nil)
 	_ Identity     = (*keyprotector.SignerCustodian)(nil)
+	_ Signer       = (*keyprotector.SignerCustodian)(nil)
 	_ Auditor      = (*auditservice.Chain)(nil)
 )
 
@@ -47,5 +48,7 @@ func ProvideCounts(repo *postgres.CountRepo) Counts { return repo }
 func ProvideRuns(repo *postgres.CeremonyAttemptRepo) Runs { return repo }
 
 func ProvideIdentity(custodian *keyprotector.SignerCustodian) Identity { return custodian }
+
+func ProvideSigner(custodian *keyprotector.SignerCustodian) Signer { return custodian }
 
 func ProvideAuditor(chain *auditservice.Chain) Auditor { return chain }

@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/accessrule"
 	"github.com/vilna-io/vks-core/artifacts"
+	"github.com/vilna-io/vks-core/envelope"
 	"github.com/vilna-io/vks-core/identity"
 	"github.com/vilna-io/vks-core/protocol"
 
@@ -25,9 +26,10 @@ import (
 
 // holder is one participant of the cases' vault, with its identity keys.
 type holder struct {
-	id      ids.SignerID
-	public  identity.PublicKey
-	private identity.PrivateKey
+	id         ids.SignerID
+	public     identity.PublicKey
+	private    identity.PrivateKey
+	encryption identity.Fingerprint
 }
 
 // world is the vault and account the stub cases run in: the base version
@@ -54,7 +56,10 @@ func newHolder(t *testing.T) holder {
 	public, private, err := identity.Generate(rand.Reader)
 	require.NoError(t, err)
 
-	return holder{id: ids.NewSignerID(), public: public, private: private}
+	encryption, _, err := envelope.GenerateEncryptionKey(rand.Reader)
+	require.NoError(t, err)
+
+	return holder{id: ids.NewSignerID(), public: public, private: private, encryption: encryption.Fingerprint()}
 }
 
 func newWorld(t *testing.T) world {
@@ -89,7 +94,7 @@ func (w world) version(sequence uint64, previous string, seats map[string]holder
 	for seat, member := range seats {
 		participants = append(participants, artifacts.Participant{
 			SignerID: member.id.UUID(), Seat: seat, IdentityKeyFingerprint: member.public.Fingerprint(),
-			EncryptionKeyFingerprint: member.public.Fingerprint(),
+			EncryptionKeyFingerprint: member.encryption,
 		})
 		optional = append(optional, member.id.UUID())
 	}

@@ -88,8 +88,10 @@ var epochStateTransitions = transition.New(map[EpochState][]EpochState{
 	EpochStateQuarantined:     nil,
 })
 
-// materialStateTransitions defines allowed material states. Activate is the
-// entity command: a certificate activates a pending or accepted share.
+// materialStateTransitions defines allowed material states. Accept and
+// Activate are the entity commands: the node's acceptance of a draft keeps a
+// pending share as accepted, and a certificate activates a pending or
+// accepted share.
 // Repository updates quarantine pending shares after lost native state. A
 // share the node lets go of is deleted, not moved to a state.
 var materialStateTransitions = transition.New(map[MaterialState][]MaterialState{
@@ -461,6 +463,22 @@ func (m *Material) Activate(now time.Time) error {
 	}
 
 	m.State = MaterialStateActive
+	m.UpdatedAt = now
+
+	return nil
+}
+
+// Accept records that the node signed its acceptance of the certificate the
+// share stands under: the share a change run left it is kept from then on,
+// through every later run, until a switch at or above its key epoch. The
+// table admits the move from pending only.
+func (m *Material) Accept(now time.Time) error {
+	err := m.allow(MaterialStateAccepted)
+	if err != nil {
+		return err
+	}
+
+	m.State = MaterialStateAccepted
 	m.UpdatedAt = now
 
 	return nil

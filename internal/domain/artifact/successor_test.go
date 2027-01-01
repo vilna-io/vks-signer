@@ -217,6 +217,7 @@ func (f *successorFixture) successorLocal() artifact.SuccessorLocal {
 		AccountID: ids.AccountID(f.next.account.AccountID), AccountManifestHash: f.next.account.Hash(),
 		KeyEpoch: f.next.account.KeyEpoch, TargetHash: f.next.vault.Hash(), Seat: own.Seat,
 		KeyAttestation: artifact.Signed{Canonical: own.Canonical(), IdentitySignature: own.IdentitySignature},
+		OwnPublicShare: own.OwnPublicShare,
 		Chain:          f.successorChain(),
 	}
 }
@@ -276,26 +277,26 @@ func TestADraftIsRefusedForEachLocalMismatch(t *testing.T) {
 			change: func(_ *testing.T, _ *successorFixture, j *judged) {
 				j.local.AccountID = ids.AccountID(uuid.New())
 			},
-			is: artifact.ErrManifestMismatch, names: "the try is of",
+			is: artifact.ErrManifestMismatch, names: "the run is of",
 		},
 		{
 			name: "another manifest hash",
 			change: func(_ *testing.T, _ *successorFixture, j *judged) {
 				j.local.AccountManifestHash = artifact.Hash([]byte("another manifest"))
 			},
-			is: artifact.ErrManifestMismatch, names: "a manifest other than the try's",
+			is: artifact.ErrManifestMismatch, names: "a manifest other than the run's",
 		},
 		{
 			name:   "another key epoch",
 			change: func(_ *testing.T, _ *successorFixture, j *judged) { j.local.KeyEpoch++ },
-			is:     artifact.ErrManifestMismatch, names: "the try runs at",
+			is:     artifact.ErrManifestMismatch, names: "the run ran at",
 		},
 		{
 			name: "another target",
 			change: func(_ *testing.T, fixture *successorFixture, j *judged) {
 				j.local.TargetHash = fixture.vault.Hash()
 			},
-			is: artifact.ErrManifestMismatch, names: "other than the try's target",
+			is: artifact.ErrManifestMismatch, names: "other than the run's target",
 		},
 		{
 			name: "a predecessor other than the change's base",
@@ -327,6 +328,33 @@ func TestADraftIsRefusedForEachLocalMismatch(t *testing.T) {
 			},
 			is: artifact.ErrManifestMismatch, names: "this signer did not sign",
 		},
+		{
+			name: "an own public share other than the one stored with the node's share",
+			change: func(t *testing.T, _ *successorFixture, j *judged) {
+				t.Helper()
+
+				j.local.OwnPublicShare = ownPublicShare(t)
+			},
+			is: artifact.ErrManifestMismatch, names: "other than the share it holds",
+		},
+		{
+			name: "another seat that keeps the predecessor's own public share",
+			change: func(t *testing.T, fixture *successorFixture, j *judged) {
+				t.Helper()
+
+				other := fixture.parties[1]
+				seat, seated := fixture.next.vault.SeatOf(other.signerID)
+				require.True(t, seated)
+
+				index := slices.IndexFunc(j.draft.KeyAttestations, func(attestation *artifacts.KeyAttestation) bool {
+					return attestation.SignerID == other.signerID
+				})
+				kept := *j.draft.KeyAttestations[index]
+				kept.OwnPublicShare = attestationOf(t, fixture.predecessor, seat).OwnPublicShare
+				j.draft.KeyAttestations[index] = fixture.signAttestation(t, other, kept)
+			},
+			is: artifact.ErrCertificateInvalid, names: `"own public shares are new at every seat"`,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -340,6 +368,18 @@ func TestADraftIsRefusedForEachLocalMismatch(t *testing.T) {
 			require.ErrorContains(t, err, tc.names)
 		})
 	}
+}
+
+// attestationOf is certificate's key attestation of seat.
+func attestationOf(t *testing.T, certificate *artifacts.AccountCertificate, seat string) *artifacts.KeyAttestation {
+	t.Helper()
+
+	index := slices.IndexFunc(certificate.KeyAttestations, func(attestation *artifacts.KeyAttestation) bool {
+		return attestation.Seat == seat
+	})
+	require.GreaterOrEqual(t, index, 0, "the certificate has no key attestation of the seat")
+
+	return certificate.KeyAttestations[index]
 }
 
 // A failed check of vks-core is reported by its name, and the refusal

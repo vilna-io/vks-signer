@@ -111,7 +111,8 @@ func newLiveNode(
 		Settings: postgres.NewSettingsRepo(handle), Accounts: postgres.NewAccountRepo(handle),
 		Epochs: postgres.NewEpochRepo(handle), Shares: postgres.NewKeyShareRepo(handle),
 		Certificates: postgres.NewCertificateRepo(handle), Counts: postgres.NewCountRepo(handle),
-		Runs: postgres.NewCeremonyAttemptRepo(handle), Identity: self.Custodian, Descriptors: self.Backend,
+		Runs: postgres.NewCeremonyAttemptRepo(handle), Identity: self.Custodian, Signer: self.Custodian,
+		Descriptors: self.Backend, Chains: testChains,
 		Auditor: auditservice.NewChain(postgres.NewAuditEventRepo(handle), self.Custodian),
 		Now:     func() time.Time { return time.Now().UTC() },
 	})

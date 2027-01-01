@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
+	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/domain/transfer"
@@ -602,6 +603,63 @@ func TestEverySelfTestReasonHasOneVerdict(t *testing.T) {
 	}
 
 	frame, err := refuseSelfTest("", "a test", about)
+	require.ErrorIs(t, err, errorz.BackendFailure)
+	require.Nil(t, frame)
+}
+
+// Every reason a draft of a certificate above key epoch zero is refused for
+// earns exactly one verdict, and each is one the draft row of an account
+// certificate lists; a reason outside the table is the caller's defect.
+func TestEveryDraftReasonHasOneVerdict(t *testing.T) {
+	t.Parallel()
+
+	// The row of the contract's table, written out here and not read from
+	// the code.
+	contractRow := []pairing.Verdict{
+		pairing.NotYet(pairing.NotYetReasonVaultVersionBehind),
+		pairing.NotYet(pairing.NotYetReasonAccountStateBehind),
+		pairing.NotYet(pairing.NotYetReasonWindowLimit),
+		pairing.Refused(pairing.RefusalReasonNotParticipant),
+		pairing.Refused(pairing.RefusalReasonNoShare),
+		pairing.Refused(pairing.RefusalReasonCheckFailed),
+		pairing.Refused(pairing.RefusalReasonVersionLeft),
+	}
+
+	checkFailed := pairing.Refused(pairing.RefusalReasonCheckFailed)
+	want := map[transfer.DraftReason]pairing.Verdict{
+		transfer.DraftReasonStoredOther:       checkFailed,
+		transfer.DraftReasonUnknownVault:      pairing.Refused(pairing.RefusalReasonNotParticipant),
+		transfer.DraftReasonVersionNotYet:     pairing.NotYet(pairing.NotYetReasonVaultVersionBehind),
+		transfer.DraftReasonVersionOffChain:   checkFailed,
+		transfer.DraftReasonVersionLeft:       pairing.Refused(pairing.RefusalReasonVersionLeft),
+		transfer.DraftReasonNoSeat:            pairing.Refused(pairing.RefusalReasonNotParticipant),
+		transfer.DraftReasonPredecessorNotYet: pairing.NotYet(pairing.NotYetReasonAccountStateBehind),
+		transfer.DraftReasonNoShare:           pairing.Refused(pairing.RefusalReasonNoShare),
+		transfer.DraftReasonAtFloor:           checkFailed,
+		transfer.DraftReasonAcceptanceLimit:   pairing.NotYet(pairing.NotYetReasonWindowLimit),
+		transfer.DraftReasonDraftInvalid:      checkFailed,
+	}
+
+	require.Len(t, want, len(transfer.DraftReasonValues()), "a reason has no case here")
+	require.Equal(t, want, draftVerdicts)
+
+	subject, err := pairing.CertificateSubject(ids.AccountID(uuid.New()), 1, artifact.Hash([]byte("a draft")))
+	require.NoError(t, err)
+
+	about := announcement{Control: pairing.Control{Class: pairing.ControlAccountCertificate}, subject: subject}
+
+	for _, reason := range transfer.DraftReasonValues() {
+		verdict := want[reason]
+		require.NoError(t, verdict.Validate(), "reason %s", reason)
+		require.Contains(t, contractRow, verdict, "reason %s earns a verdict its row does not list", reason)
+
+		frame, err := refuseDraft(reason, about)
+		require.NoError(t, err, "reason %s", reason)
+		require.Equal(t, subject, frame.Answer.Subject, "reason %s", reason)
+		require.Equal(t, verdict, frame.Answer.Verdict, "reason %s", reason)
+	}
+
+	frame, err := refuseDraft("", about)
 	require.ErrorIs(t, err, errorz.BackendFailure)
 	require.Nil(t, frame)
 }

@@ -178,6 +178,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	counts := transferservice.ProvideCounts(countRepo)
 	runs := transferservice.ProvideRuns(ceremonyAttemptRepo)
 	transferserviceIdentity := transferservice.ProvideIdentity(custodian)
+	signer := transferservice.ProvideSigner(custodian)
 	descriptors := ProvideTransferDescriptors(backend)
 	auditor := transferservice.ProvideAuditor(auditserviceChain)
 	params := transferservice.Params{
@@ -192,7 +193,9 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 		Counts:       counts,
 		Runs:         runs,
 		Identity:     transferserviceIdentity,
+		Signer:       signer,
 		Descriptors:  descriptors,
+		Chains:       chains,
 		Auditor:      auditor,
 		Now:          v,
 	}

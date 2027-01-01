@@ -38,6 +38,21 @@ type stubTransfers struct {
 	admit              func(transfer.SelfTestRequest) transfer.SelfTestAdmitted
 	judged             []transfer.SelfTestRequest
 	selfTestAdmissions []transfer.SelfTestRequest
+	// accepted answers the drafts above key epoch zero, and drafts are the
+	// drafts it was asked about.
+	accepted transfer.Accepted
+	drafts   []*artifacts.AccountCertificate
+}
+
+func (s *stubTransfers) AcceptDraft(
+	_ context.Context, _ ids.AccountID, draft *artifacts.AccountCertificate,
+) (transfer.Accepted, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.drafts = append(s.drafts, draft)
+
+	return s.accepted, nil
 }
 
 func (s *stubTransfers) JudgeSelfTest(

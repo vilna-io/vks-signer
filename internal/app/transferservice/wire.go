@@ -22,5 +22,6 @@ var ProviderSet = wire.NewSet(
 	ProvideCounts,
 	ProvideRuns,
 	ProvideIdentity,
+	ProvideSigner,
 	ProvideAuditor,
 )

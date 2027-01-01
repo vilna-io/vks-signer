@@ -20,18 +20,21 @@ import (
 // either of the two rounds it has.
 //
 // Round one is the draft: every attestation and activation test present, no
-// acceptances. The signer verifies what a draft can be verified on
-// (artifact.VerifyDraftCertificate: vks-core's draft checks plus this
-// signer's own local ones) and answers with its own signed acceptance, which
-// is the only thing the Hub is still missing. Round two is the complete
-// certificate: the full verification runs with every participant's
+// acceptances. The signer verifies what a draft can be verified on and
+// answers with its own signed acceptance, which is the only thing the Hub is
+// still missing. A draft at key epoch 0 is the certificate of the account's
+// key generation (artifact.VerifyDraftCertificate: vks-core's draft checks
+// plus this signer's own local ones); a draft above it continues a final
+// certificate the node stores after a change of access, and the change's
+// service judges and accepts it (Transfers.AcceptDraft). Round two is the
+// complete certificate: the full verification runs with every participant's
 // acceptance in place, and only then does this signer make the epoch active.
 // Nothing is signed or stored for a certificate that failed any check, and a
-// certificate above key epoch 0 fails the local check of every account this
-// signer holds, all of which are at key epoch 0. The rounds exist because a
-// CertificateAcceptance binds the certificate's own hash, which
-// AccountCertificate.Canonical is built to make computable before any
-// acceptance exists (the fixpoint, kept).
+// complete certificate above key epoch 0 fails the local check of every
+// account this signer holds, all of which are active at key epoch 0. The
+// rounds exist because a CertificateAcceptance binds the certificate's own
+// hash, which AccountCertificate.Canonical is built to make computable before
+// any acceptance exists (the fixpoint, kept).
 func (w *Worker) certificate(ctx context.Context, frame announcement) (*pairing.SignerFrame, error) {
 	certificate, err := artifacts.DecodeAccountCertificate(frame.Canonical)
 	if err != nil {
@@ -43,6 +46,10 @@ func (w *Worker) certificate(ctx context.Context, frame announcement) (*pairing.
 	// The certificate frame carries nothing outside its artifact; the answer
 	// names the certificate: its account, key epoch and hash.
 	control := frame.forCertificate(certificate)
+
+	if certificate.KeyEpoch > 0 && len(control.Acceptances) == 0 {
+		return w.acceptDraft(ctx, certificate, control)
+	}
 
 	existing, admitted, err := w.accounts.Account(ctx, accountID)
 	if err != nil {
@@ -63,17 +70,34 @@ func (w *Worker) certificate(ctx context.Context, frame announcement) (*pairing.
 	return w.ceremonyCertificate(ctx, accountID, existing, certificate, control)
 }
 
-// unknownAccountRefusal is the answer to a certificate above key epoch zero
-// of an account this signer never admitted.
+// acceptDraft answers a draft above key epoch zero: the node's acceptance as
+// it stored it, byte for byte, or the verdict of the rule the draft failed.
+func (w *Worker) acceptDraft(
+	ctx context.Context, draft *artifacts.AccountCertificate, control announcement,
+) (*pairing.SignerFrame, error) {
+	accepted, err := w.transfers.AcceptDraft(ctx, ids.AccountID(draft.AccountID), draft)
+	if err != nil {
+		return nil, werr.Wrapf(err, "accepting the draft of the account's certificate")
+	}
+
+	if accepted.Refused != "" {
+		return refuseDraft(accepted.Refused, control)
+	}
+
+	return answer(pairing.ResponseCertificateAcceptance, accepted.Acceptance)
+}
+
+// unknownAccountRefusal is the answer to a complete certificate above key
+// epoch zero of an account this signer never admitted.
 const unknownAccountRefusal = "this signer never admitted the account this certificate names"
 
 // unheldCertificate answers a certificate of an account this signer holds no
 // row of, and stores nothing. At key epoch zero every holder of the version
 // took part in the key generation, so a node without the account holds no
 // share of it: the answer says what it lacks, from its own record of the
-// vault version the certificate names. A certificate above key epoch zero
-// continues a state this signer never took part in and is refused as one it
-// cannot check.
+// vault version the certificate names. A complete certificate above key
+// epoch zero continues a state this signer never took part in and is refused
+// as one it cannot check.
 func (w *Worker) unheldCertificate(
 	ctx context.Context, certificate *artifacts.AccountCertificate, control announcement,
 ) (*pairing.SignerFrame, error) {

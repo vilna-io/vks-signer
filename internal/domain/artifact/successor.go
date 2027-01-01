@@ -12,14 +12,15 @@ import (
 )
 
 // SuccessorLocal is what a draft of a successor is checked against on this
-// node: the transfer try it admitted and the rows it holds of the account.
+// node: the change run it admitted and the rows it holds of the account.
 //
-// AccountManifestHash, KeyEpoch and TargetHash are the try's: the manifest
-// it admitted, the key epoch it runs at and the vault version it moves the
-// account to. Seat is this node's seat in that version and KeyAttestation
-// the key attestation it signed for the try, its canonical bytes and its
-// signature, byte for byte. Chain is this node's chain of final versions of
-// the vault by hash, its first version at index 0.
+// AccountManifestHash, KeyEpoch and TargetHash are the run's: the manifest
+// it admitted, the key epoch it ran at and the vault version it moves the
+// account to. Seat is this node's seat in that version, KeyAttestation the
+// key attestation it signed for the run, its canonical bytes and its
+// signature, byte for byte, and OwnPublicShare the public part of the share
+// the run left it, as stored beside that share. Chain is this node's chain
+// of final versions of the vault by hash, its first version at index 0.
 type SuccessorLocal struct {
 	AccountID           ids.AccountID
 	AccountManifestHash string
@@ -27,6 +28,7 @@ type SuccessorLocal struct {
 	TargetHash          string
 	Seat                string
 	KeyAttestation      Signed
+	OwnPublicShare      []byte
 	Chain               []string
 }
 
@@ -37,15 +39,19 @@ type SuccessorLocal struct {
 // pass: predecessor is a final certificate, draft a draft that names
 // predecessor by hash and continues its account, key, address, key epoch,
 // lineage, holders and own public shares. predecessor is the certificate the
-// node chose as the try's base; the core's check that draft names it is what
-// binds the draft to that choice.
+// run started from; the core's check that draft names it is what binds the
+// draft to that base.
 //
-// The core cannot say whether the draft is about this node's try. The local
+// The core cannot say whether the draft is about this node's run. The local
 // checks then follow, in order: the draft certifies local's account, under
-// the try's manifest, at the try's key epoch and on the try's target
-// version; its lineage is this node's chain or a start of it (onChain); and
-// it carries, for this node's seat, exactly the key attestation this node
-// signed. Only this node knows which key attestation it signed for the try.
+// the run's manifest, at the run's key epoch and on the run's target
+// version; its lineage is this node's chain or a start of it (onChain); it
+// carries, for this node's seat, exactly the key attestation this node
+// signed; and that attestation's own public share is the one stored with the
+// node's share. Only this node knows which key attestation it signed for the
+// run and which share it holds. No other seat's share is compared: the core
+// checks only that every seat's share is new, and nothing the node holds
+// says what another holder's share is.
 //
 // chains is the set of chain families this process serves, as for
 // VerifyCertificate. A failed core check wraps ErrCertificateInvalid, a
@@ -64,7 +70,7 @@ func VerifySuccessorDraft(
 		return err
 	}
 
-	err = successorOfTry(draft, local)
+	err = successorOfRun(draft, local)
 	if err != nil {
 		return err
 	}
@@ -80,26 +86,32 @@ func VerifySuccessorDraft(
 			local.AccountID)
 	}
 
+	if !carriesOwnShare(draft, local.Seat, local.OwnPublicShare) {
+		return werr.Wrapf(ErrManifestMismatch,
+			"account %s is drafted with an own public share for this signer's seat other than the share it holds",
+			local.AccountID)
+	}
+
 	return nil
 }
 
-// successorOfTry refuses a draft that is not about local's try: another
+// successorOfRun refuses a draft that is not about local's run: another
 // account, manifest, key epoch or target version.
-func successorOfTry(draft *artifacts.AccountCertificate, local SuccessorLocal) error {
+func successorOfRun(draft *artifacts.AccountCertificate, local SuccessorLocal) error {
 	switch {
 	case ids.AccountID(draft.AccountID) != local.AccountID:
 		return werr.Wrapf(ErrManifestMismatch,
-			"the draft certifies account %s and the try is of %s", draft.AccountID, local.AccountID)
+			"the draft certifies account %s and the run is of %s", draft.AccountID, local.AccountID)
 	case draft.AccountManifestHash != local.AccountManifestHash:
 		return werr.Wrapf(ErrManifestMismatch,
-			"account %s is drafted under a manifest other than the try's", local.AccountID)
+			"account %s is drafted under a manifest other than the run's", local.AccountID)
 	case draft.KeyEpoch != local.KeyEpoch:
 		return werr.Wrapf(ErrManifestMismatch,
-			"account %s is drafted at key epoch %d and the try runs at %d", local.AccountID, draft.KeyEpoch,
+			"account %s is drafted at key epoch %d and the run ran at %d", local.AccountID, draft.KeyEpoch,
 			local.KeyEpoch)
 	case draft.VaultHash != local.TargetHash:
 		return werr.Wrapf(ErrManifestMismatch,
-			"account %s is drafted under a vault version other than the try's target", local.AccountID)
+			"account %s is drafted under a vault version other than the run's target", local.AccountID)
 	default:
 		return nil
 	}
@@ -125,6 +137,14 @@ func carriesOwnAttestation(certificate *artifacts.AccountCertificate, seat strin
 	return own != nil && len(signed.Canonical) != 0 &&
 		bytes.Equal(own.Canonical(), signed.Canonical) &&
 		bytes.Equal(own.IdentitySignature, signed.IdentitySignature)
+}
+
+// carriesOwnShare reports whether certificate's attestation for seat records
+// share as its own public share.
+func carriesOwnShare(certificate *artifacts.AccountCertificate, seat string, share []byte) bool {
+	own := attestationOfSeat(certificate, seat)
+
+	return own != nil && len(share) != 0 && bytes.Equal(own.OwnPublicShare, share)
 }
 
 // SuccessorBinding is what a final certificate of a successor is matched to

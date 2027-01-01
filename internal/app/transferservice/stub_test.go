@@ -1,10 +1,13 @@
 package transferservice_test
 
 import (
+	"bytes"
 	"context"
 	"slices"
 	"time"
 
+	"github.com/vilna-io/vks-core/chain"
+	"github.com/vilna-io/vks-core/chain/evm"
 	"github.com/vilna-io/vks-core/protocol"
 
 	"github.com/vilna-io/vks-signer/internal/app/transferservice"
@@ -16,6 +19,12 @@ import (
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 )
+
+// testChains is the chain set the cases verify certificates through: the
+// family the world's account names.
+//
+//nolint:exhaustive,gochecknoglobals // only the EVM family the world's account names, shared by every case.
+var testChains = chain.Set{protocol.FamilyEVM: evm.Family{}}
 
 // store is a hand-written stand-in for every port of the admission: the
 // node's records as the case sets them, and the log of the locks it took and
@@ -47,6 +56,16 @@ type store struct {
 	events []recordedEvent
 	// selfTestRefused makes the take of a self-test from the count fail.
 	selfTestRefused bool
+	// acceptanceRefused makes the take of an acceptance from the count fail.
+	acceptanceRefused bool
+	// signatures counts the acceptances the node signed.
+	signatures int
+	// onUnit, when set, runs as a read-write unit opens, before its first
+	// lock: what another unit committed between the two judgements.
+	onUnit func()
+	// failUnit, when set, is the error the read-write unit ends with after
+	// its body ran: a commit that fails.
+	failUnit error
 }
 
 // recordedEvent is one event the unit appended: its subject, type and
@@ -75,7 +94,16 @@ func newStore(scene world) *store {
 func (s *store) DoOutermost(ctx context.Context, fn func(ctx context.Context) error) error {
 	s.log("unit")
 
-	return fn(ctx)
+	if s.onUnit != nil {
+		s.onUnit()
+	}
+
+	err := fn(ctx)
+	if err != nil {
+		return err
+	}
+
+	return s.failUnit
 }
 
 func (s *store) DoConsistentRead(ctx context.Context, fn func(ctx context.Context) error) error {
@@ -167,6 +195,33 @@ func (s shareStore) Get(_ context.Context, _ ids.AccountID, keyEpoch int64) (*ac
 	return share, found, nil
 }
 
+func (s shareStore) GetLock(
+	ctx context.Context,
+	accountID ids.AccountID,
+	keyEpoch int64,
+) (*account.Material, bool, error) {
+	s.log("lock share")
+
+	return s.Get(ctx, accountID, keyEpoch)
+}
+
+func (s shareStore) SetState(
+	_ context.Context, _ ids.AccountID, keyEpoch int64, state account.MaterialState, updatedAt time.Time,
+) (int64, error) {
+	s.log("SetState")
+
+	share, found := s.shares[keyEpoch]
+	if !found {
+		return 0, nil
+	}
+
+	moved := share.Clone()
+	moved.State, moved.UpdatedAt = state, updatedAt
+	s.shares[keyEpoch] = moved
+
+	return 1, nil
+}
+
 func (s shareStore) DeletePending(context.Context, ids.AccountID) (int64, error) {
 	s.log("DeletePending")
 
@@ -232,6 +287,28 @@ func (s certificateStore) Get(
 	return row, found, nil
 }
 
+func (s certificateStore) ByHash(_ context.Context, hash string) (*account.CertificateRow, bool, error) {
+	for _, row := range s.certificates {
+		if row.CertificateHash == hash {
+			return row, true, nil
+		}
+	}
+
+	return nil, false, nil
+}
+
+func (s certificateStore) PutAcceptance(_ context.Context, row *account.CertificateRow) (bool, error) {
+	s.log("PutAcceptance")
+
+	if _, held := s.certificates[row.KeyEpoch]; held {
+		return false, nil
+	}
+
+	s.certificates[row.KeyEpoch] = row
+
+	return true, nil
+}
+
 func (s certificateStore) LatestFinal(context.Context, ids.AccountID) (*account.CertificateRow, bool, error) {
 	var latest *account.CertificateRow
 
@@ -266,6 +343,12 @@ func (s countStore) TakeSelfTest(context.Context, ids.AccountID, int32, time.Tim
 	s.log("TakeSelfTest")
 
 	return !s.selfTestRefused, nil
+}
+
+func (s countStore) TakeAcceptance(context.Context, ids.AccountID, int32, time.Time, time.Time) (bool, error) {
+	s.log("TakeAcceptance")
+
+	return !s.acceptanceRefused, nil
 }
 
 func (s *store) SelectOthersForKind(
@@ -316,7 +399,27 @@ func (s *store) Append(
 	return &audit.Event{}, nil
 }
 
+func (s *store) AppendIfAbsent(
+	_ context.Context, subject audit.Subject, eventType audit.EventType, payloadHash string, _ time.Time,
+) (*audit.Event, error) {
+	s.log("audit once " + string(eventType))
+	s.events = append(s.events, recordedEvent{subject: subject, eventType: eventType, payloadHash: payloadHash})
+
+	return &audit.Event{}, nil
+}
+
 func (s *store) Metadata(context.Context) (domainsigner.Identity, error) { return s.self, nil }
+
+// SignCertificateAcceptance signs with a signature of its own per call, so
+// two signatures over one body differ.
+func (s *store) SignCertificateAcceptance(
+	context.Context, domainsigner.CertificateAcceptanceCanonical,
+) ([]byte, error) {
+	s.log("sign")
+	s.signatures++
+
+	return bytes.Repeat([]byte{byte(s.signatures)}, 64), nil
+}
 
 func (*store) Descriptors() []mpc.Descriptor {
 	return []mpc.Descriptor{{Suite: protocol.SuiteCBMPCEcdsaMPACv1}}
@@ -325,8 +428,8 @@ func (*store) Descriptors() []mpc.Descriptor {
 func (s *store) service() *transferservice.Transfers {
 	return transferservice.New(transferservice.Params{
 		Manager: s, Vaults: s, Versions: s, Settings: s, Accounts: s, Epochs: s, Shares: shareStore{s},
-		Certificates: certificateStore{s}, Counts: countStore{s}, Runs: s, Identity: s, Descriptors: s, Auditor: s,
-		Now: func() time.Time { return time.Now().UTC() },
+		Certificates: certificateStore{s}, Counts: countStore{s}, Runs: s, Identity: s, Signer: s, Descriptors: s,
+		Chains: testChains, Auditor: s, Now: func() time.Time { return time.Now().UTC() },
 	})
 }
 
@@ -337,7 +440,7 @@ func (s *store) writes() []string {
 	return slices.DeleteFunc(slices.Clone(s.calls), func(call string) bool {
 		return !slices.Contains([]string{
 			"TakeRun", "EndLiveChange", "DeletePending", "InsertMoving", "MoveProvisioning", "Prepare", "Insert",
-			"TakeSelfTest",
+			"TakeSelfTest", "TakeAcceptance", "PutAcceptance", "SetState",
 		}, call)
 	})
 }
@@ -346,7 +449,7 @@ func (s *store) writes() []string {
 func (s *store) locks() []string {
 	return slices.DeleteFunc(slices.Clone(s.calls), func(call string) bool {
 		return !slices.Contains(
-			[]string{"lock vault", "lock settings", "lock account", "lock run", "lock shares"},
+			[]string{"lock vault", "lock settings", "lock account", "lock run", "lock shares", "lock share"},
 			call,
 		)
 	})

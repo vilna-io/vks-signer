@@ -201,8 +201,8 @@ func newChangeNode(t *testing.T, hub *relayhubtest.Hub, party worldtest.Party, d
 		Manager: manager, Vaults: postgres.NewVaultRepo(handle), Versions: versions,
 		Settings: postgres.NewSettingsRepo(handle), Accounts: accounts, Epochs: postgres.NewEpochRepo(handle),
 		Shares: shares, Certificates: postgres.NewCertificateRepo(handle), Counts: postgres.NewCountRepo(handle),
-		Runs: postgres.NewCeremonyAttemptRepo(handle), Identity: party.Custodian, Descriptors: party.Backend,
-		Auditor: auditor, Now: now,
+		Runs: postgres.NewCeremonyAttemptRepo(handle), Identity: party.Custodian, Signer: party.Custodian,
+		Descriptors: party.Backend, Chains: testChains, Auditor: auditor, Now: now,
 	})
 
 	relay := workersannouncementresponder.NewRelay(party.Custodian, ceremonies, now)
@@ -257,6 +257,8 @@ type changeWorld struct {
 	hub     *relayhubtest.Hub
 	account worldtest.Account
 	target  artifacts.VaultManifest
+	// lineage is the vault's lineage from its first version up to target.
+	lineage []artifacts.LineageEntry
 	nodes   map[ids.SignerID]*changeNode
 }
 
@@ -284,7 +286,8 @@ func worldOf(
 
 	world := &changeWorld{
 		hub: hub, account: certified, target: entries[len(entries)-1].Manifest,
-		nodes: map[ids.SignerID]*changeNode{},
+		lineage: append(slices.Clone(certified.Certificate.Lineage), entries...),
+		nodes:   map[ids.SignerID]*changeNode{},
 	}
 
 	for _, participant := range world.target.Participants {
@@ -342,7 +345,16 @@ const changeKeyEpoch uint64 = 1
 // changeControl is the hub's frame of a change of the world's account into
 // its target version at changeKeyEpoch from the base at 0, run by quorum.
 func (w *changeWorld) changeControl(attemptID ids.AttemptID, quorum ...ids.SignerID) pairing.Control {
-	keyEpoch := changeKeyEpoch
+	return w.changeControlAt(changeKeyEpoch, attemptID, quorum...)
+}
+
+// changeControlAt is the hub's frame of a change of the world's account into
+// its target version at keyEpoch from the base at 0, run by quorum.
+func (w *changeWorld) changeControlAt(
+	keyEpoch uint64,
+	attemptID ids.AttemptID,
+	quorum ...ids.SignerID,
+) pairing.Control {
 	now := time.Now().UTC()
 	manifest := w.account.Manifest
 	manifest.VaultHash, manifest.KeyEpoch = w.target.Hash(), keyEpoch

@@ -34,7 +34,7 @@
 // The doors of an account's first certificate (VerifyDraftCertificate,
 // VerifyCertificate) refuse a certificate that continues an earlier one; a
 // draft that continues one is judged by VerifySuccessorDraft, against the
-// predecessor and the transfer try this signer holds, and its final
+// predecessor and the change run this signer holds, and its final
 // certificate by VerifySuccessorFinal, against the predecessor, this
 // signer's chain and its own acceptance. VerifyFinalCertificate judges a
 // final certificate of an account this signer does not hold, the first or

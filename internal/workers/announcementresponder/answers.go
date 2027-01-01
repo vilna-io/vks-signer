@@ -352,6 +352,47 @@ func refuseSelfTest(reason transfer.SelfTestReason, why string, about announceme
 	return answerFrame(about.subject, verdict), nil
 }
 
+// draftVerdicts is the verdict each reason a draft of a certificate above
+// key epoch zero is refused for earns, every one a reason the draft row of
+// an account certificate lists. A version the node does not hold as final
+// yet, a predecessor it does not hold yet and a spent acceptance count rest
+// on the node's own state, which can still move: the node does not take part
+// yet. A vault it does not know and a version that gives it no seat, a share
+// it does not hold and a version it left are the row's own reasons; every
+// other rule is a check the draft failed: the core's draft and successor
+// checks, the run it names, the own-share comparison, or a row the node
+// stores at the draft's key epoch.
+//
+//nolint:gochecknoglobals // an immutable table from one closed set to another.
+var draftVerdicts = map[transfer.DraftReason]pairing.Verdict{
+	transfer.DraftReasonStoredOther:       pairing.Refused(pairing.RefusalReasonCheckFailed),
+	transfer.DraftReasonUnknownVault:      pairing.Refused(pairing.RefusalReasonNotParticipant),
+	transfer.DraftReasonVersionNotYet:     pairing.NotYet(pairing.NotYetReasonVaultVersionBehind),
+	transfer.DraftReasonVersionOffChain:   pairing.Refused(pairing.RefusalReasonCheckFailed),
+	transfer.DraftReasonVersionLeft:       pairing.Refused(pairing.RefusalReasonVersionLeft),
+	transfer.DraftReasonNoSeat:            pairing.Refused(pairing.RefusalReasonNotParticipant),
+	transfer.DraftReasonPredecessorNotYet: pairing.NotYet(pairing.NotYetReasonAccountStateBehind),
+	transfer.DraftReasonNoShare:           pairing.Refused(pairing.RefusalReasonNoShare),
+	transfer.DraftReasonAtFloor:           pairing.Refused(pairing.RefusalReasonCheckFailed),
+	transfer.DraftReasonAcceptanceLimit:   pairing.NotYet(pairing.NotYetReasonWindowLimit),
+	transfer.DraftReasonDraftInvalid:      pairing.Refused(pairing.RefusalReasonCheckFailed),
+}
+
+// refuseDraft answers a draft's certificate subject with the verdict its
+// refusal earns. A reason this table does not name is the caller's defect,
+// returned as such.
+func refuseDraft(reason transfer.DraftReason, about announcement) (*pairing.SignerFrame, error) {
+	verdict, known := draftVerdicts[reason]
+	if !known {
+		return nil, werr.Wrapf(errorz.BackendFailure, "a draft refused for %q, a reason with no verdict", reason)
+	}
+
+	log.Debug().Str("subject", string(about.subject.Kind)).Str("verdict", verdict.String()).
+		Str("reason", reason.String()).Msg("refusing the subject of a hub frame")
+
+	return answerFrame(about.subject, verdict), nil
+}
+
 // heldState names what this node lacks of the state a key generation, a
 // self-test, a signing attempt or a certificate of an account needs.
 type heldState int

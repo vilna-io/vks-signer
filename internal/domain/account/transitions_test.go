@@ -533,6 +533,29 @@ func TestMaterialActivatesOnlyFromPendingOrAccepted(t *testing.T) {
 	}
 }
 
+func TestMaterialIsAcceptedOnlyFromPending(t *testing.T) {
+	t.Parallel()
+
+	for _, from := range account.MaterialStateValues() {
+		t.Run(string(from), func(t *testing.T) {
+			t.Parallel()
+
+			value := &account.Material{State: from}
+
+			err := value.Accept(transitionInstant())
+
+			if from == account.MaterialStatePending {
+				require.NoError(t, err)
+				require.Equal(t, account.MaterialStateAccepted, value.State)
+				require.Equal(t, transitionInstant(), value.UpdatedAt)
+			} else {
+				require.ErrorIs(t, err, transition.ErrForbidden)
+				require.Equal(t, from, value.State, "a refused move left the row as it was")
+			}
+		})
+	}
+}
+
 func TestStatePredicates(t *testing.T) {
 	t.Parallel()
 

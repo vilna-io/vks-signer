@@ -7,6 +7,7 @@ import (
 
 	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/artifacts"
+	"github.com/vilna-io/vks-core/chain"
 	"github.com/vilna-io/vks-core/protocol"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
@@ -18,7 +19,9 @@ import (
 	"github.com/vilna-io/vks-signer/internal/errorz"
 )
 
-// Transfers admits the runs of a change of access.
+// Transfers admits the runs of a change of access, stores what they produce,
+// admits the self-tests of their shares and accepts the drafts of the
+// certificates they lead to.
 //
 // Kind: worker-facing surface.
 type Transfers struct {
@@ -33,7 +36,9 @@ type Transfers struct {
 	counts       Counts
 	runs         Runs
 	identity     Identity
+	signer       Signer
 	descriptors  Descriptors
+	chains       chain.Set
 	auditor      Auditor
 	now          func() time.Time
 }
@@ -53,7 +58,9 @@ type Params struct {
 	Counts       Counts
 	Runs         Runs
 	Identity     Identity
+	Signer       Signer
 	Descriptors  Descriptors
+	Chains       chain.Set
 	Auditor      Auditor
 	Now          func() time.Time
 }
@@ -71,7 +78,9 @@ func New(params Params) *Transfers {
 		counts:       params.Counts,
 		runs:         params.Runs,
 		identity:     params.Identity,
+		signer:       params.Signer,
 		descriptors:  params.Descriptors,
+		chains:       params.Chains,
 		auditor:      params.Auditor,
 		now:          params.Now,
 	}

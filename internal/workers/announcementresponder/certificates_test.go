@@ -1,6 +1,7 @@
 package announcementresponder_test
 
 import (
+	"bytes"
 	"slices"
 	"testing"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/testutil/waittest"
@@ -435,39 +437,76 @@ func TestARefusedCompleteCertificateIsAnsweredWithItsRefusal(t *testing.T) {
 	}
 }
 
-// A certificate above key epoch 0, a draft or a complete one, is refused
-// whether or not the signer holds the account, and nothing is accepted,
-// activated or recorded: every account the signer holds is at key epoch 0,
-// and the certificate fails the local check of one it holds. No Accept or
-// Activate expectation is armed, so either call fails the test by name.
-func TestACertificateAboveKeyEpochZeroIsRefusedAndStoresNothing(t *testing.T) {
+// A complete certificate above key epoch 0 is refused whether or not the
+// signer holds the account, and nothing is accepted, activated or recorded:
+// every account the signer holds is active at key epoch 0, and the
+// certificate fails the local check of one it holds. No Accept or Activate
+// expectation is armed, so either call fails the test by name.
+func TestACompleteCertificateAboveKeyEpochZeroIsRefusedAndStoresNothing(t *testing.T) {
 	t.Parallel()
 
 	for _, held := range []bool{false, true} {
-		for _, complete := range []bool{false, true} {
-			self := newHarness(t)
-			sample := newFixture(t)
-			self.accounts.value = nil
+		self := newHarness(t)
+		sample := newFixture(t)
+		self.accounts.value = nil
 
-			if held {
-				self.accounts.value = sample.accountRow(account.StateActive)
-				withAcceptedVault(self, sample)
-				withDKGAttempt(t, self, sample, 1)
-			}
-
-			certificate := sample.certificate(t)
-			certificate.KeyEpoch = 1
-
-			var acceptances []pairing.SignedArtifact
-			if complete {
-				acceptances = sample.acceptancesFor(t, certificate, sample.roster)
-			}
-
-			frame := self.announce(t, sample.certificateControl(certificate, acceptances))
-
-			requireRefused(t, frame, pairing.RefusalReasonCheckFailed)
-			require.Empty(t, self.evidence.recorded, "held %v, complete %v: evidence was recorded", held, complete)
+		if held {
+			self.accounts.value = sample.accountRow(account.StateActive)
+			withAcceptedVault(self, sample)
+			withDKGAttempt(t, self, sample, 1)
 		}
+
+		certificate := sample.certificate(t)
+		certificate.KeyEpoch = 1
+
+		frame := self.announce(t, sample.certificateControl(certificate,
+			sample.acceptancesFor(t, certificate, sample.roster)))
+
+		requireRefused(t, frame, pairing.RefusalReasonCheckFailed)
+		require.Empty(t, self.evidence.recorded, "held %v: evidence was recorded", held)
+		require.Empty(t, self.transfers.drafts, "held %v: a complete certificate was judged as a draft", held)
+	}
+}
+
+// A draft above key epoch 0 goes to the change's service alone, whether or
+// not the signer holds a row of the account, and is answered by what the
+// service came to: its refusal's verdict about the certificate, or the
+// acceptance it stored, byte for byte. No Accept expectation of the key
+// generation's path is armed, so a call of it fails the test by name.
+func TestADraftAboveKeyEpochZeroIsAnsweredByTheChangesService(t *testing.T) {
+	t.Parallel()
+
+	for _, held := range []bool{false, true} {
+		sample := newFixture(t)
+		certificate := sample.certificate(t)
+		certificate.KeyEpoch = 1
+
+		refused := newHarness(t)
+		refused.accounts.value = nil
+
+		if held {
+			refused.accounts.value = sample.accountRow(account.StateActive)
+		}
+
+		refused.transfers.accepted = transfer.Accepted{Refused: transfer.DraftReasonNoShare}
+
+		answer := requireRefused(t, refused.announce(t, sample.certificateControl(certificate, nil)),
+			pairing.RefusalReasonNoShare)
+		requireSubject(t, answer, certificateSubjectOf(t, certificate))
+		require.Len(t, refused.transfers.drafts, 1)
+		require.Equal(t, certificate.Hash(), refused.transfers.drafts[0].Hash())
+
+		stored := artifact.Signed{
+			Canonical: []byte("the acceptance the service stored"), IdentitySignature: bytes.Repeat([]byte{7}, 64),
+		}
+
+		accepted := newHarness(t)
+		accepted.transfers.accepted = transfer.Accepted{Acceptance: stored.Encode()}
+
+		response := requireResponse(t, accepted.announce(t, sample.certificateControl(certificate, nil)),
+			pairing.ResponseCertificateAcceptance)
+		require.True(t, bytes.Equal(stored.Canonical, response.Artifact.Canonical))
+		require.True(t, bytes.Equal(stored.IdentitySignature, response.Artifact.IdentitySignature))
 	}
 }
 
