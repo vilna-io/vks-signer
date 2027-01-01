@@ -244,7 +244,7 @@ Two final certificates end on the greater key epoch in either order: taken first
 
 The switch erases a share by deleting its row. PostgreSQL keeps the deleted bytes in dead rows until they are vacuumed, and database backups, WAL archives and replicas made before the switch still hold the sealed shares. Together with the node's master key they open the previous shares.
 
-**Destroy every backup of the node's database made before a replacement once the replacement is complete**, that is once every account the Hub moves has switched on this node. Destroy the WAL archives and copies of the database from the same period as well. The Hub cannot verify that a node erased anything.
+A replacement is a [later vault version](#later-vault-versions) that gives a seat to a holder new to the vault, together with the changes of access that move the vault's accounts onto it. **Destroy every backup of the node's database made before a replacement once the replacement is complete**, that is once every account the Hub moves has switched on this node. The node does not know which accounts the Hub moves, and its account list does not name the vault version an account stands on: the Hub shows which accounts it moves. On the node, an account that switched is listed `active` at a key epoch above the one it had before the replacement, and the audit log holds its `account_switched` event. Destroy the WAL archives and copies of the database from the same period as well. The Hub cannot verify that a node erased anything.
 
 ### A removed node
 
