@@ -178,12 +178,17 @@ func (w world) manifest(keyEpoch uint64, vaultHash string) artifacts.AccountMani
 	}
 }
 
-// finalRow is the node's row of a final certificate it stores.
+// finalRow is the node's row of a final certificate it stores, with a
+// statement of the size the node stores beside every final.
 func finalRow(certificate *artifacts.AccountCertificate, now time.Time) *account.CertificateRow {
 	return &account.CertificateRow{
 		AccountID: ids.AccountID(certificate.AccountID), KeyEpoch: int64(certificate.KeyEpoch),
 		VaultID: ids.VaultID(certificate.VaultManifest.VaultID), VaultHash: certificate.VaultHash,
 		CertificateHash: certificate.Hash(), File: certificate.EncodeFile(), StoredAt: now,
+		Stored: &account.SignedArtifact{
+			Canonical: bytes.Repeat([]byte{0x0c}, pairing.StoredCanonicalBytes),
+			Signature: bytes.Repeat([]byte{0x0d}, pairing.StoredSignatureBytes),
+		},
 	}
 }
 

@@ -185,7 +185,8 @@ func TestAFinalWithAnotherHashAtAStoredEpochIsCheckFailed(t *testing.T) {
 		row := finalRow(&other, scene.now)
 
 		if !final {
-			row.File, row.Acceptance = nil, &account.SignedBytes{Bytes: []byte("an acceptance"), Hash: other.Hash()}
+			row.File, row.Stored = nil, nil
+			row.Acceptance = &account.SignedBytes{Bytes: []byte("an acceptance"), Hash: other.Hash()}
 		}
 
 		scene.node.certificates[0] = row

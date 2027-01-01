@@ -162,7 +162,8 @@ func partyWith(t *testing.T, parties []worldtest.Party, id uuid.UUID) worldtest.
 // base with its statement, a statement that verifies under n's identity key
 // and names the final, holds no row of the account for it, answers the
 // final again with the same statement, and then admits the change from the
-// base as its new holder.
+// base as its new holder, after which the base is still answered with that
+// statement.
 func TestANewHolderStoresABaseAtKeyEpochThreeWithoutItsPredecessors(t *testing.T) {
 	t.Parallel()
 
@@ -214,4 +215,10 @@ func TestANewHolderStoresABaseAtKeyEpochThreeWithoutItsPredecessors(t *testing.T
 	admitted = node.admit(t, change)
 	require.True(t, admitted.Decision.Admitted(), "%s", admitted.Decision.Reason)
 	require.Equal(t, transfer.RoleNew, admitted.Decision.Role)
+
+	// Once n holds a row of the account, provisioning at the run's key
+	// epoch, the base delivered again is still answered with its statement.
+	afterAdmission, err := node.service.TakeFinal(t.Context(), accountID, base)
+	require.NoError(t, err)
+	require.Equal(t, taken, afterAdmission)
 }

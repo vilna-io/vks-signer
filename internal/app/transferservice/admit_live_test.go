@@ -205,14 +205,23 @@ func (n *liveNode) count(t *testing.T, query string, arguments ...any) int {
 }
 
 // storeFinal stores certificate as a final the node holds without an
-// acceptance of it.
+// acceptance of it, with the statement the node signed that it stored it.
 func (n *liveNode) storeFinal(t *testing.T, certificate *artifacts.AccountCertificate) {
 	t.Helper()
 
 	handle := postgres.NewHandle(n.fixtures)
+	row := finalRow(certificate, time.Now().UTC())
+
+	statement, err := n.self.Custodian.SignCertificateStored(t.Context(), artifacts.CertificateStored{
+		AccountID: certificate.AccountID, KeyEpoch: certificate.KeyEpoch, CertificateHash: certificate.Hash(),
+		CreatedAtUnixMs: row.StoredAt.UnixMilli(),
+	})
+	require.NoError(t, err)
+
+	row.Stored = &account.SignedArtifact{Canonical: statement.Canonical, Signature: statement.IdentitySignature}
 
 	require.NoError(t, postgres.NewManager(handle).Do(t.Context(), func(ctx context.Context) error {
-		stored, err := postgres.NewCertificateRepo(handle).PutFinal(ctx, finalRow(certificate, time.Now().UTC()))
+		stored, err := postgres.NewCertificateRepo(handle).PutFinal(ctx, row)
 		require.NoError(t, err)
 		require.True(t, stored, "the final certificate was not stored")
 

@@ -639,3 +639,33 @@ func TestACertificateOfAnUnheldAccountSaysWhatTheNodeLacks(t *testing.T) {
 		pairing.NotYetReasonVaultVersionBehind)
 	requireSubject(t, answer, certificateSubjectOf(t, certificate))
 }
+
+// A final at key epoch 0 takes the key generation's path only while the
+// node's row of the account is at key epoch 0. A holder that joined the
+// account through a change, its row provisioning at key epoch 1, is answered
+// the base delivered again with the statement the change's service stored,
+// byte for byte; a holder active above key epoch 0 hands the final at key
+// epoch 0 to the same service. No Accept, Activate or Attempt expectation is
+// armed, so the key generation's path fails the test by name.
+func TestAFinalAtKeyEpochZeroOfAHolderAboveItIsTakenByTheChangesService(t *testing.T) {
+	t.Parallel()
+
+	for _, held := range []struct {
+		state    account.State
+		keyEpoch int64
+	}{{state: account.StateProvisioning, keyEpoch: 1}, {state: account.StateActive, keyEpoch: 2}} {
+		self := newHarness(t)
+		sample := newFixture(t)
+		self.accounts.value = sample.accountRow(held.state)
+		self.accounts.value.KeyEpoch = held.keyEpoch
+		stored := statedBy(self)
+
+		certificate := sample.certificate(t)
+		frame := self.announce(t, sample.certificateControl(certificate,
+			sample.acceptancesFor(t, certificate, sample.roster)))
+
+		requireStored(t, frame, certificate, stored)
+		require.Len(t, self.transfers.finals, 1, "%+v", held)
+		require.Equal(t, certificate.Hash(), self.transfers.finals[0].Hash())
+	}
+}

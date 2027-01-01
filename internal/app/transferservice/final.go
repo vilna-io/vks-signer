@@ -55,7 +55,10 @@ var errFinalVaultMoved = errors.New("the final's vault moved between the two jud
 // the account is the one the frame was routed on, and the node's own
 // records place no row or final of it in another vault; and the node's
 // current final version of that vault seats it. A vault the node only
-// joins has no final version for it and stores nothing.
+// joins has no final version for it and stores nothing. The bases a node
+// stores of accounts it holds no row of are bounded only by the genuine
+// finals of the vaults it sits in, and are not counted in its account
+// limit, which counts account rows.
 //
 // A repeat, and every refusal, answers from the first judgement, on one
 // consistent read, with nothing signed or written. A final to store is

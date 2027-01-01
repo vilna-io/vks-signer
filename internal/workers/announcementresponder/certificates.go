@@ -59,10 +59,11 @@ func (w *Worker) certificate(ctx context.Context, frame announcement) (*pairing.
 		return nil, werr.Wrapf(err, "reading the account this certificate names")
 	}
 
-	switch {
-	case !admitted && draft:
+	if !admitted && draft {
 		return w.unheldCertificate(ctx, certificate, control)
-	case !admitted:
+	}
+
+	if !draft && !ownKeyGeneration(existing, admitted) {
 		return w.assembleFinal(ctx, control)
 	}
 
@@ -72,6 +73,16 @@ func (w *Worker) certificate(ctx context.Context, frame announcement) (*pairing.
 	}
 
 	return w.ceremonyCertificate(ctx, accountID, existing, certificate, control)
+}
+
+// ownKeyGeneration reports whether the node's row of the account is the one
+// its own key generation made, at key epoch zero: only then does a final at
+// key epoch zero take the key generation's path. A row above it is a holder
+// that joined the account through a change of access, or one that moved on
+// from key epoch zero, and the final at key epoch zero is a base or an
+// earlier final to store, as every other final is.
+func ownKeyGeneration(existing *account.Account, admitted bool) bool {
+	return admitted && existing.KeyEpoch == 0
 }
 
 // changeCertificate answers a certificate above key epoch zero, which a
@@ -207,9 +218,12 @@ func lackingCertificateVault(
 
 // ceremonyCertificate is the reaction to a certificate at key epoch zero of
 // an account this signer admitted, in either round: the draft is answered
-// with the node's acceptance, and the final, once the account is active at
-// it, is stored and stated by the one path every final takes (takeFinal).
-// existing is the signer's account row the announcement was routed on.
+// with the node's acceptance, and the final of the node's own key generation,
+// once the account is active at it, is stored and stated by the one path
+// every final takes (takeFinal). The account becomes active in one unit and
+// the final is stored with its statement in the next, so a delivery that
+// finds the account active without its final stores it then. existing is
+// the signer's account row the announcement was routed on.
 func (w *Worker) ceremonyCertificate(
 	ctx context.Context,
 	accountID ids.AccountID,

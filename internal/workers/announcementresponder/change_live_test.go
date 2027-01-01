@@ -319,17 +319,26 @@ func worldOf(
 	return world
 }
 
-// storeFinal stores certificate as a final the node holds.
+// storeFinal stores certificate as a final the node holds, with the
+// statement the node signed that it stored it.
 func (n *changeNode) storeFinal(t *testing.T, certificate *artifacts.AccountCertificate) {
 	t.Helper()
 
 	handle := postgres.NewHandle(n.fixtures)
+	now := time.Now().UTC()
+
+	statement, err := n.party.Custodian.SignCertificateStored(t.Context(), artifacts.CertificateStored{
+		AccountID: certificate.AccountID, KeyEpoch: certificate.KeyEpoch, CertificateHash: certificate.Hash(),
+		CreatedAtUnixMs: now.UnixMilli(),
+	})
+	require.NoError(t, err)
 
 	require.NoError(t, postgres.NewManager(handle).Do(t.Context(), func(ctx context.Context) error {
 		stored, err := postgres.NewCertificateRepo(handle).PutFinal(ctx, &account.CertificateRow{
 			AccountID: ids.AccountID(certificate.AccountID), KeyEpoch: int64(certificate.KeyEpoch),
 			VaultID: ids.VaultID(certificate.VaultManifest.VaultID), VaultHash: certificate.VaultHash,
-			CertificateHash: certificate.Hash(), File: certificate.EncodeFile(), StoredAt: time.Now().UTC(),
+			CertificateHash: certificate.Hash(), File: certificate.EncodeFile(), StoredAt: now,
+			Stored: &account.SignedArtifact{Canonical: statement.Canonical, Signature: statement.IdentitySignature},
 		})
 		require.NoError(t, err)
 		require.True(t, stored, "the final certificate was not stored")
