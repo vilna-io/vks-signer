@@ -19,6 +19,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/testutil/waittest"
@@ -602,13 +603,19 @@ func TestAnAccountManifestAnnouncedUnderAnotherAccountIsRefusedBeforeAdmission(t
 // The same for the other axis the frame carries. Epoch zero is the real epoch
 // of every initial key generation, so the hostile value is a LATER one: a
 // frame claiming epoch 7 over a manifest for epoch 0 would run the ceremony
-// under 0 and correlate it under 7.
+// under 0 and correlate it under 7. A frame above key epoch zero is judged
+// as a change, whose first rule refuses a frame whose key epoch is not its
+// manifest's (transfer.ReasonFrameMismatch); it never reaches the admission
+// of a key generation.
 func TestAnAccountManifestAnnouncedUnderAnotherKeyEpochIsRefusedBeforeAdmission(t *testing.T) {
 	t.Parallel()
 
 	self := newHarness(t)
 	sample := newFixture(t)
 	withAcceptedVault(self, sample)
+	self.transfers.admitted = transfer.Admitted{
+		Decision: transfer.ChangeDecision{Outcome: transfer.OutcomeRefused, Reason: transfer.ReasonFrameMismatch},
+	}
 
 	attempt := attemptID(t)
 	control := sample.accountManifestControl(attempt)
@@ -627,29 +634,6 @@ func TestAnAccountManifestAnnouncedUnderAnotherKeyEpochIsRefusedBeforeAdmission(
 	// No RunDKG expectation is armed: an unexpected call fails the test by
 	// name — "a contradictory announcement started the key generation".
 	require.Empty(t, self.evidence.recorded, "a contradictory announcement recorded a security event")
-}
-
-// An account manifest above key epoch zero names no key generation: it is
-// refused before admission, and nothing of a key generation runs or is
-// written.
-func TestAManifestAboveKeyEpochZeroIsRefusedBeforeAdmission(t *testing.T) {
-	t.Parallel()
-
-	self := newHarness(t)
-	sample := newFixture(t)
-	withAcceptedVault(self, sample)
-
-	attempt := attemptID(t)
-	control := sample.accountManifestControl(attempt)
-	manifest := sample.accountM
-	manifest.KeyEpoch = 2
-	control.Canonical = manifest.Canonical()
-	control.KeyEpoch = 2
-
-	refusal := requireRefused(t, self.announce(t, control), pairing.RefusalReasonCheckFailed)
-	requireSubject(t, refusal, attemptSubjectOf(t, sample.accountID, attempt))
-	require.Empty(t, self.admissions.started, "a manifest above key epoch 0 reached admission")
-	require.Empty(t, self.evidence.recorded, "a manifest above key epoch 0 recorded evidence")
 }
 
 // ---------------------------------------------------------------------------

@@ -12,6 +12,36 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const ceremonyAttemptEndLiveChange = `-- name: CeremonyAttemptEndLiveChange :one
+UPDATE ceremony_attempts
+SET state = 'failed',
+    error_code = 'replaced',
+    error_detail = 'a new change of access run of the account was admitted in its place',
+    started_at = COALESCE(started_at, $1),
+    ended_at = $1,
+    updated_at = $1
+WHERE account_id = $2
+  AND kind = 'change'
+  AND state IN ('pending', 'running')
+RETURNING attempt_id
+`
+
+type CeremonyAttemptEndLiveChangeParams struct {
+	EndedAt   pgtype.Timestamptz `db:"ended_at"`
+	AccountID uuid.UUID          `db:"account_id"`
+}
+
+// Ends the live change-of-access run of the account, if any, because a new
+// run is admitted in its place: failed as replaced, in the form the restart
+// sweep ends a run in (native_state.sql), since a failed run has started.
+// At most one is live (ceremony_attempts_one_live_change_per_account_key).
+func (q *Queries) CeremonyAttemptEndLiveChange(ctx context.Context, db DBTX, arg CeremonyAttemptEndLiveChangeParams) (uuid.UUID, error) {
+	row := db.QueryRow(ctx, ceremonyAttemptEndLiveChange, arg.EndedAt, arg.AccountID)
+	var attempt_id uuid.UUID
+	err := row.Scan(&attempt_id)
+	return attempt_id, err
+}
+
 const ceremonyAttemptFindByAttemptID = `-- name: CeremonyAttemptFindByAttemptID :one
 SELECT attempt_id, account_id, key_epoch, kind, state, request_bytes, request_hash, response_bytes, response_hash, error_code, error_detail, expires_at, started_at, ended_at, created_at, updated_at
 FROM ceremony_attempts

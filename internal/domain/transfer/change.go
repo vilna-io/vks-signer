@@ -75,11 +75,12 @@ type ChangeInput struct {
 	// Current is the node's current final version of the manifest's vault,
 	// nil when it holds none.
 	Current *vault.Version
-	// Target is how the manifest's version stands on the node's chain.
-	Target VersionStanding
+	// Target is how the manifest's version stands on the node's chain
+	// (vault.Memory.Standing).
+	Target vault.Standing
 	// BaseStanding is how the version of the base certificate stands on the
 	// node's chain, read the way Target is.
-	BaseStanding VersionStanding
+	BaseStanding vault.Standing
 	// Base is the final certificate the node stores at the frame's base key
 	// epoch, nil when it stores none.
 	Base *artifacts.AccountCertificate
@@ -289,9 +290,9 @@ func live(input *ChangeInput) bool {
 func versionFinal(input *ChangeInput) bool {
 	//nolint:exhaustive // not_yet, and a standing this build does not name, are the default arm.
 	switch input.Target {
-	case VersionStandingCurrent:
+	case vault.StandingCurrent:
 		return input.Current != nil && input.Current.VaultHash == input.Frame.Decoded.VaultHash
-	case VersionStandingLeft, VersionStandingOffChain:
+	case vault.StandingLeft, vault.StandingOffChain:
 		return true
 	default:
 		return false
@@ -301,12 +302,12 @@ func versionFinal(input *ChangeInput) bool {
 // versionNotLeft holds unless the node holds a later final version than the
 // manifest's.
 func versionNotLeft(input *ChangeInput) bool {
-	return input.Target != VersionStandingLeft
+	return input.Target != vault.StandingLeft
 }
 
 // versionOnChain holds unless the manifest's version is off the node's chain.
 func versionOnChain(input *ChangeInput) bool {
-	return input.Target != VersionStandingOffChain
+	return input.Target != vault.StandingOffChain
 }
 
 // seated holds when the node holds a seat in the manifest's version, which
@@ -345,7 +346,7 @@ func accountKept(input *ChangeInput) bool {
 // manifest's own version are refused, whatever their sequence.
 func versionLater(input *ChangeInput) bool {
 	base := input.BaseVersion
-	if base == nil || input.BaseStanding != VersionStandingLeft {
+	if base == nil || input.BaseStanding != vault.StandingLeft {
 		return false
 	}
 

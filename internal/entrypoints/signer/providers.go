@@ -15,6 +15,7 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
 	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
+	"github.com/vilna-io/vks-signer/internal/app/transferservice"
 	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
 	"github.com/vilna-io/vks-signer/internal/bootstrap"
 	"github.com/vilna-io/vks-signer/internal/config"
@@ -79,6 +80,13 @@ func ProvideChainSet() chain.Set {
 // binder and nothing more. One mpc.Descriptor exists, and the admission gate
 // reads the same values the hello reports.
 func ProvideAccountDescriptors(backend *cbmpc.Backend) accountservice.BackendDescriptors {
+	return backend
+}
+
+// ProvideTransferDescriptors hands the admission of change runs the suites
+// the backend runs, as ProvideAccountDescriptors hands them to the admission
+// of key generations.
+func ProvideTransferDescriptors(backend *cbmpc.Backend) transferservice.Descriptors {
 	return backend
 }
 

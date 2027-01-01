@@ -12,6 +12,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
 	"github.com/vilna-io/vks-signer/internal/app/auditservice"
 	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
+	"github.com/vilna-io/vks-signer/internal/app/transferservice"
 	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
 	"github.com/vilna-io/vks-signer/internal/config"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
@@ -56,6 +57,7 @@ func Wire(
 		accountservice.AdmissionsProviderSet,
 		auditservice.SignerProviderSet,
 		transactionservice.AnnouncementsProviderSet,
+		transferservice.ProviderSet,
 		vaultservice.AnnouncementsProviderSet,
 		vaultservice.VersionsProviderSet,
 
@@ -70,6 +72,7 @@ func Wire(
 		ProvideHandle,
 		ProvideBackend,
 		ProvideAccountDescriptors,
+		ProvideTransferDescriptors,
 		ProvideDialer,
 		ProvidePolicySource,
 		ProvideSupervisorConfig,

@@ -16,6 +16,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
+	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 )
@@ -91,6 +92,13 @@ type Admissions interface {
 		foundation Foundation,
 		adoption Adoption,
 	) (*account.Attempt, error)
+}
+
+// Transfers admits the runs of a change of access: it judges a change frame
+// on the node's own records and stores the run it admits, and reports what
+// the admission came to. A refusal and a repeat store nothing.
+type Transfers interface {
+	AdmitChange(ctx context.Context, frame transfer.ChangeFrame) (transfer.Admitted, error)
 }
 
 // Attempts is one adopted attempt's life, from the Hub's identifier to the
@@ -184,6 +192,7 @@ type Worker struct {
 	acceptedVaults VersionReader
 	accounts       Accounts
 	admissions     Admissions
+	transfers      Transfers
 	ceremonies     Ceremonies
 	transactions   Transactions
 	evidence       Evidence
@@ -211,6 +220,7 @@ type Dependencies struct {
 	AcceptedVaults VersionReader
 	Accounts       Accounts
 	Admissions     Admissions
+	Transfers      Transfers
 	Ceremonies     Ceremonies
 	Transactions   Transactions
 	Evidence       Evidence
@@ -228,6 +238,7 @@ func New(deps Dependencies) *Worker {
 		acceptedVaults: deps.AcceptedVaults,
 		accounts:       deps.Accounts,
 		admissions:     deps.Admissions,
+		transfers:      deps.Transfers,
 		ceremonies:     deps.Ceremonies,
 		transactions:   deps.Transactions,
 		evidence:       deps.Evidence,

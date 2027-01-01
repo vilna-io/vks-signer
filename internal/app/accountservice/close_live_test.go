@@ -76,6 +76,10 @@ func TestCloseErasesThePendingShareAfterTheAcceptance(t *testing.T) {
 	accepted, err := live.ceremonies.Accept(t.Context(), live.certification(seeded, []byte("the certificate")))
 	require.NoError(t, err)
 
+	_, found, err := live.ceremonies.Material(t.Context(), seeded.accountID, 0)
+	require.NoError(t, err)
+	require.True(t, found, "the pending share was not held before the closure")
+
 	_, err = closeLiveService(live).Close(t.Context(), seeded.accountID, seeded.manifest.Hash())
 	require.NoError(t, err)
 

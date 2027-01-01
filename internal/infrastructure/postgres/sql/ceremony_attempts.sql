@@ -36,6 +36,23 @@ FROM ceremony_attempts
 WHERE attempt_id = sqlc.arg('attempt_id')
 FOR UPDATE;
 
+-- Ends the live change-of-access run of the account, if any, because a new
+-- run is admitted in its place: failed as replaced, in the form the restart
+-- sweep ends a run in (native_state.sql), since a failed run has started.
+-- At most one is live (ceremony_attempts_one_live_change_per_account_key).
+-- name: CeremonyAttemptEndLiveChange :one
+UPDATE ceremony_attempts
+SET state = 'failed',
+    error_code = 'replaced',
+    error_detail = 'a new change of access run of the account was admitted in its place',
+    started_at = COALESCE(started_at, sqlc.arg('ended_at')),
+    ended_at = sqlc.arg('ended_at'),
+    updated_at = sqlc.arg('ended_at')
+WHERE account_id = sqlc.arg('account_id')
+  AND kind = 'change'
+  AND state IN ('pending', 'running')
+RETURNING attempt_id;
+
 -- name: CeremonyAttemptUpdateOutcome :execrows
 UPDATE ceremony_attempts
 SET state = sqlc.arg('state'),

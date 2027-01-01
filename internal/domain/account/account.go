@@ -115,6 +115,33 @@ func NewAccount(vaultID ids.VaultID, manifest artifacts.AccountManifest, now tim
 	}, nil
 }
 
+// NewMoving adopts a change manifest as the row of an account the node
+// becomes a holder of: provisioning at the manifest's key epoch, in the
+// vault of the base certificate the change starts from, with the base's
+// public key and address, which a change keeps. It is not active until the
+// node switches to the change's final certificate, so it holds no active
+// certificate. The vault binding, suite and family are the base's, which the
+// manifest keeps; the caller judged that before.
+func NewMoving(
+	manifest artifacts.AccountManifest,
+	base *artifacts.AccountCertificate,
+	now time.Time,
+) (*Account, error) {
+	if base == nil {
+		return nil, ErrNoBaseCertificate
+	}
+
+	moving, err := NewAccount(ids.VaultID(base.VaultManifest.VaultID), manifest, now)
+	if err != nil {
+		return nil, err
+	}
+
+	moving.PublicKey = bytes.Clone(base.PublicKey)
+	moving.Address = null.From(base.Address)
+
+	return moving, nil
+}
+
 // Terminated reports whether the account has finished for good. Active is a
 // usable state, not a terminal one; failed is the only state no ceremony may
 // move out of.

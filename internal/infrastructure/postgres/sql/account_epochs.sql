@@ -15,6 +15,31 @@ INSERT INTO account_epochs (
 ON CONFLICT DO NOTHING
 RETURNING *;
 
+-- The epoch row a change of access runs at, preparing: inserted, or an
+-- existing row of the key epoch set back to preparing for a new run of it.
+-- An active or retired epoch is never set back, and then no row is returned.
+-- name: AccountEpochPrepare :one
+INSERT INTO account_epochs (
+    account_id,
+    key_epoch,
+    state,
+    created_at,
+    updated_at
+) VALUES (
+    sqlc.arg('account_id'),
+    sqlc.arg('key_epoch'),
+    'preparing',
+    sqlc.arg('now'),
+    sqlc.arg('now')
+)
+ON CONFLICT (account_id, key_epoch) DO UPDATE
+SET state = 'preparing',
+    failure_code = NULL,
+    failure_detail = NULL,
+    updated_at = sqlc.arg('now')
+WHERE account_epochs.state NOT IN ('active', 'retired')
+RETURNING key_epoch;
+
 -- name: AccountEpochFindByAccountIDAndKeyEpoch :one
 SELECT *
 FROM account_epochs

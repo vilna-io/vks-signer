@@ -72,3 +72,9 @@ const (
 	// years.
 	MaxAcceptancesPerCount int32 = 16
 )
+
+// RunCountLifetime is how long the count of an account's change runs lasts
+// from the first run it counts, as AcceptanceCountLifetime does for
+// acceptances: the node's own life, never extended, after which the count
+// counts as none and the next run starts a new one.
+const RunCountLifetime = 30 * 24 * time.Hour

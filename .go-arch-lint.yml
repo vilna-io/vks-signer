@@ -179,6 +179,9 @@ deps:
       # --- service-specific ---
       # reason: application services orchestrate the MPC vocabulary
       - domain_mpc
+      # --- service-specific ---
+      # reason: the admission of a change of access reads the node's records into the judgement of a change manifest and stores the run it admits
+      - domain_transfer
 
   # domain_filters (internal/domain/filters) is the domain layer's
   # query-specification vocabulary: app's DomainMapper

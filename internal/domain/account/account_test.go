@@ -45,6 +45,34 @@ func TestNewAdoptsManifestAsProvisioning(t *testing.T) {
 	require.Equal(t, now, got.UpdatedAt)
 }
 
+// An account the node becomes a holder of through a change is provisioning
+// at the change's key epoch, in the base's vault, with the base's public key
+// and address and no active certificate.
+func TestNewMovingIsProvisioningWithTheBasesKey(t *testing.T) {
+	t.Parallel()
+
+	manifest := validManifest()
+	manifest.KeyEpoch = 3
+	now := time.Date(2026, time.September, 6, 10, 0, 0, 0, time.UTC)
+	base := &artifacts.AccountCertificate{
+		VaultManifest: artifacts.VaultManifest{VaultID: uuid.Must(uuid.NewV7())},
+		PublicKey:     []byte{0x02, 0x03}, Address: "0x0102",
+	}
+
+	got, err := account.NewMoving(manifest, base, now)
+	require.NoError(t, err)
+
+	require.Equal(t, ids.VaultID(base.VaultManifest.VaultID), got.VaultID)
+	require.Equal(t, int64(3), got.KeyEpoch)
+	require.Equal(t, account.StateProvisioning, got.State)
+	require.Equal(t, base.PublicKey, got.PublicKey)
+	require.Equal(t, null.From(base.Address), got.Address)
+	require.False(t, got.ActiveCertificateHash.Valid)
+
+	_, err = account.NewMoving(manifest, nil, now)
+	require.ErrorIs(t, err, account.ErrNoBaseCertificate)
+}
+
 // TestManifestHashIsTheStorageSeam pins the one spelling difference between
 // vks-core and this signer's storage: the artifact spells its hash
 // "sha256:<digest>", the accounts column pins exactly the bare 64-hex digest,

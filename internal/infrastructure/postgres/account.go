@@ -84,6 +84,38 @@ func (r *AccountRepo) Create(
 	return true, false, nil
 }
 
+// InsertMoving writes the row of an account the node becomes a holder of
+// through a change of access, provisioning with the base's key and address,
+// and reports whether it inserted it: false when a row of the account is
+// stored already. Its epoch row is the caller's to write after it, in the
+// same unit.
+func (r *AccountRepo) InsertMoving(ctx context.Context, value *account.Account) (bool, error) {
+	_, err := r.sql.AccountInsertMoving(ctx, r.TxClient(ctx), r.encoder.AccountInsertMoving(value))
+
+	created, err := inserted(err)
+	if err != nil {
+		return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "inserting the account being moved in")
+	}
+
+	return created, nil
+}
+
+// MoveProvisioning moves the provisioning row of an account being moved in
+// onto the change value holds, from the key epoch the caller judged under its
+// lock, and reports how many rows it moved: zero when the row is not a
+// change's provisioning row at that key epoch.
+func (r *AccountRepo) MoveProvisioning(
+	ctx context.Context, value *account.Account, expectedKeyEpoch int64,
+) (int64, error) {
+	affected, err := r.sql.AccountMoveProvisioning(ctx, r.TxClient(ctx),
+		r.encoder.AccountMoveProvisioning(value, expectedKeyEpoch))
+	if err != nil {
+		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "moving the account being moved in")
+	}
+
+	return affected, nil
+}
+
 func (r *AccountRepo) GetByAccountID(ctx context.Context, accountID ids.AccountID) (*account.Account, bool, error) {
 	row, found, err := lookup(r.sql.AccountFindByAccountID(ctx, r.Client(ctx), accountID.UUID()))
 	if err != nil {

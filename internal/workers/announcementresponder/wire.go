@@ -25,6 +25,7 @@ var ProviderSet = wire.NewSet(
 	ProvideConflictReporter,
 	ProvideVersionReader,
 	ProvideAccounts,
+	ProvideTransfers,
 	ProvideEvidence,
 	ProvideEnvelopes,
 

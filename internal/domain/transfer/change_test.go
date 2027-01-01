@@ -137,8 +137,8 @@ func (c changeCast) validChange() transfer.ChangeInput {
 		Suites:           []protocol.Suite{protocol.SuiteCBMPCEcdsaMPACv1},
 		RunOfAttempt:     nil,
 		Current:          &current,
-		Target:           transfer.VersionStandingCurrent,
-		BaseStanding:     transfer.VersionStandingLeft,
+		Target:           vault.StandingCurrent,
+		BaseStanding:     vault.StandingLeft,
 		Base:             certificate,
 		BaseIsLatest:     true,
 		BaseVersion:      &baseVersion,
@@ -396,7 +396,7 @@ func TestJudgeChange(t *testing.T) {
 		},
 		{
 			"a change whose version is not yet final for the node",
-			func(input *transfer.ChangeInput) { input.Target = transfer.VersionStandingNotYet },
+			func(input *transfer.ChangeInput) { input.Target = vault.StandingNotYet },
 			refused(transfer.ReasonVersionNotYet),
 		},
 		{
@@ -406,12 +406,12 @@ func TestJudgeChange(t *testing.T) {
 		},
 		{
 			"a change whose version the node left",
-			func(input *transfer.ChangeInput) { input.Target = transfer.VersionStandingLeft },
+			func(input *transfer.ChangeInput) { input.Target = vault.StandingLeft },
 			refused(transfer.ReasonVersionLeft),
 		},
 		{
 			"a change whose version is off the node's chain",
-			func(input *transfer.ChangeInput) { input.Target = transfer.VersionStandingOffChain },
+			func(input *transfer.ChangeInput) { input.Target = vault.StandingOffChain },
 			refused(transfer.ReasonVersionOffChain),
 		},
 		{
@@ -464,17 +464,17 @@ func TestJudgeChange(t *testing.T) {
 		},
 		{
 			"a change whose base's version is the manifest's own",
-			func(input *transfer.ChangeInput) { input.BaseStanding = transfer.VersionStandingCurrent },
+			func(input *transfer.ChangeInput) { input.BaseStanding = vault.StandingCurrent },
 			refused(transfer.ReasonVersionNotLater),
 		},
 		{
 			"a change whose base's version is not final for the node",
-			func(input *transfer.ChangeInput) { input.BaseStanding = transfer.VersionStandingNotYet },
+			func(input *transfer.ChangeInput) { input.BaseStanding = vault.StandingNotYet },
 			refused(transfer.ReasonVersionNotLater),
 		},
 		{
 			"a change whose base's version is off the node's chain",
-			func(input *transfer.ChangeInput) { input.BaseStanding = transfer.VersionStandingOffChain },
+			func(input *transfer.ChangeInput) { input.BaseStanding = vault.StandingOffChain },
 			refused(transfer.ReasonVersionNotLater),
 		},
 		{
@@ -720,9 +720,9 @@ func TestTheFirstFailingRuleDecides(t *testing.T) {
 		transfer.ReasonBaseMoved:       func(input *transfer.ChangeInput) { input.BaseIsLatest = false },
 		transfer.ReasonBaseNotYet:      func(input *transfer.ChangeInput) { input.Base = nil },
 		transfer.ReasonNoSeat:          func(input *transfer.ChangeInput) { input.Self = cast.c },
-		transfer.ReasonVersionOffChain: func(input *transfer.ChangeInput) { input.Target = transfer.VersionStandingOffChain },
-		transfer.ReasonVersionLeft:     func(input *transfer.ChangeInput) { input.Target = transfer.VersionStandingLeft },
-		transfer.ReasonVersionNotYet:   func(input *transfer.ChangeInput) { input.Target = transfer.VersionStandingNotYet },
+		transfer.ReasonVersionOffChain: func(input *transfer.ChangeInput) { input.Target = vault.StandingOffChain },
+		transfer.ReasonVersionLeft:     func(input *transfer.ChangeInput) { input.Target = vault.StandingLeft },
+		transfer.ReasonVersionNotYet:   func(input *transfer.ChangeInput) { input.Target = vault.StandingNotYet },
 		transfer.ReasonExpired: func(input *transfer.ChangeInput) {
 			input.Now = time.UnixMilli(input.Frame.DeadlineUnixMs)
 		},

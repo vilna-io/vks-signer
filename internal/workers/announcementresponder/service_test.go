@@ -1103,6 +1103,7 @@ type harness struct {
 	acceptedVaults *fakeAcceptedVaults
 	accounts       *fakeAccounts
 	admissions     *stubAdmissions
+	transfers      *stubTransfers
 	ceremonies     *workersannouncementresponder.MockCeremonies
 	transactions   *workersannouncementresponder.MockTransactions
 	evidence       *fakeEvidence
@@ -1124,6 +1125,7 @@ func newHarness(t *testing.T) *harness {
 		acceptedVaults: new(fakeAcceptedVaults),
 		accounts:       new(fakeAccounts),
 		admissions:     new(stubAdmissions),
+		transfers:      new(stubTransfers),
 		ceremonies:     workersannouncementresponder.NewMockCeremonies(t),
 		transactions:   workersannouncementresponder.NewMockTransactions(t),
 		evidence:       new(fakeEvidence),
@@ -1149,6 +1151,7 @@ func (h *harness) dependencies() workersannouncementresponder.Dependencies {
 		AcceptedVaults: h.acceptedVaults,
 		Accounts:       h.accounts,
 		Admissions:     h.admissions,
+		Transfers:      h.transfers,
 		Ceremonies:     h.ceremonies,
 		Transactions:   h.transactions,
 		Evidence:       h.evidence,

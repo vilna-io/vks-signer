@@ -13,6 +13,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
 	"github.com/vilna-io/vks-signer/internal/app/auditservice"
 	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
+	"github.com/vilna-io/vks-signer/internal/app/transferservice"
 	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
 	"github.com/vilna-io/vks-signer/internal/config"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
@@ -165,6 +166,36 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	admission := accountservice.ProvideAdmission(lifecycle)
 	admissions := accountservice.NewAdmissions(accountserviceManager, admission, ceremonies)
 	announcementresponderAdmissions := ProvideAdmissions(admissions)
+	transferserviceManager := transferservice.ProvideManager(manager)
+	transferserviceVaultLocker := transferservice.ProvideVaultLocker(vaultRepo)
+	transferserviceVersions := transferservice.ProvideVersions(vaultVersionRepo)
+	settings := transferservice.ProvideSettings(settingsRepo)
+	transferserviceAccounts := transferservice.ProvideAccounts(accountRepo)
+	transferserviceEpochs := transferservice.ProvideEpochs(epochRepo)
+	shares := transferservice.ProvideShares(keyShareRepo)
+	transferserviceCertificates := transferservice.ProvideCertificates(certificateRepo)
+	countRepo := postgres.NewCountRepo(handle)
+	counts := transferservice.ProvideCounts(countRepo)
+	runs := transferservice.ProvideRuns(ceremonyAttemptRepo)
+	transferserviceIdentity := transferservice.ProvideIdentity(custodian)
+	descriptors := ProvideTransferDescriptors(backend)
+	params := transferservice.Params{
+		Manager:      transferserviceManager,
+		Vaults:       transferserviceVaultLocker,
+		Versions:     transferserviceVersions,
+		Settings:     settings,
+		Accounts:     transferserviceAccounts,
+		Epochs:       transferserviceEpochs,
+		Shares:       shares,
+		Certificates: transferserviceCertificates,
+		Counts:       counts,
+		Runs:         runs,
+		Identity:     transferserviceIdentity,
+		Descriptors:  descriptors,
+		Now:          v,
+	}
+	transfers := transferservice.New(params)
+	announcementresponderTransfers := announcementresponder2.ProvideTransfers(transfers)
 	announcementresponderCeremonies := ProvideCeremonies(ceremonies)
 	transactionserviceManager := transactionservice.ProvideManager(manager)
 	transactionserviceAnnouncementRepository := transactionservice.ProvideAnnouncementRepository(transactionRepo)
@@ -203,6 +234,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 		AcceptedVaults: versionReader,
 		Accounts:       announcementresponderAccounts,
 		Admissions:     announcementresponderAdmissions,
+		Transfers:      announcementresponderTransfers,
 		Ceremonies:     announcementresponderCeremonies,
 		Transactions:   transactions,
 		Evidence:       evidence,

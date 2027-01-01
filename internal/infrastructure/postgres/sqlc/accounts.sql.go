@@ -274,6 +274,142 @@ func (q *Queries) AccountInsert(ctx context.Context, db DBTX, arg AccountInsertP
 	return i, err
 }
 
+const accountInsertMoving = `-- name: AccountInsertMoving :one
+INSERT INTO accounts (
+    account_id,
+    vault_id,
+    address_format,
+    chain_family,
+    suite,
+    key_epoch,
+    state,
+    manifest_canonical,
+    account_manifest_hash,
+    public_key,
+    address,
+    created_at,
+    updated_at
+) VALUES (
+    $1,
+    $2,
+    $3,
+    $4,
+    $5,
+    $6,
+    'provisioning',
+    $7,
+    $8,
+    $9,
+    $10,
+    $11,
+    $12
+)
+ON CONFLICT (account_id) DO NOTHING
+RETURNING account_id, vault_id, address_format, chain_family, suite, key_epoch, state, manifest_canonical, account_manifest_hash, public_key, address, active_certificate_hash, failure_code, created_at, updated_at
+`
+
+type AccountInsertMovingParams struct {
+	AccountID           uuid.UUID          `db:"account_id"`
+	VaultID             uuid.UUID          `db:"vault_id"`
+	AddressFormat       string             `db:"address_format"`
+	ChainFamily         string             `db:"chain_family"`
+	Suite               string             `db:"suite"`
+	KeyEpoch            int64              `db:"key_epoch"`
+	ManifestCanonical   []byte             `db:"manifest_canonical"`
+	AccountManifestHash string             `db:"account_manifest_hash"`
+	PublicKey           []byte             `db:"public_key"`
+	Address             pgtype.Text        `db:"address"`
+	CreatedAt           pgtype.Timestamptz `db:"created_at"`
+	UpdatedAt           pgtype.Timestamptz `db:"updated_at"`
+}
+
+// The row of an account the node becomes a holder of through a change of
+// access: provisioning at the change's key epoch, with the public key and
+// address of the certificate the change starts from, which the change keeps.
+// Like AccountInsert, a row of the account already stored inserts nothing.
+func (q *Queries) AccountInsertMoving(ctx context.Context, db DBTX, arg AccountInsertMovingParams) (Account, error) {
+	row := db.QueryRow(ctx, accountInsertMoving,
+		arg.AccountID,
+		arg.VaultID,
+		arg.AddressFormat,
+		arg.ChainFamily,
+		arg.Suite,
+		arg.KeyEpoch,
+		arg.ManifestCanonical,
+		arg.AccountManifestHash,
+		arg.PublicKey,
+		arg.Address,
+		arg.CreatedAt,
+		arg.UpdatedAt,
+	)
+	var i Account
+	err := row.Scan(
+		&i.AccountID,
+		&i.VaultID,
+		&i.AddressFormat,
+		&i.ChainFamily,
+		&i.Suite,
+		&i.KeyEpoch,
+		&i.State,
+		&i.ManifestCanonical,
+		&i.AccountManifestHash,
+		&i.PublicKey,
+		&i.Address,
+		&i.ActiveCertificateHash,
+		&i.FailureCode,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const accountMoveProvisioning = `-- name: AccountMoveProvisioning :execrows
+UPDATE accounts
+SET key_epoch = $1,
+    manifest_canonical = $2,
+    account_manifest_hash = $3,
+    public_key = $4,
+    address = $5,
+    updated_at = $6
+WHERE account_id = $7
+  AND state = 'provisioning'
+  AND key_epoch > 0
+  AND key_epoch = $8
+`
+
+type AccountMoveProvisioningParams struct {
+	KeyEpoch            int64              `db:"key_epoch"`
+	ManifestCanonical   []byte             `db:"manifest_canonical"`
+	AccountManifestHash string             `db:"account_manifest_hash"`
+	PublicKey           []byte             `db:"public_key"`
+	Address             pgtype.Text        `db:"address"`
+	UpdatedAt           pgtype.Timestamptz `db:"updated_at"`
+	AccountID           uuid.UUID          `db:"account_id"`
+	ExpectedKeyEpoch    int64              `db:"expected_key_epoch"`
+}
+
+// A holder the node becomes of an account through a change of access moves
+// its provisioning row onto the run admitted in place of an earlier one: the
+// manifest and key epoch of the new run, and the base's key and address. It
+// moves only the row of a change, provisioning above key epoch zero at the
+// key epoch the caller judged under its lock, never a key generation's.
+func (q *Queries) AccountMoveProvisioning(ctx context.Context, db DBTX, arg AccountMoveProvisioningParams) (int64, error) {
+	result, err := db.Exec(ctx, accountMoveProvisioning,
+		arg.KeyEpoch,
+		arg.ManifestCanonical,
+		arg.AccountManifestHash,
+		arg.PublicKey,
+		arg.Address,
+		arg.UpdatedAt,
+		arg.AccountID,
+		arg.ExpectedKeyEpoch,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const accountSelectAll = `-- name: AccountSelectAll :many
 SELECT account_id, vault_id, address_format, chain_family, suite, key_epoch, state, manifest_canonical, account_manifest_hash, public_key, address, active_certificate_hash, failure_code, created_at, updated_at
 FROM accounts

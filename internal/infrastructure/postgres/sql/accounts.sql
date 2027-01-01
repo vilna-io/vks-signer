@@ -33,6 +33,43 @@ INSERT INTO accounts (
 ON CONFLICT (account_id) DO NOTHING
 RETURNING *;
 
+-- The row of an account the node becomes a holder of through a change of
+-- access: provisioning at the change's key epoch, with the public key and
+-- address of the certificate the change starts from, which the change keeps.
+-- Like AccountInsert, a row of the account already stored inserts nothing.
+-- name: AccountInsertMoving :one
+INSERT INTO accounts (
+    account_id,
+    vault_id,
+    address_format,
+    chain_family,
+    suite,
+    key_epoch,
+    state,
+    manifest_canonical,
+    account_manifest_hash,
+    public_key,
+    address,
+    created_at,
+    updated_at
+) VALUES (
+    sqlc.arg('account_id'),
+    sqlc.arg('vault_id'),
+    sqlc.arg('address_format'),
+    sqlc.arg('chain_family'),
+    sqlc.arg('suite'),
+    sqlc.arg('key_epoch'),
+    'provisioning',
+    sqlc.arg('manifest_canonical'),
+    sqlc.arg('account_manifest_hash'),
+    sqlc.arg('public_key'),
+    sqlc.arg('address'),
+    sqlc.arg('created_at'),
+    sqlc.arg('updated_at')
+)
+ON CONFLICT (account_id) DO NOTHING
+RETURNING *;
+
 -- name: AccountFindByAccountID :one
 SELECT *
 FROM accounts
@@ -97,6 +134,24 @@ SET state = 'active',
 WHERE account_id = sqlc.arg('account_id')
   AND key_epoch = sqlc.arg('expected_key_epoch')
   AND state = sqlc.arg('expected_state');
+
+-- A holder the node becomes of an account through a change of access moves
+-- its provisioning row onto the run admitted in place of an earlier one: the
+-- manifest and key epoch of the new run, and the base's key and address. It
+-- moves only the row of a change, provisioning above key epoch zero at the
+-- key epoch the caller judged under its lock, never a key generation's.
+-- name: AccountMoveProvisioning :execrows
+UPDATE accounts
+SET key_epoch = sqlc.arg('key_epoch'),
+    manifest_canonical = sqlc.arg('manifest_canonical'),
+    account_manifest_hash = sqlc.arg('account_manifest_hash'),
+    public_key = sqlc.arg('public_key'),
+    address = sqlc.arg('address'),
+    updated_at = sqlc.arg('updated_at')
+WHERE account_id = sqlc.arg('account_id')
+  AND state = 'provisioning'
+  AND key_epoch > 0
+  AND key_epoch = sqlc.arg('expected_key_epoch');
 
 -- name: AccountSelectAll :many
 SELECT *

@@ -45,6 +45,21 @@ func (r *EpochRepo) Insert(ctx context.Context, value *account.Epoch) (bool, err
 	return created, nil
 }
 
+// Prepare makes the epoch row a change of access runs at preparing: it
+// inserts it, or sets the stored row of the key epoch back to preparing, and
+// reports whether it did. False when the stored row is active or retired,
+// which no run sets back.
+func (r *EpochRepo) Prepare(ctx context.Context, accountID ids.AccountID, keyEpoch int64, now time.Time) (bool, error) {
+	_, prepared, err := lookup(r.sql.AccountEpochPrepare(ctx, r.TxClient(ctx), sqlc.AccountEpochPrepareParams{
+		AccountID: accountID.UUID(), KeyEpoch: keyEpoch, Now: pgconv.Timestamptz(now),
+	}))
+	if err != nil {
+		return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "preparing account epoch")
+	}
+
+	return prepared, nil
+}
+
 func (r *EpochRepo) GetByAccountIDAndKeyEpoch(
 	ctx context.Context,
 	accountID ids.AccountID,
@@ -155,6 +170,21 @@ func (r *CeremonyAttemptRepo) Insert(ctx context.Context, value *account.Attempt
 	}
 
 	return created, nil
+}
+
+// EndLiveChange ends the account's live change-of-access run, if any, as
+// replaced by a new run, and names it; false when the account has none.
+func (r *CeremonyAttemptRepo) EndLiveChange(
+	ctx context.Context, accountID ids.AccountID, now time.Time,
+) (ids.AttemptID, bool, error) {
+	ended, found, err := lookup(r.sql.CeremonyAttemptEndLiveChange(ctx, r.TxClient(ctx),
+		sqlc.CeremonyAttemptEndLiveChangeParams{EndedAt: pgconv.Timestamptz(now), AccountID: accountID.UUID()}))
+	if err != nil {
+		return ids.AttemptID{}, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err),
+			"ending the account's live change run")
+	}
+
+	return ids.AttemptID(ended), found, nil
 }
 
 func (r *CeremonyAttemptRepo) GetByAttemptID(

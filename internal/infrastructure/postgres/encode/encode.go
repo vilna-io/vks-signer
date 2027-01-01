@@ -98,6 +98,32 @@ func (*Encoder) AccountInsert(value *account.Account) sqlc.AccountInsertParams {
 	}
 }
 
+// AccountInsertMoving carries the row of an account the node becomes a
+// holder of through a change: provisioning, with the base's key and address.
+func (*Encoder) AccountInsertMoving(value *account.Account) sqlc.AccountInsertMovingParams {
+	return sqlc.AccountInsertMovingParams{
+		AccountID: value.AccountID.UUID(), VaultID: value.VaultID.UUID(),
+		AddressFormat: string(value.AddressFormat), ChainFamily: string(value.Family),
+		Suite: string(value.Suite), KeyEpoch: value.KeyEpoch,
+		ManifestCanonical: value.Manifest.Canonical(), AccountManifestHash: value.AccountManifestHash,
+		PublicKey: value.PublicKey, Address: pgconv.TextNullable(value.Address),
+		CreatedAt: pgconv.Timestamptz(value.CreatedAt), UpdatedAt: pgconv.Timestamptz(value.UpdatedAt),
+	}
+}
+
+// AccountMoveProvisioning carries the change a provisioning row of a change
+// moves onto and the key epoch it expects the row to hold.
+func (*Encoder) AccountMoveProvisioning(
+	value *account.Account, expectedKeyEpoch int64,
+) sqlc.AccountMoveProvisioningParams {
+	return sqlc.AccountMoveProvisioningParams{
+		KeyEpoch: value.KeyEpoch, ManifestCanonical: value.Manifest.Canonical(),
+		AccountManifestHash: value.AccountManifestHash, PublicKey: value.PublicKey,
+		Address: pgconv.TextNullable(value.Address), UpdatedAt: pgconv.Timestamptz(value.UpdatedAt),
+		AccountID: value.AccountID.UUID(), ExpectedKeyEpoch: expectedKeyEpoch,
+	}
+}
+
 func (*Encoder) AccountProjection(value *account.Account) sqlc.AccountUpdateProjectionParams {
 	return sqlc.AccountUpdateProjectionParams{
 		State:                 string(value.State),

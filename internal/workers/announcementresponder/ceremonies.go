@@ -23,13 +23,17 @@ import (
 // Admission owns suite, capacity and vault-exclusivity checks inside its
 // transaction; native computation remains behind the execution interface.
 //
-// A manifest above key epoch zero names no key generation and is refused by
-// checkAccountManifest before anything is stored.
+// A frame above key epoch zero names no key generation: it is a change of
+// access (changeManifest), whatever its manifest says.
 func (w *Worker) accountManifest(
 	ctx context.Context,
 	frame announcement,
 	live pairing.Deadline,
 ) (*pairing.SignerFrame, error) {
+	if frame.KeyEpoch > 0 {
+		return w.changeManifest(ctx, frame)
+	}
+
 	manifest, err := artifacts.DecodeAccountManifest(frame.Canonical)
 	if err != nil {
 		return nil, werr.Wrapf(err, "decoding the announced account manifest")

@@ -3,6 +3,7 @@ package announcementresponder
 import (
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
 	"github.com/vilna-io/vks-signer/internal/app/auditservice"
+	"github.com/vilna-io/vks-signer/internal/app/transferservice"
 	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
@@ -20,6 +21,7 @@ var (
 	_ VaultVersions = (*vaultservice.Versions)(nil)
 	_ VersionReader = (*postgres.VaultVersionRepo)(nil)
 	_ Accounts      = (*accountservice.Ceremonies)(nil)
+	_ Transfers     = (*transferservice.Transfers)(nil)
 	_ Evidence      = (*auditservice.Records)(nil)
 	_ Envelopes     = (*keyprotector.SignerCustodian)(nil)
 )
@@ -47,6 +49,10 @@ func ProvideVersionReader(repo *postgres.VaultVersionRepo) VersionReader { retur
 // the account use case: what this worker needs is the aggregate a ceremony
 // runs against, not the projection a manager receives.
 func ProvideAccounts(ceremonies *accountservice.Ceremonies) Accounts { return ceremonies }
+
+// ProvideTransfers binds the admission of change runs to the signer
+// process's own service of it.
+func ProvideTransfers(transfers *transferservice.Transfers) Transfers { return transfers }
 
 func ProvideEvidence(records *auditservice.Records) Evidence { return records }
 

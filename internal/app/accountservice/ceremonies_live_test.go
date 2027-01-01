@@ -293,7 +293,7 @@ func (l *liveCeremonies) seedMaterial(t *testing.T, seeded seededAccount) {
 
 	sealed := []byte("sealed share")
 
-	_, err := postgres.NewKeyShareRepo(l.handle).Insert(t.Context(), &account.Material{
+	inserted, err := postgres.NewKeyShareRepo(l.handle).Insert(t.Context(), &account.Material{
 		AccountID:      seeded.accountID,
 		KeyEpoch:       0,
 		State:          account.MaterialStatePending,
@@ -306,6 +306,7 @@ func (l *liveCeremonies) seedMaterial(t *testing.T, seeded seededAccount) {
 		UpdatedAt:      liveNow(),
 	})
 	require.NoError(t, err)
+	require.True(t, inserted, "the pending share was not stored")
 }
 
 func (l *liveCeremonies) auditEvents(t *testing.T) int {

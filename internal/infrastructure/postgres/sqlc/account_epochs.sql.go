@@ -177,6 +177,45 @@ func (q *Queries) AccountEpochListByAccountID(ctx context.Context, db DBTX, acco
 	return items, nil
 }
 
+const accountEpochPrepare = `-- name: AccountEpochPrepare :one
+INSERT INTO account_epochs (
+    account_id,
+    key_epoch,
+    state,
+    created_at,
+    updated_at
+) VALUES (
+    $1,
+    $2,
+    'preparing',
+    $3,
+    $3
+)
+ON CONFLICT (account_id, key_epoch) DO UPDATE
+SET state = 'preparing',
+    failure_code = NULL,
+    failure_detail = NULL,
+    updated_at = $3
+WHERE account_epochs.state NOT IN ('active', 'retired')
+RETURNING key_epoch
+`
+
+type AccountEpochPrepareParams struct {
+	AccountID uuid.UUID          `db:"account_id"`
+	KeyEpoch  int64              `db:"key_epoch"`
+	Now       pgtype.Timestamptz `db:"now"`
+}
+
+// The epoch row a change of access runs at, preparing: inserted, or an
+// existing row of the key epoch set back to preparing for a new run of it.
+// An active or retired epoch is never set back, and then no row is returned.
+func (q *Queries) AccountEpochPrepare(ctx context.Context, db DBTX, arg AccountEpochPrepareParams) (int64, error) {
+	row := db.QueryRow(ctx, accountEpochPrepare, arg.AccountID, arg.KeyEpoch, arg.Now)
+	var key_epoch int64
+	err := row.Scan(&key_epoch)
+	return key_epoch, err
+}
+
 const accountEpochUpdateState = `-- name: AccountEpochUpdateState :execrows
 UPDATE account_epochs
 SET state = $1,

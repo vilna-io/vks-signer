@@ -14,6 +14,10 @@ var (
 	// rather than a panic on the family lookup.
 	ErrManifestFamilyUnknown = errors.New("account manifest names an unknown chain family")
 
+	// ErrNoBaseCertificate reports the row of an account the node becomes a
+	// holder of asked for without the certificate the change starts from.
+	ErrNoBaseCertificate = errors.New("an account being moved in needs the certificate it starts from")
+
 	// ErrInvalidAttempt, ErrInvalidEpoch and ErrInvalidMaterial report input a
 	// constructor will not turn into an entity: each names a rule the table's
 	// own constraints already hold, so a refused value could never have been
