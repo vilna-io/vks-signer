@@ -46,8 +46,10 @@ var errDraftVaultMoved = errors.New("the draft's vault moved between the two jud
 // The acceptance answered is read back from the row the unit stored, after
 // it committed. A signature the unit did not store is never answered: it is
 // dropped with the unit's refusal or error, and a later delivery that finds
-// nothing stored signs again. So every acceptance that leaves the node is one
-// it stored, and once one is stored no other is signed over the draft.
+// nothing stored signs again. Two deliveries of one draft at once may each
+// sign, and only the acceptance the first unit stored is ever answered. So
+// every acceptance that leaves the node is one it stored, and once one is
+// stored no later delivery signs over the draft again.
 func (t *Transfers) AcceptDraft(
 	ctx context.Context, accountID ids.AccountID, draft *artifacts.AccountCertificate,
 ) (transfer.Accepted, error) {
@@ -373,20 +375,19 @@ func (t *Transfers) successorLocal(
 
 	share := view.share
 
-	run, found, err := t.runs.GetByAttemptID(ctx, share.AttemptID)
+	run, err := t.runOfShare(ctx, share)
 	if err != nil {
-		return none, werr.Wrapf(err, "reading the change run of the draft's share")
-	}
-
-	if !found || run.Kind != account.AttemptKindChange || run.AccountID != share.AccountID ||
-		run.KeyEpoch != share.KeyEpoch || run.State != account.AttemptStateSucceeded {
-		return none, werr.Wrapf(errorz.StorageFailure, "the share at key epoch %d has no succeeded change run",
-			share.KeyEpoch)
+		return none, err
 	}
 
 	manifest, err := runManifest(run)
 	if err != nil {
 		return none, err
+	}
+
+	stored, err := transfer.DecodeChangeRequest(run.RequestBytes)
+	if err != nil {
+		return none, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading back the run's request")
 	}
 
 	response, err := artifact.DecodeResponse(run.ResponseBytes)
@@ -405,6 +406,7 @@ func (t *Transfers) successorLocal(
 		AccountID:           run.AccountID,
 		AccountManifestHash: manifest.Hash(),
 		KeyEpoch:            uint64(run.KeyEpoch),
+		BaseKeyEpoch:        stored.BaseKeyEpoch,
 		TargetHash:          manifest.VaultHash,
 		Seat:                seat,
 		KeyAttestation: artifact.Signed{
@@ -414,6 +416,22 @@ func (t *Transfers) successorLocal(
 		OwnPublicShare: share.OwnPublicShare,
 		Chain:          chainHashes,
 	}, nil
+}
+
+// runOfShare is the succeeded change run that produced the share.
+func (t *Transfers) runOfShare(ctx context.Context, share *account.Material) (*account.Attempt, error) {
+	run, found, err := t.runs.GetByAttemptID(ctx, share.AttemptID)
+	if err != nil {
+		return nil, werr.Wrapf(err, "reading the change run of the draft's share")
+	}
+
+	if !found || run.Kind != account.AttemptKindChange || run.AccountID != share.AccountID ||
+		run.KeyEpoch != share.KeyEpoch || run.State != account.AttemptStateSucceeded {
+		return nil, werr.Wrapf(errorz.StorageFailure, "the share at key epoch %d has no succeeded change run",
+			share.KeyEpoch)
+	}
+
+	return run, nil
 }
 
 // signAcceptance signs the node's acceptance of the draft.

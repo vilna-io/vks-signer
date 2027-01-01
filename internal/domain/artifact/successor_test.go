@@ -215,7 +215,8 @@ func (f *successorFixture) successorLocal() artifact.SuccessorLocal {
 
 	return artifact.SuccessorLocal{
 		AccountID: ids.AccountID(f.next.account.AccountID), AccountManifestHash: f.next.account.Hash(),
-		KeyEpoch: f.next.account.KeyEpoch, TargetHash: f.next.vault.Hash(), Seat: own.Seat,
+		KeyEpoch: f.next.account.KeyEpoch, BaseKeyEpoch: f.predecessor.KeyEpoch, TargetHash: f.next.vault.Hash(),
+		Seat:           own.Seat,
 		KeyAttestation: artifact.Signed{Canonical: own.Canonical(), IdentitySignature: own.IdentitySignature},
 		OwnPublicShare: own.OwnPublicShare,
 		Chain:          f.successorChain(),
@@ -338,22 +339,9 @@ func TestADraftIsRefusedForEachLocalMismatch(t *testing.T) {
 			is: artifact.ErrManifestMismatch, names: "other than the share it holds",
 		},
 		{
-			name: "another seat that keeps the predecessor's own public share",
-			change: func(t *testing.T, fixture *successorFixture, j *judged) {
-				t.Helper()
-
-				other := fixture.parties[1]
-				seat, seated := fixture.next.vault.SeatOf(other.signerID)
-				require.True(t, seated)
-
-				index := slices.IndexFunc(j.draft.KeyAttestations, func(attestation *artifacts.KeyAttestation) bool {
-					return attestation.SignerID == other.signerID
-				})
-				kept := *j.draft.KeyAttestations[index]
-				kept.OwnPublicShare = attestationOf(t, fixture.predecessor, seat).OwnPublicShare
-				j.draft.KeyAttestations[index] = fixture.signAttestation(t, other, kept)
-			},
-			is: artifact.ErrCertificateInvalid, names: `"own public shares are new at every seat"`,
+			name:   "a predecessor at another key epoch than the run's base",
+			change: func(_ *testing.T, _ *successorFixture, j *judged) { j.local.BaseKeyEpoch++ },
+			is:     artifact.ErrManifestMismatch, names: "the run started from",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -368,18 +356,6 @@ func TestADraftIsRefusedForEachLocalMismatch(t *testing.T) {
 			require.ErrorContains(t, err, tc.names)
 		})
 	}
-}
-
-// attestationOf is certificate's key attestation of seat.
-func attestationOf(t *testing.T, certificate *artifacts.AccountCertificate, seat string) *artifacts.KeyAttestation {
-	t.Helper()
-
-	index := slices.IndexFunc(certificate.KeyAttestations, func(attestation *artifacts.KeyAttestation) bool {
-		return attestation.Seat == seat
-	})
-	require.GreaterOrEqual(t, index, 0, "the certificate has no key attestation of the seat")
-
-	return certificate.KeyAttestations[index]
 }
 
 // A failed check of vks-core is reported by its name, and the refusal

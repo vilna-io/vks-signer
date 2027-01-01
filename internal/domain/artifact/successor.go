@@ -14,9 +14,10 @@ import (
 // SuccessorLocal is what a draft of a successor is checked against on this
 // node: the change run it admitted and the rows it holds of the account.
 //
-// AccountManifestHash, KeyEpoch and TargetHash are the run's: the manifest
-// it admitted, the key epoch it ran at and the vault version it moves the
-// account to. Seat is this node's seat in that version, KeyAttestation the
+// AccountManifestHash, KeyEpoch, BaseKeyEpoch and TargetHash are the run's:
+// the manifest it admitted, the key epoch it ran at, the key epoch of the
+// certificate it started from and the vault version it moves the account
+// to. Seat is this node's seat in that version, KeyAttestation the
 // key attestation it signed for the run, its canonical bytes and its
 // signature, byte for byte, and OwnPublicShare the public part of the share
 // the run left it, as stored beside that share. Chain is this node's chain
@@ -25,6 +26,7 @@ type SuccessorLocal struct {
 	AccountID           ids.AccountID
 	AccountManifestHash string
 	KeyEpoch            uint64
+	BaseKeyEpoch        uint64
 	TargetHash          string
 	Seat                string
 	KeyAttestation      Signed
@@ -38,12 +40,14 @@ type SuccessorLocal struct {
 // vks-core's VerifySuccessorDraft runs first, and every one of its checks must
 // pass: predecessor is a final certificate, draft a draft that names
 // predecessor by hash and continues its account, key, address, key epoch,
-// lineage, holders and own public shares. predecessor is the certificate the
-// run started from; the core's check that draft names it is what binds the
-// draft to that base.
+// lineage, holders and own public shares. The core's check that draft
+// names predecessor by hash binds the draft to predecessor, whichever
+// certificate the draft chose to name.
 //
 // The core cannot say whether the draft is about this node's run. The local
-// checks then follow, in order: the draft certifies local's account, under
+// checks then follow, in order: predecessor certifies local's account at the
+// key epoch the run started from, so the draft continues the run's base and
+// no other final the node stores; the draft certifies local's account, under
 // the run's manifest, at the run's key epoch and on the run's target
 // version; its lineage is this node's chain or a start of it (onChain); it
 // carries, for this node's seat, exactly the key attestation this node
@@ -66,6 +70,11 @@ func VerifySuccessorDraft(
 	}
 
 	err := coreVerified(artifacts.VerifySuccessorDraft(predecessor, draft, chains))
+	if err != nil {
+		return err
+	}
+
+	err = baseOfRun(predecessor, local)
 	if err != nil {
 		return err
 	}
@@ -93,6 +102,24 @@ func VerifySuccessorDraft(
 	}
 
 	return nil
+}
+
+// baseOfRun refuses a predecessor that is not the certificate local's run
+// started from: another account's, or one at another key epoch than the
+// run's base.
+func baseOfRun(predecessor *artifacts.AccountCertificate, local SuccessorLocal) error {
+	switch {
+	case ids.AccountID(predecessor.AccountID) != local.AccountID:
+		return werr.Wrapf(ErrManifestMismatch,
+			"the draft continues a certificate of account %s and the run is of %s", predecessor.AccountID,
+			local.AccountID)
+	case predecessor.KeyEpoch != local.BaseKeyEpoch:
+		return werr.Wrapf(ErrManifestMismatch,
+			"account %s is drafted continuing the certificate at key epoch %d and the run started from %d",
+			local.AccountID, predecessor.KeyEpoch, local.BaseKeyEpoch)
+	default:
+		return nil
+	}
 }
 
 // successorOfRun refuses a draft that is not about local's run: another

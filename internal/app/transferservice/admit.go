@@ -276,6 +276,9 @@ func (t *Transfers) write(ctx context.Context, request admission, locked judged)
 
 	accountID := request.frame.AccountID
 
+	// The count row is taken before the share rows are erased, the other way
+	// round from the acceptance of a draft, and the two cannot deadlock: each
+	// unit holds the vault row before it takes either.
 	taken, err := t.counts.TakeRun(ctx, accountID, account.MaxRunsPerCount,
 		request.now.Add(account.RunCountLifetime), request.now)
 	if err != nil {

@@ -481,32 +481,38 @@ func TestADraftAboveKeyEpochZeroIsAnsweredByTheChangesService(t *testing.T) {
 		certificate := sample.certificate(t)
 		certificate.KeyEpoch = 1
 
-		refused := newHarness(t)
-		refused.accounts.value = nil
+		// held is the one thing the passes differ in: the node's row of the
+		// account, there or not, in both halves.
+		holding := func(self *harness) *harness {
+			self.accounts.value = nil
+			if held {
+				self.accounts.value = sample.accountRow(account.StateActive)
+			}
 
-		if held {
-			refused.accounts.value = sample.accountRow(account.StateActive)
+			return self
 		}
 
+		refused := holding(newHarness(t))
 		refused.transfers.accepted = transfer.Accepted{Refused: transfer.DraftReasonNoShare}
 
 		answer := requireRefused(t, refused.announce(t, sample.certificateControl(certificate, nil)),
 			pairing.RefusalReasonNoShare)
 		requireSubject(t, answer, certificateSubjectOf(t, certificate))
-		require.Len(t, refused.transfers.drafts, 1)
+		require.Len(t, refused.transfers.drafts, 1, "held %v", held)
 		require.Equal(t, certificate.Hash(), refused.transfers.drafts[0].Hash())
 
 		stored := artifact.Signed{
 			Canonical: []byte("the acceptance the service stored"), IdentitySignature: bytes.Repeat([]byte{7}, 64),
 		}
 
-		accepted := newHarness(t)
+		accepted := holding(newHarness(t))
 		accepted.transfers.accepted = transfer.Accepted{Acceptance: stored.Encode()}
 
 		response := requireResponse(t, accepted.announce(t, sample.certificateControl(certificate, nil)),
 			pairing.ResponseCertificateAcceptance)
-		require.True(t, bytes.Equal(stored.Canonical, response.Artifact.Canonical))
+		require.True(t, bytes.Equal(stored.Canonical, response.Artifact.Canonical), "held %v", held)
 		require.True(t, bytes.Equal(stored.IdentitySignature, response.Artifact.IdentitySignature))
+		require.Len(t, accepted.transfers.drafts, 1, "held %v", held)
 	}
 }
 

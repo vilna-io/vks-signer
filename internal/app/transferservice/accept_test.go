@@ -47,6 +47,15 @@ type draftScene struct {
 func newDraftScene(t *testing.T) draftScene {
 	t.Helper()
 
+	return newDraftSceneAt(t, 1, 0)
+}
+
+// newDraftSceneAt is the draft scene with the change run at keyEpoch, its
+// stored request naming baseKeyEpoch as the key epoch it started from; the
+// draft continues the certificate at key epoch 0 whatever the run's base.
+func newDraftSceneAt(t *testing.T, keyEpoch, baseKeyEpoch uint64) draftScene {
+	t.Helper()
+
 	scene := draftScene{world: newWorld(t)}
 
 	key, err := secp256k1.GeneratePrivateKey()
@@ -67,7 +76,8 @@ func newDraftScene(t *testing.T) draftScene {
 
 	scene.baseRow = finalRow(scene.certificate, scene.now)
 
-	frame := scene.frame()
+	frame := atKeyEpoch(scene.frame(), keyEpoch)
+	frame.BaseKeyEpoch = baseKeyEpoch
 	scene.draft = scene.certify(t, certified{
 		version: scene.current, manifest: *frame.Decoded, attempt: frame.AttemptID.UUID(),
 		previous: scene.certificate.Hash(), lineage: []artifacts.LineageEntry{baseEntry, *scene.memory.Chain[1].Entry},
@@ -89,9 +99,9 @@ func newDraftScene(t *testing.T) draftScene {
 	scene.run = run
 	scene.node = newStore(scene.world)
 	scene.node.runs[run.AttemptID] = run
-	scene.node.shares[1] = &account.Material{
+	scene.node.shares[int64(keyEpoch)] = &account.Material{
 		AccountID:      scene.accountID,
-		KeyEpoch:       1,
+		KeyEpoch:       int64(keyEpoch),
 		State:          account.MaterialStatePending,
 		AttemptID:      run.AttemptID,
 		PublicKey:      scene.publicKey,
@@ -636,4 +646,24 @@ func TestASignatureTheUnitDoesNotStoreIsNeverAnswered(t *testing.T) {
 	require.Error(t, err)
 	require.Equal(t, transfer.Accepted{}, accepted)
 	require.Equal(t, 1, lost.node.signatures)
+}
+
+// A draft must continue the certificate the run started from: with finals
+// stored at key epochs 0 and 1 and a run that started from the one at 1, a
+// draft that names the final at 0 is refused, though it passes every check
+// of the core against that final.
+func TestADraftThatContinuesAnotherStoredFinalThanTheRunsBaseIsCheckFailed(t *testing.T) {
+	t.Parallel()
+
+	scene := newDraftSceneAt(t, 2, 1)
+
+	later := *scene.certificate
+	later.KeyEpoch = 1
+	scene.node.certificates[1] = finalRow(&later, scene.now)
+
+	scene.refusedFor(t, nil, transfer.DraftReasonDraftInvalid)
+
+	honest := newDraftSceneAt(t, 2, 0)
+	honest.node.certificates[1] = finalRow(&later, honest.now)
+	require.Empty(t, honest.accept(t, nil).Refused, "a draft of the run's own base was refused")
 }
