@@ -698,8 +698,8 @@ func TestVaultVersionGrantsHoldUnderTheRuntimeRoles(t *testing.T) {
 // The signer erases a key share by deleting its row; that no other table of
 // an account takes a DELETE is TestRolesKeepLeastPrivilege's. It moves a
 // share's state only, sets a certificate's final file and stored statement
-// only, and takes counts in place. The API reads the certificates, which hold
-// nothing secret, and has no grant on the shares or the counts.
+// only, and takes counts in place. The API has no grant on the shares, the
+// certificates or the counts: none of its statements reads them.
 //
 //nolint:tparallel // Subtests deliberately share one connection.
 func TestTheSignerMayDeleteKeyMaterialAndNothingElse(t *testing.T) {
@@ -717,7 +717,7 @@ func TestTheSignerMayDeleteKeyMaterialAndNothingElse(t *testing.T) {
 			},
 		},
 		"account_certificates": {
-			apiRole: {selects: true},
+			apiRole: {},
 			signerRole: {
 				selects: true, insert: allColumns(t, owner, "account_certificates"),
 				update: []string{"certificate_file", "stored_canonical", "stored_signature", "stored_at"},

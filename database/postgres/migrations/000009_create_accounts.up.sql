@@ -85,7 +85,6 @@ CREATE UNIQUE INDEX account_epochs_one_active_per_account_key ON public.account_
 
 COMMENT ON INDEX public.account_epochs_one_active_per_account_key IS 'Enforces at most one active protocol epoch for an account.';
 
-GRANT SELECT ON TABLE public.account_epochs TO vks_signer_api;
 GRANT SELECT,INSERT ON TABLE public.account_epochs TO vks_signer_signer;
 GRANT UPDATE(state) ON TABLE public.account_epochs TO vks_signer_signer;
 GRANT UPDATE(failure_code) ON TABLE public.account_epochs TO vks_signer_signer;
@@ -189,9 +188,8 @@ ALTER TABLE ONLY public.account_certificates
 
 -- The signer process stores an acceptance or a final once and sets the file
 -- and the stored statement on a row that holds neither; it never moves a row
--- to another account, key epoch, vault or certificate. The API role reads
--- the rows: none of them is secret.
-GRANT SELECT ON TABLE public.account_certificates TO vks_signer_api;
+-- to another account, key epoch, vault or certificate. The API role has no
+-- grant: none of its statements reads the rows.
 GRANT SELECT,INSERT ON TABLE public.account_certificates TO vks_signer_signer;
 GRANT UPDATE(certificate_file) ON TABLE public.account_certificates TO vks_signer_signer;
 GRANT UPDATE(stored_canonical) ON TABLE public.account_certificates TO vks_signer_signer;

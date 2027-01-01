@@ -9,7 +9,7 @@ one-shot migrator before starting the worker and API.
 
 | Connection | Stable NOLOGIN capability | Operations |
 | --- | --- | --- |
-| Management API | `vks_signer_api` | Reads the node's identity, pairing, Hub support record, settings, vaults with their versions and memory, accounts with their epochs, certificates and ceremony attempts, transactions and the audit chain. Writes the managers' decisions on vaults, invitations and transactions, the local name and account limit, the pairing, known participants and removal records, and appends audit events. Owns local authentication and the RPC sources. Has no privilege on `key_material`, `account_counts` or `vault_pending_lineages`. |
+| Management API | `vks_signer_api` | Reads the node's identity, pairing, Hub support record, settings, vaults with their versions and memory, accounts, transactions and the audit chain. Writes the managers' decisions on vaults, invitations and transactions, the local name and account limit, the pairing, known participants and removal records, and appends audit events. Owns local authentication and the RPC sources. Has no privilege on `key_material`, `account_epochs`, `account_certificates`, `ceremony_attempts`, `account_counts` or `vault_pending_lineages`. |
 | Signer | `vks_signer_signer` | Creates the node's identity, reads, writes and erases key shares, reads and writes ceremony attempts, accounts, certificates, the account counts, transaction results, vault versions, the vault memory and the Hub support record, and appends audit events. Has no privilege on the local authentication tables or `rpc_sources`, and cannot write a manager decision, a revocation or the account limit. |
 | Migrator | None | DDL and migration ledger, with ownership of the application objects it creates. Never supplied to runtime. |
 
@@ -157,12 +157,12 @@ result.
   the node's own acceptance, the final certificate file once the node holds
   it and the node's signed statement that it stored it. A certificate hash
   is stored once. The signer inserts rows and sets only the final file and
-  the statement on a row; the API reads the table; neither deletes a row.
+  the statement on a row; the API has no privilege on the table; neither deletes a row.
 - `ceremony_attempts` keeps every run: a change run, with its request (the
   manifest, the base key epoch and T) and its key attestation, is never
   deleted, and its attempt id is never taken again. An account has at most
   one live change run. The signer inserts runs and updates their lifecycle
-  columns; the API reads them.
+  columns; the API has no privilege on them.
 
 An account has at most one active epoch and, at key epoch 0, a vault at most
 one provisioning account; an account the node is becoming a holder of
@@ -171,8 +171,8 @@ inserts accounts, epochs, shares, certificates, attempts and transactions,
 and updates their lifecycle columns, an account's key epoch and manifest
 among them; only the switch to a later certificate rewrites the manifest. It
 cannot change an account's vault, address format, chain family or suite.
-The API reads these tables, `key_material` excepted, and writes only the
-managers' decision on a transaction and its state; the signer cannot write
+Of these tables the API reads `accounts` and `transactions`, and writes only
+the managers' decision on a transaction and its state; the signer cannot write
 that decision. An account's references to its active epoch and certificate
 are checked at commit.
 

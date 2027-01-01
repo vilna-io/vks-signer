@@ -65,7 +65,6 @@ CREATE UNIQUE INDEX ceremony_attempts_one_live_change_per_account_key ON public.
 
 COMMENT ON INDEX public.ceremony_attempts_one_live_change_per_account_key IS 'Enforces one live change-of-access run per account, whatever its key epoch.';
 
-GRANT SELECT ON TABLE public.ceremony_attempts TO vks_signer_api;
 GRANT SELECT,INSERT ON TABLE public.ceremony_attempts TO vks_signer_signer;
 GRANT UPDATE(state) ON TABLE public.ceremony_attempts TO vks_signer_signer;
 GRANT UPDATE(response_bytes) ON TABLE public.ceremony_attempts TO vks_signer_signer;

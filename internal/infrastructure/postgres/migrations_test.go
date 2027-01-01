@@ -1980,13 +1980,16 @@ func TestRolesKeepLeastPrivilege(t *testing.T) {
 	}
 
 	apiSelectTables := []string{
-		"account_certificates", "account_epochs", "accounts", "audit_events",
-		"ceremony_attempts", "hub_pairing", "rpc_sources", "settings", "signer_identity",
+		"accounts", "audit_events", "hub_pairing", "rpc_sources", "settings", "signer_identity",
 		"transactions", "vaults", "vault_versions", "vault_invitations", "vault_known_participants",
 		"vault_removed_participants", "vault_conflicts", "vault_removal_records",
 	}
 	for _, table := range apiSelectTables {
 		require.True(t, hasTablePrivilege(t, testDB.owner, apiRole, table, "SELECT"), "API must read %s", table)
+	}
+	for _, table := range []string{"account_certificates", "account_epochs", "ceremony_attempts"} {
+		require.False(t, hasTablePrivilege(t, testDB.owner, apiRole, table, "SELECT"),
+			"no statement of the API reads %s", table)
 	}
 	require.False(t, hasTablePrivilege(t, testDB.owner, apiRole, "key_material", "SELECT"))
 	require.False(t, hasTablePrivilege(t, testDB.owner, apiRole, "vault_pending_lineages", "SELECT"),
