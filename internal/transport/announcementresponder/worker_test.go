@@ -246,7 +246,6 @@ func TestTheRealWorkerAnswersAnAnnouncementThroughTheSession(t *testing.T) {
 			VaultID: ids.VaultID(manifest.VaultID),
 			State:   vault.StateAccepted,
 			Acceptance: &vault.StoredAcceptance{
-				Source:        vault.DecisionSourceManager,
 				ArtifactBytes: stored, ArtifactHash: artifact.Hash(stored),
 				DecidedAt: time.Now(),
 			},

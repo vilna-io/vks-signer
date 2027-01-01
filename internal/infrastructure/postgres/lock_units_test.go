@@ -205,7 +205,7 @@ func versionUnitBound(
 			_, _ = versions.DropProposal(ctx, vaultID, hash)
 		}},
 		{"VaultVersionRepo.UpsertProvisional", func(ctx context.Context) {
-			_ = versions.UpsertProvisional(ctx, vaultID, nil, hash, now)
+			_ = versions.UpsertProvisional(ctx, vaultID, nil, now)
 		}},
 		{"VaultVersionRepo.PruneProvisional", func(ctx context.Context) {
 			_, _ = versions.PruneProvisional(ctx, vaultID)

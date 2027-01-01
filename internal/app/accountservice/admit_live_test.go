@@ -281,7 +281,6 @@ func seedAcceptedVault(
 		locked.State = vault.StateAccepted
 		locked.DecidedAt = null.From(decided)
 		locked.Acceptance = &vault.StoredAcceptance{
-			Source:        vault.DecisionSourceManager,
 			ArtifactBytes: acceptanceBytes,
 			ArtifactHash:  artifact.Hash(acceptanceBytes),
 			DecidedAt:     decided,
@@ -804,11 +803,8 @@ func (l *admitLive) laterVersion(t *testing.T, firstHash string, status vault.Ve
 	}
 
 	switch status {
-	case vault.VersionStatusFinal:
+	case vault.VersionStatusFinal, vault.VersionStatusProvisional:
 		version.Entry = &artifacts.LineageEntry{Manifest: manifest, Acceptances: nil}
-	case vault.VersionStatusProvisional:
-		version.Entry = &artifacts.LineageEntry{Manifest: manifest, Acceptances: nil}
-		version.BoundTo = artifact.Hash([]byte("the proposal this lineage leads to"))
 	case vault.VersionStatusWithdrawn:
 		version.WithdrawalCause = null.From(vault.WithdrawalCauseRejected)
 	case vault.VersionStatusPending, vault.VersionStatusRemovalOffer:
@@ -899,8 +895,8 @@ func (l *admitLive) joinedVault(t *testing.T) string {
 
 		invitation.State = vault.InvitationStateAccepted
 		invitation.Manager = &vault.StoredAcceptance{
-			Source: vault.DecisionSourceManager, ArtifactBytes: decision,
-			ArtifactHash: artifact.Hash(decision), DecidedAt: now,
+			ArtifactBytes: decision,
+			ArtifactHash:  artifact.Hash(decision), DecidedAt: now,
 		}
 
 		affected, err := versions.SetManagerDecision(ctx, invitation)

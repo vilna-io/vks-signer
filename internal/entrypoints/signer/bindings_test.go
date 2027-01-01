@@ -144,8 +144,8 @@ func newGuardVault(t *testing.T, removed ...int) *guardVault {
 	stored.State = vault.StateAccepted
 	stored.DecidedAt = null.From(now)
 	stored.Acceptance = &vault.StoredAcceptance{
-		Source: vault.DecisionSourceManager, ArtifactBytes: decision,
-		ArtifactHash: artifact.Hash(decision), DecidedAt: now,
+		ArtifactBytes: decision,
+		ArtifactHash:  artifact.Hash(decision), DecidedAt: now,
 	}
 	require.NoError(t, manager.Do(t.Context(), func(ctx context.Context) error {
 		_, _, lockErr := vaults.GetLockByVaultID(ctx, vaultID)

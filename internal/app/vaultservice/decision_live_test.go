@@ -50,7 +50,6 @@ func TestDecisionAndItsAuditEventCommitTogether(t *testing.T) {
 
 	stored := live.read(t, invited.VaultID)
 	require.Equal(t, vault.StateAccepted, stored.State)
-	require.Equal(t, vault.DecisionSourceManager, stored.Acceptance.Source)
 	require.Equal(t, live.invitation(t, invited.VaultID), decided.Item,
 		"the answer is not the row the decision committed")
 	require.Equal(t, "accepted", decided.Item.State)

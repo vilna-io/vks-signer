@@ -47,25 +47,30 @@ FROM vaults
 WHERE vault_id = sqlc.arg('vault_id')
 FOR NO KEY UPDATE;
 
+-- The managers decide a first version once: only an invited vault takes a
+-- decision.
 -- name: VaultUpdateDecision :execrows
 UPDATE vaults
 SET state = sqlc.arg('state'),
     decision = sqlc.arg('decision'),
-    decision_source = sqlc.arg('decision_source'),
     decision_artifact_bytes = sqlc.arg('decision_artifact_bytes'),
     decision_artifact_hash = sqlc.arg('decision_artifact_hash'),
     decided_at = sqlc.arg('decided_at'),
     updated_at = sqlc.arg('updated_at')
-WHERE vault_id = sqlc.arg('vault_id');
+WHERE vault_id = sqlc.arg('vault_id')
+  AND state = 'invited';
 
 -- The managers' vault list and its total. A vault this node is only joining
 -- through a later version is not one of its vaults: it is listed only through
--- the invitations to its proposals, whatever states the filter names.
+-- the invitations to its proposals, whatever states the filter names. The
+-- filter and the order by state read the state the managers are shown: a
+-- vault the node joined through a later version is shown as accepted.
 -- name: VaultSelectAll :many
 SELECT *
 FROM vaults
 WHERE state <> 'joining'
-  AND (coalesce(cardinality(sqlc.arg('states')::text[]), 0) = 0 OR state = ANY(sqlc.arg('states')::text[]))
+  AND (coalesce(cardinality(sqlc.arg('states')::text[]), 0) = 0
+       OR (CASE WHEN state = 'joined' THEN 'accepted' ELSE state END) = ANY(sqlc.arg('states')::text[]))
 ORDER BY
     CASE WHEN sqlc.arg('order_by')::text = 'received_at' AND NOT sqlc.arg('order_desc')::boolean
         THEN received_at END ASC,
@@ -76,9 +81,9 @@ ORDER BY
     CASE WHEN sqlc.arg('order_by')::text = 'expires_at' AND sqlc.arg('order_desc')::boolean
         THEN expires_at END DESC,
     CASE WHEN sqlc.arg('order_by')::text = 'state' AND NOT sqlc.arg('order_desc')::boolean
-        THEN state END ASC,
+        THEN (CASE WHEN state = 'joined' THEN 'accepted' ELSE state END) END ASC,
     CASE WHEN sqlc.arg('order_by')::text = 'state' AND sqlc.arg('order_desc')::boolean
-        THEN state END DESC,
+        THEN (CASE WHEN state = 'joined' THEN 'accepted' ELSE state END) END DESC,
     CASE WHEN NOT sqlc.arg('order_desc')::boolean THEN vault_id END ASC,
     CASE WHEN sqlc.arg('order_desc')::boolean THEN vault_id END DESC
 LIMIT sqlc.arg('page_limit')::bigint OFFSET sqlc.arg('page_offset')::bigint;
@@ -87,7 +92,8 @@ LIMIT sqlc.arg('page_limit')::bigint OFFSET sqlc.arg('page_offset')::bigint;
 SELECT count(*)
 FROM vaults
 WHERE state <> 'joining'
-  AND (coalesce(cardinality(sqlc.arg('states')::text[]), 0) = 0 OR state = ANY(sqlc.arg('states')::text[]));
+  AND (coalesce(cardinality(sqlc.arg('states')::text[]), 0) = 0
+       OR (CASE WHEN state = 'joined' THEN 'accepted' ELSE state END) = ANY(sqlc.arg('states')::text[]));
 
 -- The sweep half of the expiry rule: an invitation whose window elapsed
 -- without a manager decision expires in the database, not only in the code

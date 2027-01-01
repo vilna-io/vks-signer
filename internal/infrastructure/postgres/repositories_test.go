@@ -202,7 +202,6 @@ func TestVaultRepo_PreservesExactDecisionArtifactBytes(t *testing.T) {
 	decidedAt := repositoryTestTime().Add(time.Minute)
 	want.State = vault.StateAccepted
 	want.Acceptance = &vault.StoredAcceptance{
-		Source:        vault.DecisionSourceManager,
 		ArtifactBytes: []byte{0x00, 0xff, 0x00, 0x7f, 0x80},
 		ArtifactHash:  repositoryTestHash('4'),
 		DecidedAt:     decidedAt,

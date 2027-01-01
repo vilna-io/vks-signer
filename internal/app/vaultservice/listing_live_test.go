@@ -96,7 +96,6 @@ func seedVaultAt(
 		decided := received.Add(time.Minute)
 		locked.State = state
 		locked.Acceptance = &vault.StoredAcceptance{
-			Source:        vault.DecisionSourceManager,
 			ArtifactBytes: []byte("the stored acceptance of a decided vault"),
 			ArtifactHash:  "sha256:" + zeroHash(),
 			DecidedAt:     decided,

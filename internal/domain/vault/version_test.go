@@ -51,7 +51,6 @@ func TestVersionZeroIsOnTheChainOnlyForAnAcceptedOrJoinedVault(t *testing.T) {
 			require.Equal(t, tc.status, version.Status)
 			require.Equal(t, row.ExpiresAt, version.ExpiresAt)
 			require.Equal(t, row.ReceivedAt, version.ReceivedAt)
-			require.Empty(t, version.BoundTo)
 
 			cause, withdrawn := version.WithdrawalCause.Get()
 			require.Equal(t, tc.cause != "", withdrawn)

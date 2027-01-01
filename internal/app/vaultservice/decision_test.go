@@ -84,7 +84,6 @@ func TestDecideCommitsBytesStateSourceAndAuditInOneTransaction(t *testing.T) {
 
 	committed := repo.updated
 	require.Equal(t, vault.StateAccepted, committed.State)
-	require.Equal(t, vault.DecisionSourceManager, committed.Acceptance.Source)
 	require.Equal(t, testNow(), committed.Acceptance.DecidedAt)
 	require.True(t, committed.DecidedAt.Valid)
 	require.Equal(t, testNow(), committed.DecidedAt.Val, "the row's own decision time moved")
@@ -332,7 +331,6 @@ func TestDecideDiscardsTheUnusedSignatureWhenTheRowWasDecidedFirst(t *testing.T)
 	winner.State = vault.StateAccepted
 	winner.DecidedAt = null.From(winnerAt)
 	winner.Acceptance = &vault.StoredAcceptance{
-		Source:        vault.DecisionSourceManager,
 		ArtifactBytes: []byte("THE-FIRST-COMMITTED-ARTIFACT"),
 		ArtifactHash:  artifact.Hash([]byte("THE-FIRST-COMMITTED-ARTIFACT")),
 		DecidedAt:     winnerAt,
@@ -370,7 +368,6 @@ func TestDecideDiscardsTheUnusedSignatureWhenTheRowWasDecidedTheOtherWay(t *test
 	winner.State = vault.StateRejected
 	winner.DecidedAt = null.From(winnerAt)
 	winner.Acceptance = &vault.StoredAcceptance{
-		Source:        vault.DecisionSourceManager,
 		ArtifactBytes: []byte("THE-FIRST-COMMITTED-ARTIFACT"),
 		ArtifactHash:  artifact.Hash([]byte("THE-FIRST-COMMITTED-ARTIFACT")),
 		DecidedAt:     winnerAt,

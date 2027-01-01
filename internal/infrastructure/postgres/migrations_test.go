@@ -995,8 +995,6 @@ func assertVaultLifecycleMatrix(t *testing.T, conn *pgx.Conn, now time.Time) {
 	partialAccepted.artifactHash = nil
 	emptyAccepted := accepted
 	emptyAccepted.artifact = []byte{}
-	wrongSource := accepted
-	wrongSource.source = new("signer")
 
 	cases := []struct {
 		name     string
@@ -1013,7 +1011,6 @@ func assertVaultLifecycleMatrix(t *testing.T, conn *pgx.Conn, now time.Time) {
 		{name: "accepted rejects opposite decision", state: "accepted", decision: rejected},
 		{name: "accepted rejects partial bundle", state: "accepted", decision: partialAccepted},
 		{name: "accepted rejects empty artifact", state: "accepted", decision: emptyAccepted},
-		{name: "accepted rejects non-manager source", state: "accepted", decision: wrongSource},
 		{name: "rejected", state: "rejected", decision: rejected, valid: true},
 		{name: "rejected requires decision bundle", state: "rejected"},
 		{name: "rejected rejects opposite decision", state: "rejected", decision: accepted},
@@ -1028,12 +1025,12 @@ func assertVaultLifecycleMatrix(t *testing.T, conn *pgx.Conn, now time.Time) {
 				if tc.state == "invited" {
 					_, err := tx.Exec(t.Context(), `
 						INSERT INTO vaults (
-							vault_id, vault_hash, state, manifest_canonical, decision, decision_source,
+							vault_id, vault_hash, state, manifest_canonical, decision,
 							decision_artifact_bytes, decision_artifact_hash, received_at, expires_at,
 							decided_at, created_at, updated_at
-						) VALUES ($1, $2, 'invited', $3, $4, $5, $6, $7, $8, $9, $10, $8, $8)`,
+						) VALUES ($1, $2, 'invited', $3, $4, $5, $6, $7, $8, $9, $7, $7)`,
 						vaultID, hashValue('7'), []byte("manifest canonical"),
-						tc.decision.decision, tc.decision.source, tc.decision.artifact,
+						tc.decision.decision, tc.decision.artifact,
 						tc.decision.artifactHash, now, now.Add(time.Hour), tc.decision.decidedAt)
 
 					return err
@@ -1049,10 +1046,10 @@ func assertVaultLifecycleMatrix(t *testing.T, conn *pgx.Conn, now time.Time) {
 
 				_, err = tx.Exec(t.Context(), `
 					UPDATE vaults
-					SET state = $2, decision = $3, decision_source = $4, decision_artifact_bytes = $5,
-					    decision_artifact_hash = $6, decided_at = $7
+					SET state = $2, decision = $3, decision_artifact_bytes = $4,
+					    decision_artifact_hash = $5, decided_at = $6
 					WHERE vault_id = $1`,
-					vaultID, tc.state, tc.decision.decision, tc.decision.source, tc.decision.artifact,
+					vaultID, tc.state, tc.decision.decision, tc.decision.artifact,
 					tc.decision.artifactHash, tc.decision.decidedAt)
 
 				return err

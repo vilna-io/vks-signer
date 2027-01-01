@@ -168,8 +168,8 @@ func acceptedVault(t *testing.T, self Party, version artifacts.VaultManifest, in
 	signed := artifact.Signed{Canonical: decision.Canonical(), IdentitySignature: decision.IdentitySignature}.Encode()
 
 	require.NoError(t, row.Accept(&vault.StoredAcceptance{
-		Source: vault.DecisionSourceManager, ArtifactBytes: signed,
-		ArtifactHash: artifact.Hash(signed), DecidedAt: instant,
+		ArtifactBytes: signed,
+		ArtifactHash:  artifact.Hash(signed), DecidedAt: instant,
 	}, instant))
 
 	return row
@@ -278,7 +278,7 @@ func versionOf(entry artifacts.LineageEntry, status vault.VersionStatus, instant
 	stored := vault.Version{
 		VaultID: ids.VaultID(manifest.VaultID), VaultHash: manifest.Hash(), Sequence: manifest.Sequence,
 		PreviousVaultHash: manifest.PreviousVaultHash, Manifest: manifest, Status: status,
-		BoundTo: "", Entry: nil, WithdrawalCause: null.Null[vault.WithdrawalCause]{},
+		Entry: nil, WithdrawalCause: null.Null[vault.WithdrawalCause]{},
 		ExpiresAt: time.UnixMilli(manifest.ExpiresAtUnixMs).UTC(), ReceivedAt: instant, StatusAt: instant,
 	}
 

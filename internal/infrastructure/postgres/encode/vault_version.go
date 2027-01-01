@@ -5,7 +5,6 @@ import (
 
 	"github.com/gokern/null"
 	"github.com/gokern/werr/v2"
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/canonical"
 
@@ -45,14 +44,6 @@ func entryFor(entry *artifacts.LineageEntry, vaultHash string) ([]byte, error) {
 	return entry.Canonical(), nil
 }
 
-func boundTo(hash string) pgtype.Text {
-	if hash == "" {
-		return pgconv.TextNullable(null.Null[string]{})
-	}
-
-	return pgconv.Text(hash)
-}
-
 // VersionInsert stores a later version. The version must be its manifest:
 // the same hash, vault and position.
 func (*Encoder) VersionInsert(value vault.Version) (sqlc.VaultVersionInsertParams, error) {
@@ -76,7 +67,7 @@ func (*Encoder) VersionInsert(value vault.Version) (sqlc.VaultVersionInsertParam
 	return sqlc.VaultVersionInsertParams{
 		VaultHash: value.VaultHash, VaultID: value.VaultID.UUID(), Sequence: sequence,
 		PreviousVaultHash: value.PreviousVaultHash, ManifestCanonical: value.Manifest.Canonical(),
-		Status: string(value.Status), BoundToHash: boundTo(value.BoundTo), EntryCanonical: entry,
+		Status: string(value.Status), EntryCanonical: entry,
 		WithdrawalCause: pgconv.TextNullable(value.WithdrawalCause), ExpiresAt: pgconv.Timestamptz(value.ExpiresAt),
 		ReceivedAt: pgconv.Timestamptz(value.ReceivedAt), StatusAt: pgconv.Timestamptz(value.StatusAt),
 	}, nil
@@ -111,11 +102,10 @@ func (*Encoder) VersionStatus(
 }
 
 // ProvisionalUpsert stores one later entry of a lineage that leads a joining
-// node to proposalHash.
+// node to a proposal.
 func (*Encoder) ProvisionalUpsert(
 	vaultID ids.VaultID,
 	entry artifacts.LineageEntry,
-	proposalHash string,
 	changedAt time.Time,
 ) (sqlc.VaultVersionUpsertProvisionalParams, error) {
 	var none sqlc.VaultVersionUpsertProvisionalParams
@@ -127,16 +117,16 @@ func (*Encoder) ProvisionalUpsert(
 		return none, err
 	}
 
-	if proposalHash == "" || manifest.VaultID != vaultID.UUID() {
+	if manifest.VaultID != vaultID.UUID() {
 		return none, werr.Wrapf(errorz.StorageFailure, "the lineage entry is not one of this vault's proposals")
 	}
 
 	return sqlc.VaultVersionUpsertProvisionalParams{
 		VaultHash: manifest.Hash(), VaultID: vaultID.UUID(), Sequence: sequence,
 		PreviousVaultHash: manifest.PreviousVaultHash, ManifestCanonical: manifest.Canonical(),
-		BoundToHash: pgconv.Text(proposalHash), EntryCanonical: entry.Canonical(),
-		ExpiresAt:  pgconv.Timestamptz(time.UnixMilli(manifest.ExpiresAtUnixMs).UTC()),
-		ReceivedAt: pgconv.Timestamptz(changedAt),
+		EntryCanonical: entry.Canonical(),
+		ExpiresAt:      pgconv.Timestamptz(time.UnixMilli(manifest.ExpiresAtUnixMs).UTC()),
+		ReceivedAt:     pgconv.Timestamptz(changedAt),
 	}, nil
 }
 
@@ -168,7 +158,7 @@ func (*Encoder) ManagerDecision(value vault.Invitation) (sqlc.VaultInvitationSet
 	var none sqlc.VaultInvitationSetManagerDecisionParams
 
 	decided := value.State == vault.InvitationStateAccepted || value.State == vault.InvitationStateRejected
-	if !decided || value.Manager == nil || value.Manager.Source != vault.DecisionSourceManager {
+	if !decided || value.Manager == nil {
 		return none, werr.Wrapf(errorz.StorageFailure, "the invitation carries no manager decision")
 	}
 
@@ -185,7 +175,7 @@ func (*Encoder) ManagerDecision(value vault.Invitation) (sqlc.VaultInvitationSet
 func (*Encoder) Revocation(value vault.Invitation) (sqlc.VaultInvitationSetRevocationParams, error) {
 	var none sqlc.VaultInvitationSetRevocationParams
 
-	if value.Revocation == nil || value.Revocation.Source != vault.DecisionSourceManager {
+	if value.Revocation == nil {
 		return none, werr.Wrapf(errorz.StorageFailure, "the invitation carries no revocation")
 	}
 

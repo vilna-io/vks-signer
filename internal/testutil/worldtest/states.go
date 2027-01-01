@@ -144,7 +144,7 @@ func storeManagersDecision(
 		Canonical: signedDecision.Canonical(), IdentitySignature: signedDecision.IdentitySignature,
 	}.Encode()
 	stored := &vault.StoredAcceptance{
-		Source: vault.DecisionSourceManager, ArtifactBytes: signed, ArtifactHash: artifact.Hash(signed),
+		ArtifactBytes: signed, ArtifactHash: artifact.Hash(signed),
 		DecidedAt: instant,
 	}
 

@@ -40,7 +40,6 @@ func TestEnumCheckConstraints(t *testing.T) {
 		{"vault_invitations_manager_decision_check", "manager_decision", stringValues(vault.DecisionValues())},
 		{"vault_known_participants_origin_check", "origin", stringValues(vault.KnownOriginValues())},
 		{"vaults_decision_check", "decision", stringValues(vault.DecisionValues())},
-		{"vaults_decision_source_check", "decision_source", stringValues(vault.DecisionSources())},
 		{"accounts_state_check", "state", stringValues(account.StateValues())},
 		{"account_epochs_state_check", "state", stringValues(account.EpochStateValues())},
 		{"key_material_state_check", "state", stringValues(account.MaterialStateValues())},

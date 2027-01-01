@@ -83,7 +83,6 @@ func (*Decoder) Vault(row sqlc.Vault) (*vault.Vault, error) {
 	}
 	if row.Decision.Valid {
 		result.Acceptance = &vault.StoredAcceptance{
-			Source:        vault.DecisionSource(row.DecisionSource.String),
 			ArtifactBytes: bytes.Clone(row.DecisionArtifactBytes),
 			ArtifactHash:  row.DecisionArtifactHash.String,
 			DecidedAt:     pgconv.UTC(row.DecidedAt),

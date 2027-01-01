@@ -26,9 +26,9 @@ func TestTheSignerRoleCannotInsertAForgedManagerDecision(t *testing.T) {
 	_, err := signer.Exec(t.Context(), `
 		INSERT INTO vaults (
 			vault_id, vault_hash, state, manifest_canonical,
-			decision, decision_source, decision_artifact_bytes, decision_artifact_hash, decided_at,
+			decision, decision_artifact_bytes, decision_artifact_hash, decided_at,
 			received_at, expires_at, created_at, updated_at
-		) VALUES ($1, $2, 'accepted', $3, 'accepted', 'manager', $4, $5, $6, $6, $7, $6, $6)`,
+		) VALUES ($1, $2, 'accepted', $3, 'accepted', $4, $5, $6, $6, $7, $6, $6)`,
 		vaultID, hashValue('1'), []byte("manifest canonical"),
 		artifactBytes, hashValue('2'), now, now.Add(time.Hour))
 	require.Equal(t, "42501", postgresCode(t, err),
@@ -245,8 +245,8 @@ func TestVaultVersionTablesHoldExactlyTheirGrants(t *testing.T) {
 	grants := map[string]map[string]grantsOf{
 		"vaults": {
 			apiRole: {selects: true, update: []string{
-				"state", "decision", "decision_source", "decision_artifact_bytes", "decision_artifact_hash",
-				"decided_at", "updated_at",
+				"state", "decision", "decision_artifact_bytes", "decision_artifact_hash", "decided_at",
+				"updated_at",
 			}},
 			signerRole: {
 				selects: true,
@@ -265,7 +265,7 @@ func TestVaultVersionTablesHoldExactlyTheirGrants(t *testing.T) {
 			apiRole: {selects: true},
 			signerRole: {
 				selects: true, insert: all("vault_versions"), delete: true,
-				update: []string{"status", "entry_canonical", "withdrawal_cause", "bound_to_hash", "status_at"},
+				update: []string{"status", "entry_canonical", "withdrawal_cause", "status_at"},
 			},
 		},
 		"vault_invitations": {

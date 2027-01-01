@@ -213,7 +213,7 @@ func (l *chainLive) managersRevoke(t *testing.T, invitation vault.Invitation) []
 
 	revocation := []byte("the managers' revocation of " + invitation.VaultHash)
 	invitation.Revocation = &vault.StoredAcceptance{
-		Source: vault.DecisionSourceManager, ArtifactBytes: revocation, ArtifactHash: artifact.Hash(revocation),
+		ArtifactBytes: revocation, ArtifactHash: artifact.Hash(revocation),
 		DecidedAt: l.now,
 	}
 	invitation.UpdatedAt = l.now
@@ -496,7 +496,6 @@ func TestALineageBeforeItsInvitationBindsWhenTheInvitationArrives(t *testing.T) 
 	entry, ok := storedVersionOf(memory, path.v1.Hash())
 	require.True(t, ok)
 	require.Equal(t, vault.VersionStatusProvisional, entry.Status)
-	require.Equal(t, path.proposal.Hash(), entry.BoundTo)
 
 	require.Equal(t, vault.VersionStatusPending, live.status(t, path.proposal.Hash()))
 	require.Zero(t, live.rows(t, "vault_pending_lineages", ""), "the lineage the proposal took is still held")
@@ -569,8 +568,8 @@ func TestAFabricatedLineageDoesNotBlockTheGenuineOne(t *testing.T) {
 
 // A joining node whose earlier proposal can no longer become final takes the
 // next proposal on the same lineage: the lineage entry it stored is reused
-// and now leads to the new proposal. A proposal on another first version is
-// not considered once the managers decided on the vault.
+// for the new proposal. A proposal on another first version is not
+// considered once the managers decided on the vault.
 func TestANewcomerWhoseAcceptanceWasWithdrawnTakesTheNextProposal(t *testing.T) {
 	t.Parallel()
 
@@ -617,7 +616,6 @@ func TestANewcomerWhoseAcceptanceWasWithdrawnTakesTheNextProposal(t *testing.T) 
 			entry, ok := storedVersionOf(memory, path.v1.Hash())
 			require.True(t, ok)
 			require.Equal(t, vault.VersionStatusProvisional, entry.Status)
-			require.Equal(t, next.Hash(), entry.BoundTo, "the lineage entry does not lead to the next proposal")
 
 			lineage, ok := memory.NewcomerLineage(next.Hash())
 			require.True(t, ok)

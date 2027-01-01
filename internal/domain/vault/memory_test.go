@@ -58,16 +58,12 @@ func laterVersion(hash string, sequence uint64, previous string, status vault.Ve
 	return version
 }
 
-func provisional(hash string, sequence uint64, previous, boundTo string) vault.Version {
-	version := laterVersion(hash, sequence, previous, vault.VersionStatusProvisional)
-	version.BoundTo = boundTo
-
-	return version
+func provisional(hash string, sequence uint64, previous string) vault.Version {
+	return laterVersion(hash, sequence, previous, vault.VersionStatusProvisional)
 }
 
 func decision(label string) *vault.StoredAcceptance {
 	return &vault.StoredAcceptance{
-		Source:        vault.DecisionSourceManager,
 		ArtifactBytes: []byte(label),
 		ArtifactHash:  hashOf(label),
 		DecidedAt:     storedAt(),
@@ -392,9 +388,9 @@ func TestNewcomerLineageWalksBackFromTheProposal(t *testing.T) {
 
 	row := firstVersionRow(vault.StateJoining)
 	root := row.VaultHash
-	shared := provisional(hashOf("shared"), 1, root, hashOf("proposal-b"))
-	forkA := provisional(hashOf("forkA"), 2, shared.VaultHash, hashOf("proposal-a"))
-	forkB := provisional(hashOf("forkB"), 2, shared.VaultHash, hashOf("proposal-b"))
+	shared := provisional(hashOf("shared"), 1, root)
+	forkA := provisional(hashOf("forkA"), 2, shared.VaultHash)
+	forkB := provisional(hashOf("forkB"), 2, shared.VaultHash)
 	proposalA := laterVersion(hashOf("proposal-a"), 3, forkA.VaultHash, vault.VersionStatusPending)
 	proposalB := laterVersion(hashOf("proposal-b"), 3, forkB.VaultHash, vault.VersionStatusPending)
 	proposalC := laterVersion(hashOf("proposal-c"), 2, shared.VaultHash, vault.VersionStatusPending)
@@ -431,7 +427,7 @@ func TestNewcomerLineageWalksBackFromTheProposal(t *testing.T) {
 		},
 		{
 			"a row out of sequence breaks the walk",
-			joining(shared, provisional(hashOf("forkA"), 1, shared.VaultHash, proposalA.VaultHash), proposalA),
+			joining(shared, provisional(hashOf("forkA"), 1, shared.VaultHash), proposalA),
 			proposalA.VaultHash, nil, false,
 		},
 		{
@@ -452,14 +448,14 @@ func TestNewcomerLineageWalksBackFromTheProposal(t *testing.T) {
 		{
 			"a walk that passes the root's depth without reaching it",
 			joining(
-				provisional(hashOf("shared"), 1, hashOf("another root"), proposalA.VaultHash),
+				provisional(hashOf("shared"), 1, hashOf("another root")),
 				forkA, proposalA,
 			),
 			proposalA.VaultHash, nil, false,
 		},
 		{
 			"a walk that reaches the root too early",
-			joining(provisional(hashOf("forkA"), 2, root, proposalA.VaultHash), proposalA),
+			joining(provisional(hashOf("forkA"), 2, root), proposalA),
 			proposalA.VaultHash, nil, false,
 		},
 		{

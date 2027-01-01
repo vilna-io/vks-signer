@@ -260,7 +260,6 @@ type Vault struct {
 	State                 string             `db:"state"`
 	ManifestCanonical     []byte             `db:"manifest_canonical"`
 	Decision              pgtype.Text        `db:"decision"`
-	DecisionSource        pgtype.Text        `db:"decision_source"`
 	DecisionArtifactBytes []byte             `db:"decision_artifact_bytes"`
 	DecisionArtifactHash  pgtype.Text        `db:"decision_artifact_hash"`
 	ReceivedAt            pgtype.Timestamptz `db:"received_at"`
@@ -348,7 +347,6 @@ type VaultVersion struct {
 	PreviousVaultHash string             `db:"previous_vault_hash"`
 	ManifestCanonical []byte             `db:"manifest_canonical"`
 	Status            string             `db:"status"`
-	BoundToHash       pgtype.Text        `db:"bound_to_hash"`
 	EntryCanonical    []byte             `db:"entry_canonical"`
 	WithdrawalCause   pgtype.Text        `db:"withdrawal_cause"`
 	ExpiresAt         pgtype.Timestamptz `db:"expires_at"`

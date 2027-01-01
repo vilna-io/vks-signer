@@ -362,7 +362,6 @@ func testVault(t *testing.T) *vault.Vault {
 		VaultHash: manifest.Hash(),
 		Manifest:  manifest,
 		Acceptance: &vault.StoredAcceptance{
-			Source:        vault.DecisionSourceManager,
 			ArtifactBytes: []byte{0x03, 0x04},
 			ArtifactHash:  artifactHash,
 			DecidedAt:     decidedAt,

@@ -89,7 +89,7 @@ func (*Decoder) Version(row sqlc.VaultVersion) (vault.Version, error) {
 	version := vault.Version{
 		VaultID: ids.VaultID(row.VaultID), VaultHash: row.VaultHash, Sequence: sequence,
 		PreviousVaultHash: row.PreviousVaultHash, Manifest: *manifest, Status: status,
-		BoundTo: row.BoundToHash.String, Entry: nil, WithdrawalCause: null.Null[vault.WithdrawalCause]{},
+		Entry: nil, WithdrawalCause: null.Null[vault.WithdrawalCause]{},
 		ExpiresAt: pgconv.UTC(row.ExpiresAt), ReceivedAt: pgconv.UTC(row.ReceivedAt),
 		StatusAt: pgconv.UTC(row.StatusAt),
 	}
@@ -97,17 +97,10 @@ func (*Decoder) Version(row sqlc.VaultVersion) (vault.Version, error) {
 	return versionDetails(row, version)
 }
 
-// versionDetails decodes what only some statuses carry: the proposal a
-// provisional row leads to, the lineage entry and the withdrawal cause.
+// versionDetails decodes what only some statuses carry: the lineage entry
+// and the withdrawal cause.
 func versionDetails(row sqlc.VaultVersion, version vault.Version) (vault.Version, error) {
 	var none vault.Version
-
-	if row.BoundToHash.Valid {
-		err := storedHash(row.BoundToHash.String, "proposal hash")
-		if err != nil {
-			return none, err
-		}
-	}
 
 	if row.EntryCanonical != nil {
 		entry, err := storedEntry(row.EntryCanonical, row.VaultHash)
@@ -159,13 +152,11 @@ func storedDecision(raw []byte, hash pgtype.Text, decidedAt pgtype.Timestamptz) 
 	}
 
 	return &vault.StoredAcceptance{
-		Source: "", ArtifactBytes: bytes.Clone(raw), ArtifactHash: hash.String, DecidedAt: pgconv.UTC(decidedAt),
+		ArtifactBytes: bytes.Clone(raw), ArtifactHash: hash.String, DecidedAt: pgconv.UTC(decidedAt),
 	}, nil
 }
 
-// Invitation decodes the invitation to a later version. The managers'
-// decision and revocation carry the manager source; the node's own rejection
-// carries none, since no manager took it.
+// Invitation decodes the invitation to a later version.
 func (*Decoder) Invitation(row sqlc.VaultInvitation) (vault.Invitation, error) {
 	var none vault.Invitation
 
@@ -188,8 +179,6 @@ func (*Decoder) Invitation(row sqlc.VaultInvitation) (vault.Invitation, error) {
 		if err != nil {
 			return none, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding stored manager decision")
 		}
-
-		manager.Source = vault.DecisionSourceManager
 	}
 
 	invitation := vault.Invitation{
@@ -214,9 +203,6 @@ func invitationDetails(row sqlc.VaultInvitation, invitation vault.Invitation) (v
 	revocation, err := storedDecision(row.RevocationArtifactBytes, row.RevocationArtifactHash, row.RevokedAt)
 	if err != nil {
 		return none, err
-	}
-	if revocation != nil {
-		revocation.Source = vault.DecisionSourceManager
 	}
 
 	invitation.NodeRejection = nodeRejection

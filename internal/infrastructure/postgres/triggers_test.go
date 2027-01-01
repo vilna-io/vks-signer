@@ -71,7 +71,7 @@ func (s *versionSchema) vault(t *testing.T, state string) uuid.UUID {
 	case "accepted", "rejected":
 		_, err = s.owner.Exec(t.Context(), `
 			UPDATE vaults
-			SET state = $2, decision = $2, decision_source = 'manager', decision_artifact_bytes = $3,
+			SET state = $2, decision = $2, decision_artifact_bytes = $3,
 			    decision_artifact_hash = $4, decided_at = $5, updated_at = $5
 			WHERE vault_id = $1`,
 			vaultID, state, []byte("manager decision artifact"), randomHash(t), s.now)
@@ -97,7 +97,7 @@ func (s *versionSchema) version(t *testing.T, vaultID uuid.UUID, sequence int, s
 
 	hash := randomHash(t)
 
-	var boundTo, cause *string
+	var cause *string
 
 	var entry []byte
 
@@ -106,7 +106,6 @@ func (s *versionSchema) version(t *testing.T, vaultID uuid.UUID, sequence int, s
 		entry = []byte("final entry")
 	case "provisional":
 		entry = []byte("provisional entry")
-		boundTo = new(randomHash(t))
 	case "withdrawn":
 		cause = new("rejected")
 	default:
@@ -115,10 +114,10 @@ func (s *versionSchema) version(t *testing.T, vaultID uuid.UUID, sequence int, s
 	_, err := s.owner.Exec(t.Context(), `
 		INSERT INTO vault_versions (
 			vault_hash, vault_id, sequence, previous_vault_hash, manifest_canonical, status,
-			bound_to_hash, entry_canonical, withdrawal_cause, expires_at, received_at, status_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11)`,
+			entry_canonical, withdrawal_cause, expires_at, received_at, status_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)`,
 		hash, vaultID, sequence, randomHash(t), []byte("later version manifest"), status,
-		boundTo, entry, cause, s.now.Add(time.Hour), s.now)
+		entry, cause, s.now.Add(time.Hour), s.now)
 	require.NoError(t, err)
 
 	return hash
@@ -189,6 +188,8 @@ const (
 	refusedLeavingJoining  = "a joining vault leaves joining only to become joined"
 	refusedIntoJoined      = "a vault becomes joined only from joining"
 	refusedLeavingJoined   = "a joined vault stays joined"
+	refusedLeavingEnd      = "an accepted, rejected or expired vault keeps its state"
+	refusedDecisionRewrite = "the managers' decision on a first version does not change"
 	refusedRootChange      = "the first version of a vault is immutable"
 	refusedRootEntry       = "the acceptances of a first version are written once"
 	refusedSeatTakenBack   = "a seat given up is not taken back"
@@ -496,7 +497,7 @@ func TestNoVaultMovesIntoJoining(t *testing.T) {
 		vaultID := schema.vault(t, "accepted")
 		_, err := execInRollback(t, schema.api, `
 			UPDATE vaults
-			SET state = 'joining', decision = NULL, decision_source = NULL, decision_artifact_bytes = NULL,
+			SET state = 'joining', decision = NULL, decision_artifact_bytes = NULL,
 			    decision_artifact_hash = NULL, decided_at = NULL, updated_at = $2
 			WHERE vault_id = $1`, vaultID, schema.now)
 		requireRefusedBy(t, err, refusedIntoJoining)
@@ -519,7 +520,7 @@ func TestAJoinedVaultStaysJoined(t *testing.T) {
 	t.Run("the API cannot decide it", func(t *testing.T) {
 		_, err := execInRollback(t, schema.api, `
 			UPDATE vaults
-			SET state = 'rejected', decision = 'rejected', decision_source = 'manager',
+			SET state = 'rejected', decision = 'rejected',
 			    decision_artifact_bytes = $2, decision_artifact_hash = $3, decided_at = $4, updated_at = $4
 			WHERE vault_id = $1`, vaultID, []byte("manager decision artifact"), randomHash(t), schema.now)
 		requireRefusedBy(t, err, refusedLeavingJoined)
@@ -528,6 +529,52 @@ func TestAJoinedVaultStaysJoined(t *testing.T) {
 	t.Run("it may be touched and stay joined", func(t *testing.T) {
 		affected, err := execInRollback(t, schema.signer,
 			`UPDATE vaults SET final_sequence = 2, updated_at = $2 WHERE vault_id = $1`, vaultID, schema.now)
+		require.NoError(t, err)
+		require.Equal(t, int64(1), affected)
+	})
+}
+
+// The managers' decision on a first version is written once: a vault that
+// was accepted, rejected or expired keeps its state, and the decision it
+// carries keeps its values, whatever the API writes over it.
+//
+//nolint:tparallel,paralleltest // Subtests deliberately share one rollback-only connection per role.
+func TestADecidedFirstVersionStaysDecided(t *testing.T) {
+	t.Parallel()
+
+	schema := newVersionSchema(t, newTestDatabaseOnShared(t))
+
+	decide := `
+		UPDATE vaults
+		SET state = $2, decision = $2, decision_artifact_bytes = $3, decision_artifact_hash = $4,
+		    decided_at = $5, updated_at = $5
+		WHERE vault_id = $1`
+
+	for _, move := range []struct{ from, to string }{
+		{"accepted", "rejected"},
+		{"rejected", "accepted"},
+		{"expired", "accepted"},
+	} {
+		vaultID := schema.vault(t, move.from)
+		t.Run(move.from+" to "+move.to+" is refused", func(t *testing.T) {
+			_, err := execInRollback(t, schema.api, decide,
+				vaultID, move.to, []byte("another decision artifact"), randomHash(t), schema.now.Add(time.Minute))
+			requireRefusedBy(t, err, refusedLeavingEnd)
+		})
+	}
+
+	accepted := schema.vault(t, "accepted")
+
+	t.Run("the artifact of an accepted vault cannot be rewritten", func(t *testing.T) {
+		_, err := execInRollback(t, schema.api,
+			`UPDATE vaults SET decision_artifact_bytes = $2, decision_artifact_hash = $3 WHERE vault_id = $1`,
+			accepted, []byte("another decision artifact"), randomHash(t))
+		requireRefusedBy(t, err, refusedDecisionRewrite)
+	})
+
+	t.Run("an accepted vault may be touched and keep its decision", func(t *testing.T) {
+		affected, err := execInRollback(t, schema.api,
+			`UPDATE vaults SET updated_at = $2 WHERE vault_id = $1`, accepted, schema.now.Add(time.Minute))
 		require.NoError(t, err)
 		require.Equal(t, int64(1), affected)
 	})
@@ -729,7 +776,7 @@ func TestAVaultIsJoinedOnlyThroughAnAcceptedProposal(t *testing.T) {
 		requireRefusedBy(t, err, refusedIntoJoined)
 		_, err = execInRollback(t, schema.api, `
 			UPDATE vaults
-			SET state = 'joined', decision = NULL, decision_source = NULL, decision_artifact_bytes = NULL,
+			SET state = 'joined', decision = NULL, decision_artifact_bytes = NULL,
 			    decision_artifact_hash = NULL, decided_at = NULL, updated_at = $2
 			WHERE vault_id = $1`, accepted, schema.now)
 		requireRefusedBy(t, err, refusedIntoJoined)
@@ -812,7 +859,7 @@ func TestAJoiningVaultLeavesJoiningOnlyToBecomeJoined(t *testing.T) {
 		t.Run("to "+state+" is refused", func(t *testing.T) {
 			_, err := execInRollback(t, schema.api, `
 				UPDATE vaults
-				SET state = $2, decision = $2, decision_source = 'manager', decision_artifact_bytes = $3,
+				SET state = $2, decision = $2, decision_artifact_bytes = $3,
 				    decision_artifact_hash = $4, decided_at = $5, updated_at = $5
 				WHERE vault_id = $1`,
 				vaultID, state, []byte("manager decision artifact"), randomHash(t), schema.now)
@@ -899,24 +946,24 @@ func TestADataOnlyRestoreByTheOwnerAdmitsDecidedVaults(t *testing.T) {
 			{accepted, "accepted", 1, new("accepted")},
 			{joined, "joined", 1, nil},
 		} {
-			var source, artifactHash *string
+			var artifactHash *string
 
 			var artifact []byte
 
 			var decidedAt *time.Time
 
 			if row.decision != nil {
-				source, artifactHash, decidedAt = new("manager"), new(randomHash(t)), new(schema.now)
+				artifactHash, decidedAt = new(randomHash(t)), new(schema.now)
 				artifact = []byte("manager decision artifact")
 			}
 
 			_, err := tx.Exec(t.Context(), `
 				INSERT INTO vaults (
-					vault_id, vault_hash, state, manifest_canonical, decision, decision_source,
+					vault_id, vault_hash, state, manifest_canonical, decision,
 					decision_artifact_bytes, decision_artifact_hash, decided_at, final_sequence,
 					received_at, expires_at, created_at, updated_at
-				) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $11, $11)`,
-				row.id, randomHash(t), row.state, []byte("first version manifest"), row.decision, source,
+				) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $10, $10)`,
+				row.id, randomHash(t), row.state, []byte("first version manifest"), row.decision,
 				artifact, artifactHash, decidedAt, row.finalSequence, schema.now, schema.now.Add(time.Hour),
 			)
 			if err != nil {
@@ -1143,7 +1190,7 @@ func TestTheVaultConstraintsRefuseWhatTheyClaim(t *testing.T) {
 	t.Run("a manager decision on a joining vault", func(t *testing.T) {
 		_, err := execInRollback(t, schema.api, `
 			UPDATE vaults
-			SET decision = 'accepted', decision_source = 'manager', decision_artifact_bytes = $2,
+			SET decision = 'accepted', decision_artifact_bytes = $2,
 			    decision_artifact_hash = $3, decided_at = $4, updated_at = $4
 			WHERE vault_id = $1`, joining, []byte("manager decision artifact"), randomHash(t), schema.now)
 		requireRefusedBy(t, err, "vaults_lifecycle_shape_check")
@@ -1152,7 +1199,7 @@ func TestTheVaultConstraintsRefuseWhatTheyClaim(t *testing.T) {
 	t.Run("a manager decision on an invited vault is admitted", func(t *testing.T) {
 		affected, err := execInRollback(t, schema.api, `
 			UPDATE vaults
-			SET state = 'accepted', decision = 'accepted', decision_source = 'manager', decision_artifact_bytes = $2,
+			SET state = 'accepted', decision = 'accepted', decision_artifact_bytes = $2,
 			    decision_artifact_hash = $3, decided_at = $4, updated_at = $4
 			WHERE vault_id = $1`, invited, []byte("manager decision artifact"), randomHash(t), schema.now)
 		require.NoError(t, err)
@@ -1167,16 +1214,16 @@ func TestTheVersionConstraintsRefuseWhatTheyClaim(t *testing.T) {
 	schema := newVersionSchema(t, newTestDatabaseOnShared(t))
 	vaultID := schema.vault(t, "accepted")
 
-	insert := func(t *testing.T, sequence int, status string, entry []byte, boundTo, cause *string) error {
+	insert := func(t *testing.T, sequence int, status string, entry []byte, cause *string) error {
 		t.Helper()
 
 		_, err := execInRollback(t, schema.signer, `
 			INSERT INTO vault_versions (
 				vault_hash, vault_id, sequence, previous_vault_hash, manifest_canonical, status,
-				bound_to_hash, entry_canonical, withdrawal_cause, expires_at, received_at, status_at
-			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11)`,
+				entry_canonical, withdrawal_cause, expires_at, received_at, status_at
+			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)`,
 			randomHash(t), vaultID, sequence, randomHash(t), []byte("later manifest"), status,
-			boundTo, entry, cause, schema.now.Add(time.Hour), schema.now)
+			entry, cause, schema.now.Add(time.Hour), schema.now)
 
 		return err
 	}
@@ -1188,21 +1235,18 @@ func TestTheVersionConstraintsRefuseWhatTheyClaim(t *testing.T) {
 		sequence   int
 		status     string
 		entry      []byte
-		boundTo    *string
 		cause      *string
 		constraint string
 	}{
-		{"a sequence of 0", 0, "pending", nil, nil, nil, "vault_versions_sequence_check"},
-		{"a sequence of 64", 64, "pending", nil, nil, nil, "vault_versions_sequence_check"},
-		{"a final version without its entry", 1, "final", nil, nil, nil, "vault_versions_shape_check"},
-		{"a pending version with an entry", 1, "pending", entry, nil, nil, "vault_versions_shape_check"},
-		{"a provisional entry bound to nothing", 1, "provisional", entry, nil, nil, "vault_versions_shape_check"},
-		{"a pending version bound to a proposal", 1, "pending", nil, new(randomHash(t)), nil, "vault_versions_shape_check"},
-		{"a withdrawn version without its cause", 1, "withdrawn", nil, nil, nil, "vault_versions_shape_check"},
-		{"a pending version with a withdrawal cause", 1, "pending", nil, nil, new("rejected"), "vault_versions_shape_check"},
+		{"a sequence of 0", 0, "pending", nil, nil, "vault_versions_sequence_check"},
+		{"a sequence of 64", 64, "pending", nil, nil, "vault_versions_sequence_check"},
+		{"a final version without its entry", 1, "final", nil, nil, "vault_versions_shape_check"},
+		{"a pending version with an entry", 1, "pending", entry, nil, "vault_versions_shape_check"},
+		{"a withdrawn version without its cause", 1, "withdrawn", nil, nil, "vault_versions_shape_check"},
+		{"a pending version with a withdrawal cause", 1, "pending", nil, new("rejected"), "vault_versions_shape_check"},
 	} {
 		t.Run(tc.name+" is refused", func(t *testing.T) {
-			requireRefusedBy(t, insert(t, tc.sequence, tc.status, tc.entry, tc.boundTo, tc.cause), tc.constraint)
+			requireRefusedBy(t, insert(t, tc.sequence, tc.status, tc.entry, tc.cause), tc.constraint)
 		})
 	}
 
@@ -1211,16 +1255,15 @@ func TestTheVersionConstraintsRefuseWhatTheyClaim(t *testing.T) {
 		sequence int
 		status   string
 		entry    []byte
-		boundTo  *string
 		cause    *string
 	}{
-		{"pending at 1", 1, "pending", nil, nil, nil},
-		{"final at 63", 63, "final", entry, nil, nil},
-		{"provisional", 2, "provisional", entry, new(randomHash(t)), nil},
-		{"withdrawn", 2, "withdrawn", nil, nil, new("sibling_final")},
+		{"pending at 1", 1, "pending", nil, nil},
+		{"final at 63", 63, "final", entry, nil},
+		{"provisional", 2, "provisional", entry, nil},
+		{"withdrawn", 2, "withdrawn", nil, new("sibling_final")},
 	} {
 		t.Run(tc.name+" is admitted", func(t *testing.T) {
-			require.NoError(t, insert(t, tc.sequence, tc.status, tc.entry, tc.boundTo, tc.cause))
+			require.NoError(t, insert(t, tc.sequence, tc.status, tc.entry, tc.cause))
 		})
 	}
 }
@@ -1247,8 +1290,8 @@ func TestEveryNewHashColumnHoldsTheHashFormat(t *testing.T) {
 			return map[string]any{
 				"vault_hash": randomHash(t), "vault_id": vaultID, "sequence": 1,
 				"previous_vault_hash": randomHash(t), "manifest_canonical": []byte("m"), "status": "provisional",
-				"bound_to_hash": randomHash(t), "entry_canonical": []byte("e"),
-				"expires_at": now, "received_at": now, "status_at": now,
+				"entry_canonical": []byte("e"),
+				"expires_at":      now, "received_at": now, "status_at": now,
 			}
 		},
 		"vault_invitations": func() map[string]any {
@@ -1294,7 +1337,7 @@ func TestEveryNewHashColumnHoldsTheHashFormat(t *testing.T) {
 		},
 	}
 	hashColumns := map[string][]string{
-		"vault_versions":    {"vault_hash", "previous_vault_hash", "bound_to_hash"},
+		"vault_versions":    {"vault_hash", "previous_vault_hash"},
 		"vault_invitations": {"vault_hash", "manager_artifact_hash", "revocation_artifact_hash"},
 		"vault_known_participants": {
 			"identity_fingerprint", "encryption_fingerprint", "source_vault_hash", "previous_vault_hash",

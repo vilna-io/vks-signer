@@ -353,7 +353,7 @@ func (u vaultUnit) storeNewcomer(
 		return vault.Handled{}, err
 	}
 
-	err = u.versions.UpsertProvisional(ctx, vaultID, lineage[1:], manifest.Hash(), changedAt)
+	err = u.versions.UpsertProvisional(ctx, vaultID, lineage[1:], changedAt)
 	if errors.Is(err, vault.ErrLineageEntryStored) {
 		return vault.DroppedFor(vault.DropReasonEntryStored), errDiscard
 	}
@@ -556,7 +556,7 @@ func validLaterVersion(manifest artifacts.VaultManifest) bool {
 func laterRow(manifest artifacts.VaultManifest, status vault.VersionStatus, receivedAt time.Time) vault.Version {
 	return vault.Version{
 		VaultID: ids.VaultID(manifest.VaultID), VaultHash: manifest.Hash(), Sequence: manifest.Sequence,
-		PreviousVaultHash: manifest.PreviousVaultHash, Manifest: manifest, Status: status, BoundTo: "",
+		PreviousVaultHash: manifest.PreviousVaultHash, Manifest: manifest, Status: status,
 		Entry: nil, WithdrawalCause: null.Null[vault.WithdrawalCause]{},
 		ExpiresAt: time.UnixMilli(manifest.ExpiresAtUnixMs).UTC(), ReceivedAt: receivedAt, StatusAt: receivedAt,
 	}

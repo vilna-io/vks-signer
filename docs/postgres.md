@@ -110,10 +110,13 @@ update and delete:
 - `vaults_guard`: a vault becomes `joining` only when created and leaves
   `joining` only to become `joined`, which it does only while an invitation of
   the vault carries the managers' acceptance and no revocation; a `joined`
-  vault stays `joined`; a seat given up is not taken back; `final_sequence`
-  never goes back; only a `joining` vault whose managers decided nothing may
-  be deleted or have its first version replaced, and every other first
-  version is immutable to every role; the root entry is written once;
+  vault stays `joined`; an `accepted`, `rejected` or `expired` vault keeps
+  its state, and the managers' decision on a first version (the decision, its
+  artifact, its hash and its time) keeps its values once set; a seat given up
+  is not taken back; `final_sequence` never goes back; only a `joining` vault
+  whose managers decided nothing may be deleted or have its first version
+  replaced, and every other first version is immutable to every role; the
+  root entry is written once;
 - `vault_versions_guard`: a final version cannot be deleted; `final` and
   `withdrawn` are terminal; a final version keeps the entry it was made final
   with;

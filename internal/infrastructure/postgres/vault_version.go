@@ -469,15 +469,13 @@ func (r *VaultVersionRepo) DropProposal(ctx context.Context, vaultID ids.VaultID
 }
 
 // UpsertProvisional stores the later entries of the lineage that leads a
-// joining node to proposalHash: an entry not stored yet is inserted, and one
-// stored already as a lineage entry of this vault is reused and now names
-// proposalHash as the newest proposal that uses it. An entry stored as
-// anything else stores nothing at all: ErrLineageEntryAlreadyStored.
+// joining node to a proposal: an entry not stored yet is inserted, and one
+// stored already as a lineage entry of this vault is reused. An entry stored
+// as anything else stores nothing at all: ErrLineageEntryAlreadyStored.
 func (r *VaultVersionRepo) UpsertProvisional(
 	ctx context.Context,
 	vaultID ids.VaultID,
 	entries []artifacts.LineageEntry,
-	proposalHash string,
 	changedAt time.Time,
 ) error {
 	client := r.TxClient(ctx)
@@ -500,7 +498,7 @@ func (r *VaultVersionRepo) UpsertProvisional(
 	for _, entry := range entries {
 		var params sqlc.VaultVersionUpsertProvisionalParams
 
-		params, err = r.encoder.ProvisionalUpsert(vaultID, entry, proposalHash, changedAt)
+		params, err = r.encoder.ProvisionalUpsert(vaultID, entry, changedAt)
 		if err != nil {
 			return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "encoding lineage entry")
 		}

@@ -63,7 +63,6 @@ func TestCloneIsolatesRosterAndAcceptance(t *testing.T) {
 	original.State = vault.StateAccepted
 	original.DecidedAt = null.From(decidedAt)
 	original.Acceptance = &vault.StoredAcceptance{
-		Source:        vault.DecisionSourceManager,
 		ArtifactBytes: []byte{0x01, 0x02},
 		ArtifactHash:  "sha256:aa",
 		DecidedAt:     decidedAt,

@@ -68,7 +68,6 @@ func (*Encoder) VaultDecision(value *vault.Vault) sqlc.VaultUpdateDecisionParams
 	params := sqlc.VaultUpdateDecisionParams{
 		State:                 string(value.State),
 		Decision:              pgconv.TextNullable(null.Null[string]{}),
-		DecisionSource:        pgconv.TextNullable(null.Null[string]{}),
 		DecisionArtifactBytes: nil,
 		DecisionArtifactHash:  pgconv.TextNullable(null.Null[string]{}),
 		DecidedAt:             pgconv.TimestamptzNullable(null.Null[time.Time]{}),
@@ -79,7 +78,6 @@ func (*Encoder) VaultDecision(value *vault.Vault) sqlc.VaultUpdateDecisionParams
 		// The decision word is the state itself: a decided vault is accepted
 		// or rejected, and vaults_decision_check admits exactly those two.
 		params.Decision = pgconv.Text(string(value.State))
-		params.DecisionSource = pgconv.Text(string(value.Acceptance.Source))
 		params.DecisionArtifactBytes = value.Acceptance.ArtifactBytes
 		params.DecisionArtifactHash = pgconv.Text(value.Acceptance.ArtifactHash)
 		params.DecidedAt = pgconv.Timestamptz(value.Acceptance.DecidedAt)

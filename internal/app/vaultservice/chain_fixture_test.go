@@ -483,8 +483,8 @@ func (l *chainLive) decidedVault(t *testing.T, first artifacts.VaultManifest, st
 	stored.State = state
 	stored.DecidedAt = null.From(l.now.Add(-time.Minute))
 	stored.Acceptance = &vault.StoredAcceptance{
-		Source: vault.DecisionSourceManager, ArtifactBytes: decision,
-		ArtifactHash: artifact.Hash(decision), DecidedAt: l.now.Add(-time.Minute),
+		ArtifactBytes: decision,
+		ArtifactHash:  artifact.Hash(decision), DecidedAt: l.now.Add(-time.Minute),
 	}
 
 	l.seed(t, vaultID, func(ctx context.Context) error {
@@ -598,7 +598,7 @@ func (l *chainLive) managersAccept(t *testing.T, invitation vault.Invitation) {
 	decision := []byte("the managers' acceptance of " + invitation.VaultHash)
 	invitation.State = vault.InvitationStateAccepted
 	invitation.Manager = &vault.StoredAcceptance{
-		Source: vault.DecisionSourceManager, ArtifactBytes: decision, ArtifactHash: artifact.Hash(decision),
+		ArtifactBytes: decision, ArtifactHash: artifact.Hash(decision),
 		DecidedAt: l.now.Add(-time.Minute),
 	}
 	invitation.UpdatedAt = l.now.Add(-time.Minute)
@@ -618,7 +618,7 @@ func (l *chainLive) nodeRejects(t *testing.T, invitation vault.Invitation) {
 
 	rejection := []byte("the node's rejection of " + invitation.VaultHash)
 	invitation.NodeRejection = &vault.StoredAcceptance{
-		Source: "", ArtifactBytes: rejection, ArtifactHash: artifact.Hash(rejection),
+		ArtifactBytes: rejection, ArtifactHash: artifact.Hash(rejection),
 		DecidedAt: l.now.Add(-time.Minute),
 	}
 	invitation.UpdatedAt = l.now.Add(-time.Minute)

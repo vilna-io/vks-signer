@@ -394,7 +394,6 @@ func newProposedDecision(value *vault.Vault, decision vault.Decision, now time.T
 
 func storedAcceptance(proposed proposedDecision, signedBytes []byte) *vault.StoredAcceptance {
 	return &vault.StoredAcceptance{
-		Source:        vault.DecisionSourceManager,
 		ArtifactBytes: signedBytes,
 		ArtifactHash:  artifact.Hash(signedBytes),
 		DecidedAt:     proposed.DecidedAt,

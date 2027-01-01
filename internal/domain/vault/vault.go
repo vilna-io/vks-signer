@@ -38,27 +38,12 @@ type Membership string
 // ENUM(accepted, rejected)
 type Decision string
 
-// DecisionSource names who decided. Only the manager decides:
-// every decision on a vault or a transaction is an explicit
-// manager action, never an automatic one.
-type DecisionSource string
-
-const DecisionSourceManager DecisionSource = "manager"
-
-// DecisionSources lists every declared DecisionSource; enum_check_test.go's
-// TestEnumCheckConstraints consumes it to pin vaults_decision_source_check in
-// both directions.
-func DecisionSources() []DecisionSource {
-	return []DecisionSource{DecisionSourceManager}
-}
-
 // StoredAcceptance is the decision artifact as this signer stores it: the
 // canonical VaultAcceptance bytes (the artifact this domain builds is
 // re-decodable from them), their hash, and when the decision was taken. The
 // manager's decision lives in the vault row itself -- the signer process
 // reads it there, because Postgres is the only api-to-signer boundary.
 type StoredAcceptance struct {
-	Source        DecisionSource
 	ArtifactBytes []byte
 	ArtifactHash  string
 	DecidedAt     time.Time

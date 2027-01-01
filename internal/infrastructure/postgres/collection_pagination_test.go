@@ -44,6 +44,44 @@ func TestVaultRepoImplementsEveryPublishedOrderAndStablePages(t *testing.T) {
 	assertVaultPagePartition(t, repo)
 }
 
+// The managers are shown a vault the node joined through a later version as
+// accepted, so the list's filter and its order by state read it as accepted
+// too. A vault the node is still joining is not listed.
+func TestTheVaultListTakesAJoinedVaultAsAccepted(t *testing.T) {
+	t.Parallel()
+
+	testDB := newTestDatabase(t)
+	repo := postgres.NewVaultRepo(postgres.NewHandle(testDB.owner))
+	accepted, joined := testUUID(1500), testUUID(1501)
+	invited, rejected := testUUID(1502), testUUID(1503)
+
+	for _, row := range []struct {
+		id    uuid.UUID
+		state string
+	}{
+		{accepted, "accepted"}, {joined, "joined"}, {invited, "invited"}, {rejected, "rejected"},
+		{testUUID(1504), "joining"},
+	} {
+		insertStoredVault(t, testDB, row.id, row.state)
+	}
+
+	listed, err := repo.SelectAll(t.Context(),
+		collectionPager(t, vault.OrderByValues(), vault.OrderByState, false, 100, 1), vault.StateAccepted)
+	require.NoError(t, err)
+	require.Equal(t, []ids.VaultID{ids.VaultID(accepted), ids.VaultID(joined)}, vaultIDs(listed))
+
+	count, err := repo.Count(t.Context(), vault.StateAccepted)
+	require.NoError(t, err)
+	require.Equal(t, int64(2), count)
+
+	ordered, err := repo.SelectAll(t.Context(),
+		collectionPager(t, vault.OrderByValues(), vault.OrderByState, false, 100, 1))
+	require.NoError(t, err)
+	require.Equal(t, []ids.VaultID{
+		ids.VaultID(accepted), ids.VaultID(joined), ids.VaultID(invited), ids.VaultID(rejected),
+	}, vaultIDs(ordered))
+}
+
 func TestAccountRepoImplementsEveryPublishedOrderAndStablePages(t *testing.T) {
 	t.Parallel()
 
@@ -468,6 +506,42 @@ func TestListMethodsClampALimitAboveTheDriverRange(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Len(t, vaults, 3)
+}
+
+// insertStoredVault stores a vault row in the given state as a data-only
+// restore by the table owner does, with the columns that state requires: the
+// guards do not run on insert.
+func insertStoredVault(t *testing.T, testDB *testDatabase, vaultID uuid.UUID, state string) {
+	t.Helper()
+
+	manifest := repositoryTestVaultManifest(vaultID)
+	now := repositoryTestTime()
+
+	var decision, artifactHash *string
+
+	var artifact []byte
+
+	var decidedAt *time.Time
+
+	finalSequence := 0
+
+	switch state {
+	case "accepted", "rejected":
+		decision, artifactHash, decidedAt = new(state), new(repositoryTestHash('d')), new(now)
+		artifact = []byte("manager decision artifact")
+	case "joined":
+		finalSequence = 1
+	default:
+	}
+
+	_, err := testDB.owner.Exec(t.Context(), `
+		INSERT INTO vaults (
+			vault_id, vault_hash, state, manifest_canonical, decision, decision_artifact_bytes,
+			decision_artifact_hash, decided_at, final_sequence, received_at, expires_at, created_at, updated_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $10, $10)`,
+		vaultID, manifest.Hash(), state, manifest.Canonical(), decision, artifact, artifactHash, decidedAt,
+		finalSequence, now, now.Add(time.Hour))
+	require.NoError(t, err)
 }
 
 // insertVaultInState stores an invited vault and, for an expired one, retires

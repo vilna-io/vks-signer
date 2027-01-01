@@ -341,7 +341,7 @@ func (s *framesStore) acceptFirst(t *testing.T, first artifacts.VaultManifest) {
 	stored.State = vault.StateAccepted
 	stored.DecidedAt = null.From(decidedAt)
 	stored.Acceptance = &vault.StoredAcceptance{
-		Source: vault.DecisionSourceManager, ArtifactBytes: decision, ArtifactHash: artifact.Hash(decision),
+		ArtifactBytes: decision, ArtifactHash: artifact.Hash(decision),
 		DecidedAt: decidedAt,
 	}
 

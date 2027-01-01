@@ -207,7 +207,6 @@ func (l *chainLive) managerVerdict(t *testing.T, vaultHash string) *artifacts.Va
 
 	stored := l.invitationOf(t, vaultHash)
 	require.NotNil(t, stored.Manager, "no decision of the managers is stored")
-	require.Equal(t, vault.DecisionSourceManager, stored.Manager.Source)
 	require.Equal(t, artifact.Hash(stored.Manager.ArtifactBytes), stored.Manager.ArtifactHash)
 
 	signed, err := artifact.Decode(stored.Manager.ArtifactBytes)

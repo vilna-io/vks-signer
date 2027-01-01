@@ -29,7 +29,6 @@ CREATE TABLE public.vaults (
     state text NOT NULL,
     manifest_canonical bytea NOT NULL,
     decision text,
-    decision_source text,
     decision_artifact_bytes bytea,
     decision_artifact_hash text,
     received_at timestamp with time zone NOT NULL,
@@ -44,7 +43,6 @@ CREATE TABLE public.vaults (
     root_entry_canonical bytea,
     CONSTRAINT vaults_decision_artifact_hash_check CHECK (((decision_artifact_hash IS NULL) OR ((char_length(decision_artifact_hash) = 71) AND ("left"(decision_artifact_hash, 7) = 'sha256:'::text)))),
     CONSTRAINT vaults_decision_check CHECK (((decision IS NULL) OR (decision = ANY (ARRAY['accepted'::text, 'rejected'::text])))),
-    CONSTRAINT vaults_decision_source_check CHECK (((decision_source IS NULL) OR (decision_source = 'manager'::text))),
     CONSTRAINT vaults_manifest_canonical_check CHECK ((octet_length(manifest_canonical) > 0)),
     CONSTRAINT vaults_vault_hash_check CHECK (((char_length(vault_hash) = 71) AND ("left"(vault_hash, 7) = 'sha256:'::text))),
     CONSTRAINT vaults_final_sequence_check CHECK (((final_sequence >= 0) AND (final_sequence <= 63))),
@@ -54,12 +52,12 @@ CREATE TABLE public.vaults (
     CONSTRAINT vaults_state_check CHECK ((state = ANY (ARRAY['invited'::text, 'accepted'::text, 'rejected'::text, 'expired'::text, 'joining'::text, 'joined'::text]))),
     CONSTRAINT vaults_lifecycle_shape_check CHECK ((
 CASE state
-    WHEN 'invited'::text THEN ((decision IS NULL) AND (decision_source IS NULL) AND (decision_artifact_bytes IS NULL) AND (decision_artifact_hash IS NULL) AND (decided_at IS NULL))
-    WHEN 'expired'::text THEN ((decision IS NULL) AND (decision_source IS NULL) AND (decision_artifact_bytes IS NULL) AND (decision_artifact_hash IS NULL) AND (decided_at IS NULL))
-    WHEN 'accepted'::text THEN ((decision = 'accepted'::text) AND (decision_source = 'manager'::text) AND (octet_length(decision_artifact_bytes) > 0) AND (decision_artifact_hash IS NOT NULL) AND (decided_at IS NOT NULL))
-    WHEN 'rejected'::text THEN ((decision = 'rejected'::text) AND (decision_source = 'manager'::text) AND (octet_length(decision_artifact_bytes) > 0) AND (decision_artifact_hash IS NOT NULL) AND (decided_at IS NOT NULL))
-    WHEN 'joining'::text THEN ((decision IS NULL) AND (decision_source IS NULL) AND (decision_artifact_bytes IS NULL) AND (decision_artifact_hash IS NULL) AND (decided_at IS NULL))
-    WHEN 'joined'::text THEN ((decision IS NULL) AND (decision_source IS NULL) AND (decision_artifact_bytes IS NULL) AND (decision_artifact_hash IS NULL) AND (decided_at IS NULL))
+    WHEN 'invited'::text THEN ((decision IS NULL) AND (decision_artifact_bytes IS NULL) AND (decision_artifact_hash IS NULL) AND (decided_at IS NULL))
+    WHEN 'expired'::text THEN ((decision IS NULL) AND (decision_artifact_bytes IS NULL) AND (decision_artifact_hash IS NULL) AND (decided_at IS NULL))
+    WHEN 'accepted'::text THEN ((decision = 'accepted'::text) AND (octet_length(decision_artifact_bytes) > 0) AND (decision_artifact_hash IS NOT NULL) AND (decided_at IS NOT NULL))
+    WHEN 'rejected'::text THEN ((decision = 'rejected'::text) AND (octet_length(decision_artifact_bytes) > 0) AND (decision_artifact_hash IS NOT NULL) AND (decided_at IS NOT NULL))
+    WHEN 'joining'::text THEN ((decision IS NULL) AND (decision_artifact_bytes IS NULL) AND (decision_artifact_hash IS NULL) AND (decided_at IS NULL))
+    WHEN 'joined'::text THEN ((decision IS NULL) AND (decision_artifact_bytes IS NULL) AND (decision_artifact_hash IS NULL) AND (decided_at IS NULL))
     ELSE false
 END IS TRUE)),
     CONSTRAINT vaults_expiry_check CHECK (((expires_at > received_at) OR (state = ANY (ARRAY['joining'::text, 'joined'::text])))),
@@ -91,6 +89,9 @@ COMMENT ON INDEX public.vaults_page_idx IS 'Serves deterministic manager vault p
 --   * a row becomes joined only from joining, and only while an invitation of
 --     the vault carries the managers' acceptance and no revocation; a joined
 --     row stays joined;
+--   * an accepted, rejected or expired row keeps its state, and once the
+--     managers decided on the first version their decision (the decision,
+--     its artifact, its hash and its time) keeps its values;
 --   * a seat given up (membership replaced) is not taken back;
 --   * the chain only grows: final_sequence never goes back;
 --   * only a joining row whose managers have decided nothing may be deleted:
@@ -134,6 +135,14 @@ BEGIN
     IF OLD.state = 'joined' AND NEW.state <> 'joined' THEN
         RAISE EXCEPTION 'a joined vault stays joined' USING ERRCODE = 'check_violation';
     END IF;
+    IF OLD.state IN ('accepted', 'rejected', 'expired') AND NEW.state <> OLD.state THEN
+        RAISE EXCEPTION 'an accepted, rejected or expired vault keeps its state' USING ERRCODE = 'check_violation';
+    END IF;
+    IF OLD.decision IS NOT NULL
+       AND (NEW.decision, NEW.decision_artifact_bytes, NEW.decision_artifact_hash, NEW.decided_at)
+           IS DISTINCT FROM (OLD.decision, OLD.decision_artifact_bytes, OLD.decision_artifact_hash, OLD.decided_at) THEN
+        RAISE EXCEPTION 'the managers'' decision on a first version does not change' USING ERRCODE = 'check_violation';
+    END IF;
     IF OLD.membership = 'replaced' AND NEW.membership <> 'replaced' THEN
         RAISE EXCEPTION 'a seat given up is not taken back' USING ERRCODE = 'check_violation';
     END IF;
@@ -170,7 +179,6 @@ GRANT UPDATE(state) ON TABLE public.vaults TO vks_signer_api;
 GRANT INSERT(state),UPDATE(state) ON TABLE public.vaults TO vks_signer_signer;
 GRANT INSERT(manifest_canonical),UPDATE(manifest_canonical) ON TABLE public.vaults TO vks_signer_signer;
 GRANT UPDATE(decision) ON TABLE public.vaults TO vks_signer_api;
-GRANT UPDATE(decision_source) ON TABLE public.vaults TO vks_signer_api;
 GRANT UPDATE(decision_artifact_bytes) ON TABLE public.vaults TO vks_signer_api;
 GRANT UPDATE(decision_artifact_hash) ON TABLE public.vaults TO vks_signer_api;
 GRANT INSERT(received_at),UPDATE(received_at) ON TABLE public.vaults TO vks_signer_signer;
@@ -188,8 +196,7 @@ GRANT INSERT(root_entry_canonical),UPDATE(root_entry_canonical) ON TABLE public.
 --
 -- status says where a version stands for this node:
 --   provisional  an entry of a lineage that leads a joining node to a
---                proposal; bound_to_hash names the newest proposal that
---                uses it, entry_canonical the entry as it was signed;
+--                proposal; entry_canonical holds the entry as it was signed;
 --   pending      stored and undecided: awaiting the managers' decision, or,
 --                once its deadline has come, the node's own rejection (an
 --                expiry the node signed nothing for is recorded on the
@@ -213,7 +220,6 @@ CREATE TABLE public.vault_versions (
     previous_vault_hash text NOT NULL,
     manifest_canonical bytea NOT NULL,
     status text NOT NULL,
-    bound_to_hash text,
     entry_canonical bytea,
     withdrawal_cause text,
     expires_at timestamp with time zone NOT NULL,
@@ -221,12 +227,11 @@ CREATE TABLE public.vault_versions (
     status_at timestamp with time zone NOT NULL,
     CONSTRAINT vault_versions_vault_hash_check CHECK (((char_length(vault_hash) = 71) AND ("left"(vault_hash, 7) = 'sha256:'::text))),
     CONSTRAINT vault_versions_previous_vault_hash_check CHECK (((char_length(previous_vault_hash) = 71) AND ("left"(previous_vault_hash, 7) = 'sha256:'::text))),
-    CONSTRAINT vault_versions_bound_to_hash_check CHECK (((bound_to_hash IS NULL) OR ((char_length(bound_to_hash) = 71) AND ("left"(bound_to_hash, 7) = 'sha256:'::text)))),
     CONSTRAINT vault_versions_sequence_check CHECK (((sequence >= 1) AND (sequence <= 63))),
     CONSTRAINT vault_versions_manifest_canonical_check CHECK ((octet_length(manifest_canonical) > 0)),
     CONSTRAINT vault_versions_status_check CHECK ((status = ANY (ARRAY['provisional'::text, 'pending'::text, 'removal_offer'::text, 'final'::text, 'withdrawn'::text]))),
     CONSTRAINT vault_versions_withdrawal_cause_check CHECK (((withdrawal_cause IS NULL) OR (withdrawal_cause = ANY (ARRAY['rejected'::text, 'sibling_final'::text, 'own_rejection'::text])))),
-    CONSTRAINT vault_versions_shape_check CHECK ((((status = ANY (ARRAY['final'::text, 'provisional'::text])) = (entry_canonical IS NOT NULL)) AND ((status = 'provisional'::text) = (bound_to_hash IS NOT NULL)) AND ((status = 'withdrawn'::text) = (withdrawal_cause IS NOT NULL))))
+    CONSTRAINT vault_versions_shape_check CHECK ((((status = ANY (ARRAY['final'::text, 'provisional'::text])) = (entry_canonical IS NOT NULL)) AND ((status = 'withdrawn'::text) = (withdrawal_cause IS NOT NULL))))
 );
 
 ALTER TABLE ONLY public.vault_versions
@@ -290,7 +295,6 @@ GRANT INSERT(sequence) ON TABLE public.vault_versions TO vks_signer_signer;
 GRANT INSERT(previous_vault_hash) ON TABLE public.vault_versions TO vks_signer_signer;
 GRANT INSERT(manifest_canonical) ON TABLE public.vault_versions TO vks_signer_signer;
 GRANT INSERT(status),UPDATE(status) ON TABLE public.vault_versions TO vks_signer_signer;
-GRANT INSERT(bound_to_hash),UPDATE(bound_to_hash) ON TABLE public.vault_versions TO vks_signer_signer;
 GRANT INSERT(entry_canonical),UPDATE(entry_canonical) ON TABLE public.vault_versions TO vks_signer_signer;
 GRANT INSERT(withdrawal_cause),UPDATE(withdrawal_cause) ON TABLE public.vault_versions TO vks_signer_signer;
 GRANT INSERT(expires_at) ON TABLE public.vault_versions TO vks_signer_signer;

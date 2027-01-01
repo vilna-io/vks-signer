@@ -81,7 +81,6 @@ type VersionStore interface {
 		ctx context.Context,
 		vaultID ids.VaultID,
 		entries []artifacts.LineageEntry,
-		proposalHash string,
 		changedAt time.Time,
 	) error
 	PruneProvisional(ctx context.Context, vaultID ids.VaultID) (int64, error)

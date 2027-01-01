@@ -138,8 +138,8 @@ func (u vaultUnit) memberLineage(
 	return applied, outcome.Reports, nil
 }
 
-// bindLineage stores a verified lineage for the newest undecided proposal of
-// a joining vault that follows its last version. Every stored proposal rests
+// bindLineage stores a verified lineage for an undecided proposal of a
+// joining vault that follows its last version. Every stored proposal rests
 // on the first version the vault holds, so a lineage from another first
 // version leads to none of them and binds nothing; replacing the first
 // version here would take away what the vault's other proposals rest on.
@@ -150,14 +150,14 @@ func (u vaultUnit) bindLineage(
 ) (vault.Handled, error) {
 	held := vault.HandledAs(vault.HandlingLineageHeld)
 
-	proposal, ok := newestUndecidedOn(memory, entries[len(entries)-1].Manifest.Hash())
-	if !ok || entries[0].Manifest.Hash() != memory.Vault.VaultHash {
+	if !undecidedProposalOn(memory, entries[len(entries)-1].Manifest.Hash()) ||
+		entries[0].Manifest.Hash() != memory.Vault.VaultHash {
 		return held, nil
 	}
 
 	changedAt := u.now()
 
-	err := u.versions.UpsertProvisional(ctx, memory.Vault.VaultID, entries[1:], proposal.VaultHash, changedAt)
+	err := u.versions.UpsertProvisional(ctx, memory.Vault.VaultID, entries[1:], changedAt)
 	if errors.Is(err, vault.ErrLineageEntryStored) {
 		return vault.DroppedFor(vault.DropReasonEntryStored), errDiscard
 	}
@@ -185,25 +185,16 @@ func (u vaultUnit) holdLineage(ctx context.Context, entries []artifacts.LineageE
 	return vault.HandledAs(vault.HandlingLineageHeld), nil
 }
 
-// newestUndecidedOn is the newest stored proposal of the vault that follows
+// undecidedProposalOn reports whether a stored proposal of the vault follows
 // previous and carries no decision of either kind.
-func newestUndecidedOn(memory vault.Memory, previous string) (vault.Version, bool) {
-	var (
-		newest vault.Version
-		found  bool
-	)
-
+func undecidedProposalOn(memory vault.Memory, previous string) bool {
 	for _, version := range memory.Versions {
-		if version.PreviousVaultHash != previous || !undecidedProposal(memory, version) {
-			continue
-		}
-
-		if !found || version.ReceivedAt.After(newest.ReceivedAt) {
-			newest, found = version, true
+		if version.PreviousVaultHash == previous && undecidedProposal(memory, version) {
+			return true
 		}
 	}
 
-	return newest, found
+	return false
 }
 
 // undecidedProposal reports whether a stored version can still be decided

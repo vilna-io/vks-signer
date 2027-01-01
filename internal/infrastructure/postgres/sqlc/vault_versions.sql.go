@@ -336,7 +336,7 @@ func (q *Queries) VaultVersionEvictOldestUndecided(ctx context.Context, db DBTX,
 
 const vaultVersionFindByHash = `-- name: VaultVersionFindByHash :one
 
-SELECT vault_hash, vault_id, sequence, previous_vault_hash, manifest_canonical, status, bound_to_hash, entry_canonical, withdrawal_cause, expires_at, received_at, status_at
+SELECT vault_hash, vault_id, sequence, previous_vault_hash, manifest_canonical, status, entry_canonical, withdrawal_cause, expires_at, received_at, status_at
 FROM vault_versions
 WHERE vault_hash = $1
 `
@@ -353,7 +353,6 @@ func (q *Queries) VaultVersionFindByHash(ctx context.Context, db DBTX, vaultHash
 		&i.PreviousVaultHash,
 		&i.ManifestCanonical,
 		&i.Status,
-		&i.BoundToHash,
 		&i.EntryCanonical,
 		&i.WithdrawalCause,
 		&i.ExpiresAt,
@@ -364,7 +363,7 @@ func (q *Queries) VaultVersionFindByHash(ctx context.Context, db DBTX, vaultHash
 }
 
 const vaultVersionFindFinalAt = `-- name: VaultVersionFindFinalAt :one
-SELECT vault_hash, vault_id, sequence, previous_vault_hash, manifest_canonical, status, bound_to_hash, entry_canonical, withdrawal_cause, expires_at, received_at, status_at
+SELECT vault_hash, vault_id, sequence, previous_vault_hash, manifest_canonical, status, entry_canonical, withdrawal_cause, expires_at, received_at, status_at
 FROM vault_versions
 WHERE vault_id = $1
   AND sequence = $2
@@ -386,7 +385,6 @@ func (q *Queries) VaultVersionFindFinalAt(ctx context.Context, db DBTX, arg Vaul
 		&i.PreviousVaultHash,
 		&i.ManifestCanonical,
 		&i.Status,
-		&i.BoundToHash,
 		&i.EntryCanonical,
 		&i.WithdrawalCause,
 		&i.ExpiresAt,
@@ -404,7 +402,6 @@ INSERT INTO vault_versions (
     previous_vault_hash,
     manifest_canonical,
     status,
-    bound_to_hash,
     entry_canonical,
     withdrawal_cause,
     expires_at,
@@ -421,8 +418,7 @@ INSERT INTO vault_versions (
     $8,
     $9,
     $10,
-    $11,
-    $12
+    $11
 )
 `
 
@@ -433,7 +429,6 @@ type VaultVersionInsertParams struct {
 	PreviousVaultHash string             `db:"previous_vault_hash"`
 	ManifestCanonical []byte             `db:"manifest_canonical"`
 	Status            string             `db:"status"`
-	BoundToHash       pgtype.Text        `db:"bound_to_hash"`
 	EntryCanonical    []byte             `db:"entry_canonical"`
 	WithdrawalCause   pgtype.Text        `db:"withdrawal_cause"`
 	ExpiresAt         pgtype.Timestamptz `db:"expires_at"`
@@ -449,7 +444,6 @@ func (q *Queries) VaultVersionInsert(ctx context.Context, db DBTX, arg VaultVers
 		arg.PreviousVaultHash,
 		arg.ManifestCanonical,
 		arg.Status,
-		arg.BoundToHash,
 		arg.EntryCanonical,
 		arg.WithdrawalCause,
 		arg.ExpiresAt,
@@ -661,7 +655,7 @@ func (q *Queries) VaultVersionPruneProvisional(ctx context.Context, db DBTX, vau
 }
 
 const vaultVersionSelectByVault = `-- name: VaultVersionSelectByVault :many
-SELECT vault_hash, vault_id, sequence, previous_vault_hash, manifest_canonical, status, bound_to_hash, entry_canonical, withdrawal_cause, expires_at, received_at, status_at
+SELECT vault_hash, vault_id, sequence, previous_vault_hash, manifest_canonical, status, entry_canonical, withdrawal_cause, expires_at, received_at, status_at
 FROM vault_versions
 WHERE vault_id = $1
 ORDER BY sequence, received_at, vault_hash
@@ -683,7 +677,6 @@ func (q *Queries) VaultVersionSelectByVault(ctx context.Context, db DBTX, vaultI
 			&i.PreviousVaultHash,
 			&i.ManifestCanonical,
 			&i.Status,
-			&i.BoundToHash,
 			&i.EntryCanonical,
 			&i.WithdrawalCause,
 			&i.ExpiresAt,
@@ -701,7 +694,7 @@ func (q *Queries) VaultVersionSelectByVault(ctx context.Context, db DBTX, vaultI
 }
 
 const vaultVersionSelectRemovalOffers = `-- name: VaultVersionSelectRemovalOffers :many
-SELECT vault_hash, vault_id, sequence, previous_vault_hash, manifest_canonical, status, bound_to_hash, entry_canonical, withdrawal_cause, expires_at, received_at, status_at
+SELECT vault_hash, vault_id, sequence, previous_vault_hash, manifest_canonical, status, entry_canonical, withdrawal_cause, expires_at, received_at, status_at
 FROM vault_versions
 WHERE vault_id = $1
   AND status = 'removal_offer'
@@ -724,7 +717,6 @@ func (q *Queries) VaultVersionSelectRemovalOffers(ctx context.Context, db DBTX, 
 			&i.PreviousVaultHash,
 			&i.ManifestCanonical,
 			&i.Status,
-			&i.BoundToHash,
 			&i.EntryCanonical,
 			&i.WithdrawalCause,
 			&i.ExpiresAt,
@@ -746,7 +738,6 @@ UPDATE vault_versions
 SET status = $1,
     withdrawal_cause = $2,
     entry_canonical = $3,
-    bound_to_hash = NULL,
     status_at = $4
 WHERE vault_hash = $5
   AND vault_id = $6
@@ -765,9 +756,8 @@ type VaultVersionUpdateStatusParams struct {
 // A final version stays final: the node's chain is never rewritten. A
 // withdrawn version stays withdrawn: it can no longer become final, and
 // moving it back would let a version the node gave up be decided again. The
-// statement leaves both alone (and the guard refuses moving either). Only a
-// provisional row names the proposal it leads to, so every move clears that
-// name. The version moves only within the vault the caller locked.
+// statement leaves both alone (and the guard refuses moving either). The
+// version moves only within the vault the caller locked.
 func (q *Queries) VaultVersionUpdateStatus(ctx context.Context, db DBTX, arg VaultVersionUpdateStatusParams) (int64, error) {
 	result, err := db.Exec(ctx, vaultVersionUpdateStatus,
 		arg.Status,
@@ -791,7 +781,6 @@ INSERT INTO vault_versions (
     previous_vault_hash,
     manifest_canonical,
     status,
-    bound_to_hash,
     entry_canonical,
     withdrawal_cause,
     expires_at,
@@ -805,15 +794,13 @@ INSERT INTO vault_versions (
     $5,
     'provisional',
     $6,
-    $7,
     NULL,
+    $7,
     $8,
-    $9,
-    $9
+    $8
 )
 ON CONFLICT (vault_hash) DO UPDATE
-SET bound_to_hash = EXCLUDED.bound_to_hash,
-    status_at = EXCLUDED.status_at
+SET status_at = EXCLUDED.status_at
 WHERE vault_versions.status = 'provisional'
   AND vault_versions.vault_id = EXCLUDED.vault_id
 `
@@ -824,14 +811,13 @@ type VaultVersionUpsertProvisionalParams struct {
 	Sequence          int64              `db:"sequence"`
 	PreviousVaultHash string             `db:"previous_vault_hash"`
 	ManifestCanonical []byte             `db:"manifest_canonical"`
-	BoundToHash       pgtype.Text        `db:"bound_to_hash"`
 	EntryCanonical    []byte             `db:"entry_canonical"`
 	ExpiresAt         pgtype.Timestamptz `db:"expires_at"`
 	ReceivedAt        pgtype.Timestamptz `db:"received_at"`
 }
 
 // A lineage entry a joining node stores on the way to a proposal. An entry
-// already stored is reused: it now leads to the newest proposal.
+// already stored is reused and takes the time it was stored again.
 func (q *Queries) VaultVersionUpsertProvisional(ctx context.Context, db DBTX, arg VaultVersionUpsertProvisionalParams) error {
 	_, err := db.Exec(ctx, vaultVersionUpsertProvisional,
 		arg.VaultHash,
@@ -839,7 +825,6 @@ func (q *Queries) VaultVersionUpsertProvisional(ctx context.Context, db DBTX, ar
 		arg.Sequence,
 		arg.PreviousVaultHash,
 		arg.ManifestCanonical,
-		arg.BoundToHash,
 		arg.EntryCanonical,
 		arg.ExpiresAt,
 		arg.ReceivedAt,

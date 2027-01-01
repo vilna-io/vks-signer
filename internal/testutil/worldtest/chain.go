@@ -255,7 +255,7 @@ func propose(
 	require.NoError(t, err)
 	require.True(t, inserted)
 
-	require.NoError(t, versions.UpsertProvisional(ctx, vaultID, lineage[1:], hash, instant))
+	require.NoError(t, versions.UpsertProvisional(ctx, vaultID, lineage[1:], instant))
 	require.NoError(t, versions.InsertVersion(ctx, versionOf(entry, vault.VersionStatusPending, instant)))
 
 	invitation := vault.Invitation{
@@ -295,7 +295,7 @@ func acceptManagers(
 
 	invitation.State = vault.InvitationStateAccepted
 	invitation.Manager = &vault.StoredAcceptance{
-		Source: vault.DecisionSourceManager, ArtifactBytes: signed, ArtifactHash: artifact.Hash(signed),
+		ArtifactBytes: signed, ArtifactHash: artifact.Hash(signed),
 		DecidedAt: time.UnixMilli(own.DecidedAtUnixMs).UTC(),
 	}
 	invitation.UpdatedAt = instant

@@ -34,7 +34,6 @@ INSERT INTO vault_versions (
     previous_vault_hash,
     manifest_canonical,
     status,
-    bound_to_hash,
     entry_canonical,
     withdrawal_cause,
     expires_at,
@@ -47,7 +46,6 @@ INSERT INTO vault_versions (
     sqlc.arg('previous_vault_hash'),
     sqlc.arg('manifest_canonical'),
     sqlc.arg('status'),
-    sqlc.narg('bound_to_hash'),
     sqlc.narg('entry_canonical'),
     sqlc.narg('withdrawal_cause'),
     sqlc.arg('expires_at'),
@@ -58,15 +56,13 @@ INSERT INTO vault_versions (
 -- A final version stays final: the node's chain is never rewritten. A
 -- withdrawn version stays withdrawn: it can no longer become final, and
 -- moving it back would let a version the node gave up be decided again. The
--- statement leaves both alone (and the guard refuses moving either). Only a
--- provisional row names the proposal it leads to, so every move clears that
--- name. The version moves only within the vault the caller locked.
+-- statement leaves both alone (and the guard refuses moving either). The
+-- version moves only within the vault the caller locked.
 -- name: VaultVersionUpdateStatus :execrows
 UPDATE vault_versions
 SET status = sqlc.arg('status'),
     withdrawal_cause = sqlc.narg('withdrawal_cause'),
     entry_canonical = sqlc.narg('entry_canonical'),
-    bound_to_hash = NULL,
     status_at = sqlc.arg('status_at')
 WHERE vault_hash = sqlc.arg('vault_hash')
   AND vault_id = sqlc.arg('vault_id')
@@ -81,7 +77,7 @@ WHERE vault_hash = ANY (sqlc.arg('vault_hashes')::text[])
   AND (status <> 'provisional' OR vault_id <> sqlc.arg('vault_id'));
 
 -- A lineage entry a joining node stores on the way to a proposal. An entry
--- already stored is reused: it now leads to the newest proposal.
+-- already stored is reused and takes the time it was stored again.
 -- name: VaultVersionUpsertProvisional :exec
 INSERT INTO vault_versions (
     vault_hash,
@@ -90,7 +86,6 @@ INSERT INTO vault_versions (
     previous_vault_hash,
     manifest_canonical,
     status,
-    bound_to_hash,
     entry_canonical,
     withdrawal_cause,
     expires_at,
@@ -103,7 +98,6 @@ INSERT INTO vault_versions (
     sqlc.arg('previous_vault_hash'),
     sqlc.arg('manifest_canonical'),
     'provisional',
-    sqlc.arg('bound_to_hash'),
     sqlc.arg('entry_canonical'),
     NULL,
     sqlc.arg('expires_at'),
@@ -111,8 +105,7 @@ INSERT INTO vault_versions (
     sqlc.arg('received_at')
 )
 ON CONFLICT (vault_hash) DO UPDATE
-SET bound_to_hash = EXCLUDED.bound_to_hash,
-    status_at = EXCLUDED.status_at
+SET status_at = EXCLUDED.status_at
 WHERE vault_versions.status = 'provisional'
   AND vault_versions.vault_id = EXCLUDED.vault_id;
 

@@ -294,7 +294,6 @@ func storedVaultAcceptance(canonicalBytes, signature []byte) *vault.StoredAccept
 	stored := artifact.Signed{Canonical: canonicalBytes, IdentitySignature: signature}.Encode()
 
 	return &vault.StoredAcceptance{
-		Source:        vault.DecisionSourceManager,
 		ArtifactBytes: stored,
 		ArtifactHash:  artifact.Hash(stored),
 		DecidedAt:     testNow(),

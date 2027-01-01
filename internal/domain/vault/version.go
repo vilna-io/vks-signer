@@ -46,9 +46,8 @@ type WithdrawalCause string
 // sequence of 1 and above are rows of their own; the first version is the
 // vault row, read through VersionZero.
 //
-// BoundTo is set on a provisional version only: the newest stored proposal
-// whose lineage contains it. Entry is set on final and provisional versions:
-// the lineage entry with the acceptances as they were signed.
+// Entry is set on final and provisional versions: the lineage entry with the
+// acceptances as they were signed.
 type Version struct {
 	VaultID           ids.VaultID
 	VaultHash         string
@@ -56,7 +55,6 @@ type Version struct {
 	PreviousVaultHash string
 	Manifest          artifacts.VaultManifest
 	Status            VersionStatus
-	BoundTo           string
 	Entry             *artifacts.LineageEntry
 	WithdrawalCause   null.Null[WithdrawalCause]
 	ExpiresAt         time.Time
@@ -118,7 +116,6 @@ func VersionZero(v *Vault) (Version, bool) {
 		PreviousVaultHash: "",
 		Manifest:          v.Manifest,
 		Status:            VersionStatusPending,
-		BoundTo:           "",
 		Entry:             nil,
 		WithdrawalCause:   null.Null[WithdrawalCause]{},
 		ExpiresAt:         v.ExpiresAt,

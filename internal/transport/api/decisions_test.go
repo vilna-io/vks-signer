@@ -505,7 +505,6 @@ func decidedVault(
 
 	value.DecidedAt = null.From(decidedAt)
 	value.Acceptance = &vault.StoredAcceptance{
-		Source:        vault.DecisionSourceManager,
 		ArtifactBytes: []byte("DECISION-ARTIFACT-BYTES-MUST-NOT-REACH-A-RESPONSE"),
 		ArtifactHash:  fixtureArtifactHash,
 		DecidedAt:     decidedAt,

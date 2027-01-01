@@ -499,7 +499,7 @@ func (s *Versions) finalRow(
 	err := s.versions.InsertVersion(ctx, vault.Version{
 		VaultID: ids.VaultID(version.VaultID), VaultHash: hash, Sequence: version.Sequence,
 		PreviousVaultHash: version.PreviousVaultHash, Manifest: version, Status: vault.VersionStatusFinal,
-		BoundTo: "", Entry: &entry, WithdrawalCause: null.Null[vault.WithdrawalCause]{},
+		Entry: &entry, WithdrawalCause: null.Null[vault.WithdrawalCause]{},
 		ExpiresAt: time.UnixMilli(version.ExpiresAtUnixMs).UTC(), ReceivedAt: changedAt, StatusAt: changedAt,
 	})
 	if err != nil {

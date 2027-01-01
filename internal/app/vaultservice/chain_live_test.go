@@ -334,7 +334,7 @@ func (l *chainLive) newcomerProposal(
 	vaultID := ids.VaultID(proposal.VaultID)
 
 	l.seed(t, vaultID, func(ctx context.Context) error {
-		return postgres.NewVaultVersionRepo(l.owner).UpsertProvisional(ctx, vaultID, entries, proposal.Hash(),
+		return postgres.NewVaultVersionRepo(l.owner).UpsertProvisional(ctx, vaultID, entries,
 			l.now.Add(-time.Minute))
 	})
 
@@ -704,7 +704,7 @@ func TestAWithdrawalInAnUndecidedJoiningVaultNamesNoVault(t *testing.T) {
 
 	rejection := []byte("the node's rejection of " + invitation.VaultHash)
 	invitation.NodeRejection = &vault.StoredAcceptance{
-		Source: "", ArtifactBytes: rejection, ArtifactHash: hashOf(string(rejection)), DecidedAt: live.now,
+		ArtifactBytes: rejection, ArtifactHash: hashOf(string(rejection)), DecidedAt: live.now,
 	}
 	live.seed(t, vaultID, func(ctx context.Context) error {
 		_, err := postgres.NewVaultVersionRepo(live.owner).SetNodeRejection(ctx, invitation)

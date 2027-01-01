@@ -59,7 +59,8 @@ const vaultCount = `-- name: VaultCount :one
 SELECT count(*)
 FROM vaults
 WHERE state <> 'joining'
-  AND (coalesce(cardinality($1::text[]), 0) = 0 OR state = ANY($1::text[]))
+  AND (coalesce(cardinality($1::text[]), 0) = 0
+       OR (CASE WHEN state = 'joined' THEN 'accepted' ELSE state END) = ANY($1::text[]))
 `
 
 func (q *Queries) VaultCount(ctx context.Context, db DBTX, states []string) (int64, error) {
@@ -182,7 +183,7 @@ func (q *Queries) VaultExpireSweep(ctx context.Context, db DBTX, arg VaultExpire
 }
 
 const vaultFindByVaultHash = `-- name: VaultFindByVaultHash :one
-SELECT vault_id, vault_hash, state, manifest_canonical, decision, decision_source, decision_artifact_bytes, decision_artifact_hash, received_at, expires_at, decided_at, created_at, updated_at, final_sequence, membership, root_entry_canonical
+SELECT vault_id, vault_hash, state, manifest_canonical, decision, decision_artifact_bytes, decision_artifact_hash, received_at, expires_at, decided_at, created_at, updated_at, final_sequence, membership, root_entry_canonical
 FROM vaults
 WHERE vault_hash = $1
 `
@@ -196,7 +197,6 @@ func (q *Queries) VaultFindByVaultHash(ctx context.Context, db DBTX, vaultHash s
 		&i.State,
 		&i.ManifestCanonical,
 		&i.Decision,
-		&i.DecisionSource,
 		&i.DecisionArtifactBytes,
 		&i.DecisionArtifactHash,
 		&i.ReceivedAt,
@@ -212,7 +212,7 @@ func (q *Queries) VaultFindByVaultHash(ctx context.Context, db DBTX, vaultHash s
 }
 
 const vaultFindByVaultID = `-- name: VaultFindByVaultID :one
-SELECT vault_id, vault_hash, state, manifest_canonical, decision, decision_source, decision_artifact_bytes, decision_artifact_hash, received_at, expires_at, decided_at, created_at, updated_at, final_sequence, membership, root_entry_canonical
+SELECT vault_id, vault_hash, state, manifest_canonical, decision, decision_artifact_bytes, decision_artifact_hash, received_at, expires_at, decided_at, created_at, updated_at, final_sequence, membership, root_entry_canonical
 FROM vaults
 WHERE vault_id = $1
 `
@@ -226,7 +226,6 @@ func (q *Queries) VaultFindByVaultID(ctx context.Context, db DBTX, vaultID uuid.
 		&i.State,
 		&i.ManifestCanonical,
 		&i.Decision,
-		&i.DecisionSource,
 		&i.DecisionArtifactBytes,
 		&i.DecisionArtifactHash,
 		&i.ReceivedAt,
@@ -242,7 +241,7 @@ func (q *Queries) VaultFindByVaultID(ctx context.Context, db DBTX, vaultID uuid.
 }
 
 const vaultGetLockByVaultID = `-- name: VaultGetLockByVaultID :one
-SELECT vault_id, vault_hash, state, manifest_canonical, decision, decision_source, decision_artifact_bytes, decision_artifact_hash, received_at, expires_at, decided_at, created_at, updated_at, final_sequence, membership, root_entry_canonical
+SELECT vault_id, vault_hash, state, manifest_canonical, decision, decision_artifact_bytes, decision_artifact_hash, received_at, expires_at, decided_at, created_at, updated_at, final_sequence, membership, root_entry_canonical
 FROM vaults
 WHERE vault_id = $1
 FOR NO KEY UPDATE
@@ -263,7 +262,6 @@ func (q *Queries) VaultGetLockByVaultID(ctx context.Context, db DBTX, vaultID uu
 		&i.State,
 		&i.ManifestCanonical,
 		&i.Decision,
-		&i.DecisionSource,
 		&i.DecisionArtifactBytes,
 		&i.DecisionArtifactHash,
 		&i.ReceivedAt,
@@ -301,7 +299,7 @@ INSERT INTO vaults (
     $9
 )
 ON CONFLICT DO NOTHING
-RETURNING vault_id, vault_hash, state, manifest_canonical, decision, decision_source, decision_artifact_bytes, decision_artifact_hash, received_at, expires_at, decided_at, created_at, updated_at, final_sequence, membership, root_entry_canonical
+RETURNING vault_id, vault_hash, state, manifest_canonical, decision, decision_artifact_bytes, decision_artifact_hash, received_at, expires_at, decided_at, created_at, updated_at, final_sequence, membership, root_entry_canonical
 `
 
 type VaultInsertParams struct {
@@ -337,7 +335,6 @@ func (q *Queries) VaultInsert(ctx context.Context, db DBTX, arg VaultInsertParam
 		&i.State,
 		&i.ManifestCanonical,
 		&i.Decision,
-		&i.DecisionSource,
 		&i.DecisionArtifactBytes,
 		&i.DecisionArtifactHash,
 		&i.ReceivedAt,
@@ -474,10 +471,11 @@ func (q *Queries) VaultReplaceJoiningRoot(ctx context.Context, db DBTX, arg Vaul
 }
 
 const vaultSelectAll = `-- name: VaultSelectAll :many
-SELECT vault_id, vault_hash, state, manifest_canonical, decision, decision_source, decision_artifact_bytes, decision_artifact_hash, received_at, expires_at, decided_at, created_at, updated_at, final_sequence, membership, root_entry_canonical
+SELECT vault_id, vault_hash, state, manifest_canonical, decision, decision_artifact_bytes, decision_artifact_hash, received_at, expires_at, decided_at, created_at, updated_at, final_sequence, membership, root_entry_canonical
 FROM vaults
 WHERE state <> 'joining'
-  AND (coalesce(cardinality($1::text[]), 0) = 0 OR state = ANY($1::text[]))
+  AND (coalesce(cardinality($1::text[]), 0) = 0
+       OR (CASE WHEN state = 'joined' THEN 'accepted' ELSE state END) = ANY($1::text[]))
 ORDER BY
     CASE WHEN $2::text = 'received_at' AND NOT $3::boolean
         THEN received_at END ASC,
@@ -488,9 +486,9 @@ ORDER BY
     CASE WHEN $2::text = 'expires_at' AND $3::boolean
         THEN expires_at END DESC,
     CASE WHEN $2::text = 'state' AND NOT $3::boolean
-        THEN state END ASC,
+        THEN (CASE WHEN state = 'joined' THEN 'accepted' ELSE state END) END ASC,
     CASE WHEN $2::text = 'state' AND $3::boolean
-        THEN state END DESC,
+        THEN (CASE WHEN state = 'joined' THEN 'accepted' ELSE state END) END DESC,
     CASE WHEN NOT $3::boolean THEN vault_id END ASC,
     CASE WHEN $3::boolean THEN vault_id END DESC
 LIMIT $5::bigint OFFSET $4::bigint
@@ -506,7 +504,9 @@ type VaultSelectAllParams struct {
 
 // The managers' vault list and its total. A vault this node is only joining
 // through a later version is not one of its vaults: it is listed only through
-// the invitations to its proposals, whatever states the filter names.
+// the invitations to its proposals, whatever states the filter names. The
+// filter and the order by state read the state the managers are shown: a
+// vault the node joined through a later version is shown as accepted.
 func (q *Queries) VaultSelectAll(ctx context.Context, db DBTX, arg VaultSelectAllParams) ([]Vault, error) {
 	rows, err := db.Query(ctx, vaultSelectAll,
 		arg.States,
@@ -528,7 +528,6 @@ func (q *Queries) VaultSelectAll(ctx context.Context, db DBTX, arg VaultSelectAl
 			&i.State,
 			&i.ManifestCanonical,
 			&i.Decision,
-			&i.DecisionSource,
 			&i.DecisionArtifactBytes,
 			&i.DecisionArtifactHash,
 			&i.ReceivedAt,
@@ -650,18 +649,17 @@ const vaultUpdateDecision = `-- name: VaultUpdateDecision :execrows
 UPDATE vaults
 SET state = $1,
     decision = $2,
-    decision_source = $3,
-    decision_artifact_bytes = $4,
-    decision_artifact_hash = $5,
-    decided_at = $6,
-    updated_at = $7
-WHERE vault_id = $8
+    decision_artifact_bytes = $3,
+    decision_artifact_hash = $4,
+    decided_at = $5,
+    updated_at = $6
+WHERE vault_id = $7
+  AND state = 'invited'
 `
 
 type VaultUpdateDecisionParams struct {
 	State                 string             `db:"state"`
 	Decision              pgtype.Text        `db:"decision"`
-	DecisionSource        pgtype.Text        `db:"decision_source"`
 	DecisionArtifactBytes []byte             `db:"decision_artifact_bytes"`
 	DecisionArtifactHash  pgtype.Text        `db:"decision_artifact_hash"`
 	DecidedAt             pgtype.Timestamptz `db:"decided_at"`
@@ -669,11 +667,12 @@ type VaultUpdateDecisionParams struct {
 	VaultID               uuid.UUID          `db:"vault_id"`
 }
 
+// The managers decide a first version once: only an invited vault takes a
+// decision.
 func (q *Queries) VaultUpdateDecision(ctx context.Context, db DBTX, arg VaultUpdateDecisionParams) (int64, error) {
 	result, err := db.Exec(ctx, vaultUpdateDecision,
 		arg.State,
 		arg.Decision,
-		arg.DecisionSource,
 		arg.DecisionArtifactBytes,
 		arg.DecisionArtifactHash,
 		arg.DecidedAt,

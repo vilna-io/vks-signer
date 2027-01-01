@@ -441,7 +441,7 @@ func (o *OwnRejections) storeRejection(
 	}
 
 	stored := &vault.StoredAcceptance{
-		Source: "", ArtifactBytes: signed, ArtifactHash: artifact.Hash(signed), DecidedAt: decidedAt,
+		ArtifactBytes: signed, ArtifactHash: artifact.Hash(signed), DecidedAt: decidedAt,
 	}
 
 	err = o.record(ctx, verdict, stored, decidedAt)

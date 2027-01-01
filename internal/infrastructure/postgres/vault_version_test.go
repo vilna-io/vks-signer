@@ -120,8 +120,8 @@ func (s *versionStore) acceptedVault(t *testing.T) *vault.Vault {
 	value.State = vault.StateAccepted
 	value.DecidedAt = null.From(s.now)
 	value.Acceptance = &vault.StoredAcceptance{
-		Source: vault.DecisionSourceManager, ArtifactBytes: []byte("manager acceptance"),
-		ArtifactHash: hashOf("manager acceptance " + value.VaultHash), DecidedAt: s.now,
+		ArtifactBytes: []byte("manager acceptance"),
+		ArtifactHash:  hashOf("manager acceptance " + value.VaultHash), DecidedAt: s.now,
 	}
 	value.UpdatedAt = s.now
 
@@ -314,8 +314,8 @@ func (s *versionStore) managerDecides(t *testing.T, row stored, state vault.Invi
 	invitation := row.invitation
 	invitation.State = state
 	invitation.Manager = &vault.StoredAcceptance{
-		Source: vault.DecisionSourceManager, ArtifactBytes: []byte("manager " + string(state)),
-		ArtifactHash: hashOf("manager " + row.version.VaultHash), DecidedAt: s.now,
+		ArtifactBytes: []byte("manager " + string(state)),
+		ArtifactHash:  hashOf("manager " + row.version.VaultHash), DecidedAt: s.now,
 	}
 	invitation.UpdatedAt = s.now
 
@@ -347,8 +347,8 @@ func (s *versionStore) nodeRejects(t *testing.T, row stored, rejectedAt time.Tim
 func rejectionOf(row stored, rejectedAt time.Time) vault.Invitation {
 	invitation := row.invitation
 	invitation.NodeRejection = &vault.StoredAcceptance{
-		Source: "", ArtifactBytes: []byte("node rejection"),
-		ArtifactHash: hashOf("node rejection " + row.version.VaultHash), DecidedAt: rejectedAt,
+		ArtifactBytes: []byte("node rejection"),
+		ArtifactHash:  hashOf("node rejection " + row.version.VaultHash), DecidedAt: rejectedAt,
 	}
 	invitation.UpdatedAt = rejectedAt
 
@@ -682,7 +682,7 @@ func TestEvictionSkipsDecidedFinalAndReferencedRows(t *testing.T) {
 	entry := versionOf(laterManifest(parent.VaultID, 1, previous, minute(4)), vault.VersionStatusFinal, minute(4))
 	store.asWorker(t, parent.VaultID, func(ctx context.Context) error {
 		return store.versions.UpsertProvisional(ctx, parent.VaultID,
-			[]artifacts.LineageEntry{*entry.Entry}, hashOf("a proposal"), minute(4))
+			[]artifacts.LineageEntry{*entry.Entry}, minute(4))
 	})
 
 	offer := store.proposal(t, parent.VaultID, previous, 1, vault.VersionStatusRemovalOffer, minute(5))
@@ -816,15 +816,15 @@ func TestAVersionAndItsInvitationMoveOnlyUnderTheirOwnVault(t *testing.T) {
 	decided.VaultID = other.VaultID
 	decided.State = vault.InvitationStateAccepted
 	decided.Manager = &vault.StoredAcceptance{
-		Source: vault.DecisionSourceManager, ArtifactBytes: []byte("manager accepted"),
-		ArtifactHash: hashOf("manager accepted"), DecidedAt: store.now,
+		ArtifactBytes: []byte("manager accepted"),
+		ArtifactHash:  hashOf("manager accepted"), DecidedAt: store.now,
 	}
 
 	revoked := acceptedInvitation
 	revoked.VaultID = other.VaultID
 	revoked.Revocation = &vault.StoredAcceptance{
-		Source: vault.DecisionSourceManager, ArtifactBytes: []byte("revocation"),
-		ArtifactHash: hashOf("revocation"), DecidedAt: store.now,
+		ArtifactBytes: []byte("revocation"),
+		ArtifactHash:  hashOf("revocation"), DecidedAt: store.now,
 	}
 
 	store.asAPI(t, other.VaultID, func(ctx context.Context) error {
@@ -1149,25 +1149,18 @@ func lineageEntry(vaultID ids.VaultID, sequence uint64, previous string, created
 	return artifacts.LineageEntry{Manifest: laterManifest(vaultID, sequence, previous, created), Acceptances: nil}
 }
 
-func (s *versionStore) provisionalRows(t *testing.T, vaultID ids.VaultID) map[string]string {
+func (s *versionStore) provisionalRows(t *testing.T, vaultID ids.VaultID) []string {
 	t.Helper()
 
 	rows, err := s.owner.Query(t.Context(),
-		`SELECT vault_hash, bound_to_hash FROM vault_versions WHERE vault_id = $1 AND status = 'provisional'`,
+		`SELECT vault_hash FROM vault_versions WHERE vault_id = $1 AND status = 'provisional'`,
 		vaultID.UUID())
 	require.NoError(t, err)
 
-	bound := map[string]string{}
+	hashes, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	require.NoError(t, err)
 
-	for rows.Next() {
-		var hash, boundTo string
-		require.NoError(t, rows.Scan(&hash, &boundTo))
-		bound[hash] = boundTo
-	}
-
-	require.NoError(t, rows.Err())
-
-	return bound
+	return hashes
 }
 
 // newcomerProposal stores a joining node's proposal after its lineage
@@ -1191,7 +1184,7 @@ func (s *versionStore) newcomerProposal(
 	invitation := invitationOf(version)
 
 	s.asWorker(t, joining.VaultID, func(ctx context.Context) error {
-		err := s.versions.UpsertProvisional(ctx, joining.VaultID, entries, version.VaultHash, receivedAt)
+		err := s.versions.UpsertProvisional(ctx, joining.VaultID, entries, receivedAt)
 		if err != nil {
 			return err
 		}
@@ -1207,9 +1200,8 @@ func (s *versionStore) newcomerProposal(
 	return stored{version: version, invitation: invitation}
 }
 
-// Two proposals over the same lineage share one set of lineage rows, which
-// name the newest of them; a third on a fork adds only the entry that
-// differs. Pruning keeps every row some stored proposal reaches and deletes
+// Two proposals over the same lineage share one set of lineage rows; a third
+// on a fork adds only the entry that differs. Pruning keeps every row some stored proposal reaches and deletes
 // a row once no proposal reaches it.
 func TestProvisionalRowsAreReusedAcrossProposals(t *testing.T) {
 	t.Parallel()
@@ -1224,10 +1216,8 @@ func TestProvisionalRowsAreReusedAcrossProposals(t *testing.T) {
 	firstProposal := store.newcomerProposal(t, joining, shared, store.now)
 	secondProposal := store.newcomerProposal(t, joining, shared, store.now.Add(time.Second))
 
-	require.Equal(t, map[string]string{
-		first.Manifest.Hash():  secondProposal.version.VaultHash,
-		second.Manifest.Hash(): secondProposal.version.VaultHash,
-	}, store.provisionalRows(t, joining.VaultID))
+	require.ElementsMatch(t, []string{first.Manifest.Hash(), second.Manifest.Hash()},
+		store.provisionalRows(t, joining.VaultID))
 
 	store.read(t, func(ctx context.Context) error {
 		memory, err := store.apiVersions.LoadMemory(ctx, joining.VaultID)
@@ -1274,9 +1264,8 @@ func TestProvisionalRowsAreReusedAcrossProposals(t *testing.T) {
 	drop(forkProposal)
 	store.requireGone(t, forkProposal)
 	require.Equal(t, int64(1), prune())
-	require.Equal(t, map[string]string{
-		first.Manifest.Hash(): forkProposal.version.VaultHash, second.Manifest.Hash(): secondProposal.version.VaultHash,
-	}, store.provisionalRows(t, joining.VaultID), "the shared entry is kept, the fork's own entry goes")
+	require.ElementsMatch(t, []string{first.Manifest.Hash(), second.Manifest.Hash()},
+		store.provisionalRows(t, joining.VaultID), "the shared entry is kept, the fork's own entry goes")
 
 	drop(firstProposal)
 	require.Equal(t, int64(0), prune(), "secondProposal still reaches both entries")
@@ -1300,7 +1289,7 @@ func TestALineageEntryStoredAsAProposalIsNotOverwritten(t *testing.T) {
 
 	err := store.workerUnit.Do(t.Context(), func(ctx context.Context) error {
 		return store.versions.UpsertProvisional(ctx, joining.VaultID,
-			[]artifacts.LineageEntry{asEntry, next}, hashOf("a later proposal"), store.now)
+			[]artifacts.LineageEntry{asEntry, next}, store.now)
 	})
 	require.ErrorIs(t, err, postgres.ErrLineageEntryAlreadyStored)
 	require.NotErrorIs(t, err, errorz.StorageFailure)
@@ -1311,7 +1300,6 @@ func TestALineageEntryStoredAsAProposalIsNotOverwritten(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, found)
 	require.Equal(t, vault.VersionStatusPending, version.Status)
-	require.Empty(t, version.BoundTo)
 }
 
 // A joining vault whose managers decided nothing may take a different first
@@ -1554,8 +1542,8 @@ func TestTheInvitationListSpansBothKindsWithOneSortAndFilter(t *testing.T) {
 	revoked := store.proposal(t, accepted.VaultID, accepted.VaultHash, 1, vault.VersionStatusPending, minute(4))
 	revokedInvitation := store.managerDecides(t, revoked, vault.InvitationStateAccepted)
 	revokedInvitation.Revocation = &vault.StoredAcceptance{
-		Source: vault.DecisionSourceManager, ArtifactBytes: []byte("revocation"),
-		ArtifactHash: hashOf("revocation"), DecidedAt: minute(5),
+		ArtifactBytes: []byte("revocation"),
+		ArtifactHash:  hashOf("revocation"), DecidedAt: minute(5),
 	}
 	store.asAPI(t, accepted.VaultID, func(ctx context.Context) error {
 		affected, err := store.apiVersions.SetRevocation(ctx, revokedInvitation)
@@ -2025,8 +2013,8 @@ func (s *versionStore) vaultOf(t *testing.T, root artifacts.VaultManifest, state
 	value.State = state
 	value.DecidedAt = null.From(s.now)
 	value.Acceptance = &vault.StoredAcceptance{
-		Source: vault.DecisionSourceManager, ArtifactBytes: []byte("manager acceptance"),
-		ArtifactHash: hashOf("manager acceptance " + value.VaultHash), DecidedAt: s.now,
+		ArtifactBytes: []byte("manager acceptance"),
+		ArtifactHash:  hashOf("manager acceptance " + value.VaultHash), DecidedAt: s.now,
 	}
 	value.UpdatedAt = s.now
 
