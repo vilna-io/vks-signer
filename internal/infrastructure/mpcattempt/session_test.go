@@ -134,12 +134,23 @@ func (p *sessionParty) reset() {
 // set: the whole vault for a key generation, the Hub's quorum otherwise.
 type session struct {
 	name string
+	kind account.AttemptKind
 	run  func(t *testing.T, p *sessionParty, members []ids.SignerID) error
 }
 
+// sessionsOf is the sessions of kinds, in the order sessions lists them.
+func sessionsOf(kinds ...account.AttemptKind) []session {
+	return slices.DeleteFunc(sessions(), func(kind session) bool { return !slices.Contains(kinds, kind.kind) })
+}
+
+// keyGeneration is the key generation session.
+func keyGeneration() session { return sessionsOf(account.AttemptKindDKG)[0] }
+
 func sessions() []session {
 	return []session{
-		{name: "key generation", run: func(t *testing.T, p *sessionParty, _ []ids.SignerID) error {
+		{name: "key generation", kind: account.AttemptKindDKG, run: func(
+			t *testing.T, p *sessionParty, _ []ids.SignerID,
+		) error {
 			t.Helper()
 
 			manifest := p.live.account
@@ -149,7 +160,9 @@ func sessions() []session {
 
 			return err
 		}},
-		{name: "activation self-test", run: func(t *testing.T, p *sessionParty, members []ids.SignerID) error {
+		{name: "activation self-test", kind: account.AttemptKindActivation, run: func(
+			t *testing.T, p *sessionParty, members []ids.SignerID,
+		) error {
 			t.Helper()
 
 			adopted := p.live.attempt(account.AttemptKindActivation)
@@ -161,7 +174,9 @@ func sessions() []session {
 
 			return err
 		}},
-		{name: "signing", run: func(t *testing.T, p *sessionParty, members []ids.SignerID) error {
+		{name: "signing", kind: account.AttemptKindSigning, run: func(
+			t *testing.T, p *sessionParty, members []ids.SignerID,
+		) error {
 			t.Helper()
 
 			_, _, err := p.execution.RunSigning(t.Context(), mpc.SigningRequest{
@@ -215,7 +230,7 @@ func removedRecord(party *mpcParty) vault.RemovedParticipant {
 func TestAnAttemptNamingARemovedParticipantIsRefused(t *testing.T) {
 	t.Parallel()
 
-	for _, kind := range sessions()[:2] {
+	for _, kind := range sessionsOf(account.AttemptKindDKG, account.AttemptKindActivation) {
 		t.Run(kind.name, func(t *testing.T) {
 			t.Parallel()
 
@@ -227,7 +242,7 @@ func TestAnAttemptNamingARemovedParticipantIsRefused(t *testing.T) {
 			// participant must get. A key generation names the whole vault,
 			// so it has no such signer to name.
 			stranger := newMPCParty(t)
-			if kind.name != "key generation" {
+			if kind.kind != account.AttemptKindDKG {
 				unknown := kind.run(t, party, []ids.SignerID{live.parties[0].signerID, stranger.signerID})
 				requireUntrusted(t, party, unknown)
 			}
@@ -252,7 +267,7 @@ func TestAnAttemptNamingARemovedParticipantIsRefused(t *testing.T) {
 func TestAnAccountSignsWithTheHoldersOfItsOwnVersionAfterASeatIsReplaced(t *testing.T) {
 	t.Parallel()
 
-	for _, kind := range sessions()[1:] {
+	for _, kind := range sessionsOf(account.AttemptKindActivation, account.AttemptKindSigning) {
 		t.Run(kind.name, func(t *testing.T) {
 			t.Parallel()
 
@@ -274,7 +289,7 @@ func TestAnAccountSignsWithTheHoldersOfItsOwnVersionAfterASeatIsReplaced(t *test
 					"the holder that took the replaced seat",
 					[]ids.SignerID{live.parties[0].signerID, newcomer.signerID}, false,
 				},
-				{"the holder that was replaced", live.quorum(0, 2), kind.name == "signing"},
+				{"the holder that was replaced", live.quorum(0, 2), kind.kind == account.AttemptKindSigning},
 			}
 
 			for _, tc := range cases {
@@ -323,7 +338,7 @@ func TestAReplacedNodeSignsForAccountsOfItsVersionAndRunsNoOtherSession(t *testi
 				party.reset()
 
 				err := kind.run(t, party, live.quorum(0, 1))
-				if kind.name == "signing" {
+				if kind.kind == account.AttemptKindSigning {
 					requireSignedUnder(t, party, err, live.vault, "a signature by the replaced node")
 
 					return
@@ -365,7 +380,7 @@ func TestKeyGenerationRunsOnlyUnderTheCurrentVersion(t *testing.T) {
 				}
 
 				party := newSessionParty(t, live)
-				err := sessions()[0].run(t, party, nil)
+				err := keyGeneration().run(t, party, nil)
 
 				if names == "the first version" {
 					require.ErrorIs(t, err, mpc.ErrManifestMismatch)
@@ -398,7 +413,7 @@ func TestAKeyGenerationInAVaultWithAConflictRefusesAHolderTheForkRemoved(t *test
 	live.conflictReplacing(t, 2, newMPCParty(t))
 
 	party := newSessionParty(t, live)
-	err := sessions()[0].run(t, party, nil)
+	err := keyGeneration().run(t, party, nil)
 
 	requireUntrusted(t, party, err)
 }

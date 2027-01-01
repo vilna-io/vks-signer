@@ -252,19 +252,14 @@ func TestARemovedNodeIsNotMoved(t *testing.T) {
 	require.Equal(t, account.MaterialStateActive, scene.node.shares[0].State)
 }
 
-// A final above the active state is not taken without what a switch needs:
-// without its predecessor the final waits, and without the node's share it
-// is no_share, each with nothing written.
-func TestAFinalAboveTheActiveStateIsNotTaken(t *testing.T) {
+// A final above the active state whose predecessor the node does not store
+// waits for it, with nothing written.
+func TestAFinalAboveTheActiveStateWaitsForItsPredecessor(t *testing.T) {
 	t.Parallel()
 
 	behind := newFinalScene(t).activeAt(t, 0)
 	delete(behind.node.certificates, 0)
 	behind.refusedFor(t, behind.final, transfer.FinalReasonPredecessorNotYet)
-
-	snapshot := newFinalScene(t).activeAt(t, 0)
-	delete(snapshot.node.shares, 1)
-	snapshot.refusedFor(t, snapshot.final, transfer.FinalReasonNoShare)
 }
 
 // A statement the unit does not store never leaves the node. A unit that

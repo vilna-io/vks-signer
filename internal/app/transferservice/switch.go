@@ -51,7 +51,7 @@ import (
 // the account never switched to with the active one, before the epoch at
 // the key epoch is made active, for the same reason; the live change run
 // ended superseded, since it reads a share the unit erases or a base that is
-// no longer the latest; the account row moved onto the final, a holder new
+// not the latest once the unit commits; the account row moved onto the final, a holder new
 // to the account leaving provisioning; the final's file and the statement
 // on its row; the node's transactions bound to another key epoch closed;
 // and last the audit chain: ceremony_failed for the run ended, then
@@ -62,6 +62,12 @@ import (
 //
 // After the commit the caller stops the native work of the runs the unit
 // ended; the answer is the statement read back from the stored row.
+//
+// A known limit: a signing attempt of the previous key epoch that opened its
+// share before the unit committed holds that share in memory and may finish
+// with it, within its own deadline; the unit leaves its signing transaction
+// to it, and the unit that ends the attempt without success closes that
+// transaction.
 func (t *Transfers) switchTo(
 	ctx context.Context, request finalRequest, first finalJudgement,
 ) (transfer.Final, error) {
@@ -389,10 +395,10 @@ func (t *Transfers) switchAccount(
 }
 
 // closeTransactions closes the node's transactions of the account bound to
-// another key epoch than keyEpoch that can no longer sign: the undecided
-// and approved ones, since a signing attempt of another key epoch fails
-// before any share is opened, and the signing ones whose attempt ended
-// without success, which no result reaches. A signing one whose attempt is
+// another key epoch than keyEpoch that nothing signs once the unit commits:
+// the undecided and approved ones, since a signing attempt of another key
+// epoch fails before any share is opened, and the signing ones whose attempt
+// ended without success, which no result reaches. A signing one whose attempt is
 // live is left to it.
 func (t *Transfers) closeTransactions(
 	ctx context.Context, accountID ids.AccountID, keyEpoch int64, now time.Time,

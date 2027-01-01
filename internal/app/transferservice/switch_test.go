@@ -121,28 +121,34 @@ func TestASwitchIsRefusedBeforeAnythingIsWritten(t *testing.T) {
 
 	for _, tc := range []struct {
 		name   string
-		bend   func(scene finalScene)
+		bend   func(t *testing.T, scene finalScene)
 		reason transfer.FinalReason
 	}{
-		{"another own public share", func(scene finalScene) {
+		{"another own public share", func(t *testing.T, scene finalScene) {
+			t.Helper()
+
 			scene.node.opened = ownPublicShare(t)
 		}, transfer.FinalReasonNoShare},
-		{"a share that does not open", func(scene finalScene) {
+		{"a share that does not open", func(_ *testing.T, scene finalScene) {
 			scene.node.openErr = mpc.ErrMaterialUnusable
 		}, transfer.FinalReasonNoShare},
-		{"a share of another key", func(scene finalScene) {
+		{"a share of another key", func(_ *testing.T, scene finalScene) {
 			scene.node.shares[1].PublicKey = []byte("another key")
 		}, transfer.FinalReasonNoShare},
-		{"an account of another key", func(scene finalScene) {
+		{"an account of another key", func(_ *testing.T, scene finalScene) {
 			scene.node.held.PublicKey = []byte("another key")
 		}, transfer.FinalReasonFinalInvalid},
 	} {
-		scene := switchScene(t)
-		tc.bend(scene)
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 
-		scene.refusedFor(t, scene.final, tc.reason)
-		require.Empty(t, scene.node.locks(), "%s: the refusal took locks", tc.name)
-		require.Equal(t, account.MaterialStateActive, scene.node.shares[0].State, tc.name)
+			scene := switchScene(t)
+			tc.bend(t, scene)
+
+			scene.refusedFor(t, scene.final, tc.reason)
+			require.Empty(t, scene.node.locks(), "the refusal took locks")
+			require.Equal(t, account.MaterialStateActive, scene.node.shares[0].State)
+		})
 	}
 
 	unreachable := switchScene(t)

@@ -175,7 +175,7 @@ func (e *Execution) attempt(
 }
 
 // seated refuses a key generation, a self-test or a change run in a vault
-// this signer no longer holds a seat in, and one that names a participant
+// in which this signer holds no seat, and one that names a participant
 // this signer knows a version of the vault removed, before its share is
 // opened, any peer resolved or any frame sent. A signature is not asked
 // (admitSigners).

@@ -679,3 +679,55 @@ func TestARemovedNodeKeepsSigningForAnAccountOnItsVersion(t *testing.T) {
 		string(account.AttemptFailureRosterUntrusted)), "the session naming the removed node was not refused")
 	require.NotEqual(t, string(transactiondomain.StateSigned), stayer.stateOfIntent(t, intent).state)
 }
+
+// A switch whose unit fails at its last statement, after the shares below
+// the final were erased, leaves the previous state whole: with the database
+// refusing the switch's audit event, the stayer answers nothing, its share
+// at key epoch 0 is active with the same sealed hash, its accepted share
+// stays accepted, the account stands on its previous certificate and no
+// final is stored. Once the database accepts the event, the final delivered
+// again is switched to.
+func TestASwitchThatFailsAtItsLastStatementLeavesThePreviousStateWhole(t *testing.T) {
+	t.Parallel()
+
+	world, parties := twoOfThree(t)
+	_, draft, _ := world.acceptedChange(t, 1, parties[0].ID, parties[1].ID)
+	final := world.finalControl(t, draft)
+	node := world.nodes[parties[0].ID]
+	accountID := world.account.ID.UUID()
+
+	active, found, err := postgres.NewKeyShareRepo(node.handle).Get(t.Context(), world.account.ID, 0)
+	require.NoError(t, err)
+	require.True(t, found)
+
+	for _, statement := range []string{
+		`CREATE FUNCTION refuse_the_switch() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN RAISE EXCEPTION 'the switch is refused'; END $$`,
+		`CREATE TRIGGER refuse_the_switch BEFORE INSERT ON audit_events FOR EACH ROW
+		WHEN (NEW.event_type = 'account_switched') EXECUTE FUNCTION refuse_the_switch()`,
+	} {
+		_, err := node.fixtures.Exec(t.Context(), statement)
+		require.NoError(t, err)
+	}
+
+	frame, err := node.worker.Announce(t.Context(), final, nil)
+	require.ErrorContains(t, err, "the switch is refused", "the unit did not fail at the switch's audit event")
+	require.Nil(t, frame)
+
+	require.Equal(t, 1, node.count(t, `SELECT count(*) FROM key_material WHERE account_id = $1 AND key_epoch = 0
+		AND state = 'active' AND sealed_hash = $2`, accountID, active.SealedHash),
+		"the active share did not stay as it was")
+	require.Equal(t, 1, node.count(t, `SELECT count(*) FROM key_material WHERE account_id = $1 AND key_epoch = 1
+		AND state = 'accepted'`, accountID))
+	require.Equal(t, 1, node.count(t, `SELECT count(*) FROM accounts WHERE account_id = $1 AND state = 'active'
+		AND key_epoch = 0 AND active_certificate_hash = $2`, accountID, world.account.Certificate.Hash()))
+	require.Equal(t, 1, node.count(t, `SELECT count(*) FROM account_epochs WHERE account_id = $1 AND key_epoch = 0
+		AND state = 'active'`, accountID))
+	require.Zero(t, node.count(t, `SELECT count(*) FROM account_certificates WHERE account_id = $1
+		AND key_epoch = 1 AND certificate_file IS NOT NULL`, accountID))
+
+	_, err = node.fixtures.Exec(t.Context(), `DROP TRIGGER refuse_the_switch ON audit_events`)
+	require.NoError(t, err)
+
+	requireSwitched(t, node, world, draft, requireStatedFinal(t, node, announceOne(t, node, final), draft))
+}
