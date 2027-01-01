@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -553,13 +554,28 @@ func TestARunOfAnotherAttemptEndsTheLiveRun(t *testing.T) {
 	require.Equal(t, account.AttemptStatePending, node.run(t, second.Run.AttemptID).State)
 }
 
+// lockCounter counts the units that reach the vault row lock.
+type lockCounter struct {
+	*postgres.VaultRepo
+
+	locks *atomic.Int64
+}
+
+func (c lockCounter) GetLockByVaultID(ctx context.Context, vaultID ids.VaultID) (*vault.Vault, bool, error) {
+	c.locks.Add(1)
+
+	return c.VaultRepo.GetLockByVaultID(ctx, vaultID)
+}
+
 // A run count spent within its window, as the first read finds it, refuses
-// the run before any unit, and stores nothing.
+// the run before any unit: no vault row is locked and nothing is stored.
 func TestASpentRunCountAtTheFirstReadStoresNothing(t *testing.T) {
 	t.Parallel()
 
 	live := newLiveWorld(t)
-	node := stayer(t, live, nil)
+	counter := &lockCounter{VaultRepo: nil, locks: &atomic.Int64{}}
+	node := stayer(t, live, counter)
+	counter.VaultRepo = postgres.NewVaultRepo(node.handle)
 	node.exec(t, `INSERT INTO account_counts (account_id, runs, runs_expire_at, self_tests, self_tests_expire_at,
 		acceptances, acceptances_expire_at, updated_at) VALUES ($1, 32, now() + interval '1 day', 0, now(), 0, now(), now())`,
 		live.account.AccountID)
@@ -569,6 +585,7 @@ func TestASpentRunCountAtTheFirstReadStoresNothing(t *testing.T) {
 
 	require.Equal(t, transfer.OutcomeRefused, admitted.Decision.Outcome)
 	require.Equal(t, transfer.ReasonRunLimit, admitted.Decision.Reason)
+	require.Zero(t, counter.locks.Load(), "a refusal at the first read opened a unit")
 	require.Equal(t, before, node.rows(t))
 }
 
