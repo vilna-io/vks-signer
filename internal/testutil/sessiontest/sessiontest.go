@@ -145,11 +145,13 @@ func (p *Pairings) Get(context.Context) (*pairing.HubPairing, bool, error) {
 	return snapshot, snapshot != nil, nil
 }
 
+// AdvanceSessionGeneration follows the repository's rule: the greater of the
+// stored generation plus one and now in Unix milliseconds.
 func (p *Pairings) AdvanceSessionGeneration(
-	context.Context, time.Time,
+	_ context.Context, now time.Time,
 ) (*pairing.HubPairing, error) {
 	p.mu.Lock()
-	p.generation++
+	p.generation = max(p.generation+1, now.UnixMilli())
 	p.mu.Unlock()
 
 	return p.snapshot(), nil

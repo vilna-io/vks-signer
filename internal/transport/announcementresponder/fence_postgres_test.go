@@ -91,7 +91,7 @@ func TestTheAdvancedGenerationIsCommittedBeforeTheDialBegins(t *testing.T) {
 
 	select {
 	case generation := <-seen:
-		require.Equal(t, int64(8), generation,
+		require.Greater(t, generation, int64(7),
 			"the dialer was called before the advanced generation was committed")
 	case <-time.After(patience):
 		t.Fatal("the supervisor never dialled")

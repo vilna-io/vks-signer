@@ -38,7 +38,7 @@ FOR UPDATE;
 
 -- name: HubPairingAdvanceSessionGeneration :one
 UPDATE hub_pairing
-SET session_generation = session_generation + 1,
+SET session_generation = GREATEST(session_generation + 1, sqlc.arg('floor')::bigint),
     updated_at = sqlc.arg('updated_at')
 WHERE singleton = true
 RETURNING *;

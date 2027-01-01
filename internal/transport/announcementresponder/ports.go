@@ -22,9 +22,17 @@ import (
 //
 // AdvanceSessionGeneration is transaction-scoped: it must be called inside a
 // TransactionManager.Do, which is why both ports are injected rather than one.
+// The generation it stores and returns is the greater of the stored one plus
+// one and now in Unix milliseconds. The stored term makes every advance
+// strictly greater than the one before it on the same database. The clock term
+// makes an advance on a database restored from an older copy land above every
+// generation the hub has seen from this node, so the hub accepts the next
+// hello. It assumes the wall clock is not set back by more than the restore's
+// age: such a clock can repeat a generation the hub has seen, and the hub
+// refuses the node's hellos until the clock passes it again.
 type PairingRepository interface {
 	Get(ctx context.Context) (*pairing.HubPairing, bool, error)
-	AdvanceSessionGeneration(ctx context.Context, updatedAt time.Time) (*pairing.HubPairing, error)
+	AdvanceSessionGeneration(ctx context.Context, now time.Time) (*pairing.HubPairing, error)
 }
 
 // SettingsRepository reads the manager-owned name and records the Hub's answer.

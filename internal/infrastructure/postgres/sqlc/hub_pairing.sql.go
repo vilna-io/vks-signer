@@ -14,14 +14,19 @@ import (
 
 const hubPairingAdvanceSessionGeneration = `-- name: HubPairingAdvanceSessionGeneration :one
 UPDATE hub_pairing
-SET session_generation = session_generation + 1,
-    updated_at = $1
+SET session_generation = GREATEST(session_generation + 1, $1::bigint),
+    updated_at = $2
 WHERE singleton = true
 RETURNING singleton, hub_id, identity_public_key, identity_fingerprint, endpoint, session_generation, paired_at, created_at, updated_at
 `
 
-func (q *Queries) HubPairingAdvanceSessionGeneration(ctx context.Context, db DBTX, updatedAt pgtype.Timestamptz) (HubPairing, error) {
-	row := db.QueryRow(ctx, hubPairingAdvanceSessionGeneration, updatedAt)
+type HubPairingAdvanceSessionGenerationParams struct {
+	Floor     int64              `db:"floor"`
+	UpdatedAt pgtype.Timestamptz `db:"updated_at"`
+}
+
+func (q *Queries) HubPairingAdvanceSessionGeneration(ctx context.Context, db DBTX, arg HubPairingAdvanceSessionGenerationParams) (HubPairing, error) {
+	row := db.QueryRow(ctx, hubPairingAdvanceSessionGeneration, arg.Floor, arg.UpdatedAt)
 	var i HubPairing
 	err := row.Scan(
 		&i.Singleton,

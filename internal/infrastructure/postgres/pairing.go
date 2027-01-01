@@ -92,15 +92,21 @@ func (r *HubPairingRepo) Insert(ctx context.Context, value *pairing.HubPairing) 
 	return true, nil
 }
 
+// AdvanceSessionGeneration moves the generation to the greater of the stored
+// one plus one and now in Unix milliseconds. See the port for what the rule
+// guarantees and what it assumes of the clock.
 func (r *HubPairingRepo) AdvanceSessionGeneration(
 	ctx context.Context,
-	updatedAt time.Time,
+	now time.Time,
 ) (*pairing.HubPairing, error) {
 	client := r.TxClient(ctx)
 	row, err := r.sql.HubPairingAdvanceSessionGeneration(
 		ctx,
 		client,
-		pgconv.Timestamptz(updatedAt),
+		sqlc.HubPairingAdvanceSessionGenerationParams{
+			Floor:     now.UnixMilli(),
+			UpdatedAt: pgconv.Timestamptz(now),
+		},
 	)
 	if err != nil {
 		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "advancing Hub session generation")

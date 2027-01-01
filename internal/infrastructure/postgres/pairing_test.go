@@ -100,3 +100,39 @@ func seedHubPairing(t *testing.T, database postgres.Handle) *pairing.HubPairing 
 
 	return value
 }
+
+// A database restored from an older copy holds a generation the hub has
+// already seen from this node; the advance has to land above it anyway, and
+// only the wall clock can say how far.
+func TestAGenerationRestoredFromAnOlderDatabaseAdvancesPastTheClock(t *testing.T) {
+	t.Parallel()
+
+	testDB := newTestDatabase(t)
+	seedHubPairing(t, postgres.NewHandle(testDB.owner))
+
+	_, err := testDB.owner.Exec(t.Context(), "UPDATE hub_pairing SET session_generation = 5")
+	require.NoError(t, err)
+
+	worker := postgres.NewHandle(connectAsRole(t, testDB, signerRole))
+	repo := postgres.NewHubPairingRepo(worker)
+	manager := postgres.NewManager(worker)
+
+	now := time.UnixMilli(1_900_000_000_000).UTC()
+
+	advance := func() int64 {
+		var advanced *pairing.HubPairing
+
+		require.NoError(t, manager.Do(t.Context(), func(ctx context.Context) error {
+			row, advanceErr := repo.AdvanceSessionGeneration(ctx, now)
+			advanced = row
+
+			return advanceErr
+		}))
+
+		return advanced.SessionGeneration
+	}
+
+	first := advance()
+	require.GreaterOrEqual(t, first, now.UnixMilli())
+	require.Equal(t, first+1, advance())
+}

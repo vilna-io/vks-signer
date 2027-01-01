@@ -313,7 +313,10 @@ func (s *Supervisor) readAnnouncedName(ctx context.Context) (string, error) {
 }
 
 // fence advances the durable session generation before the connection exists,
-// so the value the hello signs is already persisted.
+// so the value the hello signs is already persisted. The advance takes the
+// wall clock as its floor (PairingRepository), which is what carries a node
+// whose database was restored from an older copy past the generations the hub
+// has already seen.
 // A generation that did not strictly increase is a violated persisted
 // invariant: the fence is the only thing that preempts an older stream, and a
 // fence that stands still cannot.
