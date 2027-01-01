@@ -90,8 +90,8 @@ func TestDecideFinalTakesTheFirstRuleThatApplies(t *testing.T) {
 
 // A base is stored before the predecessor rule is asked, at any key epoch;
 // the same final is not a base to a node its vault's current version does
-// not seat, or that holds the account active already, and then waits for its
-// predecessor.
+// not seat, which waits for its predecessor, nor to a node that holds the
+// account active already, which the final's version does not seat.
 func TestABaseIsStoredBeforeThePredecessorRule(t *testing.T) {
 	t.Parallel()
 
@@ -106,7 +106,7 @@ func TestABaseIsStoredBeforeThePredecessorRule(t *testing.T) {
 
 	held := base
 	held.Active = new(uint64(1))
-	require.Equal(t, transfer.FinalActionNotYetBehind, transfer.DecideFinal(held))
+	require.Equal(t, transfer.FinalActionRefuseNotParticipant, transfer.DecideFinal(held))
 }
 
 // A holder raised from an older copy of its database, two or more key epochs
@@ -136,6 +136,24 @@ func TestAHolderWithoutAShareIsRefusedBeforeThePredecessorRule(t *testing.T) {
 	below := behind
 	below.Active = new(uint64(2))
 	require.Equal(t, transfer.FinalActionNotYetBehind, transfer.DecideFinal(below))
+}
+
+// A node a later version removed holds no seat in a final above its active
+// key epoch: it is refused not_participant one or two key epochs above, with
+// or without the predecessor stored, and never waits for the predecessor.
+func TestARemovedNodeIsRefusedBeforeThePredecessorRule(t *testing.T) {
+	t.Parallel()
+
+	for _, keyEpoch := range []uint64{1, 2} {
+		for _, predecessor := range []bool{false, true} {
+			removed := switchable()
+			removed.KeyEpoch, removed.Active, removed.Predecessor = keyEpoch, new(uint64(0)), predecessor
+			removed.SeatsSelf, removed.SeatedNow, removed.Share, removed.ShareMatches = false, false, nil, false
+
+			require.Equal(t, transfer.FinalActionRefuseNotParticipant, transfer.DecideFinal(removed),
+				"key epoch %d, predecessor stored %v", keyEpoch, predecessor)
+		}
+	}
 }
 
 // A refusal names its rule: a stored row of another certificate and a
