@@ -232,7 +232,7 @@ func continuation(certificate *artifacts.AccountCertificate) error {
 // key epoch zero and one that names a previous certificate. Such a certificate
 // continues a key an earlier certificate certified, and the doors of an
 // account's creation take no such certificate: one that continues a key is
-// judged against its predecessor (VerifySuccessorDraft, VerifySuccessorFinal).
+// judged against its predecessor (VerifySuccessorDraft, VerifyContinuingFinal).
 // Accounts are created at key epoch zero, so no certificate of an account
 // this signer took part in creating is refused here.
 func firstCertificate(certificate *artifacts.AccountCertificate) error {

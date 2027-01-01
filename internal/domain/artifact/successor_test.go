@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/accessrule"
 	"github.com/vilna-io/vks-core/artifacts"
+	"github.com/vilna-io/vks-core/identity"
 
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
@@ -234,16 +235,16 @@ func (f *successorFixture) successorChain() []string {
 	return links
 }
 
-// successorBinding is what this signer matches a final certificate of the
-// successor to: the account, its chain up to the target, its own signer id
-// and identity key.
-func (f *successorFixture) successorBinding() artifact.SuccessorBinding {
-	self := f.parties[0]
+// finalBinding is what this signer binds a final certificate of the
+// successor to: the account and its chain up to the target.
+func (f *successorFixture) finalBinding() artifact.FinalBinding {
+	return artifact.FinalBinding{AccountID: ids.AccountID(f.next.account.AccountID), Chain: f.successorChain()}
+}
 
-	return artifact.SuccessorBinding{
-		AccountID: ids.AccountID(f.next.account.AccountID), Chain: f.successorChain(),
-		SelfID: ids.SignerID(self.signerID), SelfKey: self.public,
-	}
+// self is this signer's own signer id and identity key, under which its
+// acceptance of a final certificate must verify.
+func (f *successorFixture) self() (ids.SignerID, identity.PublicKey) {
+	return ids.SignerID(f.parties[0].signerID), f.parties[0].public
 }
 
 // The honest draft passes against this signer's view of the change.
@@ -402,38 +403,10 @@ func TestTheCreationDoorsStillRefuseAContinuingCertificate(t *testing.T) {
 	}
 }
 
-// acceptanceOf is the acceptance of signer certificate carries; nil when it
-// carries none.
-func acceptanceOf(certificate *artifacts.AccountCertificate, signer uuid.UUID) *artifacts.CertificateAcceptance {
-	for _, acceptance := range certificate.Acceptances {
-		if acceptance.SignerID == signer {
-			return acceptance
-		}
-	}
-
-	return nil
-}
-
-// The honest final certificate of the successor is taken, and the answer is
-// this signer's own acceptance in it, byte for byte.
-func TestAnHonestFinalIsTakenWithTheNodesOwnAcceptance(t *testing.T) {
-	t.Parallel()
-
-	fixture := newSuccessorFixture(t)
-	final := fixture.final(t)
-	answered := acceptanceOf(final, fixture.parties[0].signerID)
-	require.NotNil(t, answered)
-
-	own, err := artifact.VerifySuccessorFinal(fixture.predecessor, final, fixture.successorBinding(), fixture.chains)
-	require.NoError(t, err)
-	require.Equal(t, answered.Canonical(), own.Canonical())
-	require.Equal(t, answered.IdentitySignature, own.IdentitySignature)
-}
-
-// A final certificate is taken only with the acceptance this signer signed
-// under its own identity key. Leaving it out, or putting in its place one
-// signed by another identity under this signer's id, fails the core's own
-// check; a binding with another identity key, or with a signer id that
+// A final certificate carries the node's own acceptance only with the one
+// this signer signed under its own identity key. Leaving it out, or putting
+// in its place one signed by another identity under this signer's id, fails
+// the core's own check as well; another identity key, or a signer id that
 // holds no acceptance in the certificate, passes every core check and is
 // refused by this signer's own.
 func TestAFinalWithoutTheNodesOwnAcceptanceIsRefused(t *testing.T) {
@@ -442,13 +415,13 @@ func TestAFinalWithoutTheNodesOwnAcceptanceIsRefused(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		change func(t *testing.T, fixture *successorFixture, final *artifacts.AccountCertificate,
-			bound *artifact.SuccessorBinding)
+			self *ids.SignerID, key *identity.PublicKey)
 		corePasses bool
 	}{
 		{
 			name: "the node's acceptance left out",
 			change: func(_ *testing.T, fixture *successorFixture, final *artifacts.AccountCertificate,
-				_ *artifact.SuccessorBinding,
+				_ *ids.SignerID, _ *identity.PublicKey,
 			) {
 				final.Acceptances = slices.DeleteFunc(final.Acceptances, func(acceptance *artifacts.CertificateAcceptance) bool {
 					return acceptance.SignerID == fixture.parties[0].signerID
@@ -459,7 +432,7 @@ func TestAFinalWithoutTheNodesOwnAcceptanceIsRefused(t *testing.T) {
 		{
 			name: "the node's acceptance signed by another identity",
 			change: func(t *testing.T, fixture *successorFixture, final *artifacts.AccountCertificate,
-				_ *artifact.SuccessorBinding,
+				_ *ids.SignerID, _ *identity.PublicKey,
 			) {
 				t.Helper()
 
@@ -473,22 +446,22 @@ func TestAFinalWithoutTheNodesOwnAcceptanceIsRefused(t *testing.T) {
 			corePasses: false,
 		},
 		{
-			name: "another identity key in the binding",
+			name: "another identity key",
 			change: func(t *testing.T, _ *successorFixture, _ *artifacts.AccountCertificate,
-				bound *artifact.SuccessorBinding,
+				_ *ids.SignerID, key *identity.PublicKey,
 			) {
 				t.Helper()
 
-				bound.SelfKey = newCertParty(t).public
+				*key = newCertParty(t).public
 			},
 			corePasses: true,
 		},
 		{
 			name: "a signer id that holds no acceptance in the certificate",
 			change: func(_ *testing.T, _ *successorFixture, _ *artifacts.AccountCertificate,
-				bound *artifact.SuccessorBinding,
+				self *ids.SignerID, _ *identity.PublicKey,
 			) {
-				bound.SelfID = ids.SignerID(uuid.New())
+				*self = ids.SignerID(uuid.New())
 			},
 			corePasses: true,
 		},
@@ -498,37 +471,30 @@ func TestAFinalWithoutTheNodesOwnAcceptanceIsRefused(t *testing.T) {
 
 			fixture := newSuccessorFixture(t)
 			final := fixture.final(t)
-			bound := fixture.successorBinding()
-			tc.change(t, fixture, final, &bound)
+			self, key := fixture.self()
+			tc.change(t, fixture, final, &self, &key)
 
 			require.Equal(t, tc.corePasses, artifacts.VerifySuccessor(fixture.predecessor, final, fixture.chains).OK())
-
-			own, err := artifact.VerifySuccessorFinal(fixture.predecessor, final, bound, fixture.chains)
-			require.ErrorIs(t, err, artifact.ErrCertificateInvalid)
-			require.Nil(t, own)
-
-			if tc.corePasses {
-				require.ErrorContains(t, err, "this signer's own acceptance")
-			}
+			require.False(t, artifact.CarriesOwnAcceptance(final, self, key))
 		})
 	}
 }
 
-// Each binding of a final certificate to what this signer holds refuses a
-// certificate that differs from it, naming the check.
+// Each binding of a continuing final certificate to what this signer holds
+// refuses a certificate that differs from it, naming the check.
 func TestAFinalIsRefusedForEachBindingMismatch(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct {
 		name   string
 		change func(t *testing.T, fixture *successorFixture, predecessor **artifacts.AccountCertificate,
-			bound *artifact.SuccessorBinding)
+			bound *artifact.FinalBinding)
 		names string
 	}{
 		{
 			name: "another account",
 			change: func(_ *testing.T, _ *successorFixture, _ **artifacts.AccountCertificate,
-				bound *artifact.SuccessorBinding,
+				bound *artifact.FinalBinding,
 			) {
 				bound.AccountID = ids.AccountID(uuid.New())
 			},
@@ -537,7 +503,7 @@ func TestAFinalIsRefusedForEachBindingMismatch(t *testing.T) {
 		{
 			name: "a version off the chain",
 			change: func(t *testing.T, _ *successorFixture, _ **artifacts.AccountCertificate,
-				bound *artifact.SuccessorBinding,
+				bound *artifact.FinalBinding,
 			) {
 				t.Helper()
 
@@ -548,7 +514,7 @@ func TestAFinalIsRefusedForEachBindingMismatch(t *testing.T) {
 		{
 			name: "a lineage that is not a start of the chain",
 			change: func(t *testing.T, _ *successorFixture, _ **artifacts.AccountCertificate,
-				bound *artifact.SuccessorBinding,
+				bound *artifact.FinalBinding,
 			) {
 				t.Helper()
 
@@ -559,7 +525,7 @@ func TestAFinalIsRefusedForEachBindingMismatch(t *testing.T) {
 		{
 			name: "a predecessor other than the one it names",
 			change: func(t *testing.T, fixture *successorFixture, predecessor **artifacts.AccountCertificate,
-				_ *artifact.SuccessorBinding,
+				_ *artifact.FinalBinding,
 			) {
 				t.Helper()
 
@@ -573,13 +539,12 @@ func TestAFinalIsRefusedForEachBindingMismatch(t *testing.T) {
 
 			fixture := newSuccessorFixture(t)
 			predecessor := fixture.predecessor
-			bound := fixture.successorBinding()
+			bound := fixture.finalBinding()
 			tc.change(t, fixture, &predecessor, &bound)
 
-			own, err := artifact.VerifySuccessorFinal(predecessor, fixture.final(t), bound, fixture.chains)
+			err := artifact.VerifyContinuingFinal(predecessor, fixture.final(t), bound, fixture.chains)
 			require.ErrorIs(t, err, artifact.ErrCertificateInvalid)
 			require.ErrorContains(t, err, tc.names)
-			require.Nil(t, own)
 		})
 	}
 
@@ -588,15 +553,14 @@ func TestAFinalIsRefusedForEachBindingMismatch(t *testing.T) {
 
 	for name, refused := range map[string]struct {
 		predecessor, final *artifacts.AccountCertificate
-		bound              artifact.SuccessorBinding
+		bound              artifact.FinalBinding
 	}{
-		"no predecessor":   {nil, final, fixture.successorBinding()},
-		"no final":         {fixture.predecessor, nil, fixture.successorBinding()},
-		"an empty binding": {fixture.predecessor, final, artifact.SuccessorBinding{}},
+		"no predecessor":   {nil, final, fixture.finalBinding()},
+		"no final":         {fixture.predecessor, nil, fixture.finalBinding()},
+		"an empty binding": {fixture.predecessor, final, artifact.FinalBinding{}},
 	} {
-		own, err := artifact.VerifySuccessorFinal(refused.predecessor, refused.final, refused.bound, fixture.chains)
+		err := artifact.VerifyContinuingFinal(refused.predecessor, refused.final, refused.bound, fixture.chains)
 		require.ErrorIsf(t, err, artifact.ErrCertificateInvalid, "%s was taken", name)
-		require.Nil(t, own, name)
 	}
 }
 
@@ -656,12 +620,10 @@ func TestASuccessorOfAPredecessorOfAnotherVersionIsRefused(t *testing.T) {
 		require.ErrorContainsf(t, err, `failed at check "predecessor verifies"`,
 			"a draft on version %d was refused for another reason", version)
 
-		own, err := artifact.VerifySuccessorFinal(&predecessor, fixture.final(t), fixture.successorBinding(),
-			fixture.chains)
+		err = artifact.VerifyContinuingFinal(&predecessor, fixture.final(t), fixture.finalBinding(), fixture.chains)
 		require.ErrorIsf(t, err, artifact.ErrCertificateInvalid, "a final on version %d was taken", version)
 		require.ErrorContainsf(t, err, `failed at check "both certificates verify"`,
 			"a final on version %d was refused for another reason", version)
-		require.Nil(t, own)
 	}
 }
 
@@ -672,15 +634,15 @@ func TestAContinuingFinalIsVerifiedApartFromTheNodesOwnAcceptance(t *testing.T) 
 	t.Parallel()
 
 	fixture := newSuccessorFixture(t)
-	bound := fixture.successorBinding()
+	self, key := fixture.self()
 	final := fixture.final(t)
-	binding := artifact.FinalBinding{AccountID: bound.AccountID, Chain: bound.Chain}
+	binding := fixture.finalBinding()
 
 	require.NoError(t, artifact.VerifyContinuingFinal(fixture.predecessor, final, binding, fixture.chains))
-	require.True(t, artifact.CarriesOwnAcceptance(final, bound.SelfID, bound.SelfKey))
-	require.False(t, artifact.CarriesOwnAcceptance(final, bound.SelfID, newCertParty(t).public),
+	require.True(t, artifact.CarriesOwnAcceptance(final, self, key))
+	require.False(t, artifact.CarriesOwnAcceptance(final, self, newCertParty(t).public),
 		"an acceptance under another identity key counted as the node's own")
-	require.False(t, artifact.CarriesOwnAcceptance(final, ids.SignerID(uuid.New()), bound.SelfKey),
+	require.False(t, artifact.CarriesOwnAcceptance(final, ids.SignerID(uuid.New()), key),
 		"a signer without an acceptance in the final counted as accepting it")
 
 	other := binding

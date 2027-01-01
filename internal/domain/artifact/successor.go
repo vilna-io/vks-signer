@@ -174,73 +174,20 @@ func carriesOwnShare(certificate *artifacts.AccountCertificate, seat string, sha
 	return own != nil && len(share) != 0 && bytes.Equal(own.OwnPublicShare, share)
 }
 
-// SuccessorBinding is what a final certificate of a successor is matched to
-// on this node: the account, this node's chain of final versions of the
-// vault by hash, its first version at index 0, and this node's own signer
-// id and identity key, under which its acceptance of the certificate must
-// verify.
-type SuccessorBinding struct {
-	AccountID ids.AccountID
-	Chain     []string
-	SelfID    ids.SignerID
-	SelfKey   identity.PublicKey
-}
-
-// VerifySuccessorFinal checks a final certificate that continues
-// predecessor before this node makes it the account's state, and returns
-// this node's own acceptance in it.
-//
-// vks-core's VerifySuccessor runs first, and every one of its checks must pass:
-// predecessor and final each verify, final names predecessor by hash and
-// continues its account, key, address, key epoch, lineage, holders and own
-// public shares. The core cannot say whose account and vault it is about, so
-// the binding follows: final certifies bound.AccountID, under a vault version
-// on bound.Chain, with a lineage that is bound.Chain or a start of it
-// (onChain).
-//
-// Last, final must carry exactly one acceptance under bound.SelfID that
-// names final's own hash, account, account manifest hash and key epoch, and
-// verifies under bound.SelfKey. The core verifies each acceptance under the
-// identity key the certificate's own attestations record; this check holds
-// it to the key this node holds itself, so a hub that colludes with other
-// holders cannot make the node take a state it never accepted. The
-// acceptance is not compared with the one the node stores: a draft the
-// node gave up and that completes later is still its own acceptance, and
-// it is taken after the node signed one of a later draft.
+// VerifyContinuingFinal checks a final certificate that continues
+// predecessor, a final the node stores: vks-core's VerifySuccessor runs
+// first, and every one of its checks must pass: predecessor and final each
+// verify, final names predecessor by hash and continues its account, key,
+// address, key epoch, lineage, holders and own public shares. The core
+// cannot say whose account and vault it is about, so the binding follows:
+// final certifies bound.AccountID, under a vault version on bound.Chain,
+// with a lineage that is bound.Chain or a start of it (onChain). A binding
+// with no account or no version refuses. Whether final carries this node's
+// own acceptance is asked apart (CarriesOwnAcceptance), by a switch.
 //
 // chains is the set of chain families this process serves, as for
 // VerifyCertificate. Every refusal wraps ErrCertificateInvalid, names the
 // check that failed and quotes no byte of either certificate.
-func VerifySuccessorFinal(
-	predecessor, final *artifacts.AccountCertificate, bound SuccessorBinding, chains chain.Set,
-) (*artifacts.CertificateAcceptance, error) {
-	if predecessor == nil || final == nil {
-		return nil, werr.Wrapf(ErrCertificateInvalid, "no predecessor or no final certificate was given")
-	}
-
-	if len(bound.SelfKey) == 0 || len(bound.Chain) == 0 || bound.AccountID.IsZero() || bound.SelfID.IsZero() {
-		return nil, werr.Wrapf(ErrCertificateInvalid,
-			"the binding names no account, no verified vault version or no identity of this signer")
-	}
-
-	err := VerifyContinuingFinal(predecessor, final, FinalBinding{AccountID: bound.AccountID, Chain: bound.Chain},
-		chains)
-	if err != nil {
-		return nil, err
-	}
-
-	return ownAcceptance(final, bound)
-}
-
-// VerifyContinuingFinal is VerifySuccessorFinal without this node's own
-// acceptance: vks-core's VerifySuccessor, every one of whose checks must
-// pass, then the binding of final to bound.AccountID, a vault version on
-// bound.Chain and a lineage that is bound.Chain or a start of it (onChain).
-// It is what a final this node stores without making it the account's
-// state is verified with, when the node stores its predecessor. A binding
-// with no account or no version refuses. Every refusal wraps
-// ErrCertificateInvalid, names the check that failed and quotes no byte of
-// either certificate.
 func VerifyContinuingFinal(
 	predecessor, final *artifacts.AccountCertificate, bound FinalBinding, chains chain.Set,
 ) error {
@@ -262,44 +209,27 @@ func VerifyContinuingFinal(
 
 // CarriesOwnAcceptance reports whether final carries exactly one acceptance
 // under self that names final's own hash, account, account manifest hash and
-// key epoch and verifies under key: the last check of VerifySuccessorFinal,
-// asked on its own of a final the caller verified.
+// key epoch and verifies under key, asked of a final the caller verified.
+// The core verifies each acceptance under the identity key the
+// certificate's own attestations record; this check holds it to the key
+// this node holds itself, so a hub that colludes with other holders cannot
+// make the node take a state it never accepted. The acceptance is not
+// compared with the one the node stores: a draft the node gave up and that
+// completes later is still its own acceptance, and it is taken after the
+// node signed one of a later draft.
 func CarriesOwnAcceptance(final *artifacts.AccountCertificate, self ids.SignerID, key identity.PublicKey) bool {
 	if len(key) == 0 || final == nil || self.IsZero() {
 		return false
 	}
 
-	_, err := ownAcceptance(final, SuccessorBinding{AccountID: ids.AccountID(final.AccountID), Chain: nil,
-		SelfID: self, SelfKey: key})
+	own := acceptanceBy(final, self)
 
-	return err == nil
+	return own != nil && about(own, final) && own.Verify(key) == nil
 }
 
-// ownAcceptance is final's one acceptance under bound.SelfID, about final
-// and verified under bound.SelfKey.
-func ownAcceptance(
-	final *artifacts.AccountCertificate, bound SuccessorBinding,
-) (*artifacts.CertificateAcceptance, error) {
-	own, err := acceptanceBy(final, bound.SelfID)
-	if err != nil {
-		return nil, err
-	}
-
-	if !about(own, final) {
-		return nil, werr.Wrapf(ErrCertificateInvalid, "this signer's own acceptance in it is about another certificate")
-	}
-
-	if own.Verify(bound.SelfKey) != nil {
-		return nil, werr.Wrapf(ErrCertificateInvalid,
-			"this signer's own acceptance in it does not verify under this signer's identity key")
-	}
-
-	return own, nil
-}
-
-// acceptanceBy is the one acceptance of signer final carries; a refusal
-// when it carries none or more than one.
-func acceptanceBy(final *artifacts.AccountCertificate, signer ids.SignerID) (*artifacts.CertificateAcceptance, error) {
+// acceptanceBy is the one acceptance of signer final carries; nil when it
+// carries none or more than one.
+func acceptanceBy(final *artifacts.AccountCertificate, signer ids.SignerID) *artifacts.CertificateAcceptance {
 	var own *artifacts.CertificateAcceptance
 
 	for _, acceptance := range final.Acceptances {
@@ -308,17 +238,13 @@ func acceptanceBy(final *artifacts.AccountCertificate, signer ids.SignerID) (*ar
 		}
 
 		if own != nil {
-			return nil, werr.Wrapf(ErrCertificateInvalid, "it carries more than one acceptance of this signer")
+			return nil
 		}
 
 		own = acceptance
 	}
 
-	if own == nil {
-		return nil, werr.Wrapf(ErrCertificateInvalid, "it does not carry this signer's own acceptance")
-	}
-
-	return own, nil
+	return own
 }
 
 // about reports whether acceptance names final: its hash, account, account

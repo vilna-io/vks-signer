@@ -34,11 +34,12 @@
 // The doors of an account's first certificate (VerifyDraftCertificate,
 // VerifyCertificate) refuse a certificate that continues an earlier one; a
 // draft that continues one is judged by VerifySuccessorDraft, against the
-// predecessor and the change run this signer holds, and its final
-// certificate by VerifySuccessorFinal, against the predecessor, this
-// signer's chain and its own acceptance. VerifyFinalCertificate judges a
-// final certificate of an account this signer does not hold, the first or
-// a continuing one, on its own against its chain.
+// predecessor and the change run this signer holds. A final certificate
+// that continues one the node stores is verified by VerifyContinuingFinal,
+// against the predecessor and this signer's chain, and one whose
+// predecessor it does not store by VerifyFinalCertificate, on its own
+// against its chain; whether a final carries this signer's own acceptance
+// is asked apart, by CarriesOwnAcceptance.
 //
 // Errors: three classes. Class 1 is a refusal a client sees, carried by a public
 // code sentinel in internal/errorz; class 2 is an outcome or vocabulary a
