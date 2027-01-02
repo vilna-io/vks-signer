@@ -1908,24 +1908,42 @@ func (b0 TransactionResult_builder) Build() *TransactionResult {
 // An answer changes only the pace at which the hub delivers that subject to this node and
 // what the hub shows its operator. No answer closes an account, spends another node's
 // tries or changes the state of a vault version. "Not yet" and "refused" are unsigned: they
-// are the node's word about itself on its own authenticated stream. After either, the hub
-// stops sending the subject to this node and asks again rarely and when its own state
-// changes. A node answers an unknown subject and a subject of another vault alike
+// are the node's word about itself on its own authenticated stream. After either about an
+// attempt, a certificate, an intent or an account, the hub holds that subject back from this
+// node for a while within the session; relay envelopes and the CeremonyAbort of a held
+// attempt are still delivered, a new subject (a new attempt, a later certificate) is not
+// held, and a new session starts with no holds. An answer about a vault version holds
+// nothing: the invitations, revision notices and lineages that name the version keep the
+// pace the hub gives them whatever the node answered, because what ends "undecided" or
+// "behind" is the node's own progress or its managers' decision, and the node sends its
+// acceptance or rejection only in reply to a frame about the version: an invitation, or a
+// revision notice that the client stopped the revision. A node does not withhold an answer
+// because it answered the subject before: it answers each arrival as its row of the answer
+// table says. A node answers an unknown subject and a subject of another vault alike
 // (REFUSAL_REASON_NOT_PARTICIPANT): the reason tells the hub nothing it does not already
 // know. A node never acts on the hub's reading of an answer.
 //
 // The hub drops and counts, creating no state, an answer whose subject it has not delivered
 // to this node, and a stored statement that names another account, key epoch or certificate
-// hash than the subject. Answers count against the session's control-frame budget
-// (PROTOCOL_ERROR_CODE_CONTROL_OVERLOAD), so a flood costs only the sender's stream. A draft and
+// hash than the subject. The hub admits a node's frames at a bounded rate, and every frame
+// but a heartbeat counts against it, answers included: a node over the rate has its stream
+// ended with the gRPC status RESOURCE_EXHAUSTED and no ProtocolError, so a flood costs only
+// the sender's stream. The hub sends no frame in reply to an answer, except
+// PROTOCOL_ERROR_CODE_CONTROL_OVERLOAD when a fault of its own keeps it from taking the
+// answer in; that answer holds nothing, and the subject arrives again. A draft and
 // its final certificate have one hash and so one subject; "stored" is valid only for a
 // certificate the hub holds as final.
 //
-// "Stored" stops the routine resending of that certificate to this node. It is not permanent:
-// when the node later answers NOT_YET_REASON_ACCOUNT_STATE_BEHIND, REFUSAL_REASON_NO_SHARE or
-// REFUSAL_REASON_NOT_PARTICIPANT to a subject of that account the hub delivered, the hub clears
-// its mark and delivers the account's current final certificate, with its predecessors if
-// needed, once more within its per-node delivery pace.
+// "Stored" stops the routine resending of that certificate to this node and lifts the holds
+// of its account in the session. It is not permanent: when the node later answers
+// NOT_YET_REASON_ACCOUNT_STATE_BEHIND, REFUSAL_REASON_NO_SHARE or
+// REFUSAL_REASON_NOT_PARTICIPANT to another subject of that account the hub delivered (an
+// attempt, an intent, an AccountClosed or the draft certificate of a change of access), the
+// hub clears its mark and delivers the account's current final certificate, with its
+// predecessors if needed, once more within its per-node delivery pace. An answer about any
+// other certificate of the account clears nothing. The same answer to the account's current
+// final certificate itself stops its delivery to this node until the account has a later
+// final certificate or such an answer to another subject clears the mark.
 type SignerAnswer struct {
 	state              protoimpl.MessageState `protogen:"opaque.v1"`
 	xxx_hidden_Subject isSignerAnswer_Subject `protobuf_oneof:"subject"`

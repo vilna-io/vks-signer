@@ -43,7 +43,7 @@ require (
 	github.com/vilna-io/vks-core/chain/evm v0.1.1-0.20261231165906-3b928eefa1ee
 	github.com/vilna-io/vks-core/chain/tron v0.1.1-0.20261231165906-3b928eefa1ee
 	github.com/vilna-io/vks-openapi/signer v0.1.1-0.20270101050116-057d1659a712
-	github.com/vilna-io/vks-proto/vks/relay v0.1.1-0.20270101075358-390eaac85eec
+	github.com/vilna-io/vks-proto/vks/relay v0.1.1-0.20270102103045-74b66bf95af8
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp v1.48.0
 	go.opentelemetry.io/otel/exporters/prometheus v0.70.0

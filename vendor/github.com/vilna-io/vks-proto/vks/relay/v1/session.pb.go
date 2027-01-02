@@ -124,7 +124,10 @@ type ProtocolErrorCode int32
 
 const (
 	ProtocolErrorCode_PROTOCOL_ERROR_CODE_UNSPECIFIED ProtocolErrorCode = 0
-	// The receiver cannot take more frames of this kind now; the sender slows down.
+	// The receiver cannot take more frames of this kind now; the sender slows down. After this
+	// code about a relay envelope the hub may end the session, so that no later envelope
+	// overtakes the one it did not take; the signer sends that envelope again after it
+	// reconnects.
 	ProtocolErrorCode_PROTOCOL_ERROR_CODE_CONTROL_OVERLOAD ProtocolErrorCode = 1
 	// A relay envelope whose message id the receiver already accepted.
 	ProtocolErrorCode_PROTOCOL_ERROR_CODE_ENVELOPE_REPLAY ProtocolErrorCode = 2
@@ -134,7 +137,9 @@ const (
 	ProtocolErrorCode_PROTOCOL_ERROR_CODE_SESSION_PREEMPTED ProtocolErrorCode = 4
 	// A hello of a protocol number the receiver does not speak.
 	ProtocolErrorCode_PROTOCOL_ERROR_CODE_UNSUPPORTED_PROTOCOL ProtocolErrorCode = 5
-	// A hello whose identities do not match the receiver's pairing.
+	// A hello whose identities do not match the receiver's pairing. A stream's identity is
+	// fixed by its hello: a second hello on an established stream is answered with this code
+	// and ends the session.
 	ProtocolErrorCode_PROTOCOL_ERROR_CODE_IDENTITY_MISMATCH ProtocolErrorCode = 6
 	// A frame whose case the receiver does not know, or does not accept in this direction.
 	// Sent only after the hello exchange completes.
@@ -344,7 +349,9 @@ func (b0 SignerBackendDescriptor_builder) Build() *SignerBackendDescriptor {
 // sent_at_unix_ms, protocol_version, release_version, capabilities). name and
 // backend_descriptors are outside the signed body: the authenticated session identifies
 // their sender, and they authorize nothing. The schema does not pin protocol_version; a
-// receiver that does not speak it answers PROTOCOL_ERROR_CODE_UNSUPPORTED_PROTOCOL.
+// receiver that does not speak it answers PROTOCOL_ERROR_CODE_UNSUPPORTED_PROTOCOL. A signer
+// sends one SignerHello per stream, as its first frame; the hub answers a second one on the
+// same stream with PROTOCOL_ERROR_CODE_IDENTITY_MISMATCH and ends the session.
 type SignerHello struct {
 	state                         protoimpl.MessageState      `protogen:"opaque.v1"`
 	xxx_hidden_SignerId           []byte                      `protobuf:"bytes,1,opt,name=signer_id,json=signerId"`
